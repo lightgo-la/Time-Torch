@@ -1,155 +1,180 @@
 // The browser edition of Time Torch: menus, input, display and the loop. The rules are in game.mjs, the picture in render.mjs.
 import {REGIONS} from './data.mjs';
-import {LEVELS, JOBS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, audienceFor, jobFor, linesFor} from './rules.mjs';
+import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, audienceFor, jobFor, linesFor} from './rules.mjs';
 import {Game, LESSONS} from './game.mjs';
+import * as C from './city.mjs';
 import {Renderer} from './render.mjs';
 import {Sound} from './audio.mjs';
 
 const $ = id => document.getElementById(id);
 const canvas = $('view'), hud = $('hud'), menu = $('menu'), page = $('page'), sound = new Sound();
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const angle = a => Math.atan2(Math.sin(a), Math.cos(a));
 const time = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const safe = t => String(t).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 
 // ---- what is remembered, on this device only ---------------------------------------------------
 
 const KEY = 'time-torch';
-const state = {audience: '', warned: false, level: 0, explorer: false, volume: 0.8, speed: 1, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, best: {}, run: null};
+const state = {audience: '', region: '', warned: false, level: 5, explorer: false, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, best: {}, cleared: 0, run: null};
 try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* private window: nothing is remembered */ }
 state.level = clamp(Math.trunc(Number(state.level) || 0), 0, LEVELS.length - 1);
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* as above */ } };
 const isExplorer = () => state.audience !== 'oldEnough' || state.explorer;
+const apply = () => { sound.setVolume(state.volume); sound.setMusic(state.music); document.documentElement.style.setProperty('--text', state.text); };
 
 let renderer, game, mode = 'menu', dead = false, pausedAt = 0;
 
 // ---- pages -------------------------------------------------------------------------------------
 
-const FLASH = 'Flashing lights can trigger seizures in people with photosensitive epilepsy. If you or somebody in your family ever had one, ask a doctor before you play.';
-let back = null;
-/** buttons: [text, action] */
-function show(html, {deep = false, escape = null} = {}) {
-  page.innerHTML = html;
-  menu.hidden = false;
-  menu.className = deep ? 'deep' : '';
-  menu.scrollTop = 0;
+const FLASH = 'CAUTION: flashing lights can trigger seizures in people with photosensitive epilepsy. If you or somebody in your family ever had one, ask a doctor before you play. Stop at once if you feel dizzy or see strangely.';
+const region = () => REGIONS.find(r => r.code === state.region) || REGIONS[REGIONS.length - 1];
+let items = [], back = null;
+/**
+ * A page of the menu. list: {label, value, act}. With a value the arrow keys and the signs at its sides call act with -1 or 1,
+ * a click or Enter calls it with 0.
+ */
+function show(title, html, list, {big = false, wide = false, escape = null, at = 0} = {}) {
+  items = list;
   back = escape;
-  const first = page.querySelector('[data-first]') || page.querySelector('button');
+  page.innerHTML = `<h1>${title}</h1>${html}<div class="items">${list.map((i, k) => `<button class="item" data-k="${k}">${i.label}${i.value === undefined ? '' : `<span><s data-by="-1">&lt;</s>${safe(i.value)}<s data-by="1">&gt;</s></span>`}</button>`).join('')}</div><div id="below"></div><p id="hint" class="dim"></p>`;
+  menu.hidden = false;
+  menu.className = (big ? '' : 'deep') + (wide ? ' wide' : '');
+  menu.scrollTop = 0;
+  for (const b of page.querySelectorAll('.item')) {
+    b.onclick = e => use(Number(b.dataset.k), Number(e.target.dataset && e.target.dataset.by) || 0);
+    b.onpointermove = () => { if (document.activeElement !== b && !/INPUT|SELECT/.test(document.activeElement.tagName)) b.focus({preventScroll: true}); };
+    b.onfocus = () => below(items[b.dataset.k]);
+  }
+  $('hint').textContent = usingPad ? 'D-pad: choose and change     A: confirm     B: back' : 'Arrow keys or mouse: choose and change     Enter: confirm     Esc: back';
+  const first = page.querySelector('[data-first]') || page.querySelectorAll('.item')[at];
   if (first) first.focus({focusVisible: false, preventScroll: true});
 }
-const on = actions => { for (const [id, action] of Object.entries(actions)) { const b = $(id); if (b) b.onclick = () => { sound.start(); sound.event({type: 'click'}); action(); }; } };
+const below = i => { const b = $('below'); if (b) b.innerHTML = i && i.more ? i.more() : ''; };
+function use(k, by) {
+  sound.start();
+  sound.event({type: 'click'});
+  if (items[k]) items[k].act(by);
+}
+/** An item that changes something: the page is built again with the new value. */
+const value = (label, text, change, again) => ({label, value: text, act: by => { const at = items.findIndex(i => i.label === label); change(by || 1); save(); apply(); again(at); }});
+const percent = v => Math.round(v * 100) + ' %', onOff = v => v ? 'ON' : 'OFF', stepped = (v, by, size, a, b) => clamp(Math.round((v + by * size) / size) * size, a, b);
 
 function agePage() {
   const language = (navigator.language || '').toUpperCase(), guess = REGIONS.find(r => r.code === (language.split('-')[1] || '')) || REGIONS[REGIONS.length - 1];
-  show(`<h2>Before you start</h2>
-    <p>Please enter your year of birth. It decides which version of the game you see.</p>
-    <form id="ageForm"><div class="field">
-      <label for="year">Year of birth</label><input id="year" data-first type="number" inputmode="numeric" min="1900" max="2100" placeholder="YYYY" autocomplete="off" required>
-      <label for="region">Where you live</label><select id="region">${REGIONS.map((r, k) => `<option value="${k}"${r === guess ? ' selected' : ''}>${safe(r.name)}</option>`).join('')}</select>
-    </div>
-    <p class="dim" id="ageNote"></p>
-    <div class="row"><button class="main" type="submit">Continue</button></div></form>
-    <p class="dim">The year is not stored or sent anywhere. The game only remembers the resulting age group on this device.</p>`, {deep: true});
-  const note = () => { const r = REGIONS[$('region').value]; $('ageNote').textContent = `The author recommends the full game from ${r.age} years (${r.name}). This is not an official rating. Younger players get the same mazes without weapons and machines.`; };
-  $('region').onchange = note;
-  note();
-  $('ageForm').onsubmit = e => {
-    e.preventDefault();
-    sound.start();
-    const group = audienceFor(Number($('year').value), new Date().getFullYear(), REGIONS[$('region').value]);
-    if (group === 'unknown') { $('ageNote').textContent = 'Please enter the four digits of your year of birth.'; $('year').focus(); return; }
+  const confirm = () => {
+    const r = REGIONS[$('region').value], group = audienceFor(Number($('year').value), new Date().getFullYear(), r);
+    if (group === 'unknown') { $('note').textContent = 'Please enter the four digits of your year of birth.'; $('year').focus(); return; }
     state.audience = group;
+    state.region = r.code;
     save();
     title();
   };
+  show('BEFORE YOU START', `<p>Please enter your year of birth. It decides which version of the game you see.</p>
+    <form id="ageForm"><div class="field">
+      <label for="year">YEAR OF BIRTH</label><input id="year" data-first type="number" inputmode="numeric" min="1900" max="2100" placeholder="YYYY" autocomplete="off" required>
+      <label for="region">REGION</label><select id="region">${REGIONS.map((r, k) => `<option value="${k}"${r === guess ? ' selected' : ''}>${safe(r.name)}</option>`).join('')}</select>
+    </div><p id="note"></p></form>
+    <p class="dim">The year is not stored or sent anywhere. The game only remembers the resulting age group and the region on this device.</p>`, [{label: 'CONTINUE', act: confirm}]);
+  $('ageForm').onsubmit = e => { e.preventDefault(); sound.start(); confirm(); };
+}
+/** ABOUT THIS GAME: what it shows, before it starts for the first time. */
+function advice() {
+  const r = region(), old = state.audience === 'oldEnough';
+  show('ABOUT THIS GAME', (old ? `<p>This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases. There is no blood: a machine that goes down vanishes in sparks. Passers-by and police officers are never killed.</p>
+      <p>No bad language, no gambling, no purchases, no online chat. The Bitcoin in the story is only a prop.</p>
+      <p class="gold">The author recommends the full game from ${r.age} years (${safe(r.name)}). This is not an official rating.</p>
+      <p class="dim">You can switch off all fighting at any time: Settings, Explorer mode.</p>`
+    : `<p>You will play in EXPLORER MODE: the whole city, the cars and every vault maze - without weapons, guard machines or police chases.</p>
+      <p>Beat the clock: find the coin in the maze and bring it out. Your Time Torch slows the world down when you need it.</p>`) + `<p>${FLASH}</p>`,
+  [{label: 'CONTINUE', act: () => { state.warned = true; save(); title(); }}, value('CALM EFFECTS', onOff(state.calm), () => { state.calm = !state.calm; }, advice), {label: 'AGE AND CONTENT', act: () => ratings(advice)}].map((i, k) => k === 1 ? {...i, more: () => '<p class="dim">No muzzle flashes, no blinking police lights, a softer torch.</p>'} : i), {wide: true});
 }
 
-function title() {
+const levelItem = again => ({...value('DIFFICULTY', LEVELS[state.level].name, by => { state.level = (state.level + by + LEVELS.length) % LEVELS.length; }, again), more: () => {
+  const b = state.best[state.level];
+  return `<p>${isExplorer() ? `Level ${state.level + 1} of 25: a maze of ${LEVELS[state.level].cells} x ${LEVELS[state.level].cells}, against the clock.` : safe(LEVELS[state.level].text)}</p>${b ? `<p class="dim">Best result: rank ${RANKS[b.rank]}, ${b.score} points</p>` : ''}${mode === 'pause' && game.level !== state.level ? '<p class="gold">It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu.</p>' : ''}`;
+}});
+/** The level item, where a click opens all 25 levels. */
+const levelLink = again => { const i = levelItem(again), act = i.act; return {...i, act: by => by ? act(by) : levels(() => again(0))}; };
+
+function title(at = 0) {
   if (!state.audience) { agePage(); return; }
+  if (!state.warned) { advice(); return; }
   mode = 'menu';
   hud.hidden = true;
-  if (!state.warned) {
-    show(`<h2>Flashing lights</h2><p>${FLASH}</p>
-      <div class="field"><label for="calm">Calm effects: no muzzle flashes, softer torch</label><input id="calm" type="checkbox"${state.calm ? ' checked' : ''}></div>
-      <div class="row"><button id="go" class="main" data-first>Continue</button></div>`, {deep: true});
-    on({go: () => { state.calm = $('calm').checked; state.warned = true; save(); title(); }});
-    return;
-  }
-  const run = state.run && state.run.explorer === isExplorer() ? state.run : null;
-  show(`<h1>Time Torch</h1><p>Burn a little time. Bring the coin home.</p>
-    <p id="turn" class="warn">Turn the phone sideways to play.</p>
-    <div class="list">
-      ${run ? `<button id="go" data-first>Continue: vault ${run.vault}, ${LEVELS[run.level].name}</button>` : ''}
-      <button id="new"${run ? '' : ' data-first'}>${run ? 'New game' : 'Play'}</button>
-      <button id="set">Settings</button>
-      <button id="keys">Controls</button>
-      <button id="about">About this edition</button>
-    </div>
-    <p class="dim">Browser edition: the vault mazes of the game. The open city, cars and police are in the <a href="../">free Windows version</a>.</p>`);
-  on({go: () => start(run), new: levels, set: () => settings(title), keys: () => controls(title), about});
+  const run = state.run, best = state.best[state.level], again = k => title(typeof k === 'number' ? k : 0), city = run && run.place === 'gate' ? 'gate' : 'city';
+  show('TIME TORCH', `<p class="sub">Burn a little time. Bring the coin home.</p>
+    <p id="turn" class="gold">Turn the phone sideways to play.</p>
+    <p class="${isExplorer() ? 'gold' : 'dim'}">${isExplorer() ? `EXPLORER MODE: no weapons, no guard machines, no chases.${state.audience === 'oldEnough' ? ' Switch to the full game in SETTINGS.' : ''}` : `FULL GAME: armed guard machines, weapons, cars and police.${state.cleared ? `<br>Vaults ${state.cleared}${best ? `, best rank on this level ${RANKS[best.rank]}, best score ${best.score}` : ''}` : ''}`}</p>`,
+  [...(run ? [{label: `CONTINUE: VAULT ${run.vault}`, act: () => start(run, city)}] : []),
+    {label: 'START IN THE CITY', act: () => start(null, 'city'), more: () => '<p>Take a car, drive north and find the vault maze. The streets have traffic, people and police.</p>'},
+    {label: 'START AT THE VAULT GATE', act: () => start(null, 'gate'), more: () => `<p>Straight to the maze${isExplorer() ? '' : ' and its guard machines'}. The city lies behind you.</p>`},
+    levelLink(again),
+    {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)}], {big: true, at});
 }
 
-function levels() {
-  const tiers = ['Beginner', 'Normal', 'Hard', 'Very Hard', 'Master'], young = state.audience !== 'oldEnough';
-  show(`<h2>Choose a level</h2>
-    <div class="levels" role="group" aria-label="Levels">${tiers.map((t, i) => `<span>${t}</span>` + [0, 1, 2, 3, 4].map(k => { const n = i * 5 + k, b = state.best[n]; return `<button data-level="${n}" aria-label="${LEVELS[n].name}" aria-pressed="${n === state.level}">${k + 1}<small>${b ? RANKS[b.rank] : ''}</small></button>`; }).join('')).join('')}</div>
-    <p id="levelText"></p>
-    <div class="row"><input id="explorer" type="checkbox"${isExplorer() ? ' checked' : ''}${young ? ' disabled' : ''}><label for="explorer">Explorer mode: no weapons and no machines, only you and the clock</label></div>
-    <div class="row"><button id="play" class="main" data-first>Start</button><button id="back">Back</button></div>`, {escape: title});
-  const text = () => {
-    const L = LEVELS[state.level], b = state.best[state.level];
-    $('levelText').innerHTML = `<b>${L.name}</b><br>${$('explorer').checked ? `Level ${state.level + 1} of 25: a maze of ${L.cells} x ${L.cells}, against the clock.` : safe(L.text)}${b ? `<br>Best result: ${RANKS[b.rank]}, ${b.score} points` : ''}`;
-  };
+function levels(from) {
+  const tiers = ['BEGINNER', 'NORMAL', 'HARD', 'VERY HARD', 'MASTER'];
+  show('DIFFICULTY', `<div class="levels" role="group" aria-label="Levels">${tiers.map((t, i) => `<span>${t}</span>` + [0, 1, 2, 3, 4].map(k => { const n = i * 5 + k, b = state.best[n]; return `<button data-level="${n}"${n === state.level ? ' data-first' : ''} aria-label="${LEVELS[n].name}" aria-pressed="${n === state.level}">${k + 1}<small>${b ? RANKS[b.rank] : ''}</small></button>`; }).join('')).join('')}</div>
+    <div id="levelText"></div>`, [{label: 'DONE', act: from}], {escape: from});
+  const text = () => { $('levelText').innerHTML = `<p><b>${LEVELS[state.level].name}</b></p>` + levelItem(from).more(); };
   for (const b of page.querySelectorAll('[data-level]')) b.onclick = () => {
     state.level = Number(b.dataset.level);
+    save();
     page.querySelectorAll('[data-level]').forEach(o => o.setAttribute('aria-pressed', o === b));
     sound.start(); sound.event({type: 'click'});
     text();
   };
-  $('explorer').onchange = text;
   text();
-  on({play: () => { if (!young) state.explorer = $('explorer').checked; start(null); }, back: title});
 }
 
-function settings(from) {
-  show(`<h2>Settings</h2><div class="field">
-      <label for="volume">Volume</label><input id="volume" data-first type="range" min="0" max="1" step="0.05" value="${state.volume}">
-      <label for="speed">Turning speed</label><input id="speed" type="range" min="0.2" max="3" step="0.05" value="${state.speed}">
-      <label for="invert">Invert up and down</label><input id="invert" type="checkbox"${state.invert ? ' checked' : ''}>
-      <label for="calm">Calm effects</label><input id="calm" type="checkbox"${state.calm ? ' checked' : ''}>
-    </div>
-    <p class="dim">Calm effects: no muzzle flashes and a softer torch. ${FLASH}</p>
-    <div class="row"><button id="back" class="main">Back</button><button id="forget">Delete saved data</button></div>`, {deep: mode === 'pause', escape: from});
-  $('volume').oninput = e => { state.volume = Number(e.target.value); sound.start(); sound.setVolume(state.volume); };
-  $('volume').onchange = () => { sound.event({type: 'pickup'}); save(); };
-  $('speed').oninput = e => { state.speed = Number(e.target.value); save(); };
-  $('invert').onchange = e => { state.invert = e.target.checked; save(); };
-  $('calm').onchange = e => { state.calm = e.target.checked; save(); };
-  let sure = false;
-  on({back: from, forget: () => {
-    if (!sure) { sure = true; $('forget').textContent = 'Really delete level results and settings?'; return; }
-    try { localStorage.removeItem(KEY); } catch { /* nothing was saved */ }
-    location.reload();
-  }});
+let sure = false;
+function settings(from, at = 0) {
+  const again = k => settings(from, k), set = (label, text, change) => value(label, text, change, again);
+  if (!at) sure = false;
+  show('SETTINGS', '', [
+    set('VOLUME', percent(state.volume), by => { state.volume = stepped(state.volume, by, 0.1, 0, 1); }),
+    set('MUSIC', percent(state.music), by => { state.music = stepped(state.music, by, 0.1, 0, 1); }),
+    set('LOOK SPEED', percent(state.speed), by => { state.speed = stepped(state.speed, by, 0.1, 0.2, 3); }),
+    set('INVERT UP / DOWN', onOff(state.invert), () => { state.invert = !state.invert; }),
+    set('TEXT SIZE', percent(state.text), by => { state.text = stepped(state.text, by, 0.25, 1, 1.5); }),
+    set('RADIO SUBTITLES', onOff(state.subtitles), () => { state.subtitles = !state.subtitles; }),
+    {...set('CALM EFFECTS', onOff(state.calm), () => { state.calm = !state.calm; }), more: () => '<p class="dim">No muzzle flashes, no blinking police lights, a softer torch.</p>'},
+    levelItem(again),
+    // Younger players always play in explorer mode, so there is nothing to choose.
+    ...(state.audience === 'oldEnough' ? [{...set('EXPLORER MODE (NO WEAPONS)', onOff(state.explorer), () => {
+      state.explorer = !state.explorer;
+      if (mode === 'pause') { game.explorer = isExplorer(); game.traffic.clear(false); game.restart(); remember(); }
+    }), more: () => `<p class="dim">${mode === 'pause' ? 'A change starts the vault again.' : 'On: no weapons, no guard machines, no police chases.'}</p>`}] : []),
+    {label: sure ? 'REALLY DELETE RESULTS AND SETTINGS?' : 'DELETE SAVED DATA', act: () => {
+      if (!sure) { sure = true; again(items.length - 2); return; }
+      try { localStorage.removeItem(KEY); } catch { /* nothing was saved */ }
+      location.reload();
+    }},
+    {label: 'BACK', act: () => from()}], {escape: () => from(), at});
 }
 
-const CONTROLS = [['Time Torch', 'Hold <kbd>Q</kbd>', 'Hold B'], ['Walk, run', '<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, <kbd>Shift</kbd>', 'Left stick, click it'], ['Look', 'Mouse or arrow keys', 'Right stick'],
-  ['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload', '<kbd>R</kbd>', 'X'], ['Change weapon', '<kbd>1</kbd> to <kbd>4</kbd>, mouse wheel', 'LB, RB'], ['Menu', '<kbd>Esc</kbd> or <kbd>P</kbd>', 'Start']];
 function controls(from) {
-  show(`<h2>Controls</h2><table><tr><th></th><th>Keyboard, mouse</th><th>Gamepad</th></tr>${CONTROLS.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>
-    <p>Touch screen: drag on the left to walk, on the right to look. Buttons light the torch and fire.</p>
-    <p>While the torch burns, the world slows to a third and you hardly do. The vault clock counts world time.</p>
-    <div class="row"><button id="back" class="main">Back</button></div>`, {deep: mode === 'pause', escape: from});
-  on({back: from});
+  const rows = [['Walk, look', 'W A S D, mouse or arrow keys', 'Left stick, right stick'], ['Run, jump', 'Shift, Space', 'Click left stick, A'], ['Time Torch', 'hold Q', 'hold B', 1], ['Get in / out', 'F', 'Y'], ['Drive', 'W S A D, Space handbrake', 'RT, LT, left stick, A'],
+    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-4 or mouse wheel', 'X, LB / RB']]), ['Menu', 'Esc or P', 'Start']];
+  show('HOW TO PLAY', `<table><tr><th></th><th>KEYBOARD AND MOUSE</th><th>GAMEPAD</th></tr>${rows.map(r => `<tr${r[3] ? ' class="mark"' : ''}><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>
+    <p>Touch screen: drag on the left to walk or drive, on the right to look. CAR gets in and out${isExplorer() ? '' : ', FIRE aims by itself'}.</p>
+    <p>The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank.</p>
+    <p class="dim">If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank.</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
-function about() {
-  show(`<h2>About this edition</h2>
-    <p>This page has the vault mazes of Time Torch: the same 25 levels, jobs, guard machines and scores as the Windows version. Both are tested to build exactly the same mazes.</p>
-    <p>It is a separate program in JavaScript and WebGL, without Unreal Engine and without any content of Epic Games. The open city, cars and police are only in the <a href="../">Windows version</a>.</p>
-    <p>No image, sound or model file is loaded: the surfaces, figures and sounds are calculated. One developer directed one AI agent, Claude Code, which wrote the code.</p>
+function ratings(from) {
+  const mine = region();
+  show('AGE AND CONTENT', `<table><tr><th>REGION</th><th>RECOMMENDED AGE</th><th></th></tr>${REGIONS.map(r => `<tr${r === mine ? ' class="mark"' : ''}><td>${safe(r.name)}</td><td>${r.age}+</td><td>${r === mine ? 'your region' : ''}</td></tr>`).join('')}</table>
+    <p class="gold">These ages are the author's own recommendation for the full game. No rating board has rated it.</p>
+    <p>Why: realistic-looking weapons used against human-shaped machines, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases, no contact with strangers.</p>
+    <p class="dim">Now active: ${isExplorer() ? 'explorer mode, without weapons, machines and chases' : 'full game'}.</p><p class="dim">${FLASH}</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
+}
+function credits(from) {
+  show('CREDITS', `<p>Idea and direction: the author of Time Torch.</p>
+    <p>Code, shaders, figures, sounds, music, story and tests: written with Claude Code (Claude Opus 5.5, Anthropic). No image, voice, music or 3D generator was used.</p>
+    <p>This browser edition is a separate program in JavaScript and WebGL, without Unreal Engine and without any content of Epic Games. It uses the same levels, jobs, city plan and scores as the <a href="../">Windows version</a>; both are tested to build exactly the same mazes and streets. Nothing but text is loaded: surfaces, figures and sounds are calculated.</p>
     <p>No account, no cookies, no tracking. Settings and results stay in this browser.</p>
-    <p class="dim">Copyright 2026 The Time Torch authors. <a href="https://github.com/lightgo-la/Time-Torch">Source code</a> under the Apache License 2.0. All people and places are invented. The Bitcoin in the story is only a prop.</p>
-    <div class="row"><button id="back" class="main" data-first>Back</button></div>`, {escape: title});
-  on({back: title});
+    <p class="dim">Copyright 2026 The Time Torch authors. <a href="https://github.com/lightgo-la/Time-Torch">Source code</a> under the Apache License 2.0. All people, shops and places are invented. The Bitcoin in the story is only a prop.</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
 function pause() {
   if (mode !== 'play') return;
@@ -160,10 +185,14 @@ function pause() {
   hud.hidden = true;
   pausePage();
 }
-function pausePage() {
-  show(`<h2>Paused</h2><p>Vault ${game.vault}: ${game.job.name}. ${LEVELS[game.level].name}${game.explorer ? ', explorer mode' : ''}.</p>
-    <div class="list"><button id="go" data-first>Continue</button><button id="again"${game.state === 'complete' ? ' disabled' : ''}>Start this vault again</button><button id="set">Settings</button><button id="keys">Controls</button><button id="quit">Back to the title</button></div>`, {deep: true, escape: resume});
-  on({go: resume, again: () => { game.restart(); resume(); }, set: () => settings(pausePage), keys: () => controls(pausePage), quit: () => { release(); setStage(); title(); }});
+function pausePage(at = 0) {
+  const again = () => pausePage(), teaching = game.lesson < LESSONS.length;
+  show('PAUSED', `<p>Vault ${game.vault} - ${game.job.name}<br><span class="dim">${LEVELS[game.level].name}${game.explorer ? ', explorer mode' : ''}</span></p>`, [
+    {label: 'RESUME', act: resume},
+    ...(game.state === 'complete' ? [] : [{label: 'RESTART THE VAULT', act: () => { game.restart(state.level); remember(); resume(); }}]),
+    {label: teaching ? 'SKIP THE TUTORIAL' : 'REPLAY THE TUTORIAL', act: () => { game.lesson = teaching ? LESSONS.length : 0; game.deeds = {}; state.taught = teaching; save(); resume(); }},
+    {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)},
+    {label: 'BACK TO THE TITLE', act: () => { release(); setStage(); title(); }}], {escape: resume, at});
 }
 function resume() {
   mode = 'play';
@@ -178,20 +207,19 @@ function trouble(text) {
   dead = true;
   mode = 'menu';
   hud.hidden = true;
-  show(`<h1>Time Torch</h1><p>${safe(text)}</p><p>The game needs a current browser with WebGL 2 and a graphics card. There is also a <a href="../">Windows version</a>.</p><div class="row"><button id="again" class="main">Try again</button></div>`, {deep: true});
-  on({again: () => location.reload()});
+  sound.pause();
+  show('TIME TORCH', `<p>${safe(text)}</p><p>The game needs a current browser with WebGL 2 and a graphics card. There is also a <a href="../">Windows version</a>.</p>`, [{label: 'TRY AGAIN', act: () => location.reload()}]);
 }
 
 // ---- a run -------------------------------------------------------------------------------------
 
-function start(run) {
-  const explorer = isExplorer();
-  const seed = run ? run.seed : (crypto.getRandomValues(new Uint32Array(1))[0] || 1);
-  if (run) state.level = run.level;
-  game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, lesson: state.taught ? LESSONS.length : 0});
+function start(run, place = 'city') {
+  const explorer = isExplorer(), seed = run ? run.seed : (crypto.getRandomValues(new Uint32Array(1))[0] || 1);
+  game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, lesson: state.taught ? LESSONS.length : 0, place});
+  game.place = place;
   if (run) game.total = run.total || 0;
   remember();
-  look.yaw = 0; look.pitch = -0.08;
+  look.yaw = game.player.yaw; look.pitch = -0.08;
   radio.queue = [];
   radio.until = 0;
   messageUntil = resultUntil = 0;
@@ -200,31 +228,48 @@ function start(run) {
   say(game.vault === 1 ? linesFor('intro', 1, explorer) : linesFor('vaultOpen', game.vault, explorer), true);
   if (game.vault === 1) say(linesFor('vaultOpen', 1, explorer));
 }
-const remember = () => { state.run = {level: game.level, vault: game.vault, seed: game.seed, explorer: game.explorer, total: game.total}; save(); };
+const remember = () => { state.run = {level: game.level, vault: game.vault, seed: game.seed, explorer: game.explorer, total: game.total, place: game.place}; save(); };
 
-/** The picture behind the title. */
+/** The pictures behind the title: the gate with its guards, and the city from above the streets. */
+let stage = null;
 function setStage() {
-  game = new Game({level: 5, seed: 4, vault: 1});
-  const p = game.player;
+  const gate = new Game({level: 5, seed: 4, vault: 1, lesson: LESSONS.length}), city = new Game({level: 5, seed: 4, vault: 1, lesson: LESSONS.length, place: 'city', explorer: true}), p = gate.player;
+  city.maze = gate.maze;
+  city.walls = gate.walls;
   Object.assign(p, {x: -5.6, y: -0.6, face: Math.PI + 0.55, pitch: 0, shotAt: -9, combat: true, weapon: 3});
   const pose = (m, x, y, yaw) => Object.assign(m, {x, y, yaw, aiming: false, hunting: true, speed: 0});
-  const boss = game.machines.find(m => m.type === 4), others = game.machines.filter(m => m !== boss);
+  const boss = gate.machines.find(m => m.type === 4), others = gate.machines.filter(m => m !== boss);
   pose(boss, -0.9, 0.05, Math.PI);
   pose(others[0], -1.3, -3.6, Math.PI - 0.3);
   pose(others[1], -1.5, 3.4, Math.PI + 0.3);
+  stage = {gate, city, at: 0};
+  game = gate;
 }
-function stageLook() {
-  const t = performance.now() / 1000 * (state.calm ? 0 : 1), wide = innerWidth / innerHeight, a = Math.sin(t * 0.13) * 0.05;
-  const eye = [-9.3, -0.6 + Math.sin(t * 0.1) * 0.12, 1.42], yaw = (wide > 1.2 ? -0.30 : 0) + a * 0.4, pitch = 0.07, c = Math.cos(yaw), s = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-  return {eye, forward: [c * cp, s * cp, sp], right: [-s, c, 0], up: [-c * sp, -s * sp, cp], fov: 52};
+const eyeAt = (eye, yaw, pitch, fov, more) => { const c = Math.cos(yaw), s = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch); return {eye, forward: [c * cp, s * cp, sp], right: [-s, c, 0], up: [-c * sp, -s * sp, cp], fov, ...more}; };
+function stageLook(dt) {
+  const t = stage.at += state.calm ? 0 : dt, wide = innerWidth / innerHeight, part = t % 36;
+  for (const g of [stage.gate, stage.city]) { g.real += dt; g.glow = 0; }
+  if (part > 14) {
+    // Between the houses, above the traffic.
+    const s = (part - 14) / 22, x = C.CX - 205 + 150 * s, ahead = {x: x + 60, y: 0};
+    game = stage.city;
+    Object.assign(game.player, ahead);
+    game.time += dt;
+    game.traffic.update(dt);
+    game.events.length = 0;
+    return eyeAt([x, -4 + 8 * s, 24 - 11 * s], (wide > 1.2 ? -0.16 : 0) + 0.1 * s, -0.10 - 0.05 * s, 56, {empty: true});
+  }
+  game = stage.gate;
+  const a = Math.sin(t * 0.13) * 0.05;
+  return eyeAt([-9.3, -0.6 + Math.sin(t * 0.1) * 0.12, 1.42], (wide > 1.2 ? -0.38 : 0) + a * 0.4, 0.07, 52);
 }
 
 // ---- input -------------------------------------------------------------------------------------
 
 const look = {yaw: 0, pitch: -0.08}, keys = new Set(), mouse = {fire: false, aim: false, tapped: false, wheel: 0};
-const touch = {used: false, stick: null, view: null, x: 0, y: 0, torch: false, fire: false, gun: false};
-let wantWeapon = -1, wantReload = false, padBefore = [], usingPad = false;
-const clearInput = () => { keys.clear(); Object.assign(mouse, {fire: false, aim: false, tapped: false, wheel: 0}); Object.assign(touch, {stick: null, view: null, x: 0, y: 0, torch: false, fire: false}); document.querySelectorAll('#touch .on').forEach(b => b.classList.remove('on')); $('stick').style.opacity = 0; };
+const touch = {used: false, stick: null, view: null, x: 0, y: 0, torch: false, fire: false, gun: false, car: false};
+let wantWeapon = -1, wantReload = false, padBefore = [], usingPad = false, lookedAt = -9;
+const clearInput = () => { keys.clear(); Object.assign(mouse, {fire: false, aim: false, tapped: false, wheel: 0}); Object.assign(touch, {stick: null, view: null, x: 0, y: 0, torch: false, fire: false, car: false}); document.querySelectorAll('#touch .on').forEach(b => b.classList.remove('on')); $('stick').style.opacity = 0; };
 const locked = () => document.pointerLockElement === canvas;
 function lock() {
   if (!canvas.requestPointerLock || locked()) return;
@@ -234,13 +279,14 @@ function lock() {
 const release = () => { clearInput(); if (locked()) document.exitPointerLock(); };
 let wasLocked = false;
 document.addEventListener('pointerlockchange', () => { if (wasLocked && !locked() && mode === 'play') pause(); wasLocked = locked(); });
-const turnBy = (dx, dy) => { look.yaw += dx; look.pitch = clamp(look.pitch - dy * (state.invert ? -1 : 1), -1.2, 1.1); };
+const turnBy = (dx, dy) => { if (dx || dy) lookedAt = performance.now(); look.yaw += dx; look.pitch = clamp(look.pitch - dy * (state.invert ? -1 : 1), -1.2, 1.1); };
 
 addEventListener('keydown', e => {
   if (mode !== 'play') {
     // The same Esc that freed the mouse must not close the menu again.
     if (e.code === 'Escape' && back && !e.repeat && performance.now() - pausedAt > 300) { e.preventDefault(); back(); }
-    if ((e.code === 'ArrowDown' || e.code === 'ArrowUp') && !menu.hidden && !/INPUT|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); step(e.code === 'ArrowDown' ? 1 : -1); }
+    if ((e.code === 'ArrowDown' || e.code === 'ArrowUp') && !menu.hidden && document.activeElement.tagName !== 'SELECT') { e.preventDefault(); step(e.code === 'ArrowDown' ? 1 : -1); }
+    if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !menu.hidden && change(e.code === 'ArrowRight' ? 1 : -1)) e.preventDefault();
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -258,7 +304,7 @@ canvas.addEventListener('mousedown', e => {
   e.preventDefault();
   usingPad = false;
   sound.start();
-  if (!locked()) { lock(); if (canvas.requestPointerLock && !canvas.dataset.tried) { canvas.dataset.tried = 1; return; } }
+  if (!locked()) lock();
   if (e.button === 0) mouse.fire = mouse.tapped = true;
   if (e.button === 2) mouse.aim = true;
 });
@@ -313,16 +359,23 @@ const lift = e => {
 canvas.addEventListener('touchend', lift);
 canvas.addEventListener('touchcancel', lift);
 addEventListener('touchstart', () => { if (!touch.used) { touch.used = true; document.body.classList.add('touch'); $('touch').hidden = false; } }, {passive: true, capture: true});
-for (const [id, name] of [['tTorch', 'torch'], ['tFire', 'fire'], ['tGun', 'gun'], ['tMenu', 'menu']]) {
+for (const [id, name] of [['tTorch', 'torch'], ['tFire', 'fire'], ['tGun', 'gun'], ['tCar', 'car'], ['tMenu', 'menu']]) {
   const b = $(id);
   b.addEventListener('touchstart', e => { e.preventDefault(); if (name === 'menu') pause(); else { touch[name] = true; b.classList.add('on'); } }, {passive: false});
-  for (const type of ['touchend', 'touchcancel']) b.addEventListener(type, e => { e.preventDefault(); if (name !== 'gun') touch[name] = false; b.classList.remove('on'); }, {passive: false});
+  for (const type of ['touchend', 'touchcancel']) b.addEventListener(type, e => { e.preventDefault(); if (name !== 'gun' && name !== 'car') touch[name] = false; b.classList.remove('on'); }, {passive: false});
 }
 
 /** Moves through the buttons of a page. */
 function step(by) {
-  const all = [...page.querySelectorAll('button:not(:disabled),input:not(:disabled),select,a')], k = all.indexOf(document.activeElement);
+  const all = [...page.querySelectorAll('button,input,select,a')], k = all.indexOf(document.activeElement);
   if (all.length) all[(k + by + all.length) % all.length].focus();
+}
+/** Changes the value of the chosen item; false if it has none. */
+function change(by) {
+  const k = Number(document.activeElement.dataset && document.activeElement.dataset.k), i = items[k];
+  if (document.activeElement.className !== 'item' || !i || i.value === undefined) return false;
+  use(k, by);
+  return true;
 }
 function readPad(dt) {
   const pad = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find(p => p && p.connected && p.mapping === 'standard'), out = {x: 0, y: 0};
@@ -330,7 +383,7 @@ function readPad(dt) {
   const b = pad.buttons.map(k => k.pressed || k.value > 0.4), hit = k => b[k] && !padBefore[k], dead2 = v => Math.abs(v) < 0.16 ? 0 : (v - Math.sign(v) * 0.16) / 0.84;
   if (b.some(Boolean) || pad.axes.some(a => Math.abs(a) > 0.4)) usingPad = true;
   if (mode === 'play') {
-    Object.assign(out, {x: dead2(pad.axes[0]), y: -dead2(pad.axes[1]), torch: b[1], aim: b[6], fire: b[7], run: b[10]});
+    Object.assign(out, {x: dead2(pad.axes[0]), y: -dead2(pad.axes[1]), torch: b[1], aim: b[6], fire: b[7], run: b[10], use: b[3], brake: b[0], gas: pad.buttons[7].value - pad.buttons[6].value});
     const k = 2.9 * state.speed * dt * (b[6] ? 0.5 : 1), rx = dead2(pad.axes[2]), ry = dead2(pad.axes[3]);
     turnBy(rx * Math.abs(rx) * k, ry * Math.abs(ry) * k * 0.75);
     if (hit(2)) wantReload = true;
@@ -340,6 +393,8 @@ function readPad(dt) {
   } else if (!menu.hidden) {
     if (hit(13)) step(1);
     if (hit(12)) step(-1);
+    if (hit(15)) change(1);
+    if (hit(14)) change(-1);
     if (hit(0) && document.activeElement && page.contains(document.activeElement)) document.activeElement.click();
     if (hit(1) && back) back();
     if (hit(9) && mode === 'pause') resume();
@@ -369,10 +424,13 @@ function readInput(dt) {
   let weapon = wantWeapon;
   if (mouse.wheel || touch.gun) { const by = mouse.wheel || 1; for (let n = 1; n <= 4; ++n) { const w = (p.weapon + by * n + 8) % 4; if (p.owned[w]) { weapon = w; break; } } }
   const fire = mouse.fire || mouse.tapped || pad.fire || touch.fire;
-  if (touch.fire) assist(dt, 11); else if (pad.aim || pad.fire) assist(dt, 4);
-  const out = {forward: k('KeyW') - k('KeyS') + pad.y + touch.y, right: k('KeyD') - k('KeyA') + pad.x + touch.x, yaw: look.yaw, pitch: look.pitch, weapon, reload: wantReload,
+  if (p.car) {
+    // The view goes back behind the car when nobody looks around.
+    if (performance.now() - lookedAt > 1500 && Math.abs(p.car.speed) > 1.5) { const k2 = Math.min(1, 2.5 * dt); look.yaw += angle(p.car.yaw - look.yaw) * k2; look.pitch += (-0.21 - look.pitch) * k2; }
+  } else if (touch.fire) assist(dt, 11); else if (pad.aim || pad.fire) assist(dt, 4);
+  const out = {use: k('KeyF') || pad.use || touch.car, brake: k('Space') || pad.brake || (p.car && touch.fire), forward: k('KeyW') - k('KeyS') + (p.car ? pad.gas || 0 : pad.y) + touch.y, right: k('KeyD') - k('KeyA') + pad.x + touch.x, yaw: look.yaw, pitch: look.pitch, weapon, reload: wantReload,
     sprint: k('ShiftLeft') || k('ShiftRight') || pad.run || touch.run, torch: k('KeyQ') || pad.torch || touch.torch, aim: mouse.aim || pad.aim || touch.fire, fire, assist: touch.fire};
-  mouse.tapped = false; mouse.wheel = 0; touch.gun = false; wantWeapon = -1; wantReload = false;
+  mouse.tapped = false; mouse.wheel = 0; touch.gun = touch.car = false; wantWeapon = -1; wantReload = false;
   return out;
 }
 
@@ -391,15 +449,17 @@ function handle(e) {
     case 'radio': say(e.lines, e.interrupt); break;
     case 'hit': hitUntil = game.real + (e.killed ? 0.3 : 0.12); $('hitMark').className = e.killed ? 'kill' : ''; break;
     case 'hurt': hurtUntil = game.real + 1; hurtFrom = e.from; if (navigator.vibrate && touch.used) navigator.vibrate(40); break;
-    case 'turn': look.yaw = e.yaw; look.pitch = e.pitch; break;
+    case 'turn': look.yaw = e.yaw; look.pitch = e.pitch; lookedAt = performance.now(); break;
     case 'taught': state.taught = true; save(); break;
     case 'maze': remember(); resultUntil = Math.min(resultUntil, game.real + 2); break;
     case 'secured': {
-      const b = state.best[e.level];
+      const b = state.best[e.level], isBest = !game.explorer && b && e.score > b.score;
       if (!game.explorer && (!b || e.score > b.score)) state.best[e.level] = {score: e.score, rank: Math.max(e.rank, b ? b.rank : 0)};
       else if (!game.explorer && e.rank > b.rank) b.rank = e.rank;
+      ++state.cleared;
+      game.level = state.level; // a new choice counts from the next vault
       save();
-      $('result').innerHTML = `<span class="rank">${RANKS[e.rank]}</span><h2>Vault ${e.vault} secured</h2><p>${safe(jobFor(e.vault).name)}, ${LEVELS[e.level].name}</p><dl><dt>Time</dt><dd>${time(e.seconds)}</dd><dt>Good time</dt><dd>${time(e.par)}</dd>${e.crew ? `<dt>Machines down</dt><dd>${e.sent} of ${e.crew}</dd>` : ''}<dt>Rewinds</dt><dd>${e.rewinds}</dd><dt>Score</dt><dd>${e.score}</dd>${e.vault > 1 ? `<dt>All vaults</dt><dd>${game.total}</dd>` : ''}</dl>${e.vault === CHAPTERS ? '<p style="margin-top:.8em">You finished the story. The vaults keep opening.</p>' : ''}`;
+      $('result').innerHTML = `<span class="rank">${RANKS[e.rank]}</span><h2>Vault ${e.vault} secured</h2><p>${safe(jobFor(e.vault).name)}, ${LEVELS[e.level].name}</p><dl><dt>Time</dt><dd>${time(e.seconds)}</dd><dt>Good time</dt><dd>${time(e.par)}</dd>${e.crew ? `<dt>Machines down</dt><dd>${e.sent} of ${e.crew}</dd>` : ''}<dt>Rewinds</dt><dd>${e.rewinds}</dd>${e.vault > 1 ? `<dt>All vaults</dt><dd>${game.total}</dd>` : ''}</dl><p class="gold">${e.score} POINTS${isBest ? '   NEW BEST' : ''}</p>${e.vault === CHAPTERS ? '<p style="margin-top:.8em">You finished the story. The vaults keep opening.</p>' : ''}`;
       resultUntil = game.real + 9;
       break;
     }
@@ -407,18 +467,33 @@ function handle(e) {
 }
 
 const mapContext = $('map').getContext('2d');
+let span = 45;
 function drawMap() {
-  const g = mapContext, W = 440, p = game.player, m = game.maze, half = 45, k = W / 2 / half, X = y => W / 2 + (y - p.y) * k, Y = x => W / 2 - (x - p.x) * k;
-  g.clearRect(0, 0, W, W);
-  g.fillStyle = '#0c0f15';
+  const g = mapContext, W = 440, p = game.player, m = game.maze, city = p.x < -2;
+  span += ((city ? 65 : 45) - span) * 0.06;
+  const half = span, k = W / 2 / half, X = y => W / 2 + (y - p.y) * k, Y = x => W / 2 - (x - p.x) * k, box = (x0, y0, x1, y1) => g.fillRect(X(y0), Y(x1), (y1 - y0) * k, (x1 - x0) * k);
+  g.fillStyle = '#1d3320';
   g.fillRect(0, 0, W, W);
-  g.fillStyle = '#262c38';
-  g.fillRect(X(-18), Y(0), 36 * k, 17 * k);
-  g.strokeStyle = '#59606f';
-  g.lineWidth = 2;
-  g.strokeRect(X(m.minY), Y(m.size * CELL), m.size * CELL * k, m.size * CELL * k);
+  if (p.x - half < C.CX + C.EDGE) { // streets and blocks
+    g.fillStyle = '#4b4d52';
+    box(C.CX - C.EDGE, -C.EDGE, C.CX + C.EDGE, C.EDGE);
+    const w = C.PITCH - C.ROAD;
+    for (let i = 0; i < C.BLOCKS; ++i) for (let j = 0; j < C.BLOCKS; ++j) {
+      const x = C.nodeX(C.node(i, j)) + C.ROAD / 2, y = C.nodeY(C.node(i, j)) + C.ROAD / 2;
+      if (x > p.x + half || x + w < p.x - half || y > p.y + half || y + w < p.y - half) continue;
+      g.fillStyle = '#8c8a84';
+      box(x, y, x + w, y + w);
+      g.fillStyle = C.isPark(i, j) ? '#39602f' : '#26282d';
+      box(x + C.WALK, y + C.WALK, x + w - C.WALK, y + w - C.WALK);
+    }
+  }
+  g.fillStyle = '#8c8a84';
+  box(C.CX + C.EDGE, -18, 0, 18);
+  // The maze: what was walked is light.
   const from = m.at(clamp(p.x - half, 0.1, m.size * CELL - 0.1), clamp(p.y - half, m.minY + 0.1, -m.minY - 0.1)), to = m.at(clamp(p.x + half, 0.1, m.size * CELL - 0.1), clamp(p.y + half, m.minY + 0.1, -m.minY - 0.1)), s = CELL * k;
-  g.fillStyle = '#515b70';
+  g.fillStyle = '#5c4216';
+  box(0, m.minY, m.size * CELL, -m.minY);
+  g.fillStyle = '#c9c4b2';
   for (let i = m.i(from); i <= m.i(to); ++i) for (let j = m.j(from); j <= m.j(to); ++j) {
     const c = m.cell(i, j);
     if (!game.seen[c]) continue;
@@ -426,34 +501,51 @@ function drawMap() {
     g.fillRect(x - w, y - w, 2 * w, 2 * w);
     for (let d = 0; d < 4; ++d) if (m.isOpen(c, d)) g.fillRect(x - w + DY[d] * s * 0.25, y - w - DX[d] * s * 0.25, 2 * w, 2 * w);
   }
-  const mark = (x, y, color, size, shape) => {
+  const mark = (x, y, color, size, edge = true, rim = '#000') => {
     let a = X(y), b = Y(x);
-    const e = 15, ex = clamp(a, e, W - e), ey = clamp(b, e, W - e);
-    g.fillStyle = color;
-    g.beginPath();
-    if (shape === 'gate') g.rect(ex - size, ey - size * 0.45, size * 2, size * 0.9); else if (shape === 'dot') g.arc(ex, ey, size, 0, 7);
-    else { g.moveTo(ex, ey - size); g.lineTo(ex + size, ey); g.lineTo(ex, ey + size); g.lineTo(ex - size, ey); }
-    g.fill();
+    const e = size + 4;
+    if (edge) { a = clamp(a, e, W - e); b = clamp(b, e, W - e); } else if (a < -e || b < -e || a > W + e || b > W + e) return null;
+    g.fillStyle = rim; g.fillRect(a - size - 3, b - size - 3, 2 * size + 6, 2 * size + 6);
+    g.fillStyle = color; g.fillRect(a - size, b - size, 2 * size, 2 * size);
+    return [a, b];
   };
-  mark(0, 0, '#8fe0a8', 11, 'gate');
-  if (game.state !== 'escaping' && game.state !== 'complete') for (const t of game.goals()) mark(t.x, t.y, '#ffc46b', 12);
-  for (const r of game.machines) if (!r.dead && Math.hypot(r.x - p.x, r.y - p.y) < half && (r.hunting || r.skill.tactics === 0)) mark(r.x, r.y, r.hunting ? '#ff5a3c' : '#c98a7c', r.type === 4 ? 9 : 7, 'dot');
-  // The player: an arrow in the direction of the view.
+  const hospital = mark(...C.HOSPITAL_DOOR, '#fff', 10, false), station = mark(...C.STATION_DOOR, '#3a78e0', 10, false);
+  if (hospital) { g.fillStyle = '#d8301f'; g.fillRect(hospital[0] - 8, hospital[1] - 2.5, 16, 5); g.fillRect(hospital[0] - 2.5, hospital[1] - 8, 5, 16); }
+  if (station) { g.fillStyle = '#fff'; g.font = '700 16px Roboto, sans-serif'; g.textAlign = 'center'; g.fillText('P', station[0], station[1] + 6); }
+  mark(0, 0, '#ffc35c', game.state === 'escaping' && Math.floor(game.real * 3) % 2 ? 14 : 10);
+  if (game.state !== 'escaping' && game.state !== 'complete' && !city) for (const t of game.goals()) mark(t.x, t.y, '#ffc35c', 8, true, '#fff8e0');
+  const T = game.traffic, red = Math.floor(game.real * 4) % 2;
+  if (city) {
+    for (const c of T.cars) if (!c.player && c.police) mark(c.x, c.y, T.level && c.siren ? red ? '#ff4030' : '#4b86ff' : '#4b86ff', 6, false); else if (!c.player && c.mode === 'parked') mark(c.x, c.y, '#d8d8dc', 4, false);
+    for (const o of T.people) if (o.cop) mark(o.x, o.y, T.level && o.engaged && red ? '#ff4030' : '#4b86ff', 4, false);
+  }
+  for (const r of game.machines) if (!r.dead && Math.hypot(r.x - p.x, r.y - p.y) < half && (r.hunting || r.skill.tactics === 0)) mark(r.x, r.y, r.hunting ? '#ff3a22' : '#b5574a', r.type === 4 ? 8 : 6, false);
+  // The player from above: what they see, then shoulders, head and hair.
   g.save();
   g.translate(W / 2, W / 2);
+  g.save();
   g.rotate(p.yaw);
-  g.fillStyle = '#fff';
-  g.strokeStyle = '#000';
-  g.beginPath(); g.moveTo(0, -15); g.lineTo(10, 12); g.lineTo(0, 6); g.lineTo(-10, 12); g.closePath();
-  g.stroke(); g.fill();
+  g.fillStyle = 'rgba(255,217,102,.30)';
+  g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 80, -Math.PI / 2 - 0.58, -Math.PI / 2 + 0.58); g.closePath(); g.fill();
   g.restore();
+  g.rotate(p.car ? p.car.yaw : p.face);
+  g.strokeStyle = '#000'; g.lineWidth = 3;
+  const shape = (color, draw) => { g.beginPath(); draw(); g.closePath(); g.stroke(); g.fillStyle = color; g.fill(); };
+  if (p.car) shape('#e8e9ee', () => g.roundRect ? g.roundRect(-10, -20, 20, 40, 6) : g.rect(-10, -20, 20, 40));
+  shape('#ffc35c', () => { g.moveTo(0, -30); g.lineTo(8, -17); g.lineTo(-8, -17); });
+  shape('#f24e14', () => g.ellipse(0, 0, 18, 10.5, 0, 0, 7));
+  shape('#e8b890', () => g.arc(0, -2, 8.5, 0, 7));
+  g.fillStyle = '#8a2a12'; g.beginPath(); g.arc(0, 1, 7.6, 0, Math.PI); g.fill();
+  g.restore();
+  g.font = '700 24px Roboto, sans-serif'; g.textAlign = 'center';
+  g.lineWidth = 5; g.strokeText('N', W / 2, 28); g.fillStyle = '#fff'; g.fillText('N', W / 2, 28);
 }
 
 const goalMarks = [];
 function drawGoals() {
   const p = game.player, list = [];
   if (game.state === 'escaping') list.push({x: 0, y: 0, z: 2.6, gate: true});
-  else if (game.state === 'goToMaze') list.push({x: 0, y: 0, z: 2.6});
+  else if (game.state === 'goToMaze') list.push({x: 0, y: 0, z: p.x < -30 ? 6 : 2.6});
   else if (game.state === 'searching') for (const g of game.goals()) list.push({x: g.x, y: g.y, z: 2.3});
   while (goalMarks.length < list.length) { const e = document.createElement('div'); e.className = 'goal'; e.innerHTML = '<i></i><span></span>'; $('goals').append(e); goalMarks.push(e); }
   goalMarks.forEach((e, k) => {
@@ -468,24 +560,50 @@ function drawGoals() {
     e.style.top = clamp(y, 0.12, 0.8) * 100 + '%';
     write(e.lastChild, `${Math.round(Math.hypot(g.x - p.x, g.y - p.y))} m`);
   });
+  return list.length ? Math.round(Math.min(...list.map(g => Math.hypot(g.x - p.x, g.y - p.y)))) : -1;
 }
+let numbers = '';
 function drawHud() {
-  const p = game.player, L = LESSONS[game.lesson], w = WEAPONS[p.weapon], a = p.ammo[p.weapon], clock = $('clock');
-  write('jobName', `VAULT ${game.vault}: ${game.job.name}`);
+  const p = game.player, L = LESSONS[game.lesson], w = WEAPONS[p.weapon], a = p.ammo[p.weapon], T = game.traffic, far = drawGoals();
+  write('jobName', `VAULT ${game.vault}${game.vault <= CHAPTERS ? ` OF ${CHAPTERS}` : ''}  -  ${game.job.name}`);
   write('objective', game.objective());
-  write(clock, time(game.runSeconds));
-  clock.style.color = game.glow > 0.5 ? 'var(--gold)' : game.runSeconds > game.par ? 'var(--bad)' : '';
-  write('par', `good time ${time(game.par)}`);
-  write('foes', game.explorer ? '' : `${game.alive} of ${game.crewSize} machines`);
-  $('health').querySelector('i').style.transform = `scaleX(${p.health / p.maxHealth})`;
-  write($('health').lastElementChild, String(Math.ceil(p.health)));
-  $('torch').querySelector('i').style.transform = `scaleX(${game.torch.fuel})`;
-  write($('torch').lastElementChild, game.torch.lit ? 'BURNING' : game.torch.fuel < 0.12 ? 'EMPTY' : touch.used ? '' : usingPad ? 'B' : 'Q');
-  $('gun').hidden = $('cross').hidden = game.explorer;
+  const text = `<span class="${game.glow > 0.5 ? 'lit' : game.runSeconds > game.par ? 'late' : 'now'}">time ${time(game.runSeconds)}</span><span>good time ${time(game.par)}</span>${game.explorer ? '' : `<span>machines ${game.alive}</span>`}${far >= 0 ? `<span>signal ${far} m</span>` : ''}`;
+  if (text !== numbers) $('numbers').innerHTML = numbers = text;
+  $('health').firstElementChild.style.transform = `scaleX(${p.health / p.maxHealth})`;
+  $('torch').firstElementChild.style.transform = `scaleX(${game.torch.fuel})`;
+  write($('torch').lastElementChild, game.torch.lit ? 'BURNING' : game.torch.fuel < 0.12 ? '' : usingPad ? 'B' : 'Q');
+
+  const armed = !game.explorer && !p.car, reload = armed && p.reloadEnd ? clamp(1 - (p.reloadEnd - p.own) / w.reload, 0, 1) : -1;
+  $('gun').hidden = !armed;
+  $('cross').hidden = !armed || reload >= 0;
+  $('loading').style.opacity = reload >= 0 ? 1 : 0;
+  if (reload >= 0) $('loading').firstElementChild.style.transform = `scaleX(${reload})`;
   write('gunName', w.name);
-  write('mag', p.reloadEnd ? '...' : String(a.mag));
-  write('reserve', p.reloadEnd ? 'reloading' : a.reserve < 0 ? '' : `/ ${a.reserve}`);
-  $('cross').style.setProperty('--gap', `${3 + w.spread * (p.aiming ? 1.6 : 3.2)}px`);
+  write('mag', String(a.mag));
+  write('reserve', a.reserve < 0 ? '/ unlimited' : `/ ${a.reserve}`);
+  [...$('slots').children].forEach((e, k) => { e.className = k === p.weapon ? 'on' : p.owned[k] ? 'has' : ''; });
+  const cross = $('cross').style;
+  cross.setProperty('--gap', p.aiming ? '4px' : '7px'); cross.setProperty('--len', p.aiming ? '9px' : '6px'); cross.setProperty('--a', p.aiming ? 0.95 : 0.6);
+
+  $('car').hidden = !p.car;
+  if (p.car) { write('speed', String(Math.round(p.car.fast * 3.6))); write('out', usingPad ? '[Y]  Get out' : '[F]  Get out'); }
+  const c = !p.car && !game.inMaze(p, 2) && game.respawn <= 0 ? T.nearest() : null;
+  $('prompt').hidden = !c;
+  if (c) { const t = `<b>[${usingPad ? 'Y' : 'F'}]</b>  ${c.police ? 'Take the police car' : c.driver ? 'Take this car' : 'Get in'}`; if ($('prompt').dataset.t !== t) $('prompt').innerHTML = $('prompt').dataset.t = t; }
+  $('tCar').hidden = !c && !p.car;
+  write('tCar', p.car ? 'GET OUT' : 'CAR');
+  $('tFire').hidden = game.explorer && !p.car;
+  write('tFire', p.car ? 'BRAKE' : 'FIRE');
+  $('tGun').hidden = !armed;
+
+  $('wanted').hidden = !T.level;
+  if (T.level) {
+    const [line, warn] = $('wanted').children, blink = !T.evading || Math.floor(game.real * 3) % 2 || state.calm;
+    write(line.firstElementChild, T.evading ? `EVADING ${Math.ceil((1 - T.evadeShare) * C.evadeSeconds(T.level))} s` : 'WANTED');
+    [...line.querySelectorAll('i')].forEach((e, k) => { e.className = k < T.level && blink ? 'on' : ''; });
+    write(warn, T.arrest > 0.15 ? 'BEING ARRESTED - RUN!' : '');
+  }
+
   $('message').classList.toggle('show', game.real < messageUntil);
   $('hitMark').style.opacity = game.real < hitUntil ? 1 : 0;
   $('hurtFrom').style.opacity = clamp(hurtUntil - game.real, 0, 1);
@@ -493,17 +611,16 @@ function drawHud() {
   $('result').classList.toggle('show', game.real < resultUntil);
   $('lesson').classList.toggle('show', !!L && game.real >= resultUntil);
   if (L) {
-    const [small, head, text] = $('lesson').children;
-    write(small, `Step ${game.lesson + 1} of ${LESSONS.length}`);
-    write(head, L.title);
-    write(text, (game.explorer && L.plain) || (touch.used && L.touch) || (usingPad && L.pad) || L.keys);
+    const [line, head, body] = $('lesson').children;
+    line.style.width = (game.lesson + 1) / LESSONS.length * 100 + '%';
+    write(head, `${L.title}   ${game.lesson + 1} / ${LESSONS.length}`);
+    write(body, (game.explorer && L.plain) || (touch.used && L.touch) || (usingPad && L.pad) || L.keys);
   }
   if (game.real > radio.until) {
     const next = radio.queue.shift();
-    $('radio').classList.toggle('show', !!next);
+    $('radio').classList.toggle('show', !!next && state.subtitles);
     if (next) { $('radio').classList.remove('WICK', 'EMBER'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0]); write($('radio').lastElementChild, next[1]); radio.until = game.real + 1.6 + next[1].length * 0.052; }
   }
-  drawGoals();
   drawMap();
 }
 
@@ -523,7 +640,10 @@ function advance(passed) {
     if (mode === 'play') {
       game.update(dt, readInput(dt));
       for (const e of game.events.splice(0)) handle(e);
-      const hunted = game.machines.some(m => m.hunting && !m.dead) || game.state === 'escaping';
+      const T = game.traffic, hunted = game.machines.some(m => m.hunting && !m.dead) || game.state === 'escaping' || T.level > 0, ear = {x: game.cam.x, y: game.cam.y, yaw: look.yaw};
+      let siren = null, least = 160;
+      for (const c of T.cars) if (c.siren) { const d = Math.hypot(c.x - ear.x, c.y - ear.y); if (d < least) { least = d; siren = c; } }
+      sound.streets(game.player.car, siren, clamp((-game.player.x - 4) / 30, 0, 1), ear);
       heat += ((hunted ? 1 : game.inMaze() ? 0.12 : 0) - heat) * Math.min(1, dt * 1.5);
       sound.update(heat, game.glow, game.gateLeft >= 0);
       renderer.adapt(passed);
@@ -531,7 +651,7 @@ function advance(passed) {
       drawHud();
     } else {
       readPad(dt);
-      if (mode === 'menu') { game.real += dt; renderer.adapt(passed); renderer.draw(game, dt, stageLook()); }
+      if (mode === 'menu') { const view = stageLook(dt); renderer.adapt(passed); renderer.draw(game, dt, view); }
     }
   } catch (error) { console.error(error); trouble('Something went wrong: ' + error.message); }
 }
@@ -539,13 +659,16 @@ canvas.tabIndex = -1;
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (!dead) trouble('The graphics card stopped the picture.'); });
 addEventListener('resize', () => { if (mode === 'pause' && renderer) requestAnimationFrame(() => renderer.draw(game, 0)); });
 
-sound.setVolume(state.volume);
-try {
-  renderer = new Renderer(canvas);
-  setStage();
-  title();
-  requestAnimationFrame(tick);
-} catch (error) { console.error(error); trouble(error.message); }
+apply();
+// The figures are calculated first, which takes a moment: the browser shows the page before.
+requestAnimationFrame(() => setTimeout(() => {
+  try {
+    renderer = new Renderer(canvas);
+    setStage();
+    title();
+    requestAnimationFrame(tick);
+  } catch (error) { console.error(error); trouble(error.message); }
+}, 30));
 
 // For the automatic check of the page.
-if (location.hash.includes('test')) window.timeTorch = {get game() { return game; }, get mode() { return mode; }, renderer, look, state, start, sound, advance, handle, set manual(v) { manual = v; }};
+if (location.hash.includes('test')) window.timeTorch = {get game() { return game; }, get stage() { return stage; }, get mode() { return mode; }, get renderer() { return renderer; }, look, state, start, sound, advance, handle, set manual(v) { manual = v; }};

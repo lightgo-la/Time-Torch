@@ -1,0 +1,618 @@
+// Life in the city: cars, passers-by and the police. A port of TTVehicle, TTTrafficManager, TTPedestrian, TTPoliceOfficer and
+// TTWantedSystem (Source/TimeTorch) without a physics engine: a car is four tyres and a box on flat ground.
+// Nobody dies here: who is hit too hard lies down for some seconds and gets up again.
+import * as C from './city.mjs';
+import {rayBody, cone} from './walls.mjs';
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = list => list[Math.floor(Math.random() * list.length)];
+const angle = a => Math.atan2(Math.sin(a), Math.cos(a));
+const turn = (from, to, share) => from + angle(to - from) * Math.min(1, share);
+
+export const LIMITS = {cars: 22, people: 48, parked: 10, patrol: 3};
+/** 0 sedan, 1 hatchback, 2 SUV, 3 van, 4 taxi: middle of the front and the rear wheels. */
+export const MODELS = [{front: 1.38, rear: -1.38, high: 1.5}, {front: 1.28, rear: -1.22, high: 1.6}, {front: 1.38, rear: -1.38, high: 1.83}, {front: 1.38, rear: -1.38, high: 2.16}, {front: 1.38, rear: -1.38, high: 1.65}];
+const PAINTS = [[0.55, 0.04, 0.04], [0.05, 0.12, 0.45], [0.02, 0.02, 0.02], [0.75, 0.75, 0.75], [0.85, 0.55, 0.05], [0.07, 0.30, 0.12], [0.35, 0.35, 0.37], [0.90, 0.90, 0.88], [0.30, 0.05, 0.35]];
+const HALF_LONG = 2.2, HALF_WIDE = 0.95, BASE = 1.4, TRACK = 0.8, WHEEL = 0.35;
+const BALLS = [-1.25, 0, 1.25]; // three round bodies stand for the box
+
+export const maxSteer = speed => (35 - 23 * Math.min(1, speed / 30)) * Math.PI / 180;
+/** Steering (-1 to 1, + is right) that turns a car towards a point. */
+export const steerTowards = (car, x, y) => clamp(angle(Math.atan2(y - car.y, x - car.x) - car.yaw) / (Math.PI / 6), -1, 1);
+export const throttleFor = (target, speed) => { const t = clamp((target - speed) / 4, -1, 1); return t < 0 && speed < 0.8 ? 0 : t; };
+
+export class Car {
+  constructor(x, y, yaw, police) {
+    const r = Math.floor(Math.random() * 8);
+    this.model = police ? 0 : r === 0 ? 4 : pick([0, 0, 0, 1, 1, 2, 2, 3]);
+    this.paint = police ? [0.82, 0.83, 0.85] : this.model === 4 ? [0.95, 0.55, 0.02] : pick(PAINTS);
+    Object.assign(this, {x, y, yaw, police, vx: 0, vy: 0, spin: 0, steer: 0, throttle: 0, wheel: 0, brake: true, braking: false, slip: 0, rolled: 0, damage: 0, z: C.groundAt(x, y),
+      mode: 'parked', driver: false, player: false, cruise: police ? 10 : rand(9.5, 12.5), route: [], at: 0, from: 0, to: 0, next: 0, pass: null, passTime: 0, back: 0, stuck: 0, jam: 0, jamX: x, jamY: y, waits: false, repath: 0, lean: 0, pitch: 0, hitAt: -9, sent: false, siren: false, phase: Math.random()});
+  }
+  get speed() { return this.vx * Math.cos(this.yaw) + this.vy * Math.sin(this.yaw); }
+  get fast() { return Math.hypot(this.vx, this.vy); }
+
+  /** Forces of the four tyres, as TTVehicle::UpdatePhysics does with equal load on each. */
+  drive(dt) {
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw), speed = this.speed, v = this.fast;
+    this.steer += (this.wheel * maxSteer(Math.abs(speed)) - this.steer) * Math.min(1, 8 * dt);
+    const t = this.throttle;
+    let push = 0, brake = 0;
+    if (t > 0.05) { if (speed > -0.8) push = t * 7; else brake = t * 14; }
+    else if (t < -0.05) { if (speed > 0.8) brake = -t * 14; else push = t * 3.5; }
+    else brake = 1.2;
+    if (this.brake && Math.abs(t) < 0.05) brake = Math.max(brake, 7);
+    this.braking = brake > 2;
+    let ax = 0, ay = 0, torque = 0;
+    this.slip = 0;
+    for (const front of [1, 0]) {
+      const lx = front ? BASE : -BASE, a = this.yaw + (front ? this.steer : 0), wc = Math.cos(a), ws = Math.sin(a), locked = this.brake && !front && Math.abs(speed) > 1;
+      const px = this.vx - this.spin * s * lx, py = this.vy + this.spin * c * lx, along = px * wc + py * ws, across = -px * ws + py * wc; // left and right wheel together
+      let f = push / 2 - (along >= 0 ? 1 : -1) * (brake / 2 + (locked ? 9 : 0)) * Math.min(1, Math.abs(along) / 0.5), g = -across * 5 * (locked ? 0.25 : 1);
+      const most = 1.3 * 9.8 / 2, m = Math.hypot(f, g);
+      if (m > most) { f *= most / m; g *= most / m; }
+      if (!front) this.slip = Math.abs(across);
+      const fx = f * wc - g * ws, fy = f * ws + g * wc;
+      ax += fx; ay += fy;
+      torque += (c * lx) * fy - (s * lx) * fx;
+    }
+    ax -= this.vx * v * 0.004; ay -= this.vy * v * 0.004;
+    this.vx += ax * dt; this.vy += ay * dt;
+    this.spin = (this.spin + torque / 1.914 * dt) * Math.max(0, 1 - 0.6 * dt);
+    if (this.brake && Math.abs(t) < 0.05 && this.fast < 0.25) { this.vx = this.vy = 0; this.spin *= 0.5; }
+    this.x += this.vx * dt; this.y += this.vy * dt;
+    this.yaw = angle(this.yaw + this.spin * dt);
+    if (!(this.brake && Math.abs(t) < 0.05)) this.rolled += speed * dt / WHEEL;
+    const k = Math.min(1, 7 * dt), side = -ax * s + ay * c, ahead = ax * c + ay * s;
+    this.lean += (clamp(side * 0.006, -0.06, 0.06) - this.lean) * k;
+    this.pitch += (clamp(ahead * 0.005, -0.05, 0.05) - this.pitch) * k;
+    this.z += (C.groundAt(this.x, this.y) - this.z) * Math.min(1, 12 * dt);
+  }
+  ball(k) { return [this.x + Math.cos(this.yaw) * BALLS[k], this.y + Math.sin(this.yaw) * BALLS[k]]; }
+  /** A push at a place: changes the speed and the spin. Returns how hard it was. */
+  bump(px, py, nx, ny, share = 1) {
+    const rx = px - this.x, ry = py - this.y, vn = (this.vx - this.spin * ry) * nx + (this.vy + this.spin * rx) * ny;
+    if (vn >= 0) return 0;
+    const rn = rx * ny - ry * nx, j = -vn * 1.15 * share / (1 + rn * rn / 1.914);
+    this.vx += nx * j; this.vy += ny * j;
+    this.spin = clamp(this.spin + rn * j / 1.914, -4, 4);
+    return -vn;
+  }
+  /** In the frame of the car: [ahead, right]. */
+  local(x, y) { const c = Math.cos(this.yaw), s = Math.sin(this.yaw), dx = x - this.x, dy = y - this.y; return [dx * c + dy * s, -dx * s + dy * c]; }
+  covers(x, y, r) { const [a, b] = this.local(x, y); return Math.abs(a) < HALF_LONG + r && Math.abs(b) < HALF_WIDE + r; }
+  /** Where a ray enters the body, or Infinity. */
+  ray(x, y, z, dx, dy, dz) {
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw), [a, b] = this.local(x, y), da = dx * c + dy * s, db = -dx * s + dy * c;
+    let near = 0, far = Infinity;
+    for (const [p, d, lo, hi] of [[a, da, -HALF_LONG, HALF_LONG], [b, db, -HALF_WIDE, HALF_WIDE], [z, dz, 0.2, MODELS[this.model].high]]) {
+      if (Math.abs(d) < 1e-9) { if (p < lo || p > hi) return Infinity; continue; }
+      const t0 = ((d > 0 ? lo : hi) - p) / d, t1 = ((d > 0 ? hi : lo) - p) / d;
+      near = Math.max(near, t0); far = Math.min(far, t1);
+    }
+    return near <= far && near > 0 ? near : Infinity;
+  }
+  side(left) { const s = left ? -2 : 2; return [this.x - Math.sin(this.yaw) * s, this.y + Math.cos(this.yaw) * s]; }
+}
+
+/** A passer-by, or a police officer (cop). */
+export class Person {
+  constructor(x, y, cop = false) {
+    const skin = Math.random(), tone = (h, s, v) => { const f = n => { const k = (n + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); }; return [f(5), f(3), f(1)].map(c => c * c); };
+    Object.assign(this, {x, y, cop, yaw: rand(-3, 3), radius: 0.3, height: 1.8, health: cop ? 120 : 100, down: 0, downAt: -9, state: 'walk', clock: 0, block: [0, 0], corner: 0, way: 1, pace: 1.6 * rand(0.85, 1.15), speed: 0, walked: rand(0, 2), fromX: 0, fromY: 0,
+      woman: !cop && Math.random() < 0.5, phone: !cop && Math.random() < 0.2, engaged: false, aiming: false, pitch: 0, nextShot: 0, shotAt: -9, via: null, viaAt: 0, z: C.groundAt(x, y), tall: rand(0.94, 1.06),
+      shirt: cop ? [0.018, 0.035, 0.105] : tone(Math.random(), rand(0.08, 0.5), rand(0.3, 0.8)), pants: cop ? [0.012, 0.016, 0.034] : tone(Math.random(), rand(0.05, 0.3), rand(0.12, 0.42)),
+      hair: pick([[0.03, 0.02, 0.015], [0.09, 0.045, 0.02], [0.2, 0.11, 0.04], [0.28, 0.2, 0.12], [0.25, 0.25, 0.25]]), skin: [0.68, 0.46, 0.34].map((v, k) => v + ([0.17, 0.09, 0.05][k] - v) * skin), open: !cop && Math.random() < 0.3});
+  }
+}
+
+export class Traffic {
+  constructor(game) {
+    this.game = game;
+    this.cars = [];
+    this.people = [];
+    this.level = 0;        // wanted
+    this.seenAt = -99;
+    this.arrest = 0;
+    this.keep = 1;
+    this.force = 0;
+    this.quietUntil = 0;   // for the radio line
+    this.spawnParked();
+    for (let k = 0; k < LIMITS.cars; ++k) this.spawnCar(false, 'traffic', 30, 1e9);
+    for (let k = 0; k < LIMITS.people; ++k) this.spawnPerson(false, 4, 1e9);
+  }
+  get officers() { return this.people.filter(p => p.cop); }
+  get time() { return this.game.time; }
+  get evading() { return this.level > 0 && this.time - this.seenAt > 1.5; }
+  get evadeShare() { return this.level ? clamp((this.time - this.seenAt) / C.evadeSeconds(this.level), 0, 1) : 0; }
+
+  // ---- filling the streets ---------------------------------------------------------------------
+
+  free(x, y, r) { return this.cars.every(c => Math.hypot(c.x - x, c.y - y) > r + 2.6) && Math.hypot(this.game.player.x - x, this.game.player.y - y) > r; }
+  spawnParked() {
+    const west = C.node(3, 4), mid = C.node(4, 4), south = C.node(4, 3);
+    for (const [to, t, d] of [[west, 0.3, 2], [west, 0.52, 2], [west, 0.74, 2], [south, 0.4, 3]]) this.cars.push(new Car(...C.lanePoint(mid, to, t, C.PARK), Math.atan2(C.DIR[d][1], C.DIR[d][0]), false));
+    // One stands ready on the ground in front of the gate, for the way back.
+    this.cars.push(new Car(-12.5, 9, Math.PI / 2, false));
+  }
+  spawnCar(police, mode, least, most) {
+    const p = this.game.player;
+    for (let k = 0; k < 40; ++k) {
+      const a = Math.floor(Math.random() * C.LINES * C.LINES), d = Math.floor(Math.random() * 4), b = C.step(a, d);
+      if (b < 0) continue;
+      const [x, y] = C.lanePoint(a, b, rand(0.25, 0.75)), far = Math.hypot(x - p.x, y - p.y);
+      if (far < least || far > most || !this.free(x, y, 3)) continue;
+      const car = new Car(x, y, Math.atan2(C.DIR[d][1], C.DIR[d][0]), police);
+      Object.assign(car, {driver: true, mode, brake: false, from: a, to: b});
+      car.vx = Math.cos(car.yaw) * 6; car.vy = Math.sin(car.yaw) * 6;
+      this.lane(car);
+      this.cars.push(car);
+      return car;
+    }
+    return null;
+  }
+  spawnPerson(cop, least, most) {
+    const p = this.game.player;
+    for (let k = 0; k < 40; ++k) {
+      const i = Math.floor(Math.random() * C.BLOCKS), j = Math.floor(Math.random() * C.BLOCKS), c = Math.floor(Math.random() * 4), loop = C.blockLoop(i, j), t = rand(0.1, 0.9), A = loop[c], B = loop[(c + 1) % 4];
+      const x = A[0] + (B[0] - A[0]) * t, y = A[1] + (B[1] - A[1]) * t, far = Math.hypot(x - p.x, y - p.y);
+      if (far < least || far > most) continue;
+      const one = new Person(x, y, cop), on = Math.random() < 0.5;
+      Object.assign(one, {block: [i, j], way: on ? 1 : 3, corner: on ? (c + 1) % 4 : c, engaged: cop && this.level > 0});
+      this.people.push(one);
+      return one;
+    }
+    return null;
+  }
+  maintain() {
+    const p = this.game.player, far = o => Math.hypot(o.x - p.x, o.y - p.y), hidden = c => far(c) > 12 && !this.game.walls.sees(p.x, p.y, 1.6, c.x, c.y, 1.2);
+    let parked = 0, driving = 0;
+    this.cars = this.cars.filter(c => {
+      if (c.player) return true;
+      if (!c.police && far(c) > 60 && (c.stuck > 25 || (!c.driver && parked >= LIMITS.parked))) return false;
+      if (c.driver && c.jam > 30 && c.mode !== 'pursuit' && hidden(c)) return false;
+      if (!c.driver) ++parked; else if (!c.police) ++driving;
+      return true;
+    });
+    for (let k = 0; k < 2 && driving < LIMITS.cars; ++k) driving += this.spawnCar(false, 'traffic', 50, 1e9) ? 1 : 0;
+    for (let k = 0, n = this.people.filter(o => !o.cop).length; k < 3 && n + k < LIMITS.people; ++k) this.spawnPerson(false, 35, 1e9);
+  }
+
+  // ---- one step --------------------------------------------------------------------------------
+
+  /** Returns at once while the player is deep in the maze: nobody can see the city from there. */
+  update(dt) {
+    const g = this.game, p = g.player;
+    if (p.x > 30 && !this.level) return;
+    if ((this.keep -= dt) <= 0) { this.keep = 1; this.maintain(); }
+    for (const c of this.cars) if (!c.player) this.think(c, dt);
+    for (const c of this.cars) if (c.fast > 0.01 || c.throttle || Math.abs(c.spin) > 0.01 || c.player) c.drive(dt);
+    this.collide();
+    for (const o of this.people) this.walk(o, dt);
+    this.police(dt);
+  }
+
+  // ---- drivers ---------------------------------------------------------------------------------
+
+  lane(c) {
+    const d = C.dirBetween(c.from, c.to), list = C.exits(c.to, d < 0 ? 0 : d);
+    c.next = list.includes(d) && Math.random() < 0.5 ? d : pick(list);
+    c.route = [C.entryPoint(c.from, c.to), C.exitPoint(c.to, c.next)];
+    c.at = 0;
+  }
+  advance(c) {
+    const n = C.step(c.to, c.next);
+    if (n >= 0) { c.from = c.to; c.to = n; } else [c.from, c.to] = [c.to, c.from];
+    this.lane(c);
+  }
+  resume(c) {
+    const fx = Math.cos(c.yaw), fy = Math.sin(c.yaw), d = [0, 1, 2, 3].reduce((a, b) => C.DIR[b][0] * fx + C.DIR[b][1] * fy > C.DIR[a][0] * fx + C.DIR[a][1] * fy ? b : a);
+    c.to = C.nearestNode(c.x + fx * C.PITCH / 2, c.y + fy * C.PITCH / 2);
+    c.from = C.step(c.to, C.opposite(d));
+    if (c.from < 0) c.from = [0, 1, 2, 3].map(k => C.step(c.to, k)).find(n => n >= 0);
+    this.lane(c);
+  }
+  setMode(c, mode) {
+    if (c.mode === mode) return;
+    const was = c.mode;
+    c.mode = mode;
+    c.repath = 0;
+    if (mode === 'pursuit') { c.route = []; c.at = 0; } else if (was === 'pursuit') { c.sent = false; this.resume(c); }
+  }
+  line(c) {
+    const b = c.route[c.at], a = c.at > 0 ? c.route[c.at - 1] : C.exitPoint(c.from, Math.max(0, C.dirBetween(c.from, c.to))), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, d = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    return {a, d, along: (c.x - a[0]) * d[0] + (c.y - a[1]) * d[1], l};
+  }
+  /** The nearest thing in front: {d, who}. */
+  probe(c, range, skipPlayer) {
+    let best = null;
+    const see = (who, x, y, r) => {
+      const [a, b] = c.local(x, y);
+      if (a < HALF_LONG || Math.abs(b) > 1 + r || a - r - 2.4 > range) return;
+      const d = Math.max(0, a - r - 2.4);
+      if (!best || d < best.d) best = {d, who};
+    };
+    for (const o of this.cars) {
+      if (o === c || o === c.pass || Math.hypot(o.x - c.x, o.y - c.y) > range + 8 || (skipPlayer && o.player)) continue;
+      const v = o.fast, [a] = c.local(o.x, o.y);
+      if (v > 1.5 && (o.vx * Math.cos(c.yaw) + o.vy * Math.sin(c.yaw)) / v < 0.5 && a > 4.5 + 2.4 + HALF_WIDE) continue; // crossing or oncoming
+      for (let k = 0; k < 3; ++k) see(o, ...o.ball(k), HALF_WIDE);
+    }
+    for (const o of this.people) if (!o.down && Math.abs(o.x - c.x) < range + 4 && Math.abs(o.y - c.y) < range + 4) see(o, o.x, o.y, 0.35);
+    const p = this.game.player;
+    if (!skipPlayer && !p.car && !p.dead) see(p, p.x, p.y, 0.35);
+    return best;
+  }
+  think(c, dt) {
+    c.siren = c.police && c.driver && c.mode === 'pursuit';
+    if (!c.driver) { c.throttle = c.wheel = 0; c.brake = true; return; }
+    c.brake = false;
+    const g = this.game, p = g.player, fx = Math.cos(c.yaw), fy = Math.sin(c.yaw), speed = c.speed;
+    let want = c.cruise, tx = c.x + fx * 10, ty = c.y + fy * 10;
+    if (c.mode === 'pursuit') {
+      const gx = Math.min(p.x, -3), d = Math.hypot(gx - c.x, p.y - c.y);
+      c.repath -= dt;
+      if (d < 32 && g.walls.sees(c.x, c.y, 1.5, gx, p.y, 1.1)) {
+        tx = gx; ty = p.y;
+        want = clamp((d - (p.car ? 3 : 7)) * 1.2, 0, 26);
+        c.repath = 0;
+      } else {
+        if (c.repath <= 0 || c.at >= c.route.length) {
+          c.route = C.waypoints(C.nearestNode(c.x + fx * 24, c.y + fy * 24), C.nearestNode(gx, p.y));
+          c.route.push([gx, p.y]);
+          c.at = 0;
+          c.repath = 1.5;
+        }
+        while (c.at < c.route.length && Math.hypot(c.route[c.at][0] - c.x, c.route[c.at][1] - c.y) < 4.5) ++c.at;
+        [tx, ty] = c.route[c.at] || [gx, p.y];
+        want = 22;
+        const n = c.route[c.at + 1], a = Math.hypot(tx - c.x, ty - c.y);
+        if (n && a < 22 && ((tx - c.x) * (n[0] - tx) + (ty - c.y) * (n[1] - ty)) / (a * Math.hypot(n[0] - tx, n[1] - ty) || 1) < 0.7) want = 8.5;
+      }
+    } else {
+      if (c.at >= c.route.length) this.advance(c);
+      let L = this.line(c);
+      if (Math.hypot(c.route[c.at][0] - c.x, c.route[c.at][1] - c.y) < 4.2 || (c.pass && L.l - L.along < 2.5)) { if (++c.at >= c.route.length) this.advance(c); L = this.line(c); }
+      [tx, ty] = c.route[c.at];
+      if (c.next !== C.dirBetween(c.from, c.to) && (c.at === 1 || Math.hypot(tx - c.x, ty - c.y) < 18)) want = 5.2;
+      c.waits = false;
+      if (c.at === 0) {
+        const left = L.l - L.along, light = C.signal(c.to, C.dirBetween(c.from, c.to), this.time);
+        if (light !== 2 && left > (light === 1 ? 13 : 4.3)) { want = Math.min(want, Math.max(0, (left - 5.6) * 0.9)); c.waits = left < 42; }
+      }
+      if (c.pass) {
+        const o = c.pass, dx = o.x - c.x, dy = o.y - c.y;
+        c.passTime -= dt;
+        if (c.passTime <= 0 || dx * fx + dy * fy < -4.5 || Math.hypot(dx, dy) > 30 || (o.fast ?? o.speed) > 3) c.pass = null;
+        else {
+          const along = Math.max(0, L.along) + 6.5;
+          tx = L.a[0] + L.d[0] * along + L.d[1] * 4; ty = L.a[1] + L.d[1] * along - L.d[0] * 4;
+          want = Math.min(want, o instanceof Car ? 5.5 : 2.8);
+        }
+      }
+    }
+    const steer = steerTowards(c, tx, ty);
+    if (Math.hypot(c.jamX - c.x, c.jamY - c.y) > 5 || (c.waits && c.mode !== 'pursuit')) { c.jamX = c.x; c.jamY = c.y; c.jam = 0; } else c.jam += dt;
+    const hit = this.probe(c, clamp(Math.abs(speed) * 1.2, 4.5, 26), c.mode === 'pursuit');
+    if (hit && c.mode !== 'pursuit' && c.back <= 0 && hit.who !== c.pass) {
+      const o = hit.who, stands = o instanceof Car ? o.fast < 0.6 && (!o.driver || o.jam > 15) : o === p && p.speed < 0.6 && c.jam > 6;
+      if (stands) { c.pass = o; c.passTime = 14; if (hit.d < 7) c.back = 1.4; }
+    }
+    if (hit) want = Math.min(want, Math.max(0, hit.d - 3));
+    if (c.back > 0) { c.back -= dt; c.throttle = -0.8; c.wheel = -steer; return; }
+    if (!c.waits && (want > 3 || hit) && Math.abs(speed) < 0.6) {
+      c.stuck += dt;
+      if ((!hit && c.stuck > 2.5) || c.stuck > 9) { c.back = 1.6; if (!hit) c.stuck = 0; }
+    } else if (Math.abs(speed) > 2) c.stuck = 0;
+    c.throttle = throttleFor(want, speed);
+    c.wheel = steer;
+  }
+
+  // ---- crashes ---------------------------------------------------------------------------------
+
+  crash(c, hard, x, y) {
+    if (hard < 2.5) return;
+    c.damage = Math.min(1, c.damage + clamp(hard / 50, 0.03, 0.3));
+    if (this.time - c.hitAt < 0.25) return;
+    c.hitAt = this.time;
+    this.game.tell('crash', {x, y, z: 0.7, hard: clamp(hard / 12, 0.3, 1), own: c.player});
+  }
+  collide() {
+    const g = this.game, cars = this.cars;
+    for (const c of cars) {
+      if (c.fast < 0.02 && !c.player) continue;
+      for (let k = 0; k < 3; ++k) {
+        let [x, y] = c.ball(k);
+        const done = new Set();
+        for (const ox of [-0.5, 0.5]) for (const oy of [-0.5, 0.5]) for (const b of g.walls.near(x + ox, y + oy)) {
+          if (done.has(b)) continue;
+          done.add(b);
+          const px = clamp(x, b.x0, b.x1), py = clamp(y, b.y0, b.y1);
+          let nx = x - px, ny = y - py, d = Math.hypot(nx, ny), deep;
+          if (d >= HALF_WIDE) continue;
+          if (d > 1e-5) { nx /= d; ny /= d; deep = HALF_WIDE - d; }
+          else { const out = [x - b.x0, b.x1 - x, y - b.y0, b.y1 - y], m = out.indexOf(Math.min(...out)); nx = [-1, 1, 0, 0][m]; ny = [0, 0, -1, 1][m]; deep = out[m] + HALF_WIDE; }
+          c.x += nx * deep; c.y += ny * deep; x += nx * deep; y += ny * deep;
+          this.crash(c, c.bump(x - nx * HALF_WIDE, y - ny * HALF_WIDE, nx, ny), px, py);
+        }
+      }
+      c.x = clamp(c.x, C.SOUTH + 3, g.walls.north - 3); c.y = clamp(c.y, -C.SIDE + 3, C.SIDE - 3);
+    }
+    for (let i = 0; i < cars.length; ++i) for (let j = i + 1; j < cars.length; ++j) {
+      const a = cars[i], b = cars[j];
+      if (Math.abs(a.x - b.x) > 4.5 || Math.abs(a.y - b.y) > 4.5) continue;
+      let best = null;
+      for (let k = 0; k < 3; ++k) for (let l = 0; l < 3; ++l) {
+        const [ax, ay] = a.ball(k), [bx, by] = b.ball(l), d = Math.hypot(ax - bx, ay - by);
+        if (d < 2 * HALF_WIDE && (!best || d < best.d)) best = {d, nx: (ax - bx) / (d || 1), ny: (ay - by) / (d || 1), x: (ax + bx) / 2, y: (ay + by) / 2};
+      }
+      if (!best) continue;
+      const deep = (2 * HALF_WIDE - best.d) / 2, {nx, ny, x, y} = best, rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+      a.x += nx * deep; a.y += ny * deep; b.x -= nx * deep; b.y -= ny * deep;
+      if (rel >= 0) continue;
+      // Both get half of the difference in speed.
+      const vx = (a.vx + b.vx) / 2, vy = (a.vy + b.vy) / 2;
+      for (const [c, s] of [[a, 1], [b, -1]]) { c.vx -= vx; c.vy -= vy; const hard = c.bump(x, y, nx * s, ny * s); c.vx += vx; c.vy += vy; this.crash(c, hard * 2, x, y); }
+    }
+    // People in front of a car.
+    const p = g.player;
+    for (const c of cars) {
+      const v = c.fast;
+      for (const o of this.people) {
+        if (o.down || Math.abs(o.x - c.x) > 3 || Math.abs(o.y - c.y) > 3 || !c.covers(o.x, o.y, 0.3)) continue;
+        if (v > 2.5 && !g.explorer) { this.hurt(o, v > 9 ? 999 : v * 8, c.x, c.y, c.player, true); if (!o.down) g.walls.move(o, c.vx * 0.12, c.vy * 0.12, 0.3); } else this.shove(c, o, 0.3);
+      }
+      if (p.car || p.dead || g.respawn > 0 || Math.abs(p.x - c.x) > 3 || Math.abs(p.y - c.y) > 3 || !c.covers(p.x, p.y, 0.34)) continue;
+      this.shove(c, p, 0.34);
+      if (v > 4 && !g.explorer && this.time - (p.bumpAt ?? -9) > 0.6) { p.bumpAt = this.time; p.vx += c.vx * 0.8; p.vy += c.vy * 0.8; g.hurtPlayer(v * 4, c); }
+    }
+  }
+  /** Moves somebody out of the body of a car. */
+  shove(c, o, r) {
+    const [a, b] = c.local(o.x, o.y), da = HALF_LONG + r - Math.abs(a), db = HALF_WIDE + r - Math.abs(b), cs = Math.cos(c.yaw), sn = Math.sin(c.yaw);
+    if (da <= 0 || db <= 0) return;
+    const [x, y] = da < db ? [Math.sign(a) * da, 0] : [0, (Math.sign(b) || 1) * db];
+    this.game.walls.move(o, x * cs - y * sn, x * sn + y * cs, r);
+  }
+
+  // ---- people ----------------------------------------------------------------------------------
+
+  step(o, x, y, dt, speed) {
+    const dx = x - o.x, dy = y - o.y, d = Math.hypot(dx, dy);
+    if (d < 0.05) return d;
+    o.yaw = turn(o.yaw, Math.atan2(dy, dx), 7 * dt);
+    let sx = 0, sy = 0;
+    const away = (ox, oy, need) => { const ex = o.x - ox, ey = o.y - oy, e = Math.hypot(ex, ey); if (e < need && e > 1e-4) { sx += (ex / e - ey / e * 0.4) * (need - e); sy += (ey / e + ex / e * 0.4) * (need - e); } };
+    for (const q of this.people) if (q !== o && !q.down && Math.abs(q.x - o.x) < 1.2 && Math.abs(q.y - o.y) < 1.2) away(q.x, q.y, 1.0);
+    const p = this.game.player;
+    if (!p.car) away(p.x, p.y, 0.95);
+    const px = o.x, py = o.y;
+    this.game.walls.move(o, dx / d * speed * dt + sx * 2 * dt, dy / d * speed * dt + sy * 2 * dt, 0.3);
+    if (o.x > -0.6 && px <= -0.6) o.x = -0.6; // the maze belongs to the machines
+    for (const c of this.cars) if (Math.abs(c.x - o.x) < 3 && Math.abs(c.y - o.y) < 3 && c.fast < 2.5) this.shove(c, o, 0.35);
+    o.speed = Math.hypot(o.x - px, o.y - py) / dt;
+    o.walked += o.speed * dt;
+    return d;
+  }
+  walk(o, dt) {
+    o.speed = 0;
+    o.z += (C.groundAt(o.x, o.y) - o.z) * Math.min(1, 12 * dt);
+    if (o.down > 0) {
+      if ((o.down -= dt) > 0) return;
+      o.down = 0;
+      o.health = o.cop ? 120 : 100;
+      if (!o.cop) this.panic(o, o.fromX, o.fromY, 10);
+    }
+    if (o.cop && o.engaged) { this.chase(o, dt); return; }
+    o.aiming = false;
+    o.clock += dt;
+    if (o.state === 'flee') {
+      if (o.clock > 8) { this.settle(o); return; }
+      const dx = o.x - o.fromX, dy = o.y - o.fromY, l = Math.hypot(dx, dy) || 1;
+      this.step(o, o.x + dx / l * 5, o.y + dy / l * 5, dt, o.run);
+    } else if (o.state === 'idle') { if (o.clock > 3) { o.state = 'walk'; o.clock = 0; } }
+    else if (this.step(o, ...C.blockLoop(...o.block)[o.corner], dt, o.pace) < 0.9) {
+      o.corner = (o.corner + o.way) % 4;
+      if (Math.random() < 0.15) { o.state = 'idle'; o.clock = 0; }
+    }
+  }
+  settle(o) {
+    o.block = C.blockOf(o.x, o.y);
+    const loop = C.blockLoop(...o.block), far = k => Math.hypot(loop[k][0] - o.x, loop[k][1] - o.y);
+    o.corner = [0, 1, 2, 3].reduce((a, b) => far(b) < far(a) ? b : a);
+    o.way = Math.random() < 0.5 ? 1 : 3;
+    o.state = 'walk';
+    o.clock = 0;
+  }
+  panic(o, x, y, seconds) {
+    if (o.cop) { if (this.level) o.engaged = true; return; }
+    Object.assign(o, {fromX: x, fromY: y, state: 'flee', clock: Math.max(0, 8 - seconds), phone: false, run: 4.8 * rand(0.85, 1.1)});
+  }
+  panicAround(x, y, radius) { for (const o of this.people) if (!o.down && !o.cop && Math.hypot(o.x - x, o.y - y) < radius) this.panic(o, x, y, 8); }
+  hurt(o, damage, x, y, byPlayer, byCar) {
+    if (o.down) return;
+    if (this.game.explorer) { this.panic(o, x, y, 6); return; }
+    o.health -= damage;
+    const out = o.health <= 0;
+    if (byPlayer) {
+      this.game.tell('hit', {killed: out});
+      this.report(o.cop ? out ? 'copKilled' : 'copAssault' : out ? byCar ? 'hitPerson' : 'murder' : 'assault', o.x, o.y);
+    }
+    Object.assign(o, {fromX: x, fromY: y});
+    if (out) { o.down = rand(3.5, 5); o.downAt = this.time; o.aiming = false; } else this.panic(o, x, y, 10);
+  }
+
+  // ---- police ----------------------------------------------------------------------------------
+
+  report(crime, x, y) {
+    const g = this.game;
+    if (g.explorer || g.respawn > 0 || g.maze.inside(x, y, 3)) return;
+    const near = (o, r) => Math.hypot(o.x - x, o.y - y) < r;
+    const seen = this.people.some(o => !o.down && near(o, o.cop ? 50 : 40)) || this.cars.some(c => c.police && c.driver && near(c, 50)), level = C.applyCrime(this.level, crime, seen);
+    if (level > this.level) {
+      this.level = level;
+      this.seenAt = this.time;
+      this.force = 0;
+      for (const o of this.people) if (o.cop) o.engaged = true;
+      for (const c of this.cars) if (c.police && c.driver) this.setMode(c, 'pursuit');
+      g.say(`WANTED LEVEL ${level}`, 2.5, 'bad');
+      g.tell('wanted', {level});
+      if (g.real >= this.quietUntil) { this.quietUntil = g.real + 90; g.radio('wanted'); }
+    } else if (this.level && seen) this.seenAt = this.time;
+  }
+  clear(announce) {
+    const had = this.level > 0;
+    this.level = 0;
+    this.arrest = 0;
+    for (const o of this.people) if (o.cop && o.engaged) { o.engaged = o.aiming = false; this.settle(o); }
+    for (const c of this.cars) if (c.police && c.driver) this.setMode(c, 'patrol');
+    if (announce && had) this.game.say('YOU LOST THE POLICE', 2.5, 'good');
+  }
+  police(dt) {
+    const g = this.game, p = g.player;
+    if (g.respawn > 0) { this.arrest = 0; return; }
+    if (this.level) {
+      const sees = (o, z) => Math.hypot(o.x - p.x, o.y - p.y) < 50 && g.walls.sees(o.x, o.y, z, p.x, p.y, 1.2);
+      if (this.people.some(o => o.cop && !o.down && sees(o, 1.6)) || this.cars.some(c => c.police && c.driver && sees(c, 1.6))) this.seenAt = this.time;
+      if (this.time - this.seenAt > C.evadeSeconds(this.level)) this.clear(true); else { this.hold(dt); if (this.level) this.deploy(); }
+    }
+    if ((this.force -= dt) > 0) return;
+    this.force = this.level ? 1.5 : 4;
+    const q = C.quota(this.level), far = o => Math.hypot(o.x - p.x, o.y - p.y), cops = this.officers, most = Math.max(LIMITS.patrol, q.officers);
+    if (!this.level) {
+      let extra = cops.length - most, cars = this.cars.filter(c => c.police && !c.player).length - q.cars;
+      this.people = this.people.filter(o => !(o.cop && extra > 0 && far(o) > 60 && extra--));
+      this.cars = this.cars.filter(c => !(c.police && !c.player && cars > 0 && far(c) > 60 && cars--));
+    }
+    if (this.cars.filter(c => c.police && c.driver).length < q.cars) { this.spawnCar(true, this.level ? 'pursuit' : 'patrol', this.level ? 50 : 30, this.level ? 110 : 1e9); return; }
+    if (cops.length < most) this.spawnPerson(true, this.level ? 25 : 20, this.level ? 60 : 1e9);
+  }
+  hold(dt) {
+    const g = this.game, p = g.player, slow = p.car ? p.car.fast < 1.2 : p.speed < 2, reach = C.ARREST_RADIUS + (p.car ? 1.7 : 0);
+    if (slow && this.people.some(o => o.cop && o.engaged && !o.down && Math.hypot(o.x - p.x, o.y - p.y) < reach)) {
+      if ((this.arrest += dt) < C.ARREST_SECONDS) return;
+      this.arrest = 0;
+      g.arrested();
+    } else this.arrest = Math.max(0, this.arrest - 2 * dt);
+  }
+  /** An officer jumps out of a car that has stopped near the player. */
+  deploy() {
+    const p = this.game.player;
+    if (p.car || this.officers.length >= Math.max(LIMITS.patrol, C.quota(this.level).officers) + 4) return;
+    for (const c of this.cars) {
+      if (!c.police || !c.driver || c.sent || Math.hypot(c.x - p.x, c.y - p.y) > 16 || Math.abs(c.speed) > 2.5) continue;
+      c.sent = true;
+      const o = new Person(...c.side(false), true);
+      Object.assign(o, {yaw: c.yaw, engaged: true, block: C.blockOf(c.x, c.y)});
+      this.game.walls.move(o, 0, 0, 0.3);
+      this.people.push(o);
+    }
+  }
+  chase(o, dt) {
+    const g = this.game, p = g.player;
+    if (!this.level || g.respawn > 0) { o.engaged = o.aiming = false; this.settle(o); return; }
+    const d = Math.hypot(p.x - o.x, p.y - o.y), free = g.walls.sees(o.x, o.y, 1.55, p.x, p.y, 1.2), armed = this.level >= 2, sees = free && d < 22;
+    o.aiming = armed && sees;
+    o.pitch = Math.atan2(-0.25, d);
+    if (o.aiming) {
+      if (d > 9) this.step(o, p.x, p.y, dt, 5.4);
+      o.yaw = turn(o.yaw, Math.atan2(p.y - o.y, p.x - o.x), 10 * dt);
+      if (this.time >= o.nextShot) { o.nextShot = this.time + rand(0.7, 1.2); this.shoot(o); }
+      return;
+    }
+    if (d <= (armed ? 6 : 1.1) && free) { o.yaw = turn(o.yaw, Math.atan2(p.y - o.y, p.x - o.x), 10 * dt); return; }
+    let x = Math.min(p.x, -2), y = p.y;
+    if (!free) {
+      // Around the houses: the corner that is seen from here and brings them closer.
+      if (!o.via || this.time > o.viaAt || Math.hypot(o.via[0] - o.x, o.via[1] - o.y) < 1.2) {
+        const [i, j] = C.blockOf(o.x, o.y);
+        let least = Infinity;
+        o.viaAt = this.time + 2.5;
+        for (let a = i - 1; a <= i + 1; ++a) for (let b = j - 1; b <= j + 1; ++b) if (a >= 0 && b >= 0 && a < C.BLOCKS && b < C.BLOCKS) for (const q of C.blockLoop(a, b)) {
+          const e = Math.hypot(q[0] - o.x, q[1] - o.y), way = e + 1.3 * Math.hypot(q[0] - x, q[1] - y);
+          if (e > 2 && way < least && g.walls.sees(o.x, o.y, 0.5, q[0], q[1], 0.5)) { least = way; o.via = q; }
+        }
+      }
+      if (o.via) [x, y] = o.via;
+    } else o.via = null;
+    this.step(o, x, y, dt, 5.4);
+  }
+  shoot(o) {
+    const g = this.game, p = g.player, c = Math.cos(o.yaw), s = Math.sin(o.yaw), x = o.x + c * 0.6 - s * 0.12, y = o.y + s * 0.6 + c * 0.12, z = 1.42;
+    o.shotAt = this.time;
+    g.tell('shot', {weapon: 0, x, y, z});
+    const ex = p.x - x, ey = p.y - y, ez = (p.car ? 1 : 1.2) - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l], d = Math.random() < 0.45 ? aim : cone(...aim, 6), hit = g.trace(x, y, z, ...d, 25, true, o), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
+    g.tell('tracer', {from: [x, y, z], to, police: true});
+    if (hit.player) g.hurtPlayer(7, o);
+    else if (hit.car) { g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); hit.car.damage = Math.min(1, hit.car.damage + 0.014); if (hit.car.player) g.hurtPlayer(7 * 0.6, o); }
+    else if (hit.n) g.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});
+  }
+
+  // ---- the player and the cars -----------------------------------------------------------------
+
+  /** The car the player can take: within 4.2 m. In explorer mode only one without a driver that is not of the police. */
+  nearest() {
+    const p = this.game.player;
+    let best = null, least = 4.2;
+    if (p.car || p.dead) return null;
+    for (const c of this.cars) {
+      if (this.game.explorer && (c.driver || c.police)) continue;
+      const d = Math.hypot(c.x - p.x, c.y - p.y);
+      if (d < least) { least = d; best = c; }
+    }
+    return best;
+  }
+  take(c) {
+    const g = this.game, p = g.player, had = c.driver;
+    Object.assign(c, {driver: false, player: true, mode: 'parked', brake: false, pass: null, back: 0, throttle: 0, wheel: 0, siren: false});
+    Object.assign(p, {car: c, vx: 0, vy: 0, aiming: false, sprinting: false, combat: false, reloadEnd: 0, arm: 7.2, zoom: 0.6});
+    if (had) {
+      const o = new Person(...c.side(false), c.police);
+      this.people.push(o);
+      g.walls.move(o, 0, 0, 0.3);
+      o.block = C.blockOf(o.x, o.y);
+      if (o.cop) o.engaged = this.level > 0; else this.panic(o, p.x, p.y, 10);
+    }
+    g.tell('door', {x: c.x, y: c.y});
+    g.tell('turn', {yaw: c.yaw, pitch: -0.21});
+    if (c.police) this.report('copAssault', p.x, p.y); else if (had) this.report('carjack', p.x, p.y);
+  }
+  leave() {
+    const g = this.game, p = g.player, c = p.car;
+    if (!c) return;
+    Object.assign(c, {player: false, throttle: 0, wheel: 0, brake: true});
+    p.car = null;
+    const blocked = ([x, y]) => g.walls.near(x, y).some(b => x > b.x0 - 0.3 && x < b.x1 + 0.3 && y > b.y0 - 0.3 && y < b.y1 + 0.3) || this.cars.some(o => o !== c && o.covers(x, y, 0.3)), left = c.side(true), right = c.side(false), at = blocked(left) && !blocked(right) ? right : left;
+    Object.assign(p, {x: at[0], y: at[1], vx: 0, vy: 0, yaw: c.yaw, face: c.yaw, arm: 3.8, zoom: 1, speed: 0});
+    g.walls.move(p, 0, 0, 0.34);
+    g.tell('door', {x: c.x, y: c.y});
+    g.tell('turn', {yaw: c.yaw, pitch: -0.17});
+  }
+  /** Bullets: the nearest car or person on a ray. */
+  trace(x, y, z, dx, dy, dz, best, except) {
+    const own = this.game.player.car;
+    for (const c of this.cars) {
+      if (Math.abs(c.x - x) > best.t + 4 || Math.abs(c.y - y) > best.t + 4 || (c === own && except === null)) continue;
+      const t = c.ray(x, y, z, dx, dy, dz);
+      if (t < best.t) best = {t, car: c};
+    }
+    for (const o of this.people) {
+      if (o.down || o === except) continue;
+      const t = rayBody(x, y, z, dx, dy, dz, o, o.radius + 0.04, o.height);
+      if (t < best.t) best = {t, person: o};
+    }
+    return best;
+  }
+  shotAtCar(c, damage) {
+    const p = this.game.player;
+    c.damage = Math.min(1, c.damage + damage * 0.002);
+    if (!c.driver || c.police || this.game.explorer) return;
+    // The driver bails out.
+    c.driver = false; c.mode = 'parked';
+    const o = new Person(...c.side(false));
+    this.game.walls.move(o, 0, 0, 0.3);
+    this.people.push(o);
+    this.panic(o, p.x, p.y, 10);
+  }
+}

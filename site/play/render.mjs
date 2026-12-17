@@ -1,18 +1,24 @@
 // Draws a Game with WebGL 2. No library and no picture files: every surface is calculated.
 import {CELL, WALL_HEIGHT, Rng} from './rules.mjs';
 import {APRON} from './walls.mjs';
+import * as C from './city.mjs';
 import * as S from './shaders.mjs';
-import {MESHES, Scene, GLOWS, frame, put, drawPlayer, drawMachine, drawCoin, drawCase, drawThing, drawTree} from './figures.mjs';
+import {buildBodies} from './bodies.mjs';
+import {buildProps} from './shapes.mjs';
+import {MODELS} from './traffic.mjs';
+import {MESHES, Scene, Props, Crowd, ROW, ROWS, GLOWS, made, frame, put, drawPlayer, drawPerson, drawMachine, drawCoin, drawCase, drawThing} from './figures.mjs';
 
 const unit = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const SUN = unit([-0.42, -0.5, 0.76]);
-const SHADOW = 2048, SHADOW_HALF = 34, SHADOW_DEEP = 70, NEAR = 0.08, FAR = 1100;
-const KIND = {wall: 0, paving: 1, apron: 2, grass: 3, dark: 4, trim: 5, house: 6, plain: 7, street: 8};
+const SHADOW = 2048, SHADOW_HALF = 36, SHADOW_DEEP = 400, FAR_HALF = 210, FAR_STEP = 14, NEAR = 0.1, FAR = 1700;
+const KIND = {wall: 0, paving: 1, apron: 2, grass: 3, dark: 4, trim: 5, land: 6, plain: 7, street: 8, block: 9, sand: 10, sea: 11};
 const CHUNK = CELL * 8;
+/** How far the things of the street are drawn, and their radius. */
+const REACH = {lamp: [190, 8], bin: [55, 1], hydrant: [70, 1], busstop: [130, 3], bench: [70, 1.5], cross: [400, 2], canopy: [300, 6], band: [400, 8], hedge: [110, 1.8], planter: [120, 1.5], signal: [200, 7], unit: [200, 2], tank: [420, 5]};
 
-/** Quads of the maze and the city, sorted into chunks. */
+/** Quads of the maze and the ground, sorted into chunks. */
 class Builder {
   constructor() { this.chunks = new Map(); }
   quad(points, n, kind, color, place) {
@@ -49,30 +55,33 @@ export class Renderer {
     const gl = this.gl;
     this.programs = {
       world: this.program(S.WORLD_VS, S.WORLD_FS), thing: this.program(S.THING_VS, S.THING_FS), sky: this.program(S.FULL_VS, S.SKY_FS),
-      shadowWorld: this.program(S.SHADOW_WORLD_VS, S.SHADOW_FS), shadowThing: this.program(S.SHADOW_THING_VS, S.SHADOW_FS),
-      beam: this.program(S.SPRITE_VS, S.BEAM_FS), sign: this.program(S.SPRITE_VS, S.SIGN_FS),
+      house: this.program(S.HOUSE_VS, S.HOUSE_FS), prop: this.program(S.PROP_VS, S.PROP_FS), body: this.program(S.BODY_VS, S.BODY_FS),
+      shadowWorld: this.program(S.SHADOW_WORLD_VS, S.SHADOW_FS), shadowThing: this.program(S.SHADOW_THING_VS, S.SHADOW_FS), shadowHouse: this.program(S.SHADOW_HOUSE_VS, S.SHADOW_FS), shadowBody: this.program(S.SHADOW_BODY_VS, S.SHADOW_FS),
+      beam: this.program(S.SPRITE_VS, S.BEAM_FS), puff: this.program(S.SPRITE_VS, S.PUFF_FS), name: this.program(S.NAME_VS, S.NAME_FS),
       down: this.program(S.FULL_VS, S.DOWN_FS), up: this.program(S.FULL_VS, S.UP_FS), final: this.program(S.FULL_VS, S.FINAL_FS)
     };
+    this.lit = ['world', 'thing', 'house', 'prop', 'body', 'sky'].map(k => this.programs[k]);
     this.empty = gl.createVertexArray();
-    this.scene = new Scene();
-    this.trees = new Scene();
-    this.batches = [this.scene, this.trees].map(() => this.makeBatches());
     this.noise = this.makeNoise();
-    this.sign = this.makeSign('VAULT MAZE');
     this.mazeTexture = gl.createTexture();
-    this.shadowMap = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.shadowMap);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHADOW, SHADOW);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
-    this.sampling(gl.LINEAR, gl.CLAMP_TO_EDGE);
-    this.shadowTarget = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowTarget);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.shadowMap, 0);
-    gl.drawBuffers([gl.NONE]);
-    gl.readBuffer(gl.NONE);
+    this.near = this.shadowTarget();
+    this.far = this.shadowTarget();
+
+    this.scene = new Scene();
+    this.things = this.batches(Object.entries(MESHES).map(([name, m]) => [name, m, null]), 5);
+    const props = buildProps();
+    this.props = new Props(Object.keys(props));
+    this.propBatches = this.batches(Object.entries(props).map(([name, m]) => [name, m, m.col]), 4);
+    this.crowd = new Crowd();
+    this.bodies = this.makeBodies(buildBodies());
+    this.houses = this.makeHouses();
+    this.names = this.makeNames();
+    this.fixed = this.cityItems();
+
     this.sparks = [];
     this.tracers = [];
     this.flashes = [];
+    this.puffs = [];
     this.world = null;
     this.maze = null;
     this.size = '';
@@ -88,7 +97,7 @@ export class Renderer {
     }
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error('Shader: ' + p.parts.map(s => gl.getShaderInfoLog(s)).join('\n') + gl.getProgramInfoLog(p));
-    const u = {}, units = {uShadowMap: 0, uNoise: 1, uMaze: 2, uImage: 3, uBloom: 4};
+    const u = {}, units = {uShadowMap: 0, uNoise: 1, uMaze: 2, uImage: 3, uBloom: 4, uShadowFarMap: 5, uBones: 6};
     gl.useProgram(p);
     for (let k = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; k < n; ++k) {
       const name = gl.getActiveUniform(p, k).name.replace('[0]', '');
@@ -105,6 +114,18 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
   }
   bind(slot, texture) { const gl = this.gl; gl.activeTexture(gl.TEXTURE0 + slot); gl.bindTexture(gl.TEXTURE_2D, texture); }
+  shadowTarget() {
+    const gl = this.gl, map = gl.createTexture(), target = gl.createFramebuffer();
+    gl.bindTexture(gl.TEXTURE_2D, map);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHADOW, SHADOW);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    this.sampling(gl.LINEAR, gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, map, 0);
+    gl.drawBuffers([gl.NONE]);
+    gl.readBuffer(gl.NONE);
+    return {map, target};
+  }
 
   /** Seamless noise: clouds in red, grain in green, patches in blue. */
   makeNoise() {
@@ -132,51 +153,48 @@ export class Renderer {
     if (more) gl.texParameterf(gl.TEXTURE_2D, more.TEXTURE_MAX_ANISOTROPY_EXT, 8);
     return t;
   }
-  makeSign(text) {
-    const gl = this.gl, c = document.createElement('canvas');
-    c.width = 1024; c.height = 160;
-    const g = c.getContext('2d');
-    g.font = '700 118px Arial, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillStyle = '#ffb347';
-    g.fillText(text, 512, 88, 1000);
-    const t = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    this.sampling(gl.LINEAR, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR);
-    return t;
-  }
 
-  /** One buffer of instances for each mesh. */
-  makeBatches() {
+  // ---- meshes ----------------------------------------------------------------------------------
+
+  /** A vertex attribute from its own buffer. whole: numbers that stay integers. */
+  attribute(place, size, data, {type = this.gl.FLOAT, normal = false, whole = false} = {}) {
     const gl = this.gl;
-    return Object.fromEntries(Object.entries(MESHES).map(([name, m]) => {
-      const vao = gl.createVertexArray(), data = new Float32Array(m.pos.length * 2);
-      for (let k = 0; k < m.pos.length; k += 3) { data.set(m.pos.slice(k, k + 3), k * 2); data.set(m.nrm.slice(k, k + 3), k * 2 + 3); }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(place);
+    if (whole) gl.vertexAttribIPointer(place, size, type, 0, 0); else gl.vertexAttribPointer(place, size, type, normal, 0, 0);
+  }
+  elements(data) { const gl = this.gl; gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.STATIC_DRAW); }
+  instances(slots) {
+    const gl = this.gl, buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    for (let a = 0; a < slots; ++a) { gl.enableVertexAttribArray(2 + a); gl.vertexAttribPointer(2 + a, 4, gl.FLOAT, false, slots * 16, a * 16); gl.vertexAttribDivisor(2 + a, 1); }
+    return buffer;
+  }
+  /** One buffer of instances for each mesh: list of [name, mesh, colours]. slots: groups of four numbers for an instance. */
+  batches(list, slots) {
+    const gl = this.gl;
+    return Object.fromEntries(list.map(([name, m, colors]) => {
+      const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-      for (const a of [0, 1]) { gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 24, a * 12); }
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(m.idx), gl.STATIC_DRAW);
-      const buffer = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      for (let a = 0; a < 5; ++a) { gl.enableVertexAttribArray(2 + a); gl.vertexAttribPointer(2 + a, 4, gl.FLOAT, false, 80, a * 16); gl.vertexAttribDivisor(2 + a, 1); }
+      this.attribute(0, 3, new Float32Array(m.pos));
+      this.attribute(1, 3, new Float32Array(m.nrm));
+      if (colors) this.attribute(6, 4, new Float32Array(colors));
+      this.elements(new Uint16Array(m.idx));
+      const buffer = this.instances(slots);
       gl.bindVertexArray(null);
-      return [name, {vao, buffer, count: m.idx.length, room: 0, n: 0}];
+      return [name, {vao, buffer, count: m.idx.length, room: 0, n: 0, slots}];
     }));
   }
-  upload(scene, batches) {
+  upload(lists, batches) {
     const gl = this.gl;
     for (const name in batches) {
-      const l = scene.lists[name], b = batches[name];
+      const l = lists[name], b = batches[name];
       b.n = l.n;
       if (!l.n) continue;
       gl.bindBuffer(gl.ARRAY_BUFFER, b.buffer);
       if (b.room < l.data.length) { b.room = l.data.length; gl.bufferData(gl.ARRAY_BUFFER, l.data.byteLength, gl.DYNAMIC_DRAW); }
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, l.data, 0, l.n * 20);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, l.data, 0, l.n * b.slots * 4);
     }
   }
   drawBatches(batches) {
@@ -188,11 +206,101 @@ export class Renderer {
       gl.drawElementsInstanced(gl.TRIANGLES, b.count, gl.UNSIGNED_SHORT, 0, b.n);
     }
   }
+  makeBodies(all) {
+    const gl = this.gl, out = {};
+    for (const name in all) out[name] = all[name].map(m => {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      this.attribute(0, 3, m.pos);
+      this.attribute(1, 3, m.nrm);
+      this.attribute(2, 2, m.more);
+      this.attribute(3, 4, m.bones, {type: gl.UNSIGNED_BYTE, whole: true});
+      this.attribute(4, 4, m.weights, {type: gl.UNSIGNED_BYTE, normal: true});
+      this.elements(m.idx);
+      gl.bindVertexArray(null);
+      return {vao, count: m.idx.length};
+    });
+    this.bones = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.bones);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, ROW, ROWS);
+    this.sampling(gl.NEAREST, gl.CLAMP_TO_EDGE);
+    return out;
+  }
+  drawBodies(program, shadow) {
+    const gl = this.gl, {u} = program;
+    for (const g of this.crowd.groups) {
+      const metal = g.kind === 'machine';
+      gl.uniform1i(u.uFirst, g.first);
+      for (const [mesh, kind] of [[g.kind, metal ? 1 : 0], [g.kind + 'Head', metal ? 3 : 2]]) {
+        const m = this.bodies[mesh][shadow ? 1 : g.far];
+        if (!shadow) gl.uniform1i(u.uKind, kind);
+        gl.bindVertexArray(m.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, g.n);
+      }
+    }
+  }
+  makeHouses() {
+    const gl = this.gl, vao = gl.createVertexArray(), pos = [], nrm = [], idx = [];
+    const face = (points, n) => { const at = pos.length / 3; for (const p of points) { pos.push(...p); nrm.push(...n); } idx.push(at, at + 1, at + 2, at, at + 2, at + 3); };
+    for (const s of [-1, 1]) { face([[s, -1, 0], [s, 1, 0], [s, 1, 1], [s, -1, 1]], [s, 0, 0]); face([[-1, s, 0], [1, s, 0], [1, s, 1], [-1, s, 1]], [0, s, 0]); }
+    face([[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]], [0, 0, 1]);
+    gl.bindVertexArray(vao);
+    this.attribute(0, 3, new Float32Array(pos));
+    this.attribute(1, 3, new Float32Array(nrm));
+    this.elements(new Uint16Array(idx));
+    const buffer = this.instances(3);
+    gl.bindVertexArray(null);
+    return {vao, buffer, count: idx.length, n: 0};
+  }
+  drawHouses(n = this.houses.n) { const gl = this.gl; gl.bindVertexArray(this.houses.vao); gl.drawElementsInstanced(gl.TRIANGLES, this.houses.count, gl.UNSIGNED_SHORT, 0, n); }
+  /** The names of all shops on one picture, and where they hang. */
+  makeNames() {
+    const gl = this.gl, c = document.createElement('canvas'), rows = C.SIGNS.length, high = 48;
+    c.width = 1024; c.height = rows * high;
+    const g = c.getContext('2d');
+    g.font = '700 38px Roboto, Arial, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    const wide = C.SIGNS.map((text, k) => { g.fillStyle = text === 'VAULT MAZE' ? '#ffb347' : '#f4f0e4'; g.fillText(text, 512, (k + 0.54) * high); return Math.min(1, (g.measureText(text).width + 8) / 1024); });
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    this.sampling(gl.LINEAR, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR);
+    const list = [...C.cityPlan().signs, {x: -0.46, y: 0, z: 4.32, yaw: Math.PI, text: rows - 1, size: 0.6}], data = new Float32Array(list.flatMap(s => {
+      const half = s.size * high / 38 * 0.62;
+      return [s.x, s.y, s.z, s.yaw, half * 1024 / high * wide[s.text], half, s.text, wide[s.text]];
+    }));
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const buffer = this.instances(2);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    return {texture: t, vao, n: list.length, rows};
+  }
 
   // ---- the place -------------------------------------------------------------------------------
 
+  /** Everything that stands still in the city: {name, row, x, y, z, reach, r}. */
+  cityItems() {
+    const out = [], plan = C.cityPlan();
+    const item = (name, x, y, z, yaw, size = 1) => out.push({name, row: made(frame(x, y, z, yaw, size)), x, y, z, reach: REACH[name][0], r: REACH[name][1] * size});
+    for (const i of plan.items) {
+      item(i.kind, i.x, i.y, i.z, i.yaw, i.size);
+      if (i.kind === 'signal') out[out.length - 1].light = i;
+    }
+    for (const r of plan.roofs) {
+      for (const [x, y, size, way] of r.units) item('unit', x, y, r.z + 0.5, way * Math.PI / 2, size);
+      if (r.tank) item('tank', ...r.tank, r.z + 0.5, 0.3, 0.85);
+    }
+    for (const t of plan.trees) out.push(this.tree(t));
+    return out;
+  }
+  tree(t) { return {name: 'tree' + t.kind, simple: 'far' + t.kind, row: made(frame(t.x, t.y, t.z, t.turn, t.size), [t.tone, 0.92 + 0.1 * t.tone, 0.95]), x: t.x, y: t.y, z: t.z + 3.4 * t.size, reach: 520, r: 4 * t.size, tree: true}; }
+
   setMaze(game) {
-    const gl = this.gl, maze = game.maze, b = new Builder(), half = maze.size * CELL / 2, far = maze.size * CELL;
+    const gl = this.gl, maze = game.maze, b = new Builder(), half = maze.size * CELL / 2, far = maze.size * CELL, north = game.walls.north, side = C.SIDE;
     this.maze = maze;
     gl.bindTexture(gl.TEXTURE_2D, this.mazeTexture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -212,33 +320,27 @@ export class Renderer {
     b.box(-0.42, -2.1, 3.55, 0.42, 2.1, 5.0, KIND.plain);
     b.box(-0.45, -2.1, 5.0, 0.45, 2.1, 5.09, KIND.dark);
     b.box(-0.44, -2.1, 3.55, 0.44, 2.1, 3.6, KIND.trim);
-    const A = APRON, flat = (x0, y0, x1, y1, z, kind) => b.quad([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], [0, 0, 1], kind, [0, 0, 0, 0], 'ground');
+    const A = APRON, flat = (x0, y0, x1, y1, z, kind, place = 'ground') => { if (x1 > x0 && y1 > y0) b.quad([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], [0, 0, 1], kind, [0, 0, 0, 0], place); };
     flat(0, -half, far, half, 0, KIND.paving);
     flat(A.x0, -A.y, 0, A.y, 0, KIND.apron);
-    const edge = half + 24, side = Math.max(half, A.y);
-    flat(A.x0 - 12, A.y, 0, edge, 0, KIND.grass); flat(A.x0 - 12, -edge, 0, -A.y, 0, KIND.grass);
-    flat(A.x0 - 12, -A.y, A.x0, A.y, 0, KIND.grass);
-    flat(0, half, far + 24, edge, 0, KIND.grass); flat(0, -edge, far + 24, -half, 0, KIND.grass); flat(far, -half, far + 24, half, 0, KIND.grass);
-    const L = {x0: A.x0 - 12, x1: far + 24, y0: -edge, y1: edge}, wide = 900;
-    flat(L.x0 - wide, L.y0 - wide, L.x0, L.y1 + wide, 0, KIND.street); flat(L.x1, L.y0 - wide, L.x1 + wide, L.y1 + wide, 0, KIND.street);
-    flat(L.x0, L.y0 - wide, L.x1, L.y0, 0, KIND.street); flat(L.x0, L.y1, L.x1, L.y1 + wide, 0, KIND.street);
-
-    // The city stands around the park with the maze.
-    const r = new Rng(game.seed ^ 0x51AB1E), tones = [[0.50, 0.30, 0.22], [0.55, 0.46, 0.36], [0.42, 0.42, 0.44], [0.62, 0.58, 0.52], [0.30, 0.34, 0.40], [0.46, 0.36, 0.30]];
-    const house = (x, y, sx, sy, h) => {
-      const t = tones[r.range(tones.length)], k = 0.8 + 0.3 * r.unit(), glass = h > 60 && r.unit() < 0.6 ? 0.65 + 0.3 * r.unit() : 0.5 * r.unit(), c = [...t.map(v => Math.min(255, v * k * 255)), glass * 255], key = `h${Math.round(x / 90)},${Math.round(y / 90)}`;
-      b.box(x - sx, y - sy, 0, x + sx, y + sy, h, KIND.house, c, key);
-      b.box(x - sx - 0.3, y - sy - 0.3, h, x + sx + 0.3, y + sy + 0.3, h + 0.9, KIND.dark, c, key);
-      if (h > 45) { const q = 0.55 + 0.25 * r.unit(); b.box(x - sx * q, y - sy * q, h, x + sx * q, y + sy * q, h * (1.12 + 0.3 * r.unit()), KIND.house, c, key); }
-      else if (r.unit() < 0.6) b.box(x - 2, y - 2, h, x + 1.5, y + 1.5, h + 3.2, KIND.dark, c, key);
-    };
-    const step = 34, row = 13;
-    for (let ring = 0; ring < 6; ++ring) {
-      const d = row + 8 + ring * 40, X0 = L.x0 - d, X1 = L.x1 + d, Y0 = L.y0 - d, Y1 = L.y1 + d;
-      const height = () => ring ? 18 + 26 * ring * (0.35 + r.unit()) * (r.unit() < 0.25 ? 1.9 : 0.8) : 13 + 19 * r.unit();
-      for (let x = X0; x <= X1; x += step) for (const y of [Y0, Y1]) if (r.unit() > 0.1) house(x, y, 11 + 4 * r.unit(), 10 + 3 * r.unit(), height());
-      for (let y = Y0 + step; y < Y1; y += step) for (const x of [X0, X1]) if (r.unit() > 0.1) house(x, y, 10 + 3 * r.unit(), 11 + 4 * r.unit(), height());
+    flat(A.x0, A.y, 0, side, 0, KIND.grass); flat(A.x0, -side, 0, -A.y, 0, KIND.grass);
+    flat(0, half, north, side, 0, KIND.grass); flat(0, -side, north, -half, 0, KIND.grass); flat(far, -half, north, half, 0, KIND.grass);
+    // The city: streets, and the blocks a kerb higher.
+    const south = C.CX - C.EDGE, top = C.CX + C.EDGE;
+    flat(south, -C.EDGE, top, C.EDGE, 0, KIND.street, 'streets');
+    for (let i = 0; i < C.BLOCKS; ++i) for (let j = 0; j < C.BLOCKS; ++j) {
+      const x = C.nodeX(C.node(i, j)) + C.ROAD / 2, y = C.nodeY(C.node(i, j)) + C.ROAD / 2, w = C.PITCH - C.ROAD;
+      b.box(x, y, 0, x + w, y + w, C.KERB, KIND.block, [C.isPark(i, j) ? 255 : 0, 0, 0, 0], `b${i >> 1},${j >> 1}`);
     }
+    flat(south, C.EDGE, top, side, 0, KIND.grass); flat(south, -side, top, -C.EDGE, 0, KIND.grass);
+    flat(south - 11, -side - 400, south, side + 400, -0.005, KIND.grass);
+    // Beach and sea in the south, land in the other directions.
+    const shore = C.SOUTH + 1;
+    flat(shore, -1500, south - 11, 1500, -0.01, KIND.sand, 'beach');
+    b.quad([[shore - 34, -1500, -3], [shore, -1500, -0.01], [shore, 1500, -0.01], [shore - 34, 1500, -3]], [0, 0, 1], KIND.sand, [0, 0, 0, 0], 'beach');
+    flat(-2600, -2200, shore + 2, 2200, -0.45, KIND.sea, 'sea');
+    flat(north, -1700, north + 1500, 1700, -0.08, KIND.land, 'land'); flat(south - 11, side, north, 1700, -0.08, KIND.land, 'land'); flat(south - 11, -1700, north, -side, -0.08, KIND.land, 'land');
+
     if (this.world) { gl.deleteVertexArray(this.world.vao); this.world.buffers.forEach(x => gl.deleteBuffer(x)); }
     const vao = gl.createVertexArray(), buffers = [0, 1, 2].map(() => gl.createBuffer()), chunks = [...b.chunks.values()];
     let quads = 0;
@@ -257,11 +359,34 @@ export class Renderer {
     gl.bindVertexArray(null);
     this.world = {vao, buffers, chunks};
 
-    this.trees.clear();
-    const tree = (x, y) => drawTree(this.trees, {x, y, turn: r.unit() * 6.3, size: 0.85 + 0.5 * r.unit(), tone: 0.8 + 0.9 * r.unit()});
-    for (let y = -side - 16; y <= side + 16; y += 9) { tree(far + 10 + 8 * r.unit(), y); if (Math.abs(y) > A.y + 3) tree(A.x0 + 6 * r.unit(), y); else tree(A.x0 - 7 + 2 * r.unit(), y); }
-    for (let x = 2; x < far; x += 9) for (const s of [-1, 1]) tree(x, s * (side + 7 + 9 * r.unit()));
-    this.upload(this.trees, this.batches[1]);
+    // Houses of the city, then a ring of villages and towers in the haze.
+    const houses = [], r = new Rng(77), rand = (a, z) => a + (z - a) * r.unit(), put1 = (x, y, z, h, sx, sy, style, seed, color, share) => houses.push(x, y, z, h, sx, sy, style, seed, ...color, share);
+    for (const h of C.cityPlan().buildings) put1(h.x, h.y, h.z, h.h, h.sx, h.sy, h.style, h.seed, h.color, h.lit);
+    for (const f of C.cityPlan().roofs) put1(f.x, f.y, f.z - 0.12, 0.62, f.sx + 0.34, f.sy + 0.34, 4, 0, [0.30, 0.29, 0.27], 0);
+    const close = houses.length / 12, woods = [];
+    const free = (x, y, m) => x > north + m || Math.abs(y) > side + m;
+    for (let k = 0; k < 260; ++k) {
+      const a = rand(-1.955, 1.955), d = rand(520, 940), x0 = Math.cos(a) * d, y = Math.sin(a) * d, x = x0 + C.CX + (x0 + C.CX < north + 60 && Math.abs(y) < side + 60 ? north + 60 - C.CX : Math.max(0, x0) * (north - C.CX - C.EDGE) / d * 0.6), shade = rand(0.28, 0.52);
+      if (free(x, y, 40)) put1(x, y, -0.1, Math.round(rand(1, 2.6) ** 2 * 26 / C.FLOOR) * C.FLOOR, rand(18, 42), rand(18, 42), r.range(4), k % 97, [shade, shade * 0.97, shade * 0.93], 0.25);
+    }
+    for (let k = 0; k < 420; ++k) {
+      const x = rand(south, north + 300), y = rand(-side - 320, side + 320);
+      if (!free(x, y, 14)) continue;
+      if (k % 3) { woods.push({x, y, z: -0.1, size: rand(1.1, 1.9), turn: rand(0, 6), tone: rand(0.75, 1.15), kind: r.range(3)}); continue; }
+      const tone = [[0.60, 0.56, 0.50], [0.42, 0.22, 0.15], [0.66, 0.64, 0.60]][r.range(3)], sx = rand(8, 13), sy = rand(8, 13), h = C.FLOOR * (1 + r.range(2)) + 2.6;
+      put1(x, y, -0.2, h, sx, sy, r.range(2) * 2, k % 97, tone, 0.2);
+      put1(x, y, h - 0.2, 0.9, sx + 0.9, sy + 0.9, 4, 0, [0.26, 0.11, 0.08], 0);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.houses.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(houses), gl.STATIC_DRAW);
+    this.houses.n = houses.length / 12;
+    this.houses.close = close;
+
+    const hedge = (x, y, yaw) => ({name: 'hedge', row: made(frame(x, y, 0, yaw, 1.5)), x, y, z: 0, reach: REACH.hedge[0], r: 2.7}), hedges = [];
+    for (const s of [-1, 1]) for (let x = south - 9; x < north; x += 2.9) hedges.push(hedge(x, s * (side - 0.6), Math.PI / 2));
+    for (let y = -side + 1; y < side; y += 2.9) hedges.push(hedge(north - 0.6, y, 0));
+    this.items = [...this.fixed, ...hedges, ...game.walls.trees.map(t => this.tree(t)), ...woods.map(t => this.tree(t))];
+    this.farPlace = null;
   }
 
   // ---- effects ---------------------------------------------------------------------------------
@@ -271,6 +396,7 @@ export class Renderer {
     else if (e.type === 'tracer') this.tracers.push({...e, life: 0.07});
     else if (e.type === 'shot' && !this.calm) this.flashes.push({x: e.x, y: e.y, z: e.z, life: 0.05, size: e.weapon === 2 ? 1.5 : 1});
     else if (e.type === 'down') this.spray({x: e.x, y: e.y, z: 1.1 * e.size}, 26, [0, 0, 1], [8, 4, 1]);
+    else if (e.type === 'crash') this.spray(e, Math.round(16 * e.hard), [0, 0, 1], [6, 3, 1]);
     else if (e.type === 'sentHome') for (let k = 0; k < 30; ++k) this.spray({x: e.x + (Math.random() - 0.5) * 1.5, y: e.y + (Math.random() - 0.5) * 1.2, z: 0.2}, 1, [0, 0, 1.6], [5, 2.8, 0.7], 1.1);
     else if (e.type === 'maze' || e.type === 'rewind') { this.sparks.length = 0; this.tracers.length = 0; }
     if (this.tracers.length > 80) this.tracers.splice(0, this.tracers.length - 80);
@@ -281,7 +407,7 @@ export class Renderer {
       this.sparks.push({x: at.x, y: at.y, z: at.z, v, life: life * (0.4 + Math.random()), color});
     }
   }
-  moveEffects(dt) {
+  moveEffects(dt, game) {
     for (const s of this.sparks) {
       s.life -= dt;
       s.v[2] -= 9 * dt;
@@ -289,7 +415,14 @@ export class Renderer {
       if (s.z < 0.02) { s.z = 0.02; s.v[2] *= -0.4; s.v[0] *= 0.6; s.v[1] *= 0.6; }
     }
     for (const list of [this.tracers, this.flashes]) for (const t of list) t.life -= dt;
-    for (const k of ['sparks', 'tracers', 'flashes']) this[k] = this[k].filter(t => t.life > 0);
+    for (const p of this.puffs) { p.life -= dt; p.z += p.rise * dt; p.size += 1.5 * dt; }
+    for (const k of ['sparks', 'tracers', 'flashes', 'puffs']) this[k] = this[k].filter(t => t.life > 0);
+    // Tyres that slide and broken engines smoke.
+    for (const c of game.traffic.cars) {
+      const fx = Math.cos(c.yaw), fy = Math.sin(c.yaw);
+      if (c.slip > 4.2 && this.puffs.length < 70 && Math.random() < dt * 40) for (const s of [-0.8, 0.8]) this.puffs.push({x: c.x - fx * 1.4 - fy * s, y: c.y - fy * 1.4 + fx * s, z: 0.25, rise: 0.5, size: 0.5, life: 0.9, full: 0.9, tone: 0.72});
+      if (c.damage > 0.55 && this.puffs.length < 70 && Math.random() < dt * 9 * c.damage) this.puffs.push({x: c.x + fx * 1.7, y: c.y + fy * 1.7, z: 1, rise: 1.3, size: 0.4, life: 1.6, full: 1.6, tone: 0.12});
+    }
   }
 
   // ---- the picture -----------------------------------------------------------------------------
@@ -334,7 +467,7 @@ export class Renderer {
     if (++this.frames < 45) return;
     const mean = this.slow / this.frames;
     this.slow = this.frames = 0;
-    if (mean > 0.028 && this.scale <= 0.5 && !this.low) { this.low = true; this.size = ''; } // no smooth edges any more
+    if (mean > 0.028 && this.scale <= 0.5 && !this.low) { this.low = true; this.size = ''; } // no smooth edges and a shorter view of small things
     else if (mean > 0.024 && this.scale > 0.5) { this.scale = Math.max(0.5, this.scale * 0.85); this.good = 0; }
     else if (mean < 0.0172 && this.scale < 1 && ++this.good > 8) { this.scale = Math.min(1, this.scale * 1.1); this.good = 0; }
   }
@@ -353,26 +486,15 @@ export class Renderer {
     if (gl.isContextLost()) return;
     if (this.maze !== game.maze) this.setMaze(game);
     this.resize();
-    this.moveEffects(dt * (1 - 0.68 * game.glow));
-    const p = game.player, cam = look || {eye: [game.cam.x, game.cam.y, game.cam.z], forward: game.cam.forward, right: game.cam.right, up: game.cam.up, fov: 68 - 14 * (3.8 - p.arm) / 1.9 + (p.sprinting ? 3 : 0)};
-    this.fov = this.fov && !look ? this.fov + (cam.fov - this.fov) * Math.min(1, dt * 8) : cam.fov;
+    this.moveEffects(dt * (1 - 0.68 * game.glow), game);
+    const p = game.player, cam = look || {eye: [game.cam.x, game.cam.y, game.cam.z], forward: game.cam.forward, right: game.cam.right, up: game.cam.up, fov: p.car ? 66 + Math.min(12, p.car.fast * 0.35) : 68 - 14 * (3.8 - p.arm) / 1.9 + (p.sprinting ? 3 : 0)};
+    this.fov = this.fov && !look ? this.fov + (Math.min(80, cam.fov) - this.fov) * Math.min(1, dt * 8) : cam.fov;
     const aspect = this.canvas.width / this.canvas.height, ly = Math.tan(this.fov * Math.PI / 360) * (aspect < 1 ? 1.25 : 1), lx = ly * aspect, eye = cam.eye;
     const rows = (r, u, f, e, sx, sy, zs, zo, w) => new Float32Array([
       r[0] / sx, u[0] / sy, f[0] * zs, f[0] * w, r[1] / sx, u[1] / sy, f[1] * zs, f[1] * w, r[2] / sx, u[2] / sy, f[2] * zs, f[2] * w,
       -dot(r, e) / sx, -dot(u, e) / sy, -dot(f, e) * zs + zo, w ? -dot(f, e) : 1]);
     const view = rows(cam.right, cam.up, cam.forward, eye, lx, ly, (FAR + NEAR) / (FAR - NEAR), -2 * FAR * NEAR / (FAR - NEAR), 1);
     this.view = {cam, lx, ly};
-
-    // The shadows cover the ground in front of the camera; the middle moves in whole dots.
-    const sf = SUN.map(v => -v), sr = unit(cross(sf, [0, 0, 1])), su = cross(sr, sf), flat = unit([cam.forward[0], cam.forward[1], 1e-4]);
-    let mid = [eye[0] + flat[0] * SHADOW_HALF * 0.62, eye[1] + flat[1] * SHADOW_HALF * 0.62, 1];
-    const dotSize = 2 * SHADOW_HALF / SHADOW, snap = [sr, su].map(a => { const d = dot(a, mid); return Math.round(d / dotSize) * dotSize - d; });
-    mid = mid.map((v, k) => v + sr[k] * snap[0] + su[k] * snap[1]);
-    const shadow = rows(sr, su, sf, mid, SHADOW_HALF, SHADOW_HALF, 1 / SHADOW_DEEP, 0, 0);
-
-    const lamps = this.fill(game, cam, look);
-    this.upload(this.scene, this.batches[0]);
-
     const visible = (c, e, f, r, u, sx, sy, ortho) => {
       for (const [a, k] of [[r, sx], [u, sy]]) for (const s of [-1, 1]) {
         // The corner that reaches furthest to the inside of this plane.
@@ -391,41 +513,78 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.depthFunc(gl.LEQUAL);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowTarget);
-    gl.viewport(0, 0, SHADOW, SHADOW);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.POLYGON_OFFSET_FILL);
-    gl.polygonOffset(1.5, 3);
-    gl.useProgram(this.programs.shadowWorld.p);
-    gl.uniformMatrix4fv(this.programs.shadowWorld.u.uView, false, shadow);
-    drawWorld(c => visible(c, mid, sf, sr, su, SHADOW_HALF, SHADOW_HALF, true));
-    gl.useProgram(this.programs.shadowThing.p);
-    gl.uniformMatrix4fv(this.programs.shadowThing.u.uView, false, shadow);
-    this.batches.forEach(b => this.drawBatches(b));
-    gl.disable(gl.POLYGON_OFFSET_FILL);
 
-    this.bind(0, this.shadowMap);
+    // Two maps of shadows: a sharp one in front of the camera, and one of the district for everything that stands still.
+    const sf = SUN.map(v => -v), sr = unit(cross(sf, [0, 0, 1])), su = cross(sr, sf), flat = unit([cam.forward[0], cam.forward[1], 1e-4]);
+    const cast = (target, mid, size, bodies) => {
+      const m = rows(sr, su, sf, mid, size, size, 1 / SHADOW_DEEP, 0, 0), {shadowWorld, shadowHouse, shadowThing, shadowBody} = this.programs;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.target);
+      gl.viewport(0, 0, SHADOW, SHADOW);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(1.5, 3);
+      for (const q of [shadowWorld, shadowHouse, shadowThing, shadowBody]) { gl.useProgram(q.p); gl.uniformMatrix4fv(q.u.uView, false, m); }
+      gl.useProgram(shadowWorld.p);
+      drawWorld(c => c.hi[2] > 0.3 && visible(c, mid, sf, sr, su, size, size, true));
+      gl.useProgram(shadowHouse.p);
+      this.drawHouses(this.houses.close);
+      gl.useProgram(shadowThing.p);
+      this.drawBatches(this.propBatches);
+      if (bodies) { this.drawBatches(this.things); gl.useProgram(shadowBody.p); this.bind(6, this.bones); this.drawBodies(shadowBody, true); }
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      return m;
+    };
+    const place = [0, 1].map(k => Math.round((eye[k] + flat[k] * FAR_HALF * 0.55) / FAR_STEP) * FAR_STEP);
+    if (!this.farPlace || this.farPlace[0] !== place[0] || this.farPlace[1] !== place[1]) {
+      this.farPlace = place;
+      this.props.clear();
+      for (const i of this.items) if ((i.tree || i.name === 'tank') && Math.hypot(i.x - place[0], i.y - place[1]) < FAR_HALF * 1.5) this.props.add(i.simple || i.name, i.row);
+      this.upload(this.props.lists, this.propBatches);
+      this.farView = cast(this.far, [...place, 1], FAR_HALF, false);
+    }
+    const lamps = this.fill(game, cam, look);
+    this.upload(this.scene.lists, this.things);
+    this.upload(this.props.lists, this.propBatches);
+    this.crowd.finish();
+    this.bind(6, this.bones);
+    if (this.crowd.n) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ROW, this.crowd.n, gl.RGBA, gl.FLOAT, this.crowd.data);
+    // The middle of the sharp map moves in whole dots.
+    let mid = [eye[0] + flat[0] * SHADOW_HALF * 0.62, eye[1] + flat[1] * SHADOW_HALF * 0.62, 1];
+    const dotSize = 2 * SHADOW_HALF / SHADOW, snap = [sr, su].map(a => { const d = dot(a, mid); return Math.round(d / dotSize) * dotSize - d; });
+    mid = mid.map((v, k) => v + sr[k] * snap[0] + su[k] * snap[1]);
+    const shadow = cast(this.near, mid, SHADOW_HALF, true);
+
+    this.bind(0, this.near.map);
+    this.bind(5, this.far.map);
     this.bind(1, this.noise);
     this.bind(2, this.mazeTexture);
     const time = game.real, places = new Float32Array(24), colors = new Float32Array(18);
     lamps.slice(0, 6).forEach((l, k) => { places.set([l.x, l.y, l.z, l.reach], k * 4); colors.set(l.color, k * 3); });
-    for (const {p: program, u} of [this.programs.world, this.programs.thing, this.programs.sky]) {
+    for (const {p: program, u} of this.lit) {
       gl.useProgram(program);
       gl.uniform3fv(u.uSun, SUN);
       if (u.uEye) gl.uniform3fv(u.uEye, eye);
       if (u.uView) gl.uniformMatrix4fv(u.uView, false, view);
       if (u.uShadow) gl.uniformMatrix4fv(u.uShadow, false, shadow);
+      if (u.uShadowFar) gl.uniformMatrix4fv(u.uShadowFar, false, this.farView);
       if (u.uMazeInfo) gl.uniform3f(u.uMazeInfo, this.maze.size, this.maze.minY, 1);
       if (u.uLampCount) gl.uniform1i(u.uLampCount, Math.min(6, lamps.length));
       if (u.uLamps) gl.uniform4fv(u.uLamps, places);
       if (u.uLampColors) gl.uniform3fv(u.uLampColors, colors);
       if (u.uTrim) gl.uniform1f(u.uTrim, 1);
+      if (u.uTime) gl.uniform1f(u.uTime, time);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.main.frame);
     gl.viewport(0, 0, this.main.w, this.main.h);
     gl.clear(gl.DEPTH_BUFFER_BIT | gl.COLOR_BUFFER_BIT);
+    gl.useProgram(this.programs.body.p);
+    this.drawBodies(this.programs.body, false);
     gl.useProgram(this.programs.thing.p);
-    this.batches.forEach(b => this.drawBatches(b));
+    this.drawBatches(this.things);
+    gl.useProgram(this.programs.prop.p);
+    this.drawBatches(this.propBatches);
+    gl.useProgram(this.programs.house.p);
+    this.drawHouses();
     gl.useProgram(this.programs.world.p);
     drawWorld(c => visible(c, eye, cam.forward, cam.right, cam.up, lx, ly, false));
 
@@ -436,23 +595,35 @@ export class Renderer {
     gl.uniform3fv(sky.u.uRight, cam.right);
     gl.uniform3fv(sky.u.uUp, cam.up);
     gl.uniform2f(sky.u.uLens, lx, ly);
-    gl.uniform1f(sky.u.uTime, time);
     gl.depthMask(false);
     gl.bindVertexArray(this.empty);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    const sign = this.programs.sign;
-    gl.useProgram(sign.p);
-    gl.uniformMatrix4fv(sign.u.uView, false, view);
-    this.bind(3, this.sign);
-    gl.uniform3f(sign.u.uAt, -0.44, 0, 4.02);
-    gl.uniform3f(sign.u.uAcross, 0, 3.9, 0);
-    gl.uniform3f(sign.u.uAlong, 0, 0, 0.61);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const name = this.programs.name;
+    gl.useProgram(name.p);
+    gl.uniformMatrix4fv(name.u.uView, false, view);
+    gl.uniform1f(name.u.uRows, this.names.rows);
+    this.bind(3, this.names.texture);
+    gl.bindVertexArray(this.names.vao);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.names.n);
 
+    gl.bindVertexArray(this.empty);
+    gl.enable(gl.BLEND);
+    const puff = this.programs.puff;
+    if (this.puffs.length) {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(puff.p);
+      gl.uniformMatrix4fv(puff.u.uView, false, view);
+      for (const q of this.puffs) {
+        gl.uniform3f(puff.u.uAt, q.x - cam.up[0] * q.size / 2, q.y - cam.up[1] * q.size / 2, q.z - cam.up[2] * q.size / 2);
+        gl.uniform3f(puff.u.uAcross, ...cam.right.map(v => v * q.size));
+        gl.uniform3f(puff.u.uAlong, ...cam.up.map(v => v * q.size));
+        gl.uniform4f(puff.u.uColor, q.tone, q.tone, q.tone, 0.4 * Math.min(1, q.life / q.full * 1.5));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+    }
     // Beams of light stand over what has to be found.
     const beam = this.programs.beam;
-    gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.useProgram(beam.p);
     gl.uniformMatrix4fv(beam.u.uView, false, view);
@@ -497,69 +668,106 @@ export class Renderer {
 
   /** Puts the figures and things into the scene; returns the lamps, the most important first. */
   fill(game, cam, look) {
-    const s = this.scene, p = game.player, eye = cam.eye, lamps = [], time = game.time;
-    s.clear();
+    const s = this.scene, props = this.props, crowd = this.crowd, p = game.player, eye = cam.eye, lamps = [], time = game.time, {lx, ly} = this.view;
+    s.clear(); props.clear(); crowd.clear();
     this.beams = [];
     const seen = (x, y, z) => game.walls.sees(eye[0], eye[1], Math.min(eye[2], 4.1), x, y, Math.min(z, 4.1));
-    const gold = [1, 0.55, 0.14];
+    const gold = [1, 0.55, 0.14], wideX = Math.hypot(1, lx), wideY = Math.hypot(1, ly), f = cam.forward, rt = cam.right, up = cam.up;
+    /** Distance if a ball is in the picture or so near that its shadow may be, else 0. */
+    const shown = (x, y, z, r, reach, near = 34) => {
+      const a = x - eye[0], b = y - eye[1], c = z - eye[2], d = Math.hypot(a, b);
+      if (d > reach) return 0;
+      if (d < near) return d || 0.01;
+      const w = a * f[0] + b * f[1] + c * f[2];
+      return w > -r && Math.abs(a * rt[0] + b * rt[1]) < w * lx + r * wideX && Math.abs(a * up[0] + b * up[1] + c * up[2]) < w * ly + r * wideY ? d : 0;
+    };
 
-    if (look || game.cam.distance > 0.75) {
+    // What stands in the city.
+    const k = this.low ? 0.6 : 1, deep = eye[0] > 40 && eye[2] < 5;
+    for (const i of this.items) {
+      if (deep && i.x < -20 && !i.tree) continue;
+      const d = shown(i.x, i.y, i.z, i.r, i.reach * k);
+      if (!d || (i.tree && d < i.r * 0.75 && eye[2] > i.r * 0.35)) continue; // not from inside the leaves
+      if (i.light) i.row[15] = C.signal(i.light.node, i.light.dir, time);
+      props.add(i.simple && d > 46 * k ? i.simple : i.name, i.row);
+    }
+    // Cars.
+    const blink = Math.floor(game.real * 4) % 2, near = [];
+    for (const c of game.traffic.cars) {
+      const d = shown(c.x, c.y, 0.8, 2.6, 260);
+      if (!d) continue;
+      const M = MODELS[c.model], body = put.roll(put.tilt(frame(c.x, c.y, c.z, c.yaw), c.pitch), c.lean), siren = c.siren ? (this.calm ? 6 : blink ? 2 : 4) : 0;
+      props.put('car' + c.model, body, c.paint, (c.braking ? 1 : 0) + siren + (c.police ? 8 : 0));
+      if (c.police) props.put('skid', put.move(body, -0.12, 0, 1.43), undefined, siren);
+      if (d < 120) for (const front of [1, 0]) for (const side of [-1, 1]) {
+        const w = frame(c.x, c.y, c.z, c.yaw), hub = put.twist(put.move(w, front ? M.front : M.rear, side * 0.8, 0.35), front ? c.steer : 0);
+        props.put('wheel', put.tilt(side > 0 ? hub : put.twist(hub, Math.PI), side > 0 ? -c.rolled : c.rolled));
+      }
+      if (siren && d < 60) near.push({d: d * 0.5, x: c.x, y: c.y, z: 2.2, reach: 13, color: siren === 2 ? [5, 0.3, 0.2] : [0.3, 0.8, 6]});
+    }
+    // People.
+    const bodies = [];
+    for (const o of game.traffic.people) { const d = shown(o.x, o.y, 1, 1.2, 130 * k, 25); if (d) bodies.push({d, o}); }
+    bodies.sort((a, b) => a.d - b.d);
+    for (const {d, o} of bodies.slice(0, 48)) {
+      const down = o.down ? Math.min(1, (time - o.downAt) * 2.6, o.down * 1.6) : 0;
+      drawPerson(s, crowd, props, frame(o.x, o.y, o.z, o.yaw, o.tall), {speed: down ? 0 : o.speed, walked: o.walked, aim: o.aiming, pitch: o.pitch, gun: o.cop && o.engaged && game.traffic.level > 1 ? 0 : -1, kick: Math.max(0, 1 - (time - o.shotAt) * 8), time: time + o.walked, phone: o.phone && !down && o.state !== 'flee', down, far: d > 16, far2: d > 70}, o);
+    }
+
+    if (!p.car && (look ? !look.empty : game.cam.distance > 0.75)) {
       const down = p.dead ? Math.min(1, (game.real - p.deadAt) * 2.2) : 0;
-      drawPlayer(s, frame(p.x, p.y, 0, p.face), {speed: p.speed, walked: p.walked, aim: p.combat, pitch: p.pitch, gun: game.explorer ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: game.glow, calm: this.calm, down});
+      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {speed: p.speed, walked: p.walked, aim: p.combat, pitch: p.pitch, gun: game.explorer ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: game.glow, time: game.real, calm: this.calm, down});
     }
-    if (game.glow > 0.01) lamps.push({x: p.x + Math.cos(p.face) * 0.9, y: p.y + Math.sin(p.face) * 0.9, z: 1.9, reach: 10, color: [1.1 * game.glow, 0.55 * game.glow, 0.14 * game.glow]});
-    for (const f of this.flashes) {
-      s.put('ball', frame(f.x, f.y, f.z), 0, 0, 0, 0.16 * f.size, 0.16 * f.size, 0.16 * f.size, gold, 0.5, [22, 13, 5]);
-      lamps.push({x: f.x, y: f.y, z: f.z, reach: 8, color: [5, 3, 1.1]});
+    if (game.glow > 0.01) lamps.push({x: p.x + Math.cos(p.face) * 0.9, y: p.y + Math.sin(p.face) * 0.9, z: 1.9 + p.z, reach: 10, color: [1.1 * game.glow, 0.55 * game.glow, 0.14 * game.glow]});
+    for (const q of this.flashes) {
+      s.put('ball', frame(q.x, q.y, q.z), 0, 0, 0, 0.16 * q.size, 0.16 * q.size, 0.16 * q.size, gold, 0.5, [22, 13, 5]);
+      lamps.push({x: q.x, y: q.y, z: q.z, reach: 6, color: [1.7, 1, 0.38]});
     }
-    const near = [];
     for (const m of game.machines) {
       const d = Math.hypot(m.x - eye[0], m.y - eye[1]);
-      if (d > 90) continue;
+      if (d > 110) continue;
       if (d > 11 && !seen(m.x, m.y, 1.4) && !seen(m.x, m.y, m.height)) continue;
-      if (d > 11 && (m.x - eye[0]) * cam.forward[0] + (m.y - eye[1]) * cam.forward[1] < 0) continue;
-      const plate = m.type === 4 ? [0.13, 0.12, 0.12] : [[0.34, 0.36, 0.40], [0.40, 0.30, 0.22], [0.26, 0.33, 0.27], [0.30, 0.26, 0.38]][m.type];
-      drawMachine(s, frame(m.x, m.y, 0, m.yaw, m.size), {type: m.type, gun: m.spec.gun, speed: m.speed / m.size, walked: m.walked / m.size, aim: m.aiming || (m.type === 3 && m.hunting), pitch: m.pitch, hunting: m.hunting, plate,
+      if (d > 11 && (m.x - eye[0]) * f[0] + (m.y - eye[1]) * f[1] < 0) continue;
+      drawMachine(s, crowd, props, frame(m.x, m.y, 0, m.yaw, m.size), {type: m.type, gun: m.spec.gun, speed: m.speed / m.size, walked: m.walked / m.size, aim: m.aiming || (m.type === 3 && m.hunting), pitch: m.pitch, hunting: m.hunting, time, far: d > 18,
         kick: Math.max(0, 1 - (time - m.shotAt) * (m.type === 3 ? 3 : 8)), off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0, flash: !this.calm && time - m.hitAt < 0.07});
-      if (!m.dead && d < 22) near.push({d, x: m.x + Math.cos(m.yaw) * 0.4, y: m.y + Math.sin(m.yaw) * 0.4, z: 1.2 * m.size, reach: 4.5, color: (m.hunting ? [1, 0.12, 0.06] : GLOWS[m.type]).map(v => v * 1.5)});
+      if (!m.dead && d < 22) near.push({d, x: m.x + Math.cos(m.yaw) * 0.4, y: m.y + Math.sin(m.yaw) * 0.4, z: 1.2 * m.size, reach: 4.5, color: (m.hunting ? [1, 0.12, 0.06] : GLOWS[m.type]).map(v => v * 0.6)});
     }
     for (const t of game.things) {
       const d = Math.hypot(t.x - eye[0], t.y - eye[1]), goal = t.kind === 'key' || t.kind === 'piece';
       if (goal) this.beams.push({x: t.x, y: t.y, wide: 1.1, tall: 26, color: [2.6, 1.35, 0.3], strength: 1});
       else if (d < 40) this.beams.push({x: t.x, y: t.y, wide: 0.6, tall: 2.6, color: t.kind === 'health' ? [0.9, 0.14, 0.1] : [0.25, 0.5, 0.95], strength: 0.8});
-      if (d < 60) drawThing(s, t, game.real);
+      if (d < 60) drawThing(s, props, t, game.real);
       if (goal && d < 25) near.push({d, x: t.x, y: t.y, z: 1.2, reach: 7, color: gold.map(v => v * 4)});
     }
     const maze = game.maze, bx = maze.x(maze.box), by = maze.y(maze.box), d = Math.hypot(bx - eye[0], by - eye[1]);
     if (!game.boxTaken) {
       const locked = game.job.keys > 0 && game.tokensLeft > 0, piece = game.job.pieces > 0;
       if (d < 70) {
-        const f = frame(bx, by, 0, Math.PI);
-        drawCase(s, f, locked);
+        drawCase(s, frame(bx, by, 0, Math.PI), locked);
         drawCoin(s, frame(bx, by, 1.15 + Math.sin(game.real * 1.8) * 0.06, game.real * 1.1), piece ? 0.7 : 0.78, piece ? 3 : 0);
       }
       const color = locked ? [1.6, 0.2, 0.1] : [2.8, 1.5, 0.35];
       this.beams.push({x: bx, y: by, wide: 1.5, tall: 34, color, strength: 1});
       if (d < 30) near.push({d: d - 4, x: bx, y: by, z: 1.5, reach: 8.5, color: locked ? [4, 0.5, 0.2] : gold.map(v => v * 5.5)});
-    } else if (game.state === 'escaping') drawCoin(s, frame(p.x - Math.cos(p.face) * 0.3, p.y - Math.sin(p.face) * 0.3, 1.3, p.face), 0.34);
+    } else if (game.state === 'escaping' && !p.car) drawCoin(s, frame(p.x - Math.cos(p.face) * 0.3, p.y - Math.sin(p.face) * 0.3, 1.3, p.face), 0.34);
     near.sort((a, b) => a.d - b.d);
     lamps.push(...near);
 
     // The gate comes down while it closes.
     const share = game.gateEnd > 0 ? 1 - game.gateLeft / game.gateTotal : 0;
     if (Math.abs(eye[0]) < 120 && share > 0) {
-      const f = frame(0, 0, 0), z = 3.6 * (1 - share), tall = 3.6 - z;
-      for (let k = -4; k <= 4; ++k) s.put('rod', f, 0, k * 0.46, z + tall / 2, 0.07, 0.07, tall, [0.1, 0.1, 0.1], 0.4, [0, 0, 0], 0.8);
-      s.put('box', f, 0, 0, z + 0.06, 0.16, 4.1, 0.12, [0.5, 0.1, 0.05], 0.4, [5, 0.5, 0.15]);
+      const g = frame(0, 0, 0), z = 3.6 * (1 - share), tall = 3.6 - z;
+      for (let i = -4; i <= 4; ++i) s.put('rod', g, 0, i * 0.46, z + tall / 2, 0.07, 0.07, tall, [0.1, 0.1, 0.1], 0.4, [0, 0, 0], 0.8);
+      s.put('box', g, 0, 0, z + 0.06, 0.16, 4.1, 0.12, [0.5, 0.1, 0.05], 0.4, [5, 0.5, 0.15]);
     }
-    if (game.state === 'goToMaze' || game.state === 'escaping') this.beams.push({x: 0, y: 0, wide: 2.6, tall: 22, color: game.state === 'escaping' ? [0.3, 1.7, 0.6] : [1.2, 0.66, 0.16], strength: 0.55});
+    if (!look && (game.state === 'goToMaze' || game.state === 'escaping')) this.beams.push({x: 0, y: 0, wide: 2.6, tall: eye[0] < -30 ? 90 : 22, color: game.state === 'escaping' ? [0.3, 1.7, 0.6] : [1.2, 0.66, 0.16], strength: 0.55});
 
-    for (const t of this.tracers) s.limb(frame(0, 0, 0), t.from, t.to, 0.018, gold, 0.5, t.own ? [9, 5.5, 2] : [9, 2.2, 0.8], 0, 'box');
-    for (const k of this.sparks) {
-      const q = 0.028 * Math.min(1, k.life * 4);
-      s.put('box', frame(k.x, k.y, k.z, k.life * 9), 0, 0, 0, q, q, q * 2, gold, 0.5, k.color);
+    for (const t of this.tracers) s.line(t.from, t.to, 0.011, gold, t.own ? [9, 5.5, 2] : [9, 2.2, 0.8]);
+    for (const q of this.sparks) {
+      if (Math.abs(q.x - eye[0]) + Math.abs(q.y - eye[1]) + Math.abs(q.z - eye[2]) < 2.2) continue; // too near, it would be a large square
+      const size = 0.028 * Math.min(1, q.life * 4);
+      s.put('box', frame(q.x, q.y, q.z, q.life * 9), 0, 0, 0, size, size, size * 2, gold, 0.5, q.color);
     }
-    if (look && look.extra) look.extra(s, put, lamps);
     return lamps;
   }
   /** Place on the screen (0 to 1, y down), or behind: true. */

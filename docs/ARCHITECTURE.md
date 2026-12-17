@@ -55,9 +55,11 @@ file cannot break the game. Tests use `-SkipIntro` or `-NewProfile`, which never
 **Assets.** `Scripts/make_assets.ps1` copies the template body from the installed engine and runs the generators in the
 editor without a window. A hash of the scripts decides whether anything has to be made again.
 
-**Browser edition.** `site/play` is a second, small program in plain JavaScript: `rules.mjs` is a port of the mazes, levels, ranks and the torch,
-`game.mjs` the simulation without any graphics, `render.mjs` with `shaders.mjs` and `figures.mjs` the picture in WebGL 2, `audio.mjs` the sounds.
-`Tests/Web/run_dump.bat` writes its tables and 100 sample mazes from the C++ headers, and `Tests/Web` compares both and lets an automatic player finish vaults.
+**Browser edition.** `site/play` is a second, small program in plain JavaScript: `rules.mjs` and `city.mjs` are ports of the mazes, levels, ranks, the torch,
+the street plan and the rules of the police. `game.mjs`, `walls.mjs` and `traffic.mjs` are the simulation without any graphics. `render.mjs` with `shaders.mjs` and `figures.mjs` draws
+in WebGL 2; `bodies.mjs` calculates the people and machines from distance fields, with bones, and `shapes.mjs` the cars, trees, weapons and street furniture. `audio.mjs` makes the sounds.
+`Tests/Web/run_dump.bat` writes its tables, 100 sample mazes and samples of the city rules from the C++ headers. `Tests/Web` compares both, lets an automatic driver cross the city
+and lets an automatic player finish vaults.
 
 **Streamed version.** `Web/start_web.ps1` starts Epic's signalling server and the packaged game, which sends video by WebRTC.
 `Web/gate.mjs` stands in front of it: it asks for the access code, lets one visitor play, keeps the others in line and asks for a new game

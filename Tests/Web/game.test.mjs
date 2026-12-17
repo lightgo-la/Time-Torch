@@ -116,7 +116,7 @@ test('the locked case opens only with the key cards', () => {
 
 test('the tutorial ends when everything was really done', () => {
   const game = new Game({level: 0, explorer: true, seed: 21});
-  assert.equal(LESSONS.length, 8);
+  assert.equal(LESSONS.length, 11);
   const input = {...STILL};
   const go = (seconds, more) => { Object.assign(input, {forward: 0, sprint: false, torch: false}, more); for (let k = 0; k < seconds * 40; ++k) game.update(1 / 40, input); };
   go(0.5, {yaw: 1});
@@ -124,9 +124,9 @@ test('the tutorial ends when everything was really done', () => {
   go(1.5, {yaw: 0, forward: 0.5});
   go(1.2, {forward: 1, sprint: true});
   go(1.5, {torch: true});
-  assert.ok(game.lesson >= 4, `lesson ${game.lesson}`);
+  assert.ok(game.lesson >= 7, `lesson ${game.lesson}: at the gate nobody has to find a car`);
   play(game, 400, secured(1));
-  assert.equal(game.lesson, 8);
+  assert.equal(game.lesson, 11);
 });
 
 test('the largest level runs much faster than real time', () => {

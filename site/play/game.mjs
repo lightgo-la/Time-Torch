@@ -3,6 +3,8 @@
 // Times are seconds, lengths metres; yaw 0 looks north (+x), a quarter turn right looks east (+y).
 import * as R from './rules.mjs';
 import {Walls, rayBody, cone} from './walls.mjs';
+import {Traffic} from './traffic.mjs';
+import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt} from './city.mjs';
 
 const {WEAPONS, ROBBERS} = R;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -30,7 +32,8 @@ class Machine {
 }
 
 export class Game {
-  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, lesson = 0} = {}) {
+  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, lesson = 0, place = 'gate'} = {}) {
+    const [x, y] = place === 'city' ? START : [-11, 0];
     Object.assign(this, {level, vault, explorer, lesson, seed: seed >>> 0 || 1});
     this.time = 0;      // of the world: slow in torch light
     this.real = 0;
@@ -40,11 +43,12 @@ export class Game {
     this.deeds = {};
     this.total = 0;
     this.player = {
-      x: -11, y: 0, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, speed: 0, walked: 0, turned: 0, steps: 0, own: 0,
+      x, y, z: groundAt(x, y), car: null, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, speed: 0, walked: 0, turned: 0, steps: 0, own: 0,
       health: PLAYER_HEALTH, maxHealth: PLAYER_HEALTH, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, held: false,
       weapon: 0, owned: [true, false, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
       arm: 3.8, side: 0.55, zoom: 1};
     this.open();
+    this.traffic = new Traffic(this);
     this.camera(1);
   }
   tell(type, more) { this.events.push({type, ...more}); }
@@ -96,6 +100,7 @@ export class Game {
   }
   get gateLeft() { return this.gateEnd > 0 ? Math.max(0, this.gateEnd - this.time) : -1; }
   get tokensLeft() { return this.tokensTotal - this.tokensTaken; }
+  nearMaze() { return this.player.x > -32 && Math.abs(this.player.y) < 60; }
   inMaze(o = this.player, margin = 0) { return this.maze.inside(o.x, o.y, margin); }
 
   /** What has to be found, nearest first. */
@@ -107,7 +112,7 @@ export class Game {
   }
   objective() {
     switch (this.state) {
-      case 'goToMaze': return 'Walk through the gate into the VAULT MAZE';
+      case 'goToMaze': return this.player.x < -40 ? 'Go to the VAULT MAZE north of the city' : 'Walk through the gate into the VAULT MAZE';
       case 'searching':
         if (this.job.keys) return this.tokensLeft ? `Find the key cards (${this.tokensTaken} of ${this.tokensTotal})` : 'The case is open - find the Bitcoin box';
         if (this.job.pieces) return `Find the pieces of the coin (${this.tokensTaken + this.boxTaken} of ${this.tokensTotal + 1})`;
@@ -120,7 +125,8 @@ export class Game {
   // ---- one step --------------------------------------------------------------------------------
 
   /**
-   * input: forward, right (-1 to 1), yaw, pitch, weapon (0 to 3 or -1) and the switches sprint, torch, aim, fire, reload, assist.
+   * input: forward, right (-1 to 1), yaw, pitch, weapon (0 to 3 or -1) and the switches sprint, torch, aim, fire, reload, assist, brake, use.
+   * In a car forward is the gas, right the wheel and brake the handbrake; on foot brake jumps. use gets in and out.
    * fire is true while held; the caller keeps a press that was shorter than a frame for one step.
    */
   update(seconds, input) {
@@ -139,9 +145,13 @@ export class Game {
     const world = dt * (1 + (R.WORLD_LIT - 1) * this.glow), own = dt * (1 + (R.PLAYER_LIT - 1) * this.glow);
     this.time += world;
     const x = p.x, y = p.y;
-    if (playing) this.movePlayer(own, input); else p.speed = 0;
+    if (playing && input.use && !p.using) { if (p.car) this.traffic.leave(); else { const c = this.traffic.nearest(); if (c) this.traffic.take(c); } }
+    p.using = !!input.use;
+    if (playing && p.car) this.drive(own, input); else if (playing) this.movePlayer(own, input); else p.speed = 0;
+    this.traffic.update(world);
+    if (p.car) Object.assign(p, {x: p.car.x, y: p.car.y, z: p.car.z, face: p.car.yaw, speed: p.car.fast});
     this.camera(own);
-    if (playing) this.weapons(input);
+    if (playing && !p.car) this.weapons(input);
     for (const m of this.machines) if (!m.dead) this.think(m, world);
     if (this.machines.length > this.alive) this.machines = this.machines.filter(m => {
       if (!m.dead || this.time - m.deadAt < 1.6) return true;
@@ -149,19 +159,35 @@ export class Game {
       return false;
     });
     for (const t of this.things) if (t.until && this.time > t.until) t.gone = true;
-    if (playing) this.collect();
+    if (playing && !p.car) this.collect();
     if (this.things.some(t => t.gone)) this.things = this.things.filter(t => !t.gone);
     if (playing) this.mission();
     this.teach(dt, Math.hypot(p.x - x, p.y - y));
     if (this.respawn > 0 && (this.respawn -= dt) <= 0) this.comeBack();
   }
 
-  movePlayer(dt, input) {
-    const p = this.player;
+  look(dt, input) {
+    const p = this.player, most = p.maxHealth * R.LEVELS[this.level].regen;
     p.own += dt;
     p.turned += Math.abs(Math.atan2(Math.sin(input.yaw - p.yaw), Math.cos(input.yaw - p.yaw))) + Math.abs(input.pitch - p.pitch);
     p.yaw = input.yaw;
     p.pitch = clamp(input.pitch, -1.2, 1.1);
+    p.quiet -= dt;
+    if (p.quiet <= 0 && p.health < most) p.health = Math.min(most, p.health + 5 * dt);
+  }
+  drive(dt, input) {
+    const p = this.player, c = p.car;
+    this.look(dt, input);
+    p.held = !!input.fire;
+    c.throttle = clamp(input.forward || 0, -1, 1);
+    c.wheel = clamp(input.right || 0, -1, 1);
+    c.brake = !!input.brake;
+    c.siren = c.police && this.traffic.level > 0;
+    if (this.real - (p.skidAt ?? -9) > 0.5 && c.slip > 4.2) { p.skidAt = this.real; this.tell('skid'); }
+  }
+  movePlayer(dt, input) {
+    const p = this.player;
+    this.look(dt, input);
     p.aiming = !!input.aim && !this.explorer;
     p.combat = !this.explorer && (p.aiming || p.own - p.lastShot < 0.8);
     let f = input.forward || 0, r = input.right || 0;
@@ -185,24 +211,29 @@ export class Game {
     if (steps !== p.steps && l > 0.1) this.tell('step', {loud: p.sprinting ? 1 : 0.55});
     p.steps = steps;
     if (p.combat) p.face = turn(p.face, p.yaw, 18 * dt); else if (moved > 0.2 * dt) p.face = turn(p.face, Math.atan2(p.vy, p.vx), 11 * dt);
-    p.quiet -= dt;
-    const most = p.maxHealth * R.LEVELS[this.level].regen;
-    if (p.quiet <= 0 && p.health < most) p.health = Math.min(most, p.health + 5 * dt);
+    const floor = groundAt(p.x, p.y);
+    if (input.brake && !p.jumped && !p.rise) p.rise = 4.2;
+    p.jumped = !!input.brake;
+    if (p.rise) {
+      p.z += p.rise * dt;
+      p.rise = (p.rise - 9.8 * dt) || -0.01;
+      if (p.z <= floor && p.rise < 0) { p.z = floor; p.rise = 0; this.tell('step', {loud: 1}); }
+    } else p.z += (floor - p.z) * Math.min(1, 14 * dt);
     const here = this.maze.at(p.x, p.y);
     if (here >= 0) this.seen[here] = 1;
   }
 
   camera(dt) {
-    const p = this.player, k = Math.min(1, 10 * dt);
-    p.arm += ((p.aiming ? 1.9 : 3.8) - p.arm) * k;
-    p.side += ((p.aiming ? 0.65 : 0.55) - p.side) * k;
+    const p = this.player, k = Math.min(1, 10 * dt), pivot = p.car ? 1.8 + p.z : PIVOT + p.z;
+    p.arm += ((p.car ? 7.2 : p.aiming ? 1.9 : 3.8) - p.arm) * k;
+    p.side += ((p.car ? 0 : p.aiming ? 0.65 : 0.55) - p.side) * k;
     const c = Math.cos(p.yaw), s = Math.sin(p.yaw), cp = Math.cos(p.pitch), sp = Math.sin(p.pitch);
     const forward = [c * cp, s * cp, sp], right = [-s, c, 0], up = [-c * sp, -s * sp, cp];
     const off = [0, 1, 2].map(i => -forward[i] * p.arm + right[i] * p.side + up[i] * 0.2), l = Math.hypot(...off);
-    const free = this.walls.ray(p.x, p.y, PIVOT, off[0] / l, off[1] / l, off[2] / l, l + 0.3).t, want = clamp((free - 0.3) / l, 0.1, 1);
+    const free = this.walls.ray(p.x, p.y, pivot, off[0] / l, off[1] / l, off[2] / l, l + 0.3, false).t, want = clamp((free - 0.3) / l, 0.1, 1);
     // It comes closer at once and goes away slowly.
     p.zoom = want < p.zoom ? want : Math.min(want, p.zoom + 2.5 * dt);
-    this.cam = {x: p.x + off[0] * p.zoom, y: p.y + off[1] * p.zoom, z: Math.max(0.25, PIVOT + off[2] * p.zoom), forward, right, up, distance: l * p.zoom};
+    this.cam = {x: p.x + off[0] * p.zoom, y: p.y + off[1] * p.zoom, z: Math.max(0.25 + p.z, pivot + off[2] * p.zoom), forward, right, up, distance: l * p.zoom};
   }
 
   // ---- the player's weapons --------------------------------------------------------------------
@@ -256,10 +287,10 @@ export class Game {
     p.lastShot = p.own;
     p.shotAt = this.real;
     p.face = p.yaw;
-    const mx = p.x + c * 0.75 - s * 0.16, my = p.y + s * 0.75 + c * 0.16, mz = 1.36 + Math.sin(p.pitch) * 0.5;
+    const mx = p.x + c * 0.75 - s * 0.16, my = p.y + s * 0.75 + c * 0.16, mz = 1.36 + p.z + Math.sin(p.pitch) * 0.5;
     this.tell('shot', {weapon: p.weapon, x: mx, y: my, z: mz, own: true});
     // The ray starts beside the player, so that nothing behind is hit.
-    const skip = Math.max(0, (p.x - cam.x) * f[0] + (p.y - cam.y) * f[1] + (PIVOT - cam.z) * f[2]);
+    const skip = Math.max(0, (p.x - cam.x) * f[0] + (p.y - cam.y) * f[1] + (PIVOT + p.z - cam.z) * f[2]);
     const sx = cam.x + f[0] * skip, sy = cam.y + f[1] * skip, sz = cam.z + f[2] * skip;
     const spread = w.spread * (p.aiming ? 0.5 : 1), hurt = new Map();
     for (let k = 0; k < w.pellets; ++k) {
@@ -273,12 +304,15 @@ export class Game {
       if (hit.machine) {
         hurt.set(hit.machine, (hurt.get(hit.machine) || 0) + w.damage);
         this.tell('impact', {...at, n: [-d[0], -d[1], -d[2]], machine: true});
-      } else if (hit.n) this.tell('impact', {...at, n: hit.n});
+      } else if (hit.person) hurt.set(hit.person, (hurt.get(hit.person) || 0) + w.damage);
+      else if (hit.car) { this.traffic.shotAtCar(hit.car, w.damage); this.tell('impact', {...at, n: [-d[0], -d[1], 0.3], machine: true}); }
+      else if (hit.n) this.tell('impact', {...at, n: hit.n});
     }
-    for (const [m, damage] of hurt) this.hurtMachine(m, damage);
+    for (const [m, damage] of hurt) if (m instanceof Machine) this.hurtMachine(m, damage); else this.traffic.hurt(m, damage, p.x, p.y, true, false);
     if (this.inMaze(p, 15)) this.alertNear(p.x, p.y, 26, null, true);
+    if (!this.inMaze(p, 3)) { this.traffic.report('shots', p.x, p.y); this.traffic.panicAround(p.x, p.y, 35); }
   }
-  /** First thing on the way of a bullet: {t, n} for a wall, {t, machine} or {t, player}. */
+  /** First thing on the way of a bullet: {t, n} for a wall, or {t} with machine, car, person or player. */
   trace(x, y, z, dx, dy, dz, range, atPlayer = false, except = null) {
     let best = this.walls.ray(x, y, z, dx, dy, dz, range);
     for (const m of this.machines) {
@@ -286,7 +320,8 @@ export class Game {
       const t = rayBody(x, y, z, dx, dy, dz, m, m.radius + 0.04, m.height);
       if (t < best.t) best = {t, machine: m};
     }
-    if (atPlayer) {
+    if (Math.min(x, x + dx * best.t) < 12) best = this.traffic.trace(x, y, z, dx, dy, dz, best, except);
+    if (atPlayer && !this.player.car) {
       const t = rayBody(x, y, z, dx, dy, dz, this.player, PLAYER_RADIUS, 1.8);
       if (t < best.t) best = {t, player: true};
     }
@@ -486,11 +521,21 @@ export class Game {
     p.hurtAt = this.real;
     this.tell('hurt', {damage, from: Math.atan2(from.y - p.y, from.x - p.x)});
     if (p.health > 0) return;
+    if (p.car) this.traffic.leave();
     p.health = 0;
     p.dead = true;
     p.deadAt = this.real;
-    this.rewind(false);
+    if (this.state !== 'complete' && this.inMaze(p, 4)) this.rewind(false); else this.leaveTo(HOSPITAL_DOOR, 'YOU WENT DOWN', 'bad');
   }
+  /** Out of the city for a moment: wakes up at the hospital or the police station. */
+  leaveTo(place, text, tone) {
+    if (this.respawn > 0) return;
+    if (this.player.car) this.traffic.leave();
+    this.respawn = 3;
+    this.wake = place;
+    this.say(text, 3, tone);
+  }
+  arrested() { this.leaveTo(STATION_DOOR, 'ARRESTED', 'police'); this.radio('arrested', true); this.tell('arrested'); }
 
   // ---- the job ---------------------------------------------------------------------------------
 
@@ -504,20 +549,31 @@ export class Game {
     this.tell('rewind');
   }
   comeBack() {
-    const p = this.player;
-    Object.assign(p, {x: -2.5, y: 0, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, health: p.maxHealth, dead: false, quiet: 0, reloadEnd: 0, aiming: false, combat: false, zoom: 1});
+    const p = this.player, [x, y] = this.wake || [-2.5, 0];
+    if (p.car) this.traffic.leave();
+    this.wake = null;
+    this.traffic.clear(false);
+    Object.assign(p, {x, y, z: groundAt(x, y), yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, rise: 0, health: p.maxHealth, dead: false, quiet: 0, reloadEnd: 0, aiming: false, combat: false, zoom: 1});
     p.ammo[0] = {mag: WEAPONS[0].mag, reserve: -1};
-    this.populate();
+    if (this.state !== 'complete') this.populate();
     this.tell('turn', {yaw: 0, pitch: -0.08});
   }
-  /** From the menu: the same maze from the start; the rewinds are forgotten. */
-  restart() {
+  /** From the menu: the same maze from the start, or another one for a new level; the rewinds are forgotten. */
+  restart(level = this.level) {
     if (this.state === 'complete' || this.respawn > 0) return;
+    if (level !== this.level) { this.level = level; this.open(); }
     this.rewinds = 0;
     this.sentHome.clear();
     this.comeBack();
   }
-  begin() { if (this.state === 'goToMaze') { this.state = 'searching'; this.runStart = this.time; } }
+  begin() {
+    if (this.state !== 'goToMaze') return;
+    this.state = 'searching';
+    this.runStart = this.time;
+    // The machine that is nearest to the gate heard it open and comes to look.
+    const way = this.maze.distances(this.maze.entrance), far = m => way[this.maze.at(m.x, m.y)], scout = this.machines.filter(m => !m.dead && !m.hunting && m.type !== 4).sort((a, b) => far(a) - far(b))[0];
+    if (scout) { scout.wait = 0; this.pathTo(scout, this.maze.x(this.maze.entrance), this.maze.y(this.maze.entrance)); }
+  }
 
   collect() {
     const p = this.player, maze = this.maze;
@@ -616,22 +672,28 @@ export class Game {
     d.ran = (d.ran || 0) + (p.sprinting ? moved : 0);
     d.torch = (d.torch || 0) + (this.torch.lit ? dt : 0);
     d.aimed = (d.aimed || 0) + (p.aiming ? dt : 0);
+    d.driven = (d.driven || 0) + (p.car ? moved : 0);
     if (!LESSONS[this.lesson].done(this, d, p)) return;
     p.turned = 0;
     this.deeds = {coin: d.coin, secured: d.secured};
     this.tell('lesson');
-    if (++this.lesson >= LESSONS.length) this.tell('taught');
+    // Steps that are behind the player already are not shown.
+    while (++this.lesson < LESSONS.length && LESSONS[this.lesson].car && this.nearMaze());
+    if (this.lesson >= LESSONS.length) this.tell('taught');
   }
 }
 
-/** Like TTStory::Lesson without the steps that need a car. A step ends when the player has really done it. */
+/** TTStory::Lesson: a step ends when the player has really done it. */
 export const LESSONS = [
   {title: 'LOOK AROUND', keys: 'Move the mouse', pad: 'Right stick', touch: 'Drag on the right half of the screen', done: (g, d, p) => p.turned > 0.7},
-  {title: 'WALK', keys: '[W] [A] [S] [D]', pad: 'Left stick', touch: 'Drag on the left half of the screen', done: (g, d) => d.walked > 2.5},
-  {title: 'RUN', keys: 'Hold [Shift] and walk', pad: 'Click the left stick and walk', touch: 'Drag further to run', done: (g, d) => d.ran > 3.5},
+  {title: 'WALK', keys: '[W] [A] [S] [D]', pad: 'Left stick', touch: 'Drag on the left half of the screen', done: (g, d, p) => d.walked > 2.5 || p.car},
+  {title: 'RUN', keys: 'Hold [Shift] and walk', pad: 'Click the left stick and walk', touch: 'Drag further to run', done: (g, d, p) => d.ran > 3.5 || p.car},
   {title: 'BURN TIME', keys: 'Hold [Q] - the Time Torch slows the world', pad: 'Hold [B] - the Time Torch slows the world', touch: 'Hold TORCH - it slows the world', done: (g, d) => d.torch > 0.8},
+  {title: 'GET IN A CAR', car: true, keys: 'Go to a parked car and press [F]', pad: 'Go to a parked car and press [Y]', touch: 'Go to a parked car and touch CAR', done: (g, d, p) => p.car || g.nearMaze()},
+  {title: 'DRIVE', car: true, keys: '[W] gas  [S] brake  [A] [D] steer  [Space] handbrake', pad: '[RT] gas  [LT] brake  left stick steer  [A] handbrake', touch: 'Left thumb: up is gas, down is brake, sideways steers', done: (g, d) => d.driven > 30 || g.nearMaze()},
+  {title: 'REACH THE VAULT MAZE', car: true, keys: 'Follow the gold marker north, then get out with [F]', pad: 'Follow the gold marker north, then get out with [Y]', touch: 'Follow the gold marker north, then touch CAR to get out', done: (g, d, p) => g.nearMaze() && !p.car},
   {title: 'AIM', keys: 'Hold the right mouse button', pad: 'Hold [LT]', touch: 'FIRE aims by itself', done: (g, d, p) => g.explorer || d.aimed > 0.5 || g.inMaze() || p.lastShot > 0},
-  {title: 'ENTER THE MAZE', keys: 'Left click fires, [R] reloads, [1]-[4] change weapon', pad: '[RT] fires, [X] reloads, [LB] [RB] change weapon', touch: 'FIRE shoots, tap the weapon to change it', plain: 'Walk through the gate', done: g => g.inMaze()},
+  {title: 'ENTER THE MAZE', keys: 'Left click fires, [R] reloads, [1]-[4] change weapon', pad: '[RT] fires, [X] reloads, [LB] [RB] change weapon', touch: 'FIRE shoots, tap the weapon to change it', plain: 'Walk in through the gate - the clock starts inside', done: g => g.inMaze()},
   {title: 'FIND THE COIN', keys: 'Follow the beam of light and walk into the glowing case', done: (g, d) => d.coin || d.secured},
   {title: 'BRING IT OUT', keys: 'Leave through the gate - the map shows the way', done: (g, d) => d.secured}
 ];

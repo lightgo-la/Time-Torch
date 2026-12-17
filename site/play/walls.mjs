@@ -1,18 +1,33 @@
-// The walls of a maze as rectangles: sliding along them, bullets and lines of sight.
-import {CELL, WALL, WALL_HEIGHT} from './rules.mjs';
+// Everything solid as rectangles: the walls of the maze and the houses, trunks and posts of the city.
+// Sliding along them, bullets and lines of sight.
+import {CELL, WALL, WALL_HEIGHT, Rng} from './rules.mjs';
+import {cityPlan, SOUTH, SIDE} from './city.mjs';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-export const APRON = {x0: -17, x1: 0, y: 18}; // the paved ground in front of the gate
-const PAD = 5; // cells around the maze that can also hold walls
+export const APRON = {x0: -16, x1: 0, y: 18}; // the paved ground between the last street and the gate
+const X0 = SOUTH - 12, Y0 = -SIDE - 12, NONE = [];
+
+/** Trees in the green around a maze. */
+export function parkTrees(maze) {
+  const r = new Rng(4711 + maze.size), out = [], half = maze.size * CELL / 2, far = maze.size * CELL, count = 60 + maze.size * 2;
+  for (let k = 0; k < count; ++k) {
+    const x = -14 + r.unit() * (far + 36), y = (r.unit() * 2 - 1) * (SIDE - 4), size = 0.9 + 0.55 * r.unit(), turn = r.unit() * 6.28, tone = 0.8 + 0.5 * r.unit(), kind = r.range(3);
+    if (x < far + 4 && Math.abs(y) < Math.max(half, APRON.y) + 4) continue;
+    out.push({x, y, z: 0, size, turn, tone, kind});
+  }
+  return out;
+}
 
 export class Walls {
   constructor(maze) {
-    this.n = maze.size + 2 * PAD;
-    this.minY = maze.minY;
-    this.grid = Array.from({length: this.n * this.n}, () => []);
-    this.list = [];
+    this.north = maze.size * CELL + 24;
+    this.nx = Math.ceil((this.north + 12 - X0) / CELL);
+    this.ny = Math.ceil(-2 * Y0 / CELL);
+    this.grid = new Array(this.nx * this.ny).fill(NONE);
+    this.list = []; // of the maze; the city has its own list
+    this.trees = parkTrees(maze);
     const half = CELL / 2, w = WALL / 2;
-    const box = (x, y, sx, sy, h = WALL_HEIGHT, kind = 'wall') => this.add({x0: x - sx, x1: x + sx, y0: y - sy, y1: y + sy, h, kind});
+    const box = (x, y, sx, sy, h = WALL_HEIGHT, kind = 'wall') => { const b = {x0: x - sx, x1: x + sx, y0: y - sy, y1: y + sy, h, kind}; this.list.push(b); this.add(b); };
     for (let c = 0; c < maze.open.length; ++c) {
       const x = maze.x(c), y = maze.y(c);
       if (!maze.isOpen(c, 0)) box(x + half, y, w, half);
@@ -25,29 +40,31 @@ export class Walls {
       box(0, s * (half + 0.4), 0.4, 0.4, WALL_HEIGHT + 1.4, 'pillar');
       box(-0.7, s * 0.9, 0.11, 0.11, 0.95, 'bollard');
     }
-    // A low wall around the ground in front of the gate.
-    const A = APRON, mid = (A.x0 + A.x1) / 2, long = (A.x1 - A.x0) / 2, side = maze.size * CELL / 2;
-    box(A.x0, 0, 0.25, A.y, 0.9, 'kerb');
+    // A low wall on both sides of the ground in front of the gate.
+    const A = APRON, mid = (A.x0 + A.x1) / 2 + 0.5, long = (A.x1 - A.x0) / 2 - 0.5, side = maze.size * CELL / 2;
     for (const s of [-1, 1]) {
       box(mid, s * A.y, long, 0.25, 0.9, 'kerb');
       if (side < A.y) box(0, s * (side + A.y) / 2, 0.25, (A.y - side) / 2, 0.9, 'kerb');
     }
+    for (const b of cityPlan().solids) this.add(b);
+    for (const t of this.trees) { const q = 0.18 * t.size; this.add({x0: t.x - q, x1: t.x + q, y0: t.y - q, y1: t.y + q, h: 3, kind: 'post'}); }
   }
   add(b) {
-    this.list.push(b);
-    for (let i = this.ci(b.x0 - 0.6); i <= this.ci(b.x1 + 0.6); ++i)
-      for (let j = this.cj(b.y0 - 0.6); j <= this.cj(b.y1 + 0.6); ++j) this.grid[i * this.n + j].push(b);
+    for (let i = this.ci(b.x0 - 0.6); i <= this.ci(b.x1 + 0.6); ++i) for (let j = this.cj(b.y0 - 0.6); j <= this.cj(b.y1 + 0.6); ++j) {
+      const k = i * this.ny + j;
+      if (this.grid[k] === NONE) this.grid[k] = [b]; else this.grid[k].push(b);
+    }
   }
-  ci(x) { return clamp(Math.floor(x / CELL) + PAD, 0, this.n - 1); }
-  cj(y) { return clamp(Math.floor((y - this.minY) / CELL) + PAD, 0, this.n - 1); }
-  near(x, y) { return this.grid[this.ci(x) * this.n + this.cj(y)]; }
+  ci(x) { return clamp(Math.floor((x - X0) / CELL), 0, this.nx - 1); }
+  cj(y) { return clamp(Math.floor((y - Y0) / CELL), 0, this.ny - 1); }
+  near(x, y) { return this.grid[this.ci(x) * this.ny + this.cj(y)]; }
 
-  /** Moves a circle and slides along what is in the way. */
+  /** Moves a round body and slides along what it touches. The hedge around the world holds everybody. */
   move(o, dx, dy, r) {
-    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 0.15));
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / (r * 0.7)));
     for (let s = 0; s < steps; ++s) {
-      o.x += dx / steps;
-      o.y += dy / steps;
+      o.x = clamp(o.x + dx / steps, SOUTH + 1, this.north - 1);
+      o.y = clamp(o.y + dy / steps, -SIDE + 1, SIDE - 1);
       for (let pass = 0; pass < 2; ++pass) for (const b of this.near(o.x, o.y)) {
         const px = clamp(o.x, b.x0, b.x1), py = clamp(o.y, b.y0, b.y1), ex = o.x - px, ey = o.y - py, d = Math.hypot(ex, ey);
         if (d >= r) continue;
@@ -59,7 +76,7 @@ export class Walls {
   }
 
   /** First wall or floor on a ray: {t, n: [x, y, z]}; t = max and n = null when nothing is hit. */
-  ray(x, y, z, dx, dy, dz, max) {
+  ray(x, y, z, dx, dy, dz, max, thin = true) {
     let t = max, n = null;
     if (dz < 0 && -z / dz < t) { t = -z / dz; n = [0, 0, 1]; }
     const flat = Math.hypot(dx, dy), stride = 0.5 / Math.max(flat, 1e-6);
@@ -70,6 +87,7 @@ export class Walls {
       if (list === last) { if (flat < 1e-6) break; continue; }
       last = list;
       for (const b of list) {
+        if (!thin && b.kind === 'post') continue;
         let a = 0, e = t, axis = -1, sign = 0;
         if (Math.abs(dx) < 1e-9) { if (x < b.x0 || x > b.x1) continue; } else {
           const t0 = ((dx > 0 ? b.x0 : b.x1) - x) / dx, t1 = ((dx > 0 ? b.x1 : b.x0) - x) / dx;

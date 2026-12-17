@@ -1,5 +1,7 @@
-// Shapes and figures: a few round meshes, and people, machines, weapons and things put together from them.
+// Figures and things of one picture: people and machines from bodies.mjs, meshes from shapes.mjs, and small things made of round blocks.
 // A frame is 12 numbers: the three axes and the place. Figures look along x, their right hand is at +y, z is up.
+
+import {pose, skin} from './bodies.mjs';
 
 // ---- meshes ------------------------------------------------------------------------------------
 
@@ -19,14 +21,13 @@ function lathe(rings, sides = 18) {
   for (let k = 0; k + 1 < rings.length; ++k) for (let s = 0; s < sides; ++s) idx.push(k * w + s, k * w + s + 1, (k + 1) * w + s, k * w + s + 1, (k + 1) * w + s + 1, (k + 1) * w + s);
   return {pos, nrm, idx};
 }
-function ball(sides, rings, rough = 0) {
+function ball(sides, rings) {
   const list = [];
   for (let k = 0; k <= rings; ++k) { const a = k / rings * Math.PI; list.push([-Math.cos(a) / 2, Math.sin(a) / 2]); }
   const m = lathe(list, sides);
   for (let k = 0; k < m.pos.length; k += 3) {
     const [x, y, z] = m.pos.slice(k, k + 3), l = Math.hypot(x, y, z) || 1;
     for (let i = 0; i < 3; ++i) m.nrm[k + i] = m.pos[k + i] / l;
-    if (rough) { const f = 1 + rough * (Math.sin(x * 13 + z * 9) * Math.cos(y * 12 - z * 5) + 0.5 * Math.sin(x * 29) * Math.sin(y * 27 + z * 23)); for (let i = 0; i < 3; ++i) m.pos[k + i] *= f; }
   }
   return m;
 }
@@ -53,13 +54,7 @@ function block(e = 0.08) {
 export const MESHES = {
   box: block(),
   ball: ball(20, 14),
-  rod: lathe([[-0.5, 0], [-0.5, 0.46], [-0.47, 0.5], [0.47, 0.5], [0.5, 0.46], [0.5, 0]], 20),
-  // From z = 0 down to -1, thinner at the end.
-  limb: lathe([[0.07, 0], [0.055, 0.24], [0.02, 0.4], [-0.06, 0.5], [-0.28, 0.5], [-0.6, 0.43], [-0.9, 0.36], [-1, 0.32], [-1.04, 0.2], [-1.05, 0]], 14),
-  // From the hips (0) to the shoulders (1).
-  trunk: lathe([[-0.10, 0], [-0.09, 0.30, 0.36], [0, 0.42, 0.46], [0.14, 0.42, 0.44], [0.32, 0.385, 0.385], [0.55, 0.44, 0.45], [0.75, 0.48, 0.5], [0.88, 0.42, 0.49], [0.97, 0.28, 0.36], [1.02, 0.16, 0.17], [1.05, 0]], 22),
-  skull: lathe([[-0.56, 0], [-0.54, 0.15, 0.13], [-0.45, 0.27, 0.22], [-0.28, 0.38, 0.31], [-0.02, 0.45, 0.38], [0.22, 0.46, 0.39], [0.4, 0.35, 0.31], [0.49, 0.19, 0.17], [0.52, 0]], 20),
-  crown: ball(14, 10, 0.1)
+  rod: lathe([[-0.5, 0], [-0.5, 0.46], [-0.47, 0.5], [0.47, 0.5], [0.5, 0.46], [0.5, 0]], 20)
 };
 
 // ---- frames ------------------------------------------------------------------------------------
@@ -71,8 +66,6 @@ const move = (f, x, y, z) => [...f.slice(0, 9), ...at(f, x, y, z)];
 const tilt = (f, a) => { const c = Math.cos(a), s = Math.sin(a), o = f.slice(); for (let k = 0; k < 3; ++k) { o[k] = f[k] * c + f[6 + k] * s; o[6 + k] = f[6 + k] * c - f[k] * s; } return o; };
 const twist = (f, a) => { const c = Math.cos(a), s = Math.sin(a), o = f.slice(); for (let k = 0; k < 3; ++k) { o[k] = f[k] * c + f[3 + k] * s; o[3 + k] = f[3 + k] * c - f[k] * s; } return o; };
 const roll = (f, a) => { const c = Math.cos(a), s = Math.sin(a), o = f.slice(); for (let k = 0; k < 3; ++k) { o[3 + k] = f[3 + k] * c + f[6 + k] * s; o[6 + k] = f[6 + k] * c - f[3 + k] * s; } return o; };
-
-const frameScale = (f, k) => f.map((v, i) => i < 9 ? v * k : v);
 
 /** Collects the instances of a picture. */
 export class Scene {
@@ -89,195 +82,107 @@ export class Scene {
     }
     d[o + 15] = rough; d[o + 19] = metal;
   }
-  /** A limb from a to b (both in the frame). Returns its own frame: x forward, z towards a. */
-  limb(f, a, b, thick, color, rough, glow, metal, mesh = 'limb') {
+  /** A straight beam between two points. */
+  line(a, b, thick, color, glow) {
     const z = [a[0] - b[0], a[1] - b[1], a[2] - b[2]], l = Math.hypot(...z) || 1e-3;
     for (let k = 0; k < 3; ++k) z[k] /= l;
     let y = [-z[1] * z[0], 1 - z[1] * z[1], -z[1] * z[2]];
     const m = Math.hypot(...y) || 1;
     y = y.map(v => v / m);
-    const x = [y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]], g = [];
-    for (const v of [x, y, z]) for (let k = 0; k < 3; ++k) g.push(f[k] * v[0] + f[3 + k] * v[1] + f[6 + k] * v[2]);
-    g.push(...at(f, ...a));
-    if (mesh) this.put(mesh, g, 0, 0, 0, thick, thick, l, color, rough, glow, metal);
-    return g;
+    const x = [y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]];
+    this.put('box', [...x, ...y, ...z, ...a], 0, 0, -l / 2, thick, thick, l, color, 0.5, glow);
   }
 }
 const NONE = [0, 0, 0];
 
-/** Elbow or knee between two points: upper and lower length, and the side it bends to. */
-function joint(a, b, upper, lower, side) {
-  const d = b.map((v, k) => v - a[k]);
-  let l = Math.hypot(...d);
-  const most = (upper + lower) * 0.999;
-  if (l > most) { for (let k = 0; k < 3; ++k) b[k] = a[k] + d[k] * most / l; l = most; }
-  const n = d.map(v => v / (Math.hypot(...d) || 1)), t = (upper * upper - lower * lower + l * l) / (2 * l || 1), h = Math.sqrt(Math.max(0, upper * upper - t * t));
-  const s = side[0] * n[0] + side[1] * n[1] + side[2] * n[2], q = side.map((v, k) => v - n[k] * s), m = Math.hypot(...q) || 1;
-  return a.map((v, k) => v + n[k] * t + q[k] / m * h);
-}
+// ---- instances of the meshes in shapes.mjs -----------------------------------------------------
 
-// ---- weapons -----------------------------------------------------------------------------------
-
-const STEEL = [0.10, 0.10, 0.11], GREY = [0.22, 0.22, 0.24], WOOD = [0.26, 0.13, 0.05], PALE = [0.62, 0.63, 0.64];
-/** kind as in WEAPONS. The frame is at the grip, x along the barrel. */
-export function drawGun(s, f, kind) {
-  const bar = (x, y, z, sx, sy, sz, c = STEEL, metal = 0.6, rough = 0.45) => s.put('box', f, x, y, z, sx, sy, sz, c, rough, NONE, metal);
-  const tube = (x, z, l, r, c = STEEL) => s.put('rod', tilt(move(f, x, 0, z), Math.PI / 2), 0, 0, 0, r, r, l, c, 0.35, NONE, 0.8);
-  if (kind === 0) {
-    bar(0.09, 0, 0.055, 0.22, 0.032, 0.045, GREY); bar(0.07, 0, 0.022, 0.16, 0.028, 0.03); bar(-0.005, 0, -0.04, 0.05, 0.03, 0.11, [0.07, 0.06, 0.05], 0, 0.8);
-  } else if (kind === 1) {
-    bar(0.07, 0, 0.05, 0.36, 0.05, 0.075); tube(0.3, 0.055, 0.16, 0.025); bar(0, 0, -0.04, 0.045, 0.034, 0.12, [0.07, 0.07, 0.07], 0, 0.8); bar(0.14, 0, -0.07, 0.042, 0.03, 0.2, GREY); bar(-0.2, 0, 0.02, 0.2, 0.03, 0.05);
-  } else if (kind === 2) {
-    tube(0.34, 0.065, 0.62, 0.034); tube(0.28, 0.03, 0.46, 0.03); bar(0.26, 0, 0.028, 0.2, 0.052, 0.05, WOOD, 0, 0.6); bar(0.02, 0, 0.045, 0.24, 0.045, 0.07, GREY); bar(-0.24, 0, -0.005, 0.32, 0.04, 0.09, WOOD, 0, 0.6);
-  } else if (kind === 3) {
-    bar(0.04, 0, 0.05, 0.34, 0.05, 0.08, PALE, 0.2); bar(0.3, 0, 0.055, 0.28, 0.045, 0.055, GREY); tube(0.52, 0.06, 0.26, 0.022); bar(0.08, 0, -0.06, 0.06, 0.03, 0.18); bar(-0.02, 0, -0.04, 0.045, 0.034, 0.11, [0.07, 0.07, 0.07], 0, 0.8);
-    bar(-0.24, 0, 0.03, 0.26, 0.04, 0.1, PALE, 0.2); bar(0.06, 0, 0.115, 0.15, 0.028, 0.03);
-  } else {
-    bar(0.22, 0, 0.02, 0.36, 0.008, 0.05, [0.7, 0.72, 0.75], 0.9, 0.2); bar(0, 0, 0, 0.12, 0.03, 0.035, STEEL);
-  }
+/** Cars, trees, weapons: 12 numbers for the frame, a colour and a state for each. */
+export class Props {
+  constructor(names) { this.lists = Object.fromEntries(names.map(k => [k, {data: new Float32Array(16 * 16), n: 0}])); }
+  clear() { for (const k in this.lists) this.lists[k].n = 0; }
+  room(l) { if ((l.n + 1) * 16 > l.data.length) { const d = new Float32Array(l.data.length * 2); d.set(l.data); l.data = d; } return l.n++ * 16; }
+  put(name, f, tint = WHITE, state = 0) { const l = this.lists[name], o = this.room(l); l.data.set(made(f, tint, state), o); }
+  /** A row that was prepared with made(). */
+  add(name, row) { const l = this.lists[name], o = this.room(l); l.data.set(row, o); }
 }
-const FRONT_HAND = [[0.0, -0.02], [0.17, 0.0], [0.27, 0.0], [0.3, 0.02]]; // where the left hand holds each weapon
+const WHITE = [1, 1, 1];
+export const made = (f, tint = WHITE, state = 0) => [f[0], f[1], f[2], f[9], f[3], f[4], f[5], f[10], f[6], f[7], f[8], f[11], tint[0], tint[1], tint[2], state];
 
 // ---- people and machines -----------------------------------------------------------------------
 
-/** Joints of a walking, running or aiming body, 1.8 m tall. */
-function pose(o) {
-  const run = Math.min(1, Math.max(0, (o.speed - 3) / 3.5)), go = Math.min(1, o.speed / 1.6), phase = o.walked * 2 * Math.PI / (1.5 + run * 1.1), j = {};
-  const lean = o.aim ? 0.05 : 0.04 * go + 0.2 * run, bob = Math.abs(Math.sin(phase)) * 0.035 * go - (o.aim ? 0.05 : 0.02) - 0.03 * run;
-  j.hip = [0, 0, 0.94 + bob];
-  j.lean = lean;
-  const spine = z => [Math.sin(lean) * z, 0, j.hip[2] + Math.cos(lean) * z];
-  j.neck = spine(0.55);
-  j.head = spine(0.72);
-  for (const side of [-1, 1]) {
-    const leg = phase + (side > 0 ? 0 : Math.PI), reach = (0.28 + 0.2 * run) * go, lift = Math.max(0, Math.cos(leg)) * (0.1 + 0.26 * run) * go;
-    const hip = [0, side * 0.095, j.hip[2] - 0.02];
-    const ankle = [Math.sin(leg) * reach - 0.02 - lean * 0.15 + (o.aim && go < 0.1 ? side * -0.16 : 0), side * (0.1 + (o.aim ? 0.05 : 0)), 0.085 + lift];
-    const knee = joint(hip, ankle, 0.45, 0.44, [1, side * 0.12, 0]);
-    j[side > 0 ? 'legR' : 'legL'] = [hip, knee, ankle, Math.max(0, -Math.sin(leg)) * 0.5 * go * (lift > 0 ? 1 : 0.3)];
-    const shoulder = spine(0.47);
-    shoulder[1] = side * 0.2;
-    const swing = -Math.sin(leg) * (0.32 + 0.55 * run) * go, bend = 0.22 + 0.3 * go + 1.0 * run;
-    const elbow = [shoulder[0] + Math.sin(swing) * 0.28, shoulder[1] + side * 0.05, shoulder[2] - Math.cos(swing) * 0.28];
-    const hand = [elbow[0] + Math.sin(swing + bend) * 0.26, elbow[1] - side * 0.02 * (1 + run), elbow[2] - Math.cos(swing + bend) * 0.26];
-    j[side > 0 ? 'armR' : 'armL'] = [shoulder, elbow, hand];
+export const ROW = 51, ROWS = 128; // texels for a body, bodies in a picture
+const KINDS = ['woman', 'man', 'machine'];
+/** Bodies of one picture: their bones go into a texture, a row for each, sorted by mesh. */
+export class Crowd {
+  constructor() { this.data = new Float32Array(ROW * 4 * ROWS); this.list = []; this.groups = []; this.n = 0; }
+  clear() { this.list.length = 0; }
+  /** colors: six times four numbers, see BODY_FS. far: the simple mesh is enough. */
+  add(kind, far, place, bones, colors) { if (this.list.length < ROWS) this.list.push({key: KINDS.indexOf(kind) * 2 + (far ? 1 : 0), place, bones, colors}); }
+  finish() {
+    this.list.sort((a, b) => a.key - b.key);
+    this.groups = [];
+    this.n = this.list.length;
+    this.list.forEach((b, k) => {
+      const at = k * ROW * 4, last = this.groups[this.groups.length - 1];
+      skin(this.data, at, b.place, b.bones);
+      this.data.set(b.colors, at + 180);
+      if (last && last.key === b.key) ++last.n; else this.groups.push({key: b.key, kind: KINDS[b.key >> 1], far: b.key & 1, first: k, n: 1});
+    });
   }
-  if (o.gun >= 0) {
-    const kick = o.kick || 0;
-    if (o.aim || o.gun !== 4) {
-      const p = o.aim ? o.pitch || 0 : -0.55, c = Math.cos(p), s = Math.sin(p), y = o.aim ? 0.13 : 0.16, r = (o.aim ? (o.gun ? 0.3 : 0.48) : 0.2) - kick * 0.06, up = o.aim ? 1.38 : 1.06;
-      const right = [c * r + j.neck[0] * 0.5, y, up + bob + s * r], fore = FRONT_HAND[o.gun] || FRONT_HAND[0], left = [right[0] + c * fore[0] - s * fore[1], right[1] - 0.02 - (o.aim ? 0 : fore[0] * 0.35), right[2] + s * fore[0] + c * fore[1]];
-      j.armR = [j.armR[0], joint(j.armR[0], right, 0.28, 0.27, [-0.2, 0.7, -0.8]), right];
-      if (o.aim || o.gun) j.armL = [j.armL[0], joint(j.armL[0], left, 0.28, 0.27, [0.1, -0.6, -0.8]), left];
-      j.gun = [right, p + kick * 0.06, o.aim ? 0 : -0.35];
-    } else {
-      const s = kick, hand = [0.3 + 0.35 * s, 0.22 - 0.3 * s, 1.25 - 0.15 * s];
-      j.armR = [j.armR[0], joint(j.armR[0], hand, 0.28, 0.27, [-0.2, 0.7, -0.8]), hand];
-      j.gun = [hand, 0.5 - 0.9 * s, -0.5 * s];
-    }
-  }
-  return j;
 }
+const inside = (p, b) => { // frame b in the frame p
+  const o = [];
+  for (let k = 0; k < 9; k += 3) for (let i = 0; i < 3; ++i) o.push(p[i] * b[k] + p[3 + i] * b[k + 1] + p[6 + i] * b[k + 2]);
+  o.push(...at(p, b[9], b[10], b[11]));
+  return o;
+};
+const held = (props, f, j, gun) => { if (j.gun) props.put('gun' + gun, twist(tilt(move(f, ...j.gun.at), j.gun.pitch), j.gun.yaw)); };
+/** Falls on the back while down goes from 0 to 1. */
+const fallen = (f, down) => down ? move(tilt(f, Math.min(1, down) * 1.5), 0.0, 0, 0.13 * Math.min(1, down)) : f;
 
-const SKIN = [0.60, 0.33, 0.21], SHIRT = [0.66, 0.15, 0.035], JEANS = [0.07, 0.12, 0.25], HAIR = [0.20, 0.055, 0.025], SHOE = [0.07, 0.06, 0.06];
-
-/** Ember, the player. Falls back when down (0 to 1). */
-export function drawPlayer(s, f, o) {
-  if (o.down) f = move(tilt(f, o.down * 1.45), 0, 0, 0.12 * o.down);
-  const j = pose(o), body = tilt(move(f, ...j.hip), -j.lean), cloth = -1;
-  s.put('trunk', body, 0, 0, 0.02, 0.27, 0.40, 0.53, SHIRT, 0.85, NONE, cloth);
-  s.put('ball', body, -0.01, 0, -0.01, 0.275, 0.37, 0.24, JEANS, 0.85, NONE, cloth);
-  s.put('rod', body, 0, 0, 0.075, 0.245, 0.35, 0.035, [0.05, 0.03, 0.02], 0.6);
-  const head = frameScale(move(body, 0.02, 0, 0.69), 0.92);
-  s.put('rod', body, 0, 0, 0.57, 0.1, 0.1, 0.14, SKIN, 0.6);
-  s.put('skull', head, 0, 0, 0, 0.235, 0.235, 0.245, SKIN, 0.55);
-  // Short hair: the top, the back and the sides of the head, and a parting.
-  s.put('crown', head, -0.018, 0, 0.052, 0.225, 0.2, 0.178, HAIR, 0.7, NONE, cloth);
-  s.put('crown', head, -0.052, 0, -0.005, 0.155, 0.19, 0.2, HAIR, 0.7, NONE, cloth);
-  for (const [x, y, z, a] of [[0.062, -0.045, 0.1, 0.5], [0.066, 0.0, 0.106, 0.15], [0.056, 0.048, 0.1, -0.35]]) s.put('crown', roll(move(head, x, y, z), a), 0, 0, 0, 0.1, 0.085, 0.052, HAIR, 0.7, NONE, cloth);
-  for (const y of [-1, 1]) {
-    s.put('ball', head, 0.0, y * 0.092, -0.02, 0.045, 0.02, 0.06, SKIN, 0.6);
-    s.put('ball', head, 0.098, y * 0.036, 0.008, 0.018, 0.03, 0.016, [0.75, 0.72, 0.68], 0.3);
-    s.put('ball', head, 0.106, y * 0.036, 0.008, 0.008, 0.013, 0.013, [0.05, 0.04, 0.03], 0.2);
-    s.put('box', head, 0.104, y * 0.037, 0.032, 0.012, 0.042, 0.008, HAIR, 0.8);
+const EMBER = {shirt: [0.60, 0.145, 0.022], pants: [0.065, 0.12, 0.29], hair: [0.21, 0.045, 0.018], skin: [0.55, 0.31, 0.21]};
+/** Ember, the player. */
+export function drawPlayer(s, crowd, props, f, o) {
+  f = fallen(f, o.down);
+  const j = pose(o), c = EMBER;
+  crowd.add('woman', o.far, f, j.bones, [...c.shirt, 5, ...c.pants, 0, ...c.hair, 0, ...c.skin, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  if (!o.down) held(props, f, j, o.gun);
+  if (o.torch > 0.02) { // the burning hour glass in the left hand
+    const g = o.torch * (o.calm ? 2 : 3), h = move(f, ...j.left);
+    s.put('ball', h, 0.05, 0, 0.09, 0.085, 0.085, 0.08, [1, 0.6, 0.2], 0.4, [1.1 * g, 0.6 * g, 0.18 * g]);
+    s.put('ball', h, 0.05, 0, 0.155, 0.085, 0.085, 0.08, [1, 0.6, 0.2], 0.4, [0.7 * g, 0.36 * g, 0.1 * g]);
+    for (const z of [0.045, 0.2]) s.put('rod', h, 0.05, 0, z, 0.1, 0.1, 0.014, [0.5, 0.3, 0.08], 0.3, NONE, 0.8);
   }
-  s.put('ball', head, 0.115, 0, -0.02, 0.035, 0.026, 0.05, SKIN, 0.5);
-  s.put('ball', head, 0.1, 0, -0.065, 0.02, 0.052, 0.014, [0.5, 0.17, 0.14], 0.5);
-  for (const k of ['legR', 'legL']) {
-    const [hip, knee, ankle, toe] = j[k];
-    s.limb(f, hip, knee, 0.19, JEANS, 0.85, NONE, cloth);
-    s.limb(f, knee, ankle, 0.135, JEANS, 0.85, NONE, cloth);
-    const foot = tilt(move(f, ...ankle), -toe);
-    s.put('ball', foot, 0.05, 0, -0.035, 0.27, 0.105, 0.11, SHOE, 0.6);
-    s.put('box', foot, 0.05, 0, -0.072, 0.26, 0.095, 0.025, [0.5, 0.48, 0.45], 0.8);
-  }
-  for (const k of ['armR', 'armL']) {
-    const [shoulder, elbow, hand] = j[k];
-    s.put('ball', f, shoulder[0], shoulder[1] * 0.93, shoulder[2] - 0.012, 0.135, 0.13, 0.135, SHIRT, 0.85, NONE, cloth);
-    s.limb(f, shoulder, elbow, 0.118, SHIRT, 0.85, NONE, cloth);
-    const lower = s.limb(f, elbow, hand, 0.096, SHIRT, 0.85, NONE, cloth);
-    s.put('ball', lower, 0, 0, -0.29, 0.085, 0.06, 0.11, SKIN, 0.6);
-  }
-  if (j.gun && !o.down) drawGun(s, twist(tilt(move(f, ...j.gun[0]), j.gun[1]), j.gun[2]), o.gun);
-  if (o.torch > 0.01) { // the burning hour glass in the left hand
-    const h = move(f, ...j.armL[2]), g = o.torch * (o.calm ? 2 : 3);
-    s.put('ball', h, 0.03, -0.02, 0.04, 0.12, 0.12, 0.15, [1, 0.6, 0.2], 0.5, [1.0 * g, 0.55 * g, 0.16 * g]);
-  }
+}
+/** A passer-by or an officer (Person in traffic.mjs). */
+export function drawPerson(s, crowd, props, f, o, p) {
+  f = fallen(f, o.down);
+  const j = pose(o), wears = p.cop ? 2 : p.open ? 1 : 0;
+  crowd.add(p.woman ? 'woman' : 'man', o.far, f, j.bones, [...p.shirt, wears, ...p.pants, 0, ...p.hair, 0, ...p.skin, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  if (p.cop && !o.far2) props.put('cap', move(inside(f, j.bones[2]), 0.0, 0, 0.098), [0.02, 0.035, 0.11]);
+  if (o.gun >= 0 && !o.down) held(props, f, j, o.gun);
+  if (o.phone && !o.far) s.put('box', inside(f, j.bones[14]), 0.02, -0.02, -0.07, 0.012, 0.07, 0.14, [0.02, 0.02, 0.025], 0.2);
 }
 
 export const GLOWS = [[0.06, 0.62, 1], [1, 0.36, 0.02], [0.1, 1, 0.28], [0.62, 0.1, 1], [1, 0.68, 0.14]]; // the light tells the weapon
-
+const PLATES = [[0.60, 0.62, 0.65], [0.63, 0.59, 0.54], [0.55, 0.61, 0.56], [0.58, 0.55, 0.64], [0.030, 0.029, 0.031]], TRIMS = [[0.045, 0.07, 0.11], [0.11, 0.05, 0.02], [0.03, 0.09, 0.05], [0.07, 0.03, 0.11], [0.75, 0.47, 0.10]], GOLD = [0.95, 0.60, 0.14];
 /** A guard machine. o.type as in ROBBERS; off is 0 to 1 after it went down. */
-export function drawMachine(s, f, o) {
-  const boss = o.type === 4, off = o.off || 0;
-  if (off) f = move(tilt(f, Math.min(1, off * 2.4) * 1.5), 0, 0, 0.16 * Math.min(1, off * 2.4));
-  const j = pose(o), body = tilt(move(f, ...j.hip), -j.lean), P = o.plate, D = [0.035, 0.036, 0.04], gold = [0.62, 0.40, 0.10], trim = boss ? gold : P.map(v => v * 0.55);
-  const power = off ? Math.max(0, 0.5 - off * 2) : 1, g = GLOWS[o.type].map(v => v * 3.2 * power), eye = off ? [0.02, 0.02, 0.02] : o.hunting ? [7, 0.25, 0.1] : GLOWS[o.type].map(v => v * 4);
-  const plate = (fr, x, y, z, sx, sy, sz, c = P) => s.put('box', fr, x, y, z, sx, sy, sz, c, 0.38, o.flash ? [0.9, 0.7, 0.4] : NONE, 0.75);
-  s.put('trunk', body, 0, 0, 0.03, 0.22, 0.31, 0.5, D, 0.5, NONE, 0.5);
-  plate(body, 0.035, 0, 0.37, 0.23, 0.37, 0.25);
-  plate(body, 0.06, 0, 0.2, 0.17, 0.25, 0.11, trim);
-  plate(body, -0.09, 0, 0.36, 0.12, 0.28, 0.27, trim);
-  plate(body, 0.0, 0, 0.0, 0.2, 0.28, 0.13);
-  s.put('rod', tilt(move(body, 0.152, 0, 0.375), Math.PI / 2), 0, 0, 0, 0.085, 0.085, 0.02, D, 0.3, g);
-  for (const y of [-1, 1]) {
-    s.put('box', body, 0.152, y * 0.11, 0.36, 0.012, 0.012, 0.2, D, 0.4, g);
-    s.put('box', body, -0.153, y * 0.07, 0.36, 0.012, 0.014, 0.22, D, 0.4, g);
+export function drawMachine(s, crowd, props, f, o) {
+  const boss = o.type === 4, off = o.off || 0, power = off ? Math.max(0, 0.5 - off * 2) : 1, eye = off ? [0.02, 0.02, 0.02] : o.hunting ? [7, 0.25, 0.1] : GLOWS[o.type].map(v => v * 4);
+  f = fallen(f, off * 2.4);
+  const j = pose(o);
+  crowd.add('machine', o.far, f, j.bones, [...PLATES[o.type], 0, ...TRIMS[o.type], o.flash ? 1 : 0, 0, 0, 0, 0, 0, 0, 0, 0, ...GLOWS[o.type].map(v => v * 3.4 * power), 0, ...eye, boss ? 1 : 0]);
+  if (boss) { // the crown
+    const h = inside(f, j.bones[2]);
+    for (let k = 0; k < 7; ++k) { const a = (k - 3) * 0.62, r = roll(tilt(twist(move(h, -0.004, 0, 0.145), a), -0.16), 0); s.put('box', r, 0.094, 0, 0.03, 0.014, 0.036, k % 2 ? 0.05 : 0.08, GOLD, 0.25, [0.16, 0.085, 0.01], 0.9); }
   }
-  const head = move(body, 0.015, 0, 0.71);
-  s.put('rod', body, 0, 0, 0.55, 0.09, 0.09, 0.14, D, 0.4, NONE, 0.8);
-  s.put('skull', head, 0, 0, 0, 0.25, 0.25, 0.27, boss ? D : P, 0.3, NONE, 0.8);
-  s.put('box', head, 0.055, 0, 0.012, 0.135, 0.185, 0.036, D, 0.2, eye);
-  s.put('box', head, 0.075, 0, -0.07, 0.09, 0.11, 0.07, D, 0.5, NONE, 0.6);
-  for (const y of [-1, 1]) s.put('rod', roll(move(head, -0.01, y * 0.105, 0.005), Math.PI / 2), 0, 0, 0, 0.075, 0.075, 0.03, trim, 0.35, NONE, 0.8);
-  if (boss) for (const y of [-1, 0, 1]) plate(head, -0.01, y * 0.055, 0.15 - Math.abs(y) * 0.012, 0.09, 0.032, 0.075, gold);
-  else plate(head, -0.01, 0, 0.13, 0.16, 0.03, 0.035, trim);
-  for (const k of ['legR', 'legL']) {
-    const [hip, knee, ankle, toe] = j[k], side = k === 'legR' ? 1 : -1;
-    const up = s.limb(f, hip, knee, 0.15, D, 0.5, NONE, 0.5), low = s.limb(f, knee, ankle, 0.12, D, 0.5, NONE, 0.5);
-    plate(up, 0.035, side * 0.015, -0.2, 0.12, 0.15, 0.26);
-    s.put('box', up, 0.02, side * 0.095, -0.2, 0.014, 0.012, 0.2, D, 0.4, g);
-    s.put('ball', f, knee[0] + 0.03, knee[1], knee[2], 0.12, 0.12, 0.13, trim, 0.35, NONE, 0.8);
-    plate(low, 0.03, 0, -0.2, 0.12, 0.12, 0.28);
-    const foot = tilt(move(f, ...ankle), -toe);
-    plate(foot, 0.05, 0, -0.03, 0.27, 0.12, 0.095, trim);
-  }
-  for (const k of ['armR', 'armL']) {
-    const [shoulder, elbow, hand] = j[k], side = k === 'armR' ? 1 : -1;
-    s.put('ball', f, shoulder[0], shoulder[1] + side * 0.025, shoulder[2] + 0.015, 0.21, 0.19, 0.2, P, 0.35, NONE, 0.8);
-    s.limb(f, shoulder, elbow, 0.1, D, 0.5, NONE, 0.5);
-    const low = s.limb(f, elbow, hand, 0.09, D, 0.5, NONE, 0.5);
-    plate(low, 0, side * 0.012, -0.13, 0.1, 0.1, 0.2);
-    s.put('box', low, 0, side * 0.066, -0.13, 0.012, 0.012, 0.16, D, 0.4, g);
-    s.put('ball', low, 0, 0, -0.29, 0.08, 0.065, 0.1, D, 0.4, NONE, 0.6);
-  }
-  if (j.gun && !off) drawGun(s, twist(tilt(move(f, ...j.gun[0]), j.gun[1]), j.gun[2]), o.gun);
+  if (!off) held(props, f, j, o.gun);
 }
 
 // ---- things ------------------------------------------------------------------------------------
 
 const COIN = ['.#.#..', '####..', '.#..#.', '.#..#.', '.###..', '.#..#.', '.#..#.', '####..', '.#.#..'];
-const GOLD = [0.95, 0.60, 0.14];
 /** share: 0 for a whole coin, else the number of a piece (1 to 3). */
 export function drawCoin(s, f, size, share = 0) {
   const flat = tilt(f, Math.PI / 2), glow = [0.75, 0.40, 0.06];
@@ -296,7 +201,7 @@ export function drawCase(s, f, locked) {
   s.put('box', f, -0.325, 0, 0.27, 0.03, 0.2, 0.09, [0.05, 0.05, 0.05], 0.4, g);
   s.put('box', f, 0.325, 0, 0.27, 0.03, 0.2, 0.09, [0.05, 0.05, 0.05], 0.4, g);
 }
-export function drawThing(s, t, time) {
+export function drawThing(s, props, t, time) {
   const f = frame(t.x, t.y, 0.62 + Math.sin(time * 2.2 + t.x) * 0.06, time * 1.4 + t.y);
   if (t.kind === 'key') {
     s.put('box', f, 0, 0, 0.35, 0.03, 0.46, 0.3, GOLD, 0.25, [1.1, 0.62, 0.1], 0.8);
@@ -309,13 +214,7 @@ export function drawThing(s, t, time) {
     const c = [[0.4, 0.4, 0.42], [0.1, 0.32, 0.85], [0.85, 0.4, 0.05], [0.18, 0.55, 0.14]][t.weapon];
     s.put('box', f, 0, 0, -0.08, 0.22, 0.34, 0.18, c, 0.5, c.map(v => v * 0.5), 0.2);
     s.put('box', f, 0, 0, 0.02, 0.24, 0.36, 0.035, [0.06, 0.06, 0.06], 0.5);
-    drawGun(s, move(twist(f, Math.PI / 2), -0.08, 0, 0.16), t.weapon);
+    props.put('gun' + t.weapon, move(twist(f, Math.PI / 2), -0.08, 0, 0.16));
   }
-}
-export function drawTree(s, t) {
-  const f = frame(t.x, t.y, 0, t.turn, t.size);
-  s.put('limb', roll(f, Math.PI), 0, 0, 0, 0.34, 0.34, 2.6, [0.16, 0.10, 0.06], 0.95, NONE, -1);
-  for (const [x, y, z, d, c] of [[0, 0, 3.6, 2.9, 1], [0.8, 0.4, 3.1, 2.0, 0.85], [-0.7, 0.6, 3.2, 2.1, 0.92], [0.1, -0.9, 3.2, 2.0, 0.8], [0.1, 0.1, 4.6, 2.0, 1.12]])
-    s.put('crown', f, x, y, z, d, d, d * 0.86, [0.13 * c * t.tone, 0.25 * c, 0.055 * c], 0.95, NONE, -1);
 }
 export const put = {move, tilt, twist, roll};

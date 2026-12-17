@@ -1,7 +1,7 @@
 // Every sound is calculated while the game runs. There are no sound files.
 
 export class Sound {
-  constructor() { this.volume = 0.8; this.context = null; this.beat = 0; this.lit = null; }
+  constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; }
   /** Browsers allow sound only after a click or a key. */
   start() {
     if (!this.context) {
@@ -14,6 +14,9 @@ export class Sound {
       this.soft.frequency.value = 18000;
       this.out.connect(limit).connect(c.destination);
       this.soft.connect(this.out);
+      this.music = c.createGain();
+      this.music.gain.value = this.musicVolume;
+      this.music.connect(this.soft);
       this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
       const d = this.noise.getChannelData(0);
       for (let k = 0; k < d.length; ++k) d[k] = Math.random() * 2 - 1;
@@ -23,6 +26,7 @@ export class Sound {
     if (this.context.state === 'suspended') this.context.resume().catch(() => {});
   }
   pause() { if (this.context && this.context.state === 'running') this.context.suspend().catch(() => {}); }
+  setMusic(v) { this.musicVolume = v; if (this.music) this.music.gain.value = v; }
   setVolume(v) { this.volume = v; if (this.out) this.out.gain.value = v * v; }
 
   /** Where a sound comes from: volume by distance, left or right by the view. */
@@ -100,12 +104,39 @@ export class Sound {
       case 'rewind': this.hiss(own(0.5), t, 1.5, 0.5, 'bandpass', 5200, 220, 2); this.tone(own(0.3), t, 1.6, 0.6, 900, 70, 'sawtooth'); break;
       case 'torchOn': this.hiss(own(0.5), t, 0.5, 0.6, 'bandpass', 300, 2600, 1.4); this.tone(own(0.4), t, 0.7, 0.6, 320, 90); break;
       case 'torchOff': this.hiss(own(0.3), t, 0.4, 0.5, 'bandpass', 1800, 300, 1.4); this.tone(own(0.25), t, 0.4, 0.5, 110, 260); break;
+      case 'crash': { const to = this.place(e, ear, 0.75 * e.hard, 14); this.hiss(to, t, 0.35, 0.9, 'lowpass', 2600, 200); this.tone(to, t, 0.22, 0.9, 120, 45); this.hiss(to, t + 0.04, 0.3, 0.35, 'bandpass', 4200, 2600, 2); break; }
+      case 'door': this.hiss(this.place(e, ear, 0.4, 7), t, 0.09, 0.9, 'lowpass', 900, 160); this.tone(this.place(e, ear, 0.4, 7), t + 0.02, 0.1, 0.8, 110, 60); break;
+      case 'skid': this.hiss(own(0.22), t, 0.55, 0.8, 'bandpass', 1700, 1250, 6); this.hiss(own(0.14), t, 0.5, 0.8, 'bandpass', 2500, 1900, 7); break;
+      case 'wanted': for (let k = 0; k < e.level; ++k) { this.tone(own(0.2), t + k * 0.2, 0.09, 0.7, 880, 880, 'square'); this.tone(own(0.2), t + k * 0.2 + 0.09, 0.09, 0.7, 660, 660, 'square'); } break;
+      case 'arrested': this.hiss(own(0.35), t, 0.05, 0.8, 'bandpass', 3200, 2200, 4); this.hiss(own(0.35), t + 0.16, 0.05, 0.8, 'bandpass', 3400, 2300, 4); this.chord([392, 330, 262], 0.16); break;
       case 'click': this.tone(own(0.12), t, 0.05, 0.7, 700, 620, 'triangle'); break;
     }
   }
   chord(notes, gap, length = 0.7) {
     const t = this.context.currentTime + 0.002;
     notes.forEach((f, k) => { this.tone(this.place(null, null, 0.2, 1), t + k * gap, length, 0.7, f, f, 'triangle'); this.tone(this.place(null, null, 0.07, 1), t + k * gap, length * 0.6, 0.7, f * 2.01); });
+  }
+
+  /** Sounds that go on: the own engine, the nearest siren and the hum of the city. car: the own one; siren: {x, y} or null. */
+  streets(car, siren, city, ear) {
+    const c = this.context;
+    if (!c || c.state !== 'running') return;
+    if (!this.engine) {
+      const gain = (to = this.soft) => { const g = c.createGain(); g.gain.value = 0; g.connect(to); return g; }, osc = (type, to) => { const o = c.createOscillator(); o.type = type; o.connect(to); o.start(); return o; };
+      const loud = gain(), muffle = c.createBiquadFilter(), wail = gain(), way = c.createStereoPanner ? c.createStereoPanner() : c.createGain(), hum = gain(), low = c.createBiquadFilter(), air = c.createBufferSource();
+      muffle.type = low.type = 'lowpass'; muffle.Q.value = 2; low.frequency.value = 260;
+      muffle.connect(loud); way.connect(wail);
+      air.buffer = this.noise; air.loop = true; air.connect(low).connect(hum); air.start();
+      this.engine = {loud, muffle, a: osc('sawtooth', muffle), b: osc('square', muffle), wail, way, s: osc('triangle', way), hum};
+    }
+    const t = c.currentTime, e = this.engine, kmh = car ? car.fast * 3.6 : 0, pitch = 0.7 + Math.min(kmh, 159) / 40 % 1 * 0.65 + Math.min(kmh / 400, 0.4), to = (p, v, s = 0.05) => p.setTargetAtTime(v, t, s);
+    to(e.loud.gain, car ? 0.11 + 0.09 * Math.abs(car.throttle) : 0, 0.08);
+    to(e.a.frequency, 52 * pitch); to(e.b.frequency, 26.4 * pitch); to(e.muffle.frequency, 240 + 420 * pitch * (0.5 + Math.abs(car ? car.throttle : 0)));
+    to(e.hum.gain, city * 0.10, 0.5);
+    const dx = siren ? siren.x - ear.x : 0, dy = siren ? siren.y - ear.y : 0, d = Math.hypot(dx, dy);
+    to(e.wail.gain, siren ? 0.10 / (1 + (d / 28) ** 2) : 0, 0.1);
+    if (siren && e.way.pan) to(e.way.pan, d > 1 ? Math.max(-0.8, Math.min(0.8, (-dx * Math.sin(ear.yaw) + dy * Math.cos(ear.yaw)) / d)) : 0);
+    to(e.s.frequency, 980 + 380 * Math.sin(t * 2 * Math.PI / (d < 30 ? 0.36 : 2.6)), 0.03);
   }
 
   /** The clock in the walls: a tick, and a bass that comes when machines hunt. heat 0 to 1, glow of the torch 0 to 1. */
@@ -115,7 +146,7 @@ export class Sound {
     this.soft.frequency.setTargetAtTime(18000 - 16600 * glow, c.currentTime, 0.06);
     if (this.next < c.currentTime - 1) this.next = c.currentTime;
     while (this.next < c.currentTime + 0.15) {
-      const t = this.next, beat = this.beat++, step = beat % 16, tempo = (hurry ? 138 : 96 + 28 * heat) * (1 - 0.45 * glow), to = this.place(null, null, 1, 1);
+      const t = this.next, beat = this.beat++, step = beat % 16, tempo = (hurry ? 138 : 96 + 28 * heat) * (1 - 0.45 * glow), to = this.music;
       if (beat % 4 === 0) this.tone(to, t, 0.03, 0.035 + (hurry ? 0.06 : 0), beat % 8 ? 1500 : 2000, 1400, 'square');
       const bass = [55, 0, 0, 55, 0, 0, 65.4, 0, 55, 0, 0, 55, 0, 82.4, 73.4, 0][step];
       if (bass && heat > 0.05) this.tone(to, t, 0.24, 0.20 * heat, bass, bass * 0.98, 'sawtooth', 0.01);
