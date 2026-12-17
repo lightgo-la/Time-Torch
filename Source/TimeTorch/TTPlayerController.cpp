@@ -1,0 +1,194 @@
+#include "TTPlayerController.h"
+
+#include "EnhancedInputSubsystems.h"
+#include "InputKeyEventArgs.h"
+#include "Engine/LocalPlayer.h"
+#include "InputAction.h"
+#include "InputCoreTypes.h"
+#include "InputMappingContext.h"
+#include "InputModifiers.h"
+#include "InputTriggers.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+
+namespace
+{
+	UInputAction* MakeAction(UObject* Outer, const TCHAR* Name, EInputActionValueType Type)
+	{
+		UInputAction* Action = NewObject<UInputAction>(Outer, FName(Name));
+		Action->ValueType = Type;
+		return Action;
+	}
+
+	/** Maps a key; optional swizzle (key drives the Y axis) and negation (selected axes). */
+	void MapKey(UInputMappingContext* Context, UInputAction* Action, const FKey& Key, bool bToY = false, bool bNegate = false, bool bNegateYOnly = false)
+	{
+		FEnhancedActionKeyMapping& Mapping = Context->MapKey(Action, Key);
+		if (bToY)
+		{
+			UInputModifierSwizzleAxis* Swizzle = NewObject<UInputModifierSwizzleAxis>(Context);
+			Swizzle->Order = EInputAxisSwizzle::YXZ;
+			Mapping.Modifiers.Add(Swizzle);
+		}
+		if (bNegate || bNegateYOnly)
+		{
+			UInputModifierNegate* Negate = NewObject<UInputModifierNegate>(Context);
+			if (bNegateYOnly)
+			{
+				Negate->bX = false;
+				Negate->bY = true;
+				Negate->bZ = false;
+			}
+			Mapping.Modifiers.Add(Negate);
+		}
+	}
+
+	/** An analog trigger used as a button. Browsers (Pixel Streaming) report triggers only this way. */
+	void MapTriggerAxis(UInputMappingContext* Context, UInputAction* Action, const FKey& AxisKey)
+	{
+		UInputTriggerDown* Down = NewObject<UInputTriggerDown>(Context);
+		Down->ActuationThreshold = 0.4f;
+		Context->MapKey(Action, AxisKey).Triggers.Add(Down);
+	}
+}
+
+void ATTPlayerController::BeginPlay()
+{
+	Super::BeginPlay();
+	Menu.Init(this);
+	EnsureInput();
+	// Pixel Streaming reports mouse movement at twice its size; Web/start_web.ps1 passes -MouseScale=0.5.
+	float MouseScale = 1.f;
+	if (FParse::Value(FCommandLine::Get(), TEXT("MouseScale="), MouseScale))
+	{
+		MouseSensitivity *= FMath::Clamp(MouseScale, 0.05f, 10.f);
+	}
+	SetInputMode(FInputModeGameOnly());
+	bShowMouseCursor = false;
+}
+
+void ATTPlayerController::EnsureInput()
+{
+	if (!Context)
+	{
+		Context = NewObject<UInputMappingContext>(this, TEXT("IMC_TimeTorch"));
+
+		MoveAction = MakeAction(this, TEXT("IA_Move"), EInputActionValueType::Axis2D);
+		LookAction = MakeAction(this, TEXT("IA_Look"), EInputActionValueType::Axis2D);
+		LookStickAction = MakeAction(this, TEXT("IA_LookStick"), EInputActionValueType::Axis2D);
+		JumpAction = MakeAction(this, TEXT("IA_Jump"), EInputActionValueType::Boolean);
+		SprintAction = MakeAction(this, TEXT("IA_Sprint"), EInputActionValueType::Boolean);
+		FireAction = MakeAction(this, TEXT("IA_Fire"), EInputActionValueType::Boolean);
+		AimAction = MakeAction(this, TEXT("IA_Aim"), EInputActionValueType::Boolean);
+		InteractAction = MakeAction(this, TEXT("IA_Interact"), EInputActionValueType::Boolean);
+		ThrottleAction = MakeAction(this, TEXT("IA_Throttle"), EInputActionValueType::Axis1D);
+		SteerAction = MakeAction(this, TEXT("IA_Steer"), EInputActionValueType::Axis1D);
+		HandbrakeAction = MakeAction(this, TEXT("IA_Handbrake"), EInputActionValueType::Boolean);
+		ReloadAction = MakeAction(this, TEXT("IA_Reload"), EInputActionValueType::Boolean);
+		Weapon1Action = MakeAction(this, TEXT("IA_Weapon1"), EInputActionValueType::Boolean);
+		Weapon2Action = MakeAction(this, TEXT("IA_Weapon2"), EInputActionValueType::Boolean);
+		Weapon3Action = MakeAction(this, TEXT("IA_Weapon3"), EInputActionValueType::Boolean);
+		Weapon4Action = MakeAction(this, TEXT("IA_Weapon4"), EInputActionValueType::Boolean);
+		NextWeaponAction = MakeAction(this, TEXT("IA_NextWeapon"), EInputActionValueType::Boolean);
+		PrevWeaponAction = MakeAction(this, TEXT("IA_PrevWeapon"), EInputActionValueType::Boolean);
+
+		// On foot
+		MapKey(Context, MoveAction, EKeys::W, /*bToY=*/true);
+		MapKey(Context, MoveAction, EKeys::S, /*bToY=*/true, /*bNegate=*/true);
+		MapKey(Context, MoveAction, EKeys::D);
+		MapKey(Context, MoveAction, EKeys::A, false, /*bNegate=*/true);
+		MapKey(Context, MoveAction, EKeys::Gamepad_Left2D);
+		MapKey(Context, LookAction, EKeys::Mouse2D);
+		MapKey(Context, LookStickAction, EKeys::Gamepad_Right2D);
+		MapKey(Context, JumpAction, EKeys::SpaceBar);
+		MapKey(Context, JumpAction, EKeys::Gamepad_FaceButton_Bottom);
+		MapKey(Context, SprintAction, EKeys::LeftShift);
+		MapKey(Context, SprintAction, EKeys::Gamepad_LeftThumbstick);
+		MapKey(Context, FireAction, EKeys::LeftMouseButton);
+		MapKey(Context, FireAction, EKeys::Gamepad_RightTrigger);
+		MapTriggerAxis(Context, FireAction, EKeys::Gamepad_RightTriggerAxis);
+		MapKey(Context, AimAction, EKeys::RightMouseButton);
+		MapKey(Context, AimAction, EKeys::Gamepad_LeftTrigger);
+		MapTriggerAxis(Context, AimAction, EKeys::Gamepad_LeftTriggerAxis);
+		MapKey(Context, InteractAction, EKeys::F);
+		MapKey(Context, InteractAction, EKeys::Gamepad_FaceButton_Top);
+		MapKey(Context, ReloadAction, EKeys::R);
+		MapKey(Context, ReloadAction, EKeys::Gamepad_FaceButton_Left);
+		MapKey(Context, Weapon1Action, EKeys::One);
+		MapKey(Context, Weapon2Action, EKeys::Two);
+		MapKey(Context, Weapon3Action, EKeys::Three);
+		MapKey(Context, Weapon4Action, EKeys::Four);
+		MapKey(Context, NextWeaponAction, EKeys::MouseScrollUp);
+		MapKey(Context, NextWeaponAction, EKeys::Gamepad_RightShoulder);
+		MapKey(Context, PrevWeaponAction, EKeys::MouseScrollDown);
+		MapKey(Context, PrevWeaponAction, EKeys::Gamepad_LeftShoulder);
+
+		// Driving
+		MapKey(Context, ThrottleAction, EKeys::W);
+		MapKey(Context, ThrottleAction, EKeys::Up);
+		MapKey(Context, ThrottleAction, EKeys::S, false, true);
+		MapKey(Context, ThrottleAction, EKeys::Down, false, true);
+		MapKey(Context, ThrottleAction, EKeys::Gamepad_RightTriggerAxis);
+		MapKey(Context, ThrottleAction, EKeys::Gamepad_LeftTriggerAxis, false, true);
+		MapKey(Context, SteerAction, EKeys::D);
+		MapKey(Context, SteerAction, EKeys::Right);
+		MapKey(Context, SteerAction, EKeys::A, false, true);
+		MapKey(Context, SteerAction, EKeys::Left, false, true);
+		MapKey(Context, SteerAction, EKeys::Gamepad_LeftX);
+		MapKey(Context, HandbrakeAction, EKeys::SpaceBar);
+		MapKey(Context, HandbrakeAction, EKeys::Gamepad_FaceButton_Bottom);
+	}
+
+	if (!bContextRegistered)
+	{
+		if (ULocalPlayer* LP = GetLocalPlayer())
+		{
+			if (UEnhancedInputLocalPlayerSubsystem* Subsystem = LP->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
+			{
+				Subsystem->AddMappingContext(Context, 0);
+				bContextRegistered = true;
+			}
+		}
+	}
+}
+
+bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+	// In a window and in the browser the first click only captures the mouse. Firing on it would put a
+	// bullet into the street and the police on the player before the game has even started.
+	const double Now = FPlatformTime::Seconds();
+	const bool bIdle = Now - LastInputTime > WakeClickIdleSeconds;
+	// Tiny axis changes are the jitter that comes with the click itself, not the player playing.
+	const bool bStick = Params.Key.IsAnalog() && Params.Key.IsGamepadKey() && FMath::Abs(Params.AmountDepressed) > 0.4f;
+	if (!Params.Key.IsAnalog() || bStick || FMath::Abs(Params.AmountDepressed) > 2.f)
+	{
+		LastInputTime = Now;
+		bGamepad = Params.Key.IsGamepadKey();
+	}
+	if (Menu.IsOpen())
+	{
+		Menu.HandleKey(Params.Key, Params.Event, Params.AmountDepressed);
+		return true;
+	}
+	if (Params.Event == IE_Pressed && (Params.Key == EKeys::Escape || Params.Key == EKeys::P || Params.Key == EKeys::Gamepad_Special_Right))
+	{
+		Menu.Open(ETTScreen::Pause);
+		return true;
+	}
+	if (bIdle && Params.Key == EKeys::LeftMouseButton && Params.Event == IE_Pressed)
+	{
+		return true;
+	}
+	return Super::InputKey(Params);
+}
+
+void ATTPlayerController::ApplyLook(float YawDelta, float PitchDelta)
+{
+	YawDelta *= LookSpeed;
+	PitchDelta *= LookSpeed * (bInvertY ? -1.f : 1.f);
+	FRotator Rot = GetControlRotation();
+	Rot.Yaw = FRotator::NormalizeAxis(Rot.Yaw + YawDelta);
+	Rot.Pitch = FMath::Clamp<double>(FRotator::NormalizeAxis(Rot.Pitch + PitchDelta), -65.0, 55.0);
+	Rot.Roll = 0.f;
+	SetControlRotation(Rot);
+}

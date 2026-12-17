@@ -1,0 +1,496 @@
+#include "TTHumanBase.h"
+
+#include "AnimationRuntime.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/DamageEvents.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/Paths.h"
+#include "TTArt.h"
+#include "TTEffects.h"
+#include "TTHumanAnim.h"
+#include "TTShared.h"
+#include "TTVehicle.h"
+
+ATTHumanBase::ATTHumanBase()
+{
+	PrimaryActorTick.bCanEverTick = true;
+
+	UCapsuleComponent* Capsule = GetCapsuleComponent();
+	Capsule->InitCapsuleSize(34.f, 90.f);
+	// People behind the player must not push the camera into the player's head.
+	Capsule->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+
+	USkeletalMeshComponent* Skin = GetMesh();
+	Skin->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -90.f), FRotator(0.f, -90.f, 0.f));
+	Skin->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Skin->SetGenerateOverlapEvents(false);
+	Skin->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+	Skin->bEnableUpdateRateOptimizations = true;
+
+	auto MakePart = [this, Skin](const TCHAR* Name)
+	{
+		UStaticMeshComponent* Part = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+		Part->SetupAttachment(Skin);
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetGenerateOverlapEvents(false);
+		Part->SetCanEverAffectNavigation(false);
+		Part->SetVisibility(false);
+		return Part;
+	};
+	Cap = MakePart(TEXT("Cap"));
+	Head = MakePart(TEXT("Head"));
+	Gun = MakePart(TEXT("Gun"));
+
+	bUseControllerRotationYaw = false;
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	Move->bOrientRotationToMovement = true;
+	Move->RotationRate = FRotator(0.f, 540.f, 0.f);
+	Move->MaxWalkSpeed = 160.f;
+	Move->MaxStepHeight = 45.f;
+	Move->JumpZVelocity = 520.f;
+	Move->AirControl = 0.3f;
+}
+
+void ATTHumanBase::BeginPlay()
+{
+	Super::BeginPlay();
+	Health = MaxHealth;
+
+	const int32 Type = BodyType >= 0 ? BodyType : FMath::RandRange(0, 1);
+	const TCHAR* Path = Type == 1 ? TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple") : TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
+	USkeletalMesh* Body = UTTHumanAnim::LoadAnimations() ? LoadObject<USkeletalMesh>(nullptr, Path) : nullptr;
+	if (!Body)
+	{
+		// The template characters were not copied into the project: a plain figure keeps the game playable.
+		UStaticMeshComponent* Figure = NewObject<UStaticMeshComponent>(this);
+		Figure->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TT::CylinderPath()));
+		Figure->SetRelativeScale3D(FVector(0.4f, 0.4f, 1.7f));
+		Figure->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Figure->SetupAttachment(GetCapsuleComponent());
+		Figure->RegisterComponent();
+		return;
+	}
+	USkeletalMeshComponent* Skin = GetMesh();
+	Skin->SetSkeletalMeshAsset(Body);
+	Skin->SetAnimInstanceClass(UTTHumanAnim::StaticClass());
+
+	if (HairColor.A < 0.f)
+	{
+		static const FLinearColor Hairs[] = {FLinearColor(0.012f, 0.009f, 0.008f), FLinearColor(0.035f, 0.018f, 0.01f), FLinearColor(0.11f, 0.055f, 0.025f),
+			FLinearColor(0.33f, 0.21f, 0.09f), FLinearColor(0.22f, 0.21f, 0.2f), FLinearColor(0.16f, 0.045f, 0.015f)};
+		HairColor = Hairs[FMath::RandRange(0, static_cast<int32>(UE_ARRAY_COUNT(Hairs)) - 1)];
+	}
+	if (ShortSleeves < 0.f)
+	{
+		ShortSleeves = FMath::RandBool() ? 1.f : 0.f;
+	}
+	const TCHAR* Textures[2][2][2] = {
+		{{TEXT("Manny/T_Manny_01_BN"), TEXT("Manny/T_Manny_01_MRA")}, {TEXT("Manny/T_Manny_02_BN"), TEXT("Manny/T_Manny_02_MRA")}},
+		{{TEXT("Quinn/T_Quinn_01_N"), TEXT("Quinn/T_Quinn_01_MRA")}, {TEXT("Quinn/T_Quinn_02_N"), TEXT("Quinn/T_Quinn_02_MRA")}}};
+	BodyMIDs.Reset();
+	for (int32 Slot = 0; Slot < FMath::Min(2, Skin->GetNumMaterials()); ++Slot)
+	{
+		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(TTArt::Material(bAndroid ? TEXT("M_Android") : TEXT("M_Person")), this);
+		for (int32 K = 0; K < 2; ++K)
+		{
+			const FString Name = Textures[Type][Slot][K];
+			const FString Full = FString::Printf(TEXT("/Game/Characters/Mannequins/Textures/%s.%s"), *Name, *FPaths::GetCleanFilename(Name));
+			if (UTexture* Texture = LoadObject<UTexture>(nullptr, *Full))
+			{
+				MID->SetTextureParameterValue(K == 0 ? TEXT("Normal") : TEXT("MRA"), Texture);
+			}
+		}
+		Skin->SetMaterial(Slot, MID);
+		BodyMIDs.Add(MID);
+	}
+	ApplyColors();
+
+	if (bAndroid)
+	{
+		DressAsMachine();
+	}
+
+	// The cap sits on the crown of the head in the reference pose and then follows the head bone.
+	const FReferenceSkeleton& Skeleton = Body->GetRefSkeleton();
+	const int32 HeadIndex = Skeleton.FindBoneIndex(TEXT("head"));
+	if (HeadIndex != INDEX_NONE)
+	{
+		const FTransform HeadAt = FAnimationRuntime::GetComponentSpaceTransform(Skeleton, Skeleton.GetRefBonePose(), HeadIndex);
+		const FTransform Wanted(FRotator(0.f, 90.f, 0.f), FVector(0.f, 1.2f, 176.5f));
+		Cap->SetStaticMesh(TTArt::Mesh(TEXT("SM_Cap")));
+		Cap->AttachToComponent(Skin, FAttachmentTransformRules::KeepRelativeTransform, TEXT("head"));
+		Cap->SetRelativeTransform(Wanted.GetRelativeTransform(HeadAt));
+
+		// The head meshes are modelled in the space of the reference pose, with the pivot 165 cm up.
+		static const TCHAR* Names[2][3] = {{TEXT("M0"), TEXT("M1"), TEXT("M2")}, {TEXT("F0"), TEXT("F1"), TEXT("F2")}};
+		const FString Name = TEXT("SM_Head_") + (HeadName.IsEmpty() ? FString(Names[Type][FMath::RandRange(0, 2)]) : HeadName);
+		if (UStaticMesh* HeadMesh = TTArt::IsAvailable() && !bAndroid ? TTArt::Mesh(*Name) : nullptr)
+		{
+			Head->SetStaticMesh(HeadMesh);
+			Head->AttachToComponent(Skin, FAttachmentTransformRules::KeepRelativeTransform, TEXT("head"));
+			Head->SetRelativeTransform(FTransform(FVector(0.f, 0.f, 165.f)).GetRelativeTransform(HeadAt));
+			Head->SetVisibility(true);
+			FaceMID = UMaterialInstanceDynamic::Create(TTArt::Material(TEXT("M_Face")), this);
+			static const FLinearColor Irises[] = {FLinearColor(0.13f, 0.07f, 0.035f), FLinearColor(0.07f, 0.04f, 0.02f), FLinearColor(0.16f, 0.22f, 0.28f), FLinearColor(0.14f, 0.17f, 0.08f)};
+			FaceMID->SetVectorParameterValue(TEXT("Iris"), Irises[FMath::RandRange(0, 3)]);
+			FaceMID->SetScalarParameterValue(TEXT("Stubble"), Type == 0 ? FMath::FRandRange(0.f, 0.8f) : 0.f);
+			FaceMID->SetScalarParameterValue(TEXT("Phase"), FMath::FRand());
+			FaceMID->SetScalarParameterValue(TEXT("Talk"), Talking);
+			Head->SetMaterial(0, FaceMID);
+		}
+		ApplyColors();
+	}
+	Gun->AttachToComponent(Skin, FAttachmentTransformRules::KeepRelativeTransform, TEXT("HandGrip_R"));
+	SetGun(GunLook);
+	SetCap(CapColor);
+}
+
+UStaticMeshComponent* ATTHumanBase::AddBodyPart(const TCHAR* MeshName, FName Bone, const FVector* Origin, bool bMirror)
+{
+	USkeletalMeshComponent* Skin = GetMesh();
+	const FReferenceSkeleton& Skeleton = Skin->GetSkeletalMeshAsset()->GetRefSkeleton();
+	const int32 Index = Skeleton.FindBoneIndex(Bone);
+	if (Index == INDEX_NONE || !TTArt::IsAvailable())
+	{
+		return nullptr;
+	}
+	const FTransform BoneAt = FAnimationRuntime::GetComponentSpaceTransform(Skeleton, Skeleton.GetRefBonePose(), Index);
+	UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(this);
+	Part->SetStaticMesh(TTArt::Mesh(MeshName));
+	Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Part->SetGenerateOverlapEvents(false);
+	Part->SetCanEverAffectNavigation(false);
+	Part->SetupAttachment(Skin, Bone);
+	Part->SetRelativeTransform(FTransform(FQuat::Identity, Origin ? *Origin : BoneAt.GetLocation(), FVector(bMirror ? -1.f : 1.f, 1.f, 1.f)).GetRelativeTransform(BoneAt));
+	Part->RegisterComponent();
+	AddInstanceComponent(Part);
+	return Part;
+}
+
+void ATTHumanBase::DressAsMachine()
+{
+	for (UStaticMeshComponent* Old : MachineParts)
+	{
+		if (Old)
+		{
+			Old->DestroyComponent();
+		}
+	}
+	MachineParts.Reset();
+	LightMIDs.Reset();
+	auto Lit = [this](UStaticMeshComponent* Part) -> UMaterialInstanceDynamic*
+	{
+		if (!Part || Part->GetNumMaterials() < 2)
+		{
+			return nullptr;
+		}
+		UMaterialInstanceDynamic* MID = TTArt::Make(this, TEXT("M_Solid"), FLinearColor::White, {0.3f, 0.f, 6.f});
+		Part->SetMaterial(1, MID);
+		MachineParts.Add(Part);
+		return MID;
+	};
+	const FString Tail = bBossBody ? TEXT("_Boss") : TEXT("");
+	const FVector Neck(0.f, 0.f, 165.f), Chest(0.f, 0.f, 130.f);
+	VisorMID = Lit(AddBodyPart(bBossBody ? TEXT("SM_Android_Boss") : TEXT("SM_Android_Head"), TEXT("head"), &Neck, false));
+	for (UStaticMeshComponent* Part : {AddBodyPart(*(TEXT("SM_Android_Chest") + Tail), TEXT("spine_05"), &Chest, false),
+		AddBodyPart(*(TEXT("SM_Android_Shoulder") + Tail), TEXT("upperarm_l"), nullptr, false), AddBodyPart(*(TEXT("SM_Android_Shoulder") + Tail), TEXT("upperarm_r"), nullptr, true)})
+	{
+		if (UMaterialInstanceDynamic* MID = Lit(Part))
+		{
+			LightMIDs.Add(MID);
+		}
+	}
+}
+
+void ATTHumanBase::SetMachineLights(const FLinearColor& BodyGlow, const FLinearColor& Visor, float VisorPower)
+{
+	for (UMaterialInstanceDynamic* MID : BodyMIDs)
+	{
+		MID->SetVectorParameterValue(TEXT("Glow"), BodyGlow);
+		MID->SetVectorParameterValue(TEXT("Plate"), PlateColor);
+	}
+	for (UMaterialInstanceDynamic* MID : LightMIDs)
+	{
+		MID->SetVectorParameterValue(TT::ColorParam(), BodyGlow);
+		MID->SetScalarParameterValue(TEXT("Emissive"), VisorPower * 0.8f);
+	}
+	if (VisorMID)
+	{
+		VisorMID->SetVectorParameterValue(TT::ColorParam(), Visor);
+		VisorMID->SetScalarParameterValue(TEXT("Emissive"), VisorPower);
+	}
+}
+
+void ATTHumanBase::SetTalking(float Amount)
+{
+	if (Amount != Talking)
+	{
+		Talking = Amount;
+		if (FaceMID)
+		{
+			FaceMID->SetScalarParameterValue(TEXT("Talk"), Talking);
+		}
+	}
+}
+
+void ATTHumanBase::SetCap(const FLinearColor& Color)
+{
+	CapColor = Color;
+	Cap->SetVisibility(Color.A >= 0.f && Cap->GetStaticMesh());
+	TTArt::Tint(Cap, 0, Color);
+}
+
+void ATTHumanBase::SetGun(ETTGunLook Look)
+{
+	GunLook = Look;
+	const TCHAR* Path = nullptr;
+	FVector Scale(1.f);
+	switch (Look)
+	{
+	case ETTGunLook::Pistol: Path = TEXT("/Game/Weapons/Pistol/Meshes/SM_Pistol.SM_Pistol"); break;
+	case ETTGunLook::SMG: Path = TEXT("/Game/Weapons/Rifle/Meshes/SM_Rifle.SM_Rifle"); Scale = FVector(0.95f, 0.62f, 0.85f); break;
+	case ETTGunLook::Shotgun: Path = TEXT("/Game/Weapons/GrenadeLauncher/Meshes/SM_GrenadeLauncher.SM_GrenadeLauncher"); break;
+	case ETTGunLook::Rifle: Path = TEXT("/Game/Weapons/Rifle/Meshes/SM_Rifle.SM_Rifle"); break;
+	case ETTGunLook::Knife: Path = TEXT("/Engine/BasicShapes/Cone.Cone"); Scale = FVector(0.025f, 0.05f, 0.26f); break;
+	default: break;
+	}
+	UStaticMesh* GunMesh = Path ? LoadObject<UStaticMesh>(nullptr, Path) : nullptr;
+	Gun->SetStaticMesh(GunMesh);
+	Gun->SetVisibility(GunMesh != nullptr);
+	Gun->SetRelativeScale3D(Scale);
+	const bool bKnife = Look == ETTGunLook::Knife;
+	Gun->SetRelativeLocationAndRotation(bKnife ? FVector(0.f, 8.f, 2.f) : FVector::ZeroVector, bKnife ? FRotator(0.f, 0.f, 90.f) : FRotator::ZeroRotator);
+	if (bKnife && GunMesh)
+	{
+		Gun->SetMaterial(0, TTArt::Make(this, TEXT("M_Solid"), FLinearColor(0.5f, 0.5f, 0.52f), {0.25f, 0.9f}));
+	}
+	else
+	{
+		Gun->EmptyOverrideMaterials();
+	}
+}
+
+FVector ATTHumanBase::GetMuzzleLocation() const
+{
+	if (!Gun->GetStaticMesh() || !Gun->IsVisible())
+	{
+		return GetActorLocation() + GetActorForwardVector() * 45.f + FVector(0.f, 0.f, 45.f);
+	}
+	const FBox Box = Gun->GetStaticMesh()->GetBoundingBox();
+	return Gun->GetComponentTransform().TransformPosition(FVector(0.f, Box.Max.Y, Box.Max.Z - 3.5f));
+}
+
+void ATTHumanBase::ShowShot()
+{
+	Recoil = 1.f;
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->MuzzleFlash(GetMuzzleLocation(), GetActorForwardVector());
+	}
+}
+
+void ATTHumanBase::SetBodyColors(const FLinearColor& Shirt, const FLinearColor& Pants, const FLinearColor& Skin)
+{
+	ShirtColor = Shirt;
+	PantsColor = Pants;
+	SkinColor = Skin;
+	ApplyColors();
+}
+
+void ATTHumanBase::ApplyColors()
+{
+	for (UMaterialInstanceDynamic* MID : BodyMIDs)
+	{
+		MID->SetVectorParameterValue(TEXT("Shirt"), ShirtColor);
+		MID->SetVectorParameterValue(TEXT("Pants"), PantsColor);
+		MID->SetVectorParameterValue(TEXT("Skin"), SkinColor);
+		MID->SetScalarParameterValue(TEXT("Suit"), bSuit ? 1.f : 0.f);
+		MID->SetVectorParameterValue(TEXT("Tie"), TieColor);
+		MID->SetScalarParameterValue(TEXT("OpenJacket"), bOpenJacket ? 1.f : 0.f);
+		MID->SetScalarParameterValue(TEXT("ShortSleeves"), ShortSleeves);
+	}
+	if (FaceMID)
+	{
+		FaceMID->SetVectorParameterValue(TEXT("Skin"), SkinColor);
+		FaceMID->SetVectorParameterValue(TEXT("Hair"), HairColor);
+	}
+}
+
+void ATTHumanBase::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (DownTimer > 0.f && !bDead)
+	{
+		DownTimer -= DeltaSeconds;
+		if (DownTimer <= 0.f)
+		{
+			DownTimer = 0.f;
+			Health = MaxHealth;
+			GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+			GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+			OnGotUp();
+		}
+	}
+	Recoil = FMath::Max(0.f, Recoil - DeltaSeconds * 7.f);
+
+	if (UTTHumanAnim* Anim = Cast<UTTHumanAnim>(GetMesh()->GetAnimInstance()))
+	{
+		const FVector Velocity = GetVelocity();
+		FTTHumanPose& Pose = Anim->Pose;
+		// Longer legs take longer steps.
+		Pose.Speed = static_cast<float>(Velocity.Size2D() / GetActorScale3D().Z);
+		Pose.Direction = Pose.Speed > 10.f ? static_cast<float>(FRotator::NormalizeAxis(Velocity.Rotation().Yaw - GetActorRotation().Yaw)) : 0.f;
+		Pose.bAiming = bWantsAimPose && GunLook != ETTGunLook::None;
+		Pose.bLongGun = GunLook == ETTGunLook::Rifle || GunLook == ETTGunLook::Shotgun || GunLook == ETTGunLook::SMG;
+		Pose.AimPitch = GetAimPitch();
+		Pose.Recoil = Recoil;
+		Pose.bInAir = GetCharacterMovement()->IsFalling();
+		Pose.bDown = bDead || IsDown();
+		Pose.DownVariant = DownVariant;
+	}
+}
+
+void ATTHumanBase::ChooseDownVariant(const FVector& From)
+{
+	const FVector Local = GetActorTransform().InverseTransformVectorNoScale((From - GetActorLocation()).GetSafeNormal2D());
+	if (FMath::Abs(Local.X) >= FMath::Abs(Local.Y))
+	{
+		static const int32 Fronts[3] = {0, 4, 5};
+		DownVariant = Local.X >= 0.f ? Fronts[FMath::RandRange(0, 2)] : 1;
+	}
+	else
+	{
+		DownVariant = Local.Y < 0.f ? 2 : 3;
+	}
+}
+
+void ATTHumanBase::KnockDown(const FVector& From, float Seconds)
+{
+	if (bDead)
+	{
+		return;
+	}
+	if (!IsDown())
+	{
+		ChooseDownVariant(From);
+	}
+	DownTimer = FMath::Max(DownTimer, Seconds);
+	bWantsAimPose = false;
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+}
+
+FVector ATTHumanBase::GetAimPoint() const
+{
+	return GetActorLocation() + FVector(0.f, 0.f, (bDead || IsDown() ? -60.f : 35.f) * GetActorScale3D().Z);
+}
+
+float ATTHumanBase::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	if (bDead || IsDown() || DamageAmount <= 0.f)
+	{
+		return 0.f;
+	}
+	const float Applied = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+	Health = FMath::Max(0.f, Health - Applied);
+	const bool bKilled = Health <= 0.f;
+	OnDamaged(Applied, EventInstigator, DamageCauser, bKilled);
+	if (bKilled && !bDead)
+	{
+		const FVector From = DamageCauser ? DamageCauser->GetActorLocation() : GetActorLocation() + GetActorForwardVector();
+		if (IsProtected())
+		{
+			KnockDown(From, FMath::FRandRange(3.5f, 5.f));
+			return Applied;
+		}
+		ChooseDownVariant(From);
+		Die(EventInstigator);
+	}
+	return Applied;
+}
+
+void ATTHumanBase::HitByVehicle(ATTVehicle* Vehicle, float Speed)
+{
+	if (bDead || !Vehicle)
+	{
+		return;
+	}
+	AController* Driver = Vehicle->GetController();
+	const float Damage = Speed > 900.f ? MaxHealth * 2.f : Speed * 0.08f;
+	FDamageEvent Event;
+	TakeDamage(Damage, Event, Driver, Vehicle);
+	if (!bDead && !IsDown())
+	{
+		FVector Away = GetActorLocation() - Vehicle->GetActorLocation();
+		Away.Z = 0.f;
+		LaunchCharacter(Away.GetSafeNormal() * FMath::Min(Speed, 900.f) + FVector(0, 0, 280.f), true, true);
+	}
+}
+
+void ATTHumanBase::Die(AController* Killer)
+{
+	if (bDead)
+	{
+		return;
+	}
+	bDead = true;
+	Health = 0.f;
+	bWantsAimPose = false;
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	Move->StopMovementImmediately();
+	Move->DisableMovement();
+	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// The anim instance plays the fall.
+}
+
+void ATTHumanBase::Revive()
+{
+	bDead = false;
+	Health = MaxHealth;
+	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	DownTimer = 0.f;
+}
+
+float ATTHumanBase::MoveTowards(const FVector& Target, float DeltaSeconds)
+{
+	FVector To = Target - GetActorLocation();
+	To.Z = 0.f;
+	const float Dist = To.Size();
+	if (Dist < 1.f)
+	{
+		return Dist;
+	}
+	FVector Dir = To / Dist;
+	if (AvoidTime > 0.f)
+	{
+		AvoidTime -= DeltaSeconds;
+		Dir = Dir.RotateAngleAxis(75.f * AvoidSign, FVector::UpVector);
+	}
+	AddMovementInput(Dir, 1.f);
+
+	// Unstick: if we barely move while trying to, side-step for a moment.
+	const float Speed = GetVelocity().Size2D();
+	if (Speed < 25.f)
+	{
+		StuckTime += DeltaSeconds;
+		if (StuckTime > 0.7f)
+		{
+			StuckTime = 0.f;
+			AvoidTime = 1.0f;
+			AvoidSign = FMath::RandBool() ? 1.f : -1.f;
+		}
+	}
+	else
+	{
+		StuckTime = 0.f;
+	}
+	return Dist;
+}

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Play Time Torch in the browser</title>
+<meta name="description" content="The vault mazes of Time Torch, playable at once: 25 levels, guard machines and a torch that slows the clock. No download, no account.">
+<meta property="og:title" content="Play Time Torch in the browser">
+<meta property="og:description" content="Burn a little time. Bring the coin home. No download, no account.">
+<meta property="og:image" content="https://lightgo-la.github.io/Time-Torch/img/play.jpg">
+<meta property="og:url" content="https://lightgo-la.github.io/Time-Torch/play/">
+<meta name="theme-color" content="#12151c">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2312151c'/%3E%3Cpath d='M8 6h16L16 16l8 10H8l8-10z' fill='%23ffc46b'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="play.css">
+<script type="module" src="main.mjs"></script>
+</head>
+<body>
+<canvas id="view" aria-label="Game picture"></canvas>
+
+<div id="hud" hidden>
+  <div id="hurtFrom"></div>
+  <div id="cross"><i></i><i></i><i></i><i></i></div>
+  <div id="hitMark"></div>
+  <div id="goals"></div>
+  <section id="job" class="plate">
+    <h2 id="jobName"></h2>
+    <p id="objective"></p>
+    <p id="numbers"><b id="clock"></b> <span id="par"></span> <span id="foes"></span></p>
+  </section>
+  <section id="mapBox" class="plate"><canvas id="map" width="440" height="440" aria-label="Map"></canvas></section>
+  <section id="self" class="plate">
+    <div class="bar" id="health"><span>HEALTH</span><i></i><b></b></div>
+    <div class="bar" id="torch"><span>TIME TORCH</span><i></i><b></b></div>
+  </section>
+  <section id="gun" class="plate"><span id="gunName"></span><b id="mag"></b><span id="reserve"></span></section>
+  <div id="message" role="status"></div>
+  <div id="lesson" class="plate"><small></small><h2></h2><p></p></div>
+  <div id="radio" class="plate" role="status"><b></b><p></p></div>
+  <div id="result" class="plate"></div>
+  <div id="touch" hidden>
+    <div id="stick"><i></i></div>
+    <button id="tTorch">TORCH</button><button id="tFire">FIRE</button><button id="tGun">WEAPON</button><button id="tMenu" aria-label="Menu">II</button>
+  </div>
+</div>
+<div id="menu"><div id="page"><noscript><h1>Time Torch</h1><p>The game needs JavaScript.</p></noscript></div></div>
+</body>
+</html>

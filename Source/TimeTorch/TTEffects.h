@@ -1,0 +1,86 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "TTEffects.generated.h"
+
+class UInstancedStaticMeshComponent;
+class UPointLightComponent;
+class USoundAttenuation;
+class USoundBase;
+
+/**
+ * All short-lived effects of the game: sparks, dust, tracers, muzzle flashes and one-shot sounds.
+ * Particles are instances of two meshes that are updated once per frame, so a shot never spawns an actor.
+ * Nothing here draws blood: hits on people are amber sparks, like everything the Time Torch touches.
+ */
+UCLASS()
+class TIMETORCH_API ATTEffects : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ATTEffects();
+
+	static ATTEffects* Get(const UObject* WorldContext);
+
+	virtual void Tick(float DeltaSeconds) override;
+
+	void Tracer(const FVector& From, const FVector& To, const FLinearColor& Color);
+	void MuzzleFlash(const FVector& Where, const FVector& Direction);
+	/** The player asked for calm effects: no muzzle flashes, no blinking police lights. */
+	bool IsCalm() const;
+	/** Bullet on a surface: sparks and a puff of dust. */
+	void Impact(const FVector& Where, const FVector& Normal, bool bPerson);
+	/** Sparks in the colour of the torch rising from a person who is sent home. */
+	void TimeBurst(const FVector& Where, int32 Count = 46);
+	void Smoke(const FVector& Where, const FVector& Velocity, float Size, float Life, float Alpha = 0.35f);
+
+	/** Plays /Game/TT/Audio/<Name>; silent when the sound has not been generated. */
+	void Play(const TCHAR* Name, const FVector& Where, float Volume = 1.f, float Pitch = 1.f);
+	void Play2D(const TCHAR* Name, float Volume = 1.f, float Pitch = 1.f);
+	static USoundBase* Sound(const TCHAR* Name);
+	USoundAttenuation* GetAttenuation() const { return Attenuation; }
+
+	int32 GetParticleCount() const { return Sparks.Num() + Puffs.Num(); }
+
+protected:
+	virtual void BeginPlay() override;
+
+private:
+	struct FParticle
+	{
+		FVector Location = FVector::ZeroVector;
+		FVector Velocity = FVector::ZeroVector;
+		float Age = 0.f;
+		float Life = 1.f;
+		float Size = 1.f;
+		/** Length of a streak along its velocity; 0 = round. */
+		float Length = 0.f;
+		float Gravity = 0.f;
+		float Alpha = 1.f;
+		float Growth = 0.f;
+	};
+
+	void AddSpark(const FVector& Where, const FVector& Velocity, float Life, float Size, float Length, float Gravity);
+	void Update(TArray<FParticle>& Particles, UInstancedStaticMeshComponent* Layer, int32 Capacity, float DeltaSeconds);
+
+	static constexpr int32 MaxSparks = 320;
+	static constexpr int32 MaxPuffs = 96;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> SparkLayer;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> SmokeLayer;
+
+	UPROPERTY(VisibleAnywhere, Category = "Effects")
+	TObjectPtr<UPointLightComponent> Flash;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundAttenuation> Attenuation;
+
+	TArray<FParticle> Sparks;
+	TArray<FParticle> Puffs;
+	float FlashTime = 0.f;
+};

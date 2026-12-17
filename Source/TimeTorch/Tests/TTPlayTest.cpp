@@ -1,0 +1,984 @@
+// Plays the real game world: traffic, driving, the maze mission, robbers, police and respawning.
+// Needs a running game, so it is run with Scripts/play_test.ps1 (UnrealEditor -game), not in the editor.
+#include "Misc/AutomationTest.h"
+
+#include "Engine/DamageEvents.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Engine/Engine.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "InputKeyEventArgs.h"
+#include "TTBitcoinBox.h"
+#include "TTCityGenerator.h"
+#include "TTEffects.h"
+#include "TTGameMode.h"
+#include "TTMazeMission.h"
+#include "TTPedestrian.h"
+#include "TTPickup.h"
+#include "TTPlayerCharacter.h"
+#include "TTPlayerController.h"
+#include "TTPoliceOfficer.h"
+#include "TTProfile.h"
+#include "TTRobber.h"
+#include "TTShared.h"
+#include "TTStoryDirector.h"
+#include "TTVehicle.h"
+#include "TTWantedSystem.h"
+#include "UnrealClient.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace
+{
+	UWorld* FindGameWorld()
+	{
+		for (const FWorldContext& Context : GEngine->GetWorldContexts())
+		{
+			if (Context.World() && Context.World()->IsGameWorld() && ATTGameMode::Get(Context.World()))
+			{
+				return Context.World();
+			}
+		}
+		return nullptr;
+	}
+
+	/** A list of steps; each runs its Begin once, then waits Seconds of game time, then runs its End. */
+	struct FStep
+	{
+		FString Name;
+		TFunction<void()> Begin;
+		float Seconds = 0.f;
+		TFunction<void()> End;
+	};
+
+	struct FPlay : public TSharedFromThis<FPlay>
+	{
+		FAutomationTestBase* Test = nullptr;
+		UWorld* World = nullptr;
+		ATTGameMode* GM = nullptr;
+		TArray<FStep> Steps;
+		int32 Index = 0;
+		bool bBegun = false;
+		double StepStart = 0.0;
+		/** Menus pause the world, so their test counts real seconds. */
+		bool bRealTime = false;
+		double Clock() const { return bRealTime ? FPlatformTime::Seconds() : World->GetTimeSeconds(); }
+
+		TMap<TWeakObjectPtr<ATTVehicle>, FVector> CarStart;
+		TMap<TWeakObjectPtr<ATTPedestrian>, FVector> PedStart;
+		TWeakObjectPtr<ATTVehicle> Car;
+		FVector Mark = FVector::ZeroVector;
+		float HealthMark = 0.f;
+		float LowestHealth = 0.f;
+		int32 PedCount = 0;
+
+		int32 CountPeds() const
+		{
+			int32 N = 0;
+			for (TActorIterator<ATTPedestrian> It(World); It; ++It) N += It->IsDead() ? 0 : 1;
+			return N;
+		}
+
+		ATTPlayerCharacter* Player() const { return GM->GetPlayerCharacter(); }
+
+		void Key(const FKey& K, EInputEvent Event) const
+		{
+			if (APlayerController* PC = World->GetFirstPlayerController())
+			{
+				PC->InputKey(FInputKeyEventArgs::CreateSimulated(K, Event, Event == IE_Pressed ? 1.f : 0.f));
+			}
+		}
+
+		/** A stick or trigger position; it stays there until the next call, as on a real gamepad. */
+		void Axis(const FKey& K, float Value) const
+		{
+			if (APlayerController* PC = World->GetFirstPlayerController())
+			{
+				PC->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, K, Value, 0.016f, 1, 0u));
+			}
+		}
+
+		void Teleport(const FVector& Where, float Yaw = 0.f) const
+		{
+			Player()->SetActorLocationAndRotation(Where, FRotator(0.f, Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+			Player()->GetCharacterMovement()->StopMovementImmediately();
+			World->GetFirstPlayerController()->SetControlRotation(FRotator(0.f, Yaw, 0.f));
+		}
+
+		void Check(const TCHAR* What, bool bOk, const FString& Detail) const
+		{
+			UE_LOG(LogTemp, Display, TEXT("PLAYTEST %s: %s (%s)"), bOk ? TEXT("ok  ") : TEXT("FAIL"), What, *Detail);
+			Test->TestTrue(FString::Printf(TEXT("%s (%s)"), What, *Detail), bOk);
+		}
+
+		/** Returns true when all steps are done. */
+		bool Tick()
+		{
+			if (!Steps.IsValidIndex(Index))
+			{
+				return true;
+			}
+			FStep& Step = Steps[Index];
+			if (!bBegun)
+			{
+				bBegun = true;
+				StepStart = Clock();
+				if (Step.Begin) Step.Begin();
+			}
+			if (Clock() - StepStart < Step.Seconds)
+			{
+				return false;
+			}
+			if (Step.End) Step.End();
+			++Index;
+			bBegun = false;
+			return false;
+		}
+	};
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FTTPlayCommand, TSharedPtr<FPlay>, Play);
+bool FTTPlayCommand::Update() { return Play->Tick(); }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTPlayTest, "TimeTorch.Play.World",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTPlayTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World))
+	{
+		return false;
+	}
+	P->GM = ATTGameMode::Get(P->World);
+	if (!TestNotNull(TEXT("player character"), P->Player()))
+	{
+		return false;
+	}
+	FPlay* S = P.Get();
+	// Nothing may interrupt the scripted part; the combat step turns damage on.
+	S->Player()->SetCanBeDamaged(false);
+
+	// ---- taking control ----------------------------------------------------------------------
+	S->Steps.Add({TEXT("first click"), [S]() { S->Key(EKeys::LeftMouseButton, IE_Pressed); }, 0.5f, [S]()
+	{
+		S->Key(EKeys::LeftMouseButton, IE_Released);
+		const int32 Mag = S->Player()->GetAmmo(TTWeapons::Weapon::Pistol).Mag;
+		S->Check(TEXT("the click that takes control does not fire"), Mag == 12 && S->GM->Wanted->GetWantedLevel() == 0, FString::Printf(TEXT("%d rounds"), Mag));
+		S->Mark.X = S->World->GetFirstPlayerController()->GetControlRotation().Yaw;
+		S->World->GetFirstPlayerController()->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, EKeys::MouseX, 100.f, 0.016f, 1, 0u));
+	}});
+	S->Steps.Add({TEXT("look"), nullptr, 0.5f, [S]()
+	{
+		const ATTPlayerController* PC = Cast<ATTPlayerController>(S->World->GetFirstPlayerController());
+		const float Turned = FRotator::NormalizeAxis(PC->GetControlRotation().Yaw - S->Mark.X);
+		S->Check(TEXT("mouse turns the view by MouseSensitivity per count"), FMath::IsNearlyEqual(Turned, 100.f * PC->MouseSensitivity, 0.5f), FString::Printf(TEXT("%.1f degrees for 100 counts"), Turned));
+	}});
+
+	// ---- the Time Torch ----------------------------------------------------------------------
+	S->Steps.Add({TEXT("torch"), [S]() { S->Key(EKeys::Q, IE_Pressed); }, 0.4f, [S]()
+	{
+		const float World = S->World->GetWorldSettings()->GetEffectiveTimeDilation();
+		const float Own = World * S->Player()->CustomTimeDilation;
+		S->Check(TEXT("holding Q slows the world, the player less"), FMath::IsNearlyEqual(World, 0.32f, 0.02f) && FMath::IsNearlyEqual(Own, 0.8f, 0.03f), FString::Printf(TEXT("world %.2f, player %.2f"), World, Own));
+		S->Check(TEXT("the torch burns fuel"), S->GM->Story->GetTorch().Fuel < 0.95, FString::Printf(TEXT("%.2f left"), S->GM->Story->GetTorch().Fuel));
+		S->Key(EKeys::Q, IE_Released);
+	}});
+	S->Steps.Add({TEXT("torch off"), nullptr, 0.8f, [S]()
+	{
+		S->Check(TEXT("time runs normally again"), S->World->GetWorldSettings()->GetEffectiveTimeDilation() > 0.99f && S->Player()->CustomTimeDilation < 1.01f, FString());
+	}});
+
+	// ---- the city is alive -----------------------------------------------------------------
+	S->Steps.Add({TEXT("traffic"), [S]()
+	{
+		for (TActorIterator<ATTVehicle> It(S->World); It; ++It)
+		{
+			if (It->HasAIDriver()) S->CarStart.Add(*It, It->GetActorLocation());
+		}
+		for (TActorIterator<ATTPedestrian> It(S->World); It; ++It) S->PedStart.Add(*It, It->GetActorLocation());
+	}, 25.f, [S]()
+	{
+		S->Check(TEXT("player stands on the ground"), S->Player()->GetCharacterMovement()->IsMovingOnGround(), S->Player()->GetActorLocation().ToCompactString());
+		int32 Moved = 0, Flipped = 0, Fallen = 0;
+		for (const auto& Pair : S->CarStart)
+		{
+			const ATTVehicle* V = Pair.Key.Get();
+			if (!V) continue;
+			Moved += FVector::Dist2D(V->GetActorLocation(), Pair.Value) > 1000.f ? 1 : 0;
+			Flipped += V->IsUpsideDown() ? 1 : 0;
+			Fallen += V->GetActorLocation().Z < -100.f ? 1 : 0;
+		}
+		S->Check(TEXT("cars drive"), S->CarStart.Num() >= 20 && Moved >= S->CarStart.Num() * 3 / 4, FString::Printf(TEXT("%d of %d moved 10 m"), Moved, S->CarStart.Num()));
+		S->Check(TEXT("cars stay upright on the road"), Flipped == 0 && Fallen == 0, FString::Printf(TEXT("%d flipped, %d fallen"), Flipped, Fallen));
+		int32 Walked = 0, PedsFallen = 0, PedsDead = 0;
+		for (const auto& Pair : S->PedStart)
+		{
+			const ATTPedestrian* V = Pair.Key.Get();
+			if (!V) continue;
+			Walked += FVector::Dist2D(V->GetActorLocation(), Pair.Value) > 300.f ? 1 : 0;
+			PedsFallen += V->GetActorLocation().Z < -100.f ? 1 : 0;
+			PedsDead += V->IsDead() ? 1 : 0;
+		}
+		S->Check(TEXT("pedestrians walk"), S->PedStart.Num() >= 40 && Walked >= S->PedStart.Num() * 3 / 4 && PedsFallen == 0, FString::Printf(TEXT("%d of %d walked 3 m, %d fallen"), Walked, S->PedStart.Num(), PedsFallen));
+		S->Check(TEXT("traffic does not run people over by itself"), PedsDead <= 2, FString::Printf(TEXT("%d dead"), PedsDead));
+	}});
+
+	// ---- driving, with real key presses on the empty grass strip south of the city -----------
+	S->Steps.Add({TEXT("enter car"), [S]()
+	{
+		for (TActorIterator<ATTVehicle> It(S->World); It; ++It)
+		{
+			if (!It->HasAIDriver() && !It->IsPolice()) { S->Car = *It; break; }
+		}
+		if (!S->Car.IsValid()) return;
+		const double X = -(TTLogic::HalfExtent + TTLogic::RoadWidth * 0.5 + 300.0);
+		S->Car->SetActorLocationAndRotation(FVector(X, -22000.0, 90.0), FRotator(0.f, 90.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+		S->Teleport(FVector(X + 250.0, -22000.0, 120.0));
+	}, 1.5f, [S]()
+	{
+		S->Key(EKeys::F, IE_Pressed);
+	}});
+	S->Steps.Add({TEXT("accelerate"), [S]() { S->Key(EKeys::F, IE_Released); S->Key(EKeys::W, IE_Pressed); }, 7.f, [S]()
+	{
+		const ATTVehicle* V = S->Car.Get();
+		S->Check(TEXT("F puts the player in the car"), V && V->GetPlayerDriver() == S->Player(), V ? V->GetName() : TEXT("no parked car"));
+		if (!V) return;
+		S->Check(TEXT("W accelerates"), V->GetSpeedKmh() > 80.f && V->GetSpeedKmh() < 200.f, FString::Printf(TEXT("%.0f km/h after 7 s"), V->GetSpeedKmh()));
+		S->Check(TEXT("car tracks straight"), FMath::Abs(FRotator::NormalizeAxis(V->GetActorRotation().Yaw - 90.f)) < 6.f && !V->IsUpsideDown(), FString::Printf(TEXT("yaw %.1f"), V->GetActorRotation().Yaw));
+		S->Key(EKeys::W, IE_Released);
+		S->Key(EKeys::S, IE_Pressed);
+	}});
+	S->Steps.Add({TEXT("brake"), nullptr, 2.f, [S]()
+	{
+		S->Key(EKeys::S, IE_Released);
+		S->Key(EKeys::SpaceBar, IE_Pressed);
+	}});
+	S->Steps.Add({TEXT("stop"), nullptr, 2.f, [S]()
+	{
+		S->Check(TEXT("brakes stop the car"), S->Car.IsValid() && S->Car->GetSpeedKmh() < 15.f, FString::Printf(TEXT("%.0f km/h"), S->Car.IsValid() ? S->Car->GetSpeedKmh() : -1.f));
+		S->Key(EKeys::SpaceBar, IE_Released);
+		S->Key(EKeys::F, IE_Pressed);
+	}});
+	S->Steps.Add({TEXT("leave car"), [S]() { S->Key(EKeys::F, IE_Released); }, 1.5f, [S]()
+	{
+		const float Dist = S->Car.IsValid() ? FVector::Dist2D(S->Player()->GetActorLocation(), S->Car->GetActorLocation()) : -1.f;
+		S->Check(TEXT("F leaves the car"), !S->Player()->IsInVehicle() && S->Player()->GetCharacterMovement()->IsMovingOnGround() && Dist > 100.f && Dist < 500.f, FString::Printf(TEXT("%.0f cm from the car"), Dist));
+	}});
+
+	// ---- gamepad, on the same empty strip -----------------------------------------------------
+	// The browser reports the triggers only as axes (never as button presses), so only the axes are used here.
+	S->Steps.Add({TEXT("left stick"), [S]()
+	{
+		S->Mark = S->Player()->GetActorLocation();
+		S->World->GetFirstPlayerController()->SetControlRotation(FRotator(0.f, 90.f, 0.f));
+		S->Axis(EKeys::Gamepad_LeftY, 1.f);
+	}, 1.f, [S]()
+	{
+		S->Axis(EKeys::Gamepad_LeftY, 0.f);
+		const FVector Moved = S->Player()->GetActorLocation() - S->Mark;
+		S->Check(TEXT("gamepad: left stick walks forward"), Moved.Y > 200.f, Moved.ToCompactString());
+		S->Axis(EKeys::Gamepad_RightX, 1.f);
+	}});
+	S->Steps.Add({TEXT("right stick"), nullptr, 0.5f, [S]()
+	{
+		S->Axis(EKeys::Gamepad_RightX, 0.f);
+		const float Turned = FRotator::NormalizeAxis(S->World->GetFirstPlayerController()->GetControlRotation().Yaw - 90.f);
+		S->Check(TEXT("gamepad: right stick turns right"), Turned > 20.f, FString::Printf(TEXT("%.0f degrees"), Turned));
+		S->Key(EKeys::Gamepad_FaceButton_Bottom, IE_Pressed);
+	}});
+	S->Steps.Add({TEXT("A"), nullptr, 0.3f, [S]()
+	{
+		S->Key(EKeys::Gamepad_FaceButton_Bottom, IE_Released);
+		S->Check(TEXT("gamepad: A jumps"), S->Player()->GetCharacterMovement()->IsFalling(), FString::Printf(TEXT("%.0f cm/s up"), S->Player()->GetVelocity().Z));
+		S->Axis(EKeys::Gamepad_LeftTriggerAxis, 1.f);
+	}});
+	S->Steps.Add({TEXT("LT"), nullptr, 1.2f, [S]()
+	{
+		S->Check(TEXT("gamepad: LT aims"), S->Player()->IsAiming(), FString());
+		S->Axis(EKeys::Gamepad_RightTriggerAxis, 1.f);
+	}});
+	S->Steps.Add({TEXT("RT"), nullptr, 0.6f, [S]()
+	{
+		const int32 Mag = S->Player()->GetAmmo(TTWeapons::Weapon::Pistol).Mag;
+		S->Check(TEXT("gamepad: holding RT fires the pistol once"), Mag == 11, FString::Printf(TEXT("%d rounds"), Mag));
+		S->Axis(EKeys::Gamepad_RightTriggerAxis, 0.f);
+		S->Axis(EKeys::Gamepad_LeftTriggerAxis, 0.f);
+		S->Key(EKeys::Gamepad_FaceButton_Left, IE_Pressed);
+	}});
+	S->Steps.Add({TEXT("X"), nullptr, 3.f, [S]()
+	{
+		S->Key(EKeys::Gamepad_FaceButton_Left, IE_Released);
+		const int32 Mag = S->Player()->GetAmmo(TTWeapons::Weapon::Pistol).Mag;
+		S->Check(TEXT("gamepad: X reloads, LT released stops aiming"), Mag == 12 && !S->Player()->IsAiming(), FString::Printf(TEXT("%d rounds"), Mag));
+		if (S->Car.IsValid()) S->Teleport(S->Car->GetExitLocation(true) + FVector(0.f, 0.f, 60.f));
+	}});
+	S->Steps.Add({TEXT("to car"), nullptr, 0.7f, [S]() { S->Key(EKeys::Gamepad_FaceButton_Top, IE_Pressed); }});
+	S->Steps.Add({TEXT("Y"), nullptr, 0.5f, [S]()
+	{
+		S->Key(EKeys::Gamepad_FaceButton_Top, IE_Released);
+		S->Check(TEXT("gamepad: Y enters the car"), S->Player()->IsInVehicle(), FString());
+		S->Axis(EKeys::Gamepad_RightTriggerAxis, 1.f);
+	}});
+	S->Steps.Add({TEXT("drive"), nullptr, 3.f, [S]()
+	{
+		S->Check(TEXT("gamepad: RT accelerates"), S->Car.IsValid() && S->Car->GetSpeedKmh() > 40.f, FString::Printf(TEXT("%.0f km/h"), S->Car.IsValid() ? S->Car->GetSpeedKmh() : -1.f));
+		S->Mark.X = S->Car.IsValid() ? S->Car->GetActorRotation().Yaw : 0.f;
+		S->Axis(EKeys::Gamepad_LeftX, 0.6f);
+	}});
+	S->Steps.Add({TEXT("steer"), nullptr, 0.8f, [S]()
+	{
+		S->Axis(EKeys::Gamepad_LeftX, 0.f);
+		S->Axis(EKeys::Gamepad_RightTriggerAxis, 0.f);
+		S->Axis(EKeys::Gamepad_LeftTriggerAxis, 1.f);
+		const float Turned = S->Car.IsValid() ? FRotator::NormalizeAxis(S->Car->GetActorRotation().Yaw - S->Mark.X) : 0.f;
+		S->Check(TEXT("gamepad: left stick steers right"), Turned > 5.f, FString::Printf(TEXT("%.0f degrees"), Turned));
+	}});
+	S->Steps.Add({TEXT("LT brake"), nullptr, 1.5f, [S]()
+	{
+		S->Axis(EKeys::Gamepad_LeftTriggerAxis, 0.f);
+		S->Key(EKeys::Gamepad_FaceButton_Bottom, IE_Pressed);
+	}});
+	S->Steps.Add({TEXT("handbrake"), nullptr, 1.5f, [S]()
+	{
+		S->Key(EKeys::Gamepad_FaceButton_Bottom, IE_Released);
+		S->Check(TEXT("gamepad: LT and A stop the car"), S->Car.IsValid() && S->Car->GetSpeedKmh() < 15.f, FString::Printf(TEXT("%.0f km/h"), S->Car.IsValid() ? S->Car->GetSpeedKmh() : -1.f));
+		S->Key(EKeys::Gamepad_FaceButton_Top, IE_Pressed);
+	}});
+	S->Steps.Add({TEXT("Y out"), nullptr, 0.7f, [S]()
+	{
+		S->Key(EKeys::Gamepad_FaceButton_Top, IE_Released);
+		S->Check(TEXT("gamepad: Y leaves the car"), !S->Player()->IsInVehicle(), FString());
+		S->GM->Wanted->Clear(false);
+	}});
+
+	// ---- car-jacking: step into the lane, the driver stops, pull them out --------------------
+	// Not every moment has a car on a straight road: look again every second.
+	S->Steps.Add({TEXT("no car yet"), [S]() { S->Car.Reset(); }, 0.f, nullptr});
+	auto FindCar = [S]()
+	{
+		if (S->Car.IsValid())
+		{
+			S->Steps[S->Index].Seconds = 0.f;
+			return;
+		}
+		for (TActorIterator<ATTVehicle> It(S->World); It; ++It)
+		{
+			if (!It->HasAIDriver() || It->IsPolice() || It->GetSpeedKmh() < 15.f) continue;
+			// On a straight piece of road, so that it really drives up to the player.
+			const FVector Ahead = It->GetActorLocation() + It->GetActorForwardVector() * 1500.f;
+			const TTLogic::Vec2 Node = TTLogic::NodePos(TTLogic::NearestNode(TT::ToVec2(Ahead)));
+			const TTLogic::Vec2 NodeHere = TTLogic::NodePos(TTLogic::NearestNode(TT::ToVec2(It->GetActorLocation())));
+			if (FVector::Dist2D(Ahead, TT::ToVector(Node)) < 1300.f || FVector::Dist2D(It->GetActorLocation(), TT::ToVector(NodeHere)) < 1000.f) continue;
+			S->Car = *It;
+			S->Teleport(FVector(Ahead.X, Ahead.Y, 120.f), It->GetActorRotation().Yaw + 180.f);
+			S->Steps[S->Index].Seconds = 0.f;
+			break;
+		}
+	};
+	for (int32 K = 0; K < 20; ++K)
+	{
+		S->Steps.Add({TEXT("look for a car"), FindCar, 1.f, nullptr});
+	}
+	S->Steps.Add({TEXT("stop a car"), nullptr, 4.f, [S]()
+	{
+		const ATTVehicle* V = S->Car.Get();
+		S->Check(TEXT("a driver stops for the player"), V && V->HasAIDriver() && V->GetSpeedKmh() < 5.f, V ? FString::Printf(TEXT("%.0f km/h, %.0f cm away"), V->GetSpeedKmh(), FVector::Dist2D(V->GetActorLocation(), S->Player()->GetActorLocation())) : TEXT("no car found"));
+		if (!V) return;
+		S->Teleport(V->GetExitLocation(true) + FVector(0.f, 0.f, 60.f));
+		S->PedCount = S->CountPeds();
+	}});
+	S->Steps.Add({TEXT("at the door"), nullptr, 0.4f, [S]() { S->Key(EKeys::F, IE_Pressed); }});
+	S->Steps.Add({TEXT("jack"), nullptr, 0.5f, [S]()
+	{
+		S->Key(EKeys::F, IE_Released);
+		const ATTVehicle* V = S->Car.Get();
+		S->Check(TEXT("F takes the car from its driver"), V && V->GetPlayerDriver() == S->Player() && !V->HasAIDriver(), FString());
+		S->Check(TEXT("the driver is thrown out"), S->CountPeds() == S->PedCount + 1, FString::Printf(TEXT("%d -> %d people"), S->PedCount, S->CountPeds()));
+		S->Check(TEXT("stealing it in front of people is a crime"), S->GM->Wanted->GetWantedLevel() >= 1, FString::Printf(TEXT("level %d"), S->GM->Wanted->GetWantedLevel()));
+		S->Mark = S->Player()->GetActorLocation();
+		S->Key(EKeys::W, IE_Pressed);
+	}});
+	S->Steps.Add({TEXT("get away"), nullptr, 2.5f, [S]()
+	{
+		S->Key(EKeys::W, IE_Released);
+		const float Gone = S->Car.IsValid() ? FVector::Dist2D(S->Car->GetActorLocation(), S->Mark) : 0.f;
+		S->Check(TEXT("the stolen car drives"), Gone > 500.f, FString::Printf(TEXT("%.0f cm"), Gone));
+		S->Player()->ExitVehicle();
+		S->GM->Wanted->Clear(false);
+	}});
+
+	// ---- maze mission ------------------------------------------------------------------------
+	S->Steps.Add({TEXT("enter maze"), [S]()
+	{
+		// They have been patrolling for about 40 s by now.
+		int32 GuardSteps = -1;
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It)
+		{
+			TTMaze::Cell C;
+			if (It->GetRobberType() == TTWeapons::RobberType::Boss && S->GM->Mission->CellAt(It->GetActorLocation(), C))
+			{
+				GuardSteps = static_cast<int32>(TTMaze::Path(S->GM->Mission->GetMaze(), C, S->GM->Mission->GetMaze().Box).size()) - 1;
+			}
+		}
+		S->Check(TEXT("the guard stays near the box"), GuardSteps >= 0 && GuardSteps <= 3, FString::Printf(TEXT("%d steps away"), GuardSteps));
+		// The box and the pickups have invisible touch spheres; bullets have to pass through them.
+		FHitResult Hit;
+		const FVector BoxAt = S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Box) - FVector(0.f, 0.f, 50.f);
+		const bool bHitBox = S->World->LineTraceSingleByObjectType(Hit, BoxAt + FVector(150.f, 0.f, 0.f), BoxAt - FVector(150.f, 0.f, 0.f), TT::ShotObjects())
+			&& Hit.GetActor() && Hit.GetActor()->IsA<ATTBitcoinBox>(); // a robber may stand in the line
+		S->Check(TEXT("bullets pass the touch sphere of the box"), !bHitBox, Hit.GetActor() ? Hit.GetActor()->GetName() : TEXT("no hit"));
+		S->Check(TEXT("robbers guard the maze"), S->GM->Mission->GetRobbersAlive() == TTStory::ForVault(1).Robbers, FString::FromInt(S->GM->Mission->GetRobbersAlive()));
+		S->Teleport(S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Entrance));
+	}, 2.f, [S]()
+	{
+		S->Check(TEXT("mission starts inside the maze"), S->GM->Mission->GetState() == ETTMissionState::Searching, S->GM->Mission->GetObjectiveText());
+		TArray<FVector> Contacts;
+		S->GM->Mission->GetContacts(S->Player()->GetActorLocation(), Contacts);
+		S->Check(TEXT("the map keeps the corridors walked, not the others"), S->GM->Mission->WasSeen(S->GM->Mission->GetMaze().Entrance) && !S->GM->Mission->WasSeen(S->GM->Mission->GetMaze().Box), FString());
+		S->Check(TEXT("the map shows a machine near the gate"), Contacts.Num() > 0, FString::Printf(TEXT("%d on the map"), Contacts.Num()));
+		S->Check(TEXT("the marker leads to the box"), S->GM->Mission->GetSignal(S->Player()->GetActorLocation()) > 0, FString::FromInt(S->GM->Mission->GetSignal(S->Player()->GetActorLocation())));
+	}});
+	S->Steps.Add({TEXT("shoot in maze"), [S]()
+	{
+		// Next to the guard of the box, so that the shot is heard.
+		S->Teleport(S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Box) + FVector(160.f, 160.f, 0.f));
+		// The box is taken by touch; that is checked further down with a fresh run.
+		S->Key(EKeys::LeftMouseButton, IE_Pressed);
+	}, 1.f, [S]()
+	{
+		S->Key(EKeys::LeftMouseButton, IE_Released);
+		int32 Hunting = 0;
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It) Hunting += It->IsHunting() ? 1 : 0;
+		const int32 Mag = S->Player()->GetAmmo(TTWeapons::Weapon::Pistol).Mag;
+		S->Check(TEXT("later clicks fire"), Mag == 11, FString::Printf(TEXT("%d rounds"), Mag));
+		S->Check(TEXT("robbers react"), Hunting > 0, FString::Printf(TEXT("%d hunting"), Hunting));
+		S->HealthMark = S->Player()->GetHealth();
+		S->Player()->SetCanBeDamaged(true);
+	}});
+	// Looked at all the time: the player can go down and be back at full health before the fight step ends.
+	S->LowestHealth = 1e9f;
+	for (int32 K = 0; K < 48; ++K)
+	{
+		S->Steps.Add({TEXT("fight"), nullptr, 0.25f, [S]()
+		{
+			S->LowestHealth = FMath::Min(S->LowestHealth, S->Player()->GetHealth());
+		}});
+	}
+	S->Steps.Add({TEXT("after the fight"), nullptr, 0.f, [S]()
+	{
+		S->Check(TEXT("robbers hurt the player"), S->LowestHealth < S->HealthMark, FString::Printf(TEXT("%.0f -> %.0f"), S->HealthMark, S->LowestHealth));
+		if (!S->Player()->IsDead() && !S->GM->IsPlayerRespawning())
+		{
+			S->Player()->SetCanBeDamaged(true);
+			S->Player()->TakeDamage(10000.f, FDamageEvent(), nullptr, nullptr);
+		}
+	}});
+	S->Steps.Add({TEXT("rewind"), nullptr, 3.5f, [S]()
+	{
+		const float Dist = FVector::Dist2D(S->Player()->GetActorLocation(), S->GM->Mission->GetEntranceLocation());
+		S->Check(TEXT("going down in the maze rewinds to its gate"), !S->Player()->IsDead() && Dist < 600.f && S->Player()->GetHealth() > 100.f, FString::Printf(TEXT("%.0f cm away, health %.0f"), Dist, S->Player()->GetHealth()));
+		S->Check(TEXT("maze run is reset"), S->GM->Mission->GetState() == ETTMissionState::GoToMaze && S->GM->Mission->GetRobbersAlive() == TTStory::ForVault(1).Robbers && S->GM->Story->GetRewinds() >= 1, FString::Printf(TEXT("%d robbers, %d rewinds"), S->GM->Mission->GetRobbersAlive(), S->GM->Story->GetRewinds()));
+		S->Player()->SetCanBeDamaged(false);
+	}});
+	S->Steps.Add({TEXT("take box"), [S]() { S->Teleport(S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Box)); }, 1.5f, [S]()
+	{
+		S->Check(TEXT("touching the box takes it"), S->GM->Mission->IsCarryingBox(), S->GM->Mission->GetObjectiveText());
+		S->Teleport(S->GM->Mission->GetEntranceLocation());
+	}});
+	S->Steps.Add({TEXT("escape"), nullptr, 1.5f, [S]()
+	{
+		S->Check(TEXT("leaving with the box completes the mission"), S->GM->Mission->GetState() == ETTMissionState::Complete && S->GM->Mission->GetBitcoinsSecured() == 1, FString::FromInt(S->GM->Mission->GetBitcoinsSecured()));
+		const FTTResult* R = S->GM->Story->GetResult();
+		S->Check(TEXT("the result card shows a rank, the rewind costs the S"), R && R->Vault == 1 && R->Score > 0 && R->Rank != TTStory::Rank::None && R->Rank != TTStory::Rank::S,
+			R ? FString::Printf(TEXT("rank %s, %d points, %.1f s of %.1f s"), UTF8_TO_TCHAR(TTStory::RankName(R->Rank)), R->Score, R->Seconds, R->Par) : TEXT("no card"));
+	}});
+	S->Steps.Add({TEXT("new maze"), nullptr, 8.f, [S]()
+	{
+		S->Check(TEXT("the next vault opens with a bigger crew"), S->GM->Mission->GetState() == ETTMissionState::GoToMaze && S->GM->Story->GetVault() == 2 && S->GM->Mission->GetRobbersAlive() == TTStory::ForVault(2).Robbers, FString::Printf(TEXT("vault %d, %d robbers"), S->GM->Story->GetVault(), S->GM->Mission->GetRobbersAlive()));
+	}});
+
+	// ---- the other jobs ----------------------------------------------------------------------
+	auto ToToken = [S]()
+	{
+		for (TActorIterator<ATTPickup> It(S->World); It; ++It)
+		{
+			if (It->IsToken() && !It->IsActorBeingDestroyed())
+			{
+				S->Teleport(It->GetActorLocation() + FVector(0.f, 0.f, 30.f));
+				return;
+			}
+		}
+	};
+	auto ToBox = [S]() { S->Teleport(S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Box)); };
+	auto ToGate = [S]() { S->Teleport(S->GM->Mission->GetEntranceLocation()); };
+	auto Text = [S]() { return S->GM->Mission->GetObjectiveText(); };
+	auto Next = [S, ToGate, Text](int32 Vault)
+	{
+		S->Steps.Add({TEXT("bring it out"), ToGate, 1.f, [S, Text, Vault]()
+		{
+			S->Check(*FString::Printf(TEXT("vault %d is done"), Vault), S->GM->Mission->GetState() == ETTMissionState::Complete && S->GM->Story->GetResult() && S->GM->Story->GetResult()->Vault == Vault, Text());
+		}});
+		S->Steps.Add({TEXT("next vault"), nullptr, 8.f, [S, Text, Vault]()
+		{
+			S->Check(TEXT("the next vault is open"), S->GM->Mission->GetState() == ETTMissionState::GoToMaze && S->GM->Story->GetVault() == Vault + 1 && S->GM->Mission->GetGateLeft() < 0.f, Text());
+		}});
+	};
+	S->Steps.Add({TEXT("2: locked"), [S, ToBox]() { S->Player()->SetCanBeDamaged(false); ToBox(); }, 1.5f, [S, Text]()
+	{
+		S->Check(TEXT("the case is locked without the key cards"), !S->GM->Mission->IsCarryingBox() && S->GM->Mission->GetTokensLeft() == 2, Text());
+		S->Check(TEXT("the signal points to a key card"), S->GM->Mission->GetSignal(S->Player()->GetActorLocation()) > 0, FString::FromInt(S->GM->Mission->GetSignal(S->Player()->GetActorLocation())));
+	}});
+	S->Steps.Add({TEXT("2: first key"), ToToken, 1.2f, [S, Text]() { S->Check(TEXT("one key card taken"), S->GM->Mission->GetTokensLeft() == 1, Text()); }});
+	S->Steps.Add({TEXT("2: second key"), ToToken, 1.2f, [S, Text]() { S->Check(TEXT("both key cards taken"), S->GM->Mission->GetTokensLeft() == 0 && !S->GM->Mission->IsCarryingBox(), Text()); }});
+	S->Steps.Add({TEXT("2: coin"), ToBox, 1.2f, [S, Text]() { S->Check(TEXT("now the case opens"), S->GM->Mission->IsCarryingBox() && S->GM->Mission->GetGateLeft() < 0.f, Text()); }});
+	Next(2);
+	S->Steps.Add({TEXT("3: coin"), ToBox, 1.2f, [S, Text]()
+	{
+		S->Check(TEXT("taking the coin starts the gate"), S->GM->Mission->IsCarryingBox() && S->GM->Mission->GetGateLeft() > 10.f, Text());
+		S->GM->Mission->SetGateLeft(0.5f);
+	}});
+	S->Steps.Add({TEXT("3: too late"), nullptr, 4.5f, [S, Text]()
+	{
+		const float Dist = FVector::Dist2D(S->Player()->GetActorLocation(), S->GM->Mission->GetEntranceLocation());
+		S->Check(TEXT("a shut gate rewinds the run"), S->GM->Mission->GetState() == ETTMissionState::GoToMaze && Dist < 600.f && S->GM->Story->GetVault() == 3 && S->GM->Story->GetRewinds() == 1 && S->GM->Mission->GetGateLeft() < 0.f,
+			FString::Printf(TEXT("%.0f cm, %d rewinds, %s"), Dist, S->GM->Story->GetRewinds(), *Text()));
+		S->Player()->SetCanBeDamaged(false);
+	}});
+	S->Steps.Add({TEXT("3: again"), ToBox, 1.2f, [S, Text]() { S->Check(TEXT("the coin is back in its case"), S->GM->Mission->IsCarryingBox(), Text()); }});
+	Next(3);
+	S->Steps.Add({TEXT("4: the case first"), ToBox, 1.2f, [S, Text]() { S->Check(TEXT("a piece is not yet the coin"), !S->GM->Mission->IsCarryingBox() && S->GM->Mission->GetTokensLeft() == 2, Text()); }});
+	S->Steps.Add({TEXT("4: piece"), ToToken, 1.2f, [S, Text]() { S->Check(TEXT("two of three"), !S->GM->Mission->IsCarryingBox() && S->GM->Mission->GetTokensLeft() == 1, Text()); }});
+	S->Steps.Add({TEXT("4: last piece"), ToToken, 1.2f, [S, Text]() { S->Check(TEXT("the last piece completes the coin"), S->GM->Mission->IsCarryingBox(), Text()); }});
+	Next(4);
+	S->Steps.Add({TEXT("5: key"), ToToken, 1.2f, [S, Text]() { S->Check(TEXT("one key card is enough here"), S->GM->Mission->GetTokensLeft() == 0, Text()); }});
+	S->Steps.Add({TEXT("5: coin"), ToBox, 1.2f, [S, Text]() { S->Check(TEXT("and the gate closes"), S->GM->Mission->IsCarryingBox() && S->GM->Mission->GetGateLeft() > 10.f, Text()); }});
+	Next(5);
+	S->Steps.Add({TEXT("harder machines"), [S]()
+	{
+		S->GM->Story->GetProfile()->Level = TTStory::LevelCount - 1;
+		S->GM->RestartVault();
+	}, 1.5f, [S]()
+	{
+		int32 Bosses = 0;
+		float Strongest = 0.f, Tallest = 0.f;
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It)
+		{
+			if (!It->IsActorBeingDestroyed())
+			{
+				Bosses += It->GetRobberType() == TTWeapons::RobberType::Boss ? 1 : 0;
+				Strongest = FMath::Max(Strongest, It->GetHealth());
+				Tallest = FMath::Max(Tallest, 2.f * It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+			}
+		}
+		S->Check(TEXT("MASTER 5: the largest maze, five vault guards, dozens of giants"), S->GM->Mission->GetMaze().W == TTMaze::MaxCells && Bosses == 5 && Strongest > 400.f && Tallest > 290.f && S->GM->Mission->GetRobbersAlive() >= 54, FString::Printf(TEXT("%d cells, %d guards, %.0f health, %.0f cm, %d machines"), S->GM->Mission->GetMaze().W, Bosses, Strongest, Tallest, S->GM->Mission->GetRobbersAlive()));
+		// Where most of them are in earshot: how many stand near the box is up to the maze.
+		FVector Best = S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Box);
+		int32 Most = -1;
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It)
+		{
+			int32 Near = 0;
+			for (TActorIterator<ATTRobber> Other(S->World); Other; ++Other)
+			{
+				Near += !Other->IsActorBeingDestroyed() && FVector::Dist2D(Other->GetActorLocation(), It->GetActorLocation()) < 2200.0 ? 1 : 0;
+			}
+			if (!It->IsActorBeingDestroyed() && Near > Most)
+			{
+				Most = Near;
+				Best = It->GetActorLocation();
+			}
+		}
+		TTMaze::Cell At;
+		S->GM->Mission->CellAt(Best, At);
+		S->Teleport(S->GM->Mission->CellWorld(At) + FVector(120.f, 0.f, 0.f));
+	}});
+	for (int32 K = 0; K < 4; ++K)
+	{
+		S->Steps.Add({TEXT("make noise"), [S]() { S->Key(EKeys::LeftMouseButton, IE_Pressed); }, 0.3f, [S]() { S->Key(EKeys::LeftMouseButton, IE_Released); }});
+		S->Steps.Add({TEXT("between shots"), nullptr, 0.3f, nullptr});
+	}
+	S->Steps.Add({TEXT("they work together"), nullptr, 4.f, [S]()
+	{
+		int32 Hunting = 0;
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It) Hunting += It->IsHunting() ? 1 : 0;
+		S->Check(TEXT("a group comes"), Hunting >= 3, FString::Printf(TEXT("%d hunting"), Hunting));
+		// What is switched off on the top tiers stays off after a rewind, but not after a fresh start.
+		ATTMazeMission* Mission = S->GM->Mission;
+		const int32 Total = Mission->GetRobbersTotal();
+		int32 Sent = 0;
+		for (TActorIterator<ATTRobber> It(S->World); It && Sent < 2; ++It)
+		{
+			if (!It->IsDead() && !It->IsActorBeingDestroyed())
+			{
+				It->TakeDamage(1e6f, FDamageEvent(), nullptr, nullptr);
+				++Sent;
+			}
+		}
+		const int32 Left = Mission->GetRobbersAlive();
+		Mission->ResetRun();
+		S->Check(TEXT("machines sent home stay away after a rewind"), Sent == 2 && Left <= Total - 2 && Mission->GetRobbersAlive() == Left && Mission->GetRobbersTotal() == Total, FString::Printf(TEXT("%d of %d left"), Mission->GetRobbersAlive(), Total));
+		Mission->RestartRun();
+		S->Check(TEXT("a restarted vault has its whole crew"), Mission->GetRobbersAlive() == Total, FString::Printf(TEXT("%d of %d"), Mission->GetRobbersAlive(), Total));
+		S->GM->Story->GetProfile()->Level = TTStory::NormalLevel;
+		S->Teleport(S->GM->City->GetPlayerStart().GetLocation());
+		S->GM->Story->ApplyMode();
+	}});
+
+	// ---- police ------------------------------------------------------------------------------
+	S->Steps.Add({TEXT("wanted"), [S]()
+	{
+		S->Teleport(S->GM->City->GetPlayerStart().GetLocation());
+		S->GM->Wanted->ReportCrime(TTLogic::Crime::CopKilled, S->Player()->GetActorLocation());
+		S->GM->Wanted->ReportCrime(TTLogic::Crime::CopKilled, S->Player()->GetActorLocation());
+		S->Check(TEXT("attacking officers raises the level to 3"), S->GM->Wanted->GetWantedLevel() == 3, FString::FromInt(S->GM->Wanted->GetWantedLevel()));
+		S->HealthMark = S->Player()->GetHealth();
+		S->Player()->SetCanBeDamaged(true);
+	}, 25.f, [S]()
+	{
+		TArray<FVector> Officers, Cars;
+		S->GM->Wanted->GetPoliceLocations(Officers, Cars);
+		float Nearest = 1e9f;
+		for (const FVector& L : Officers) Nearest = FMath::Min(Nearest, static_cast<float>(FVector::Dist2D(L, S->Player()->GetActorLocation())));
+		for (const FVector& L : Cars) Nearest = FMath::Min(Nearest, static_cast<float>(FVector::Dist2D(L, S->Player()->GetActorLocation())));
+		// Down or arrested counts as well: then the force has already done its job.
+		const bool bCaught = S->GM->IsPlayerRespawning() || S->Player()->IsDead() || S->GM->Wanted->GetWantedLevel() == 0;
+		S->Check(TEXT("police arrive in force"), bCaught || (Cars.Num() >= 2 && Officers.Num() >= 2 && Nearest < 3000.f), FString::Printf(TEXT("%d cars, %d officers, nearest %.0f cm%s"), Cars.Num(), Officers.Num(), Nearest, bCaught ? TEXT(", player caught") : TEXT("")));
+		S->Check(TEXT("police stop a player who stands still"), bCaught || S->Player()->GetHealth() < S->HealthMark, FString::Printf(TEXT("health %.0f"), S->Player()->GetHealth()));
+	}});
+
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Menus, age question, tutorial and explorer mode, driven with key presses like a new player.
+// Needs -NewProfile. With -Shots=FOLDER it also saves a picture of every screen.
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTMenuTest, "TimeTorch.Menu.Flow",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTMenuTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	P->bRealTime = true;
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	FPlay* S = P.Get();
+	ATTPlayerController* PC = Cast<ATTPlayerController>(P->World->GetFirstPlayerController());
+	if (!TestNotNull(TEXT("player controller"), PC)) return false;
+	S->Player()->SetCanBeDamaged(false);
+
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	auto Tap = [S](const FKey& K) { S->Key(K, IE_Pressed); S->Key(K, IE_Released); };
+	auto Type = [Tap](int32 Year)
+	{
+		static const FKey Digits[10] = {EKeys::Zero, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine};
+		for (const TCHAR C : FString::FromInt(Year)) Tap(Digits[C - TEXT('0')]);
+	};
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [S, Folder](const TCHAR* Name, float Wait = 0.6f)
+	{
+		if (Folder.IsEmpty()) return;
+		S->Steps.Add({Name, nullptr, Wait, [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name + TEXT(".png"), false, false); }});
+		S->Steps.Add({Name, nullptr, 0.4f, nullptr});
+	};
+	auto Robbers = [S]() { int32 N = 0; for (TActorIterator<ATTRobber> It(S->World); It; ++It) N += It->IsDead() ? 0 : 1; return N; };
+	const int32 ThisYear = FDateTime::Now().GetYear();
+
+	Do(TEXT("start"), 1.5f, nullptr, [=]()
+	{
+		S->Check(TEXT("a new player is asked for the age first"), PC->Menu.GetScreen() == ETTScreen::Age, FString());
+		S->Check(TEXT("until then nobody is armed"), S->GM->Story->IsExplorer() && Robbers() == 0 && S->Player()->IsUnarmed(), FString::Printf(TEXT("%d robbers"), Robbers()));
+		S->Check(TEXT("no year is suggested"), PC->Menu.Year.IsEmpty(), PC->Menu.Year);
+		Tap(EKeys::Escape);
+		S->Check(TEXT("Esc does not skip the question"), PC->Menu.GetScreen() == ETTScreen::Age, FString());
+		PC->Menu.Selected = 2;
+		Tap(EKeys::Enter);
+		S->Check(TEXT("an empty answer is not accepted"), PC->Menu.GetScreen() == ETTScreen::Age && !PC->Menu.Note.IsEmpty(), PC->Menu.Note);
+	});
+	Shot(TEXT("m1_age"), 4.f);
+	Do(TEXT("young"), 0.2f, nullptr, [=]()
+	{
+		Type(ThisYear);
+		PC->Menu.Selected = 2;
+		Tap(EKeys::Enter);
+		S->Check(TEXT("this year is a slip and is asked again"), PC->Menu.GetScreen() == ETTScreen::Age, FString());
+		Type(ThisYear - 12);
+		PC->Menu.Selected = 0;
+		const FString Region = UTF8_TO_TCHAR(S->GM->Story->GetProfile()->GetRegion().Code);
+		for (int32 K = 0; K < 3; ++K) Tap(EKeys::Enter); // year, region, continue
+		S->Check(TEXT("Enter leads through the question and keeps the region"), PC->Menu.GetScreen() == ETTScreen::Advice && Region == UTF8_TO_TCHAR(S->GM->Story->GetProfile()->GetRegion().Code), Region);
+		S->Check(TEXT("a 12-year-old gets explorer mode"), PC->Menu.GetScreen() == ETTScreen::Advice && S->GM->Story->IsExplorer() && S->GM->Story->GetProfile()->GetAudience() == TTStory::Audience::Younger, FString());
+		S->Check(TEXT("the year is forgotten"), PC->Menu.Year.IsEmpty(), PC->Menu.Year);
+	});
+	Shot(TEXT("m2_advice_young"));
+	Do(TEXT("title"), 0.2f, [=]() { Tap(EKeys::Enter); }, [=]()
+	{
+		S->Check(TEXT("then comes the title"), PC->Menu.GetScreen() == ETTScreen::Title, FString());
+		PC->Menu.Open(ETTScreen::Settings);
+		bool bOffered = false;
+		for (const FTTMenuItem& I : PC->Menu.Items) bOffered |= I.Label.Contains(TEXT("EXPLORER"));
+		S->Check(TEXT("younger players cannot switch explorer mode off"), !bOffered, FString());
+		Tap(EKeys::Escape);
+		Tap(EKeys::Enter);
+	});
+	Do(TEXT("young plays"), 2.5f, nullptr, [=]()
+	{
+		S->Check(TEXT("START starts the game"), S->GM->Story->HasStarted() && !PC->Menu.IsOpen(), FString());
+		S->GM->Wanted->ReportCrime(TTLogic::Crime::CopKilled, S->Player()->GetActorLocation());
+		S->Check(TEXT("explorer: no weapons, robbers or police"), S->Player()->IsUnarmed() && Robbers() == 0 && S->GM->Wanted->GetWantedLevel() == 0, FString());
+		const int32 Mag = S->Player()->GetAmmo(TTWeapons::Weapon::Pistol).Mag;
+		Tap(EKeys::LeftMouseButton);
+		Tap(EKeys::LeftMouseButton);
+		S->Check(TEXT("explorer: clicks do not fire"), S->Player()->GetAmmo(TTWeapons::Weapon::Pistol).Mag == Mag, FString());
+	});
+	Shot(TEXT("m3_explorer"), 1.f);
+	// The same session for a grown-up player.
+	Do(TEXT("adult"), 0.2f, nullptr, [=]()
+	{
+		S->GM->Story->GetProfile()->SetAudience(TTStory::Audience::Unknown);
+		PC->Menu.Open(ETTScreen::Age);
+		Type(1990);
+		Tap(EKeys::Down); Tap(EKeys::Down);
+		Tap(EKeys::Enter);
+		S->Check(TEXT("an adult gets the full game"), PC->Menu.GetScreen() == ETTScreen::Advice && !S->GM->Story->IsExplorer() && Robbers() == TTStory::ForVault(1).Robbers, FString::Printf(TEXT("%d robbers"), Robbers()));
+	});
+	Shot(TEXT("m4_advice"));
+	Do(TEXT("back to title"), 0.2f, [=]() { Tap(EKeys::Enter); }, nullptr);
+	Shot(TEXT("m5_title"));
+	Do(TEXT("master"), 0.2f, nullptr, [=]()
+	{
+		PC->Menu.Selected = 1;
+		constexpr int32 Last = TTStory::LevelCount - 1;
+		for (int32 K = TTStory::NormalLevel; K < Last; ++K) Tap(EKeys::Right);
+		S->Check(TEXT("MASTER 5 brings the whole crew"), S->GM->Story->GetProfile()->Level == Last && Robbers() == TTStory::ForVault(1, Last).Robbers && S->GM->Mission->GetMaze().W == TTStory::LevelFor(Last).Cells, FString::Printf(TEXT("level %d, %d robbers"), S->GM->Story->GetProfile()->Level, Robbers()));
+	});
+	Shot(TEXT("m5_level"));
+	Do(TEXT("normal"), 0.2f, nullptr, [=]()
+	{
+		PC->Menu.Selected = 1;
+		for (int32 K = 0; K < TTStory::LevelCount - 1; ++K) Tap(EKeys::Left);
+		S->Check(TEXT("BEGINNER 1 has a small crew"), S->GM->Story->GetProfile()->Level == 0 && Robbers() == 3 && S->GM->Mission->GetMaze().W == TTStory::LevelFor(0).Cells, FString::Printf(TEXT("%d robbers"), Robbers()));
+		for (int32 K = 0; K < TTStory::NormalLevel; ++K) Tap(EKeys::Right);
+		S->Check(TEXT("back to NORMAL 1"), S->GM->Story->GetProfile()->Level == TTStory::NormalLevel && Robbers() == TTStory::ForVault(1).Robbers, FString::Printf(TEXT("%d robbers"), Robbers()));
+	});
+	Do(TEXT("objective"), 0.2f, nullptr, [=]()
+	{
+		S->Check(TEXT("the first objective leads to the maze"), S->GM->Mission->GetObjectiveText() == TEXT("Go to the VAULT MAZE north of the city"), S->GM->Mission->GetObjectiveText());
+	});
+	Do(TEXT("ratings"), 0.2f, [=]() { PC->Menu.Open(ETTScreen::Ratings); }, nullptr);
+	Shot(TEXT("m6_ratings"));
+	Do(TEXT("credits"), 0.2f, [=]() { Tap(EKeys::Escape); PC->Menu.Open(ETTScreen::Credits); }, [=]()
+	{
+		S->Check(TEXT("the credits open"), PC->Menu.GetScreen() == ETTScreen::Credits && PC->Menu.Items.Num() == 1, FString());
+	});
+	Shot(TEXT("m6_credits"));
+	Do(TEXT("controls"), 0.2f, [=]() { Tap(EKeys::Escape); PC->Menu.Open(ETTScreen::Controls); }, nullptr);
+	Shot(TEXT("m7_controls"));
+	Do(TEXT("settings"), 0.2f, [=]() { Tap(EKeys::Escape); PC->Menu.Open(ETTScreen::Settings); }, [=]()
+	{
+		const float Before = S->GM->Story->GetProfile()->Volume;
+		Tap(EKeys::Left);
+		S->Check(TEXT("left lowers the volume"), FMath::IsNearlyEqual(S->GM->Story->GetProfile()->Volume, Before - 0.1f, 0.01f), FString::Printf(TEXT("%.1f -> %.1f"), Before, S->GM->Story->GetProfile()->Volume));
+		// Point at the second row and click its right half.
+		const FBox2D Rect = PC->Menu.Items[1].Rect;
+		const float Music = S->GM->Story->GetProfile()->MusicVolume;
+		PC->Menu.Pointer = FVector2D(Rect.Min.X + Rect.GetSize().X * 0.9, Rect.GetCenter().Y);
+		PC->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, EKeys::MouseX, 1.f, 0.016f, 1, 0u));
+		Tap(EKeys::LeftMouseButton);
+		S->Check(TEXT("a click on the right arrow raises the music"), S->GM->Story->GetProfile()->MusicVolume > Music, FString::Printf(TEXT("%.1f -> %.1f"), Music, S->GM->Story->GetProfile()->MusicVolume));
+	});
+	Shot(TEXT("m8_settings"));
+	Do(TEXT("calm effects"), 0.2f, nullptr, [=]()
+	{
+		ATTEffects* FX = ATTEffects::Get(S->World);
+		const UPointLightComponent* Light = FX->FindComponentByClass<UPointLightComponent>();
+		UTTProfile* Profile = S->GM->Story->GetProfile();
+		Profile->bCalmEffects = true;
+		FX->MuzzleFlash(S->Player()->GetActorLocation(), FVector::ForwardVector);
+		const bool bCalmDark = !Light->IsVisible();
+		Profile->bCalmEffects = false;
+		FX->MuzzleFlash(S->Player()->GetActorLocation(), FVector::ForwardVector);
+		S->Check(TEXT("calm effects switch the muzzle flash off"), bCalmDark && Light->IsVisible(), FString());
+	});
+	Do(TEXT("play"), 0.5f, [=]() { Tap(EKeys::Escape); PC->Menu.Selected = 0; Tap(EKeys::Enter); }, [=]()
+	{
+		S->Check(TEXT("the tutorial starts with looking around"), S->GM->Story->GetLesson() == TTStory::Lesson::Look && !S->World->IsPaused(), FString());
+	});
+	Shot(TEXT("m9_lesson"), 2.5f);
+	Do(TEXT("look"), 0.4f, [=]() { for (int32 K = 0; K < 10; ++K) PC->InputKey(FInputKeyEventArgs(nullptr, INPUTDEVICEID_NONE, EKeys::MouseX, 40.f, 0.016f, 1, 0u)); }, [=]()
+	{
+		S->Check(TEXT("looking ends the first lesson"), S->GM->Story->GetLesson() == TTStory::Lesson::Move, FString::FromInt(static_cast<int32>(S->GM->Story->GetLesson())));
+		S->Key(EKeys::W, IE_Pressed);
+	});
+	Do(TEXT("walk"), 1.6f, nullptr, [=]()
+	{
+		S->Check(TEXT("walking ends the second"), S->GM->Story->GetLesson() == TTStory::Lesson::Sprint, FString());
+		S->Key(EKeys::LeftShift, IE_Pressed);
+	});
+	Do(TEXT("run"), 1.6f, nullptr, [=]()
+	{
+		S->Key(EKeys::W, IE_Released);
+		S->Key(EKeys::LeftShift, IE_Released);
+		S->Check(TEXT("running ends the third"), S->GM->Story->GetLesson() == TTStory::Lesson::Torch, FString());
+		S->Key(EKeys::Q, IE_Pressed);
+	});
+	Shot(TEXT("n1_torch"), 0.5f);
+	Do(TEXT("burn"), 1.6f, nullptr, [=]()
+	{
+		S->Key(EKeys::Q, IE_Released);
+		S->Check(TEXT("the torch ends the fourth"), S->GM->Story->GetLesson() == TTStory::Lesson::EnterCar, FString());
+	});
+	Do(TEXT("pause"), 0.3f, [=]() { Tap(EKeys::Escape); }, [=]()
+	{
+		S->Check(TEXT("Esc pauses"), S->World->IsPaused() && PC->Menu.GetScreen() == ETTScreen::Pause, FString());
+	});
+	Shot(TEXT("n2_pause"));
+	Do(TEXT("level later"), 0.2f, nullptr, [=]()
+	{
+		S->GM->Story->GetProfile()->Level = 15;
+		S->Check(TEXT("a run keeps its level"), S->GM->Mission->GetLevel() == TTStory::NormalLevel && Robbers() == TTStory::ForVault(1).Robbers && S->GM->Mission->GetMaze().W == TTMaze::NormalCells, FString());
+	});
+	Do(TEXT("restart vault"), 1.f, [=]() { PC->Menu.Selected = 1; Tap(EKeys::Enter); }, [=]()
+	{
+		const float Dist = FVector::Dist2D(S->Player()->GetActorLocation(), S->GM->Mission->GetEntranceLocation());
+		S->Check(TEXT("RESTART THE VAULT goes to the gate"), !S->World->IsPaused() && Dist < 300.f, FString::Printf(TEXT("%.0f cm"), Dist));
+		S->Check(TEXT("the restarted run has the new level"), S->GM->Mission->GetLevel() == 15 && Robbers() == TTStory::ForVault(1, 15).Robbers && S->GM->Mission->GetMaze().W == TTStory::LevelFor(15).Cells, FString::Printf(TEXT("%d robbers"), Robbers()));
+		S->Check(TEXT("being at the maze skips the car lessons"), S->GM->Story->GetLesson() == TTStory::Lesson::Aim, FString::FromInt(static_cast<int32>(S->GM->Story->GetLesson())));
+	});
+	Shot(TEXT("n3_gate"), 0.5f);
+	Do(TEXT("vault"), 1.5f, [=]() { S->Teleport(S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Box)); }, [=]()
+	{
+		S->Check(TEXT("the coin ends the lesson about it"), S->GM->Story->GetLesson() == TTStory::Lesson::Escape, FString::FromInt(static_cast<int32>(S->GM->Story->GetLesson())));
+		S->Teleport(S->GM->Mission->GetEntranceLocation());
+	});
+	Do(TEXT("done"), 1.f, nullptr, [=]()
+	{
+		S->Check(TEXT("bringing it out ends the tutorial"), S->GM->Story->GetLesson() == TTStory::Lesson::Done && S->GM->Story->GetProfile()->bTutorialDone, FString());
+		S->Check(TEXT("progress is counted"), S->GM->Story->GetVault() == 2 && S->GM->Story->GetResult() && S->GM->Story->GetProfile()->BestScore > 0, FString::FromInt(S->GM->Story->GetProfile()->BestScore));
+	});
+	Shot(TEXT("n4_result"));
+
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Long run: does the city still flow after an hour? Scripts/soak_test.ps1 runs it faster than real time.
+
+struct FSoak
+{
+	FAutomationTestBase* Test = nullptr;
+	UWorld* World = nullptr;
+	ATTGameMode* GM = nullptr;
+	float Minutes = 60.f;
+	double Start = 0.0;
+	double NextSample = 0.0;
+	double NextLog = 0.0;
+	int32 Phase = 0;
+	int32 Samples[2] = {0, 0};
+	int64 JammedSum[2] = {0, 0};
+	int32 JammedMax[2] = {0, 0};
+	/** Jammed cars that the traffic manager took away while the player was not looking. */
+	int32 Removed[2] = {0, 0};
+	uint64 MemoryStart = 0;
+	int32 ActorsStart = 0;
+	struct FAnchor { FVector Where; double Since; };
+	TMap<TWeakObjectPtr<ATTVehicle>, FAnchor> Anchors;
+
+	bool Tick()
+	{
+		const double Now = World->GetTimeSeconds();
+		if (Start == 0.0)
+		{
+			Start = Now;
+			GM->GetPlayerCharacter()->SetCanBeDamaged(false);
+		}
+		const double T = Now - Start;
+		// Second half: the player has left a car standing in a lane and waits next to it.
+		if (Phase == 0 && T > Minutes * 30.0)
+		{
+			Phase = 1;
+			for (TActorIterator<ATTVehicle> It(World); It; ++It)
+			{
+				if (It->HasAIDriver() || It->IsPolice()) continue;
+				const TTLogic::Vec2 Lane = (TTLogic::EntryPoint(TTLogic::Node{3, 3}, TTLogic::Node{3, 4}) + TTLogic::ExitPoint(TTLogic::Node{3, 3}, TTLogic::DirBetween(TTLogic::Node{3, 3}, TTLogic::Node{3, 4}))) * 0.5;
+				It->SetActorLocationAndRotation(TT::ToVector(Lane, 90.0), FRotator(0.f, 90.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+				GM->GetPlayerCharacter()->SetActorLocation(TT::ToVector(Lane, 120.0) + FVector(-600.f, 0.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+				// Looking at the queue that would build up: cars in view are never taken away.
+				World->GetFirstPlayerController()->SetControlRotation(FRotator(-5.f, -60.f, 0.f));
+				break;
+			}
+		}
+		if (T >= NextSample)
+		{
+			NextSample = T + 5.0;
+			int32 Cars = 0, Jammed = 0;
+			for (auto It = Anchors.CreateIterator(); It; ++It)
+			{
+				if (It.Key().IsValid()) continue;
+				Removed[Phase] += Now - It.Value().Since > 25.0 ? 1 : 0;
+				It.RemoveCurrent();
+			}
+			for (TActorIterator<ATTVehicle> It(World); It; ++It)
+			{
+				if (!It->HasAIDriver()) continue;
+				++Cars;
+				FAnchor& A = Anchors.FindOrAdd(*It, FAnchor{It->GetActorLocation(), Now});
+				if (FVector::Dist2D(A.Where, It->GetActorLocation()) > 500.f) A = FAnchor{It->GetActorLocation(), Now};
+				Jammed += Now - A.Since > 45.0 ? 1 : 0;
+			}
+			++Samples[Phase];
+			JammedSum[Phase] += Jammed;
+			JammedMax[Phase] = FMath::Max(JammedMax[Phase], Jammed);
+			if (T >= NextLog)
+			{
+				const uint64 Memory = FPlatformMemory::GetStats().UsedPhysical;
+				// The first minutes fill pools and caches.
+				if (MemoryStart == 0 && T > 300.0) { MemoryStart = Memory; ActorsStart = World->GetActorCount(); }
+				UE_LOG(LogTemp, Display, TEXT("SOAK %3.0f min phase %d: %d cars driving, %d jammed, %d taken away, %d actors, %llu MB"), T / 60.0, Phase + 1, Cars, Jammed, Removed[0] + Removed[1], World->GetActorCount(), Memory >> 20);
+				NextLog = T + FMath::Max(60.0, Minutes * 60.0 / 30.0);
+			}
+		}
+		if (T < Minutes * 60.0) return false;
+
+		const uint64 Memory = FPlatformMemory::GetStats().UsedPhysical;
+		for (int32 P = 0; P < 2; ++P)
+		{
+			const double Average = static_cast<double>(JammedSum[P]) / FMath::Max(1, Samples[P]);
+			const FString What = FString::Printf(TEXT("phase %d: %.1f cars jammed on average, %d at worst, %d taken away"), P + 1, Average, JammedMax[P], Removed[P]);
+			UE_LOG(LogTemp, Display, TEXT("SOAK result %s"), *What);
+			Test->TestTrue(What, Average < 1.5 && JammedMax[P] <= 5 && Removed[P] <= Minutes * 0.5f);
+		}
+		const FString Growth = FString::Printf(TEXT("memory %llu -> %llu MB, actors %d -> %d"), MemoryStart >> 20, Memory >> 20, ActorsStart, World->GetActorCount());
+		UE_LOG(LogTemp, Display, TEXT("SOAK result %s"), *Growth);
+		Test->TestTrue(Growth, Memory < MemoryStart + (300ull << 20) && World->GetActorCount() < ActorsStart + 100);
+		return true;
+	}
+};
+
+DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FTTSoakCommand, TSharedPtr<FSoak>, Soak);
+bool FTTSoakCommand::Update() { return Soak->Tick(); }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTSoakTest, "TimeTorch.Soak.City",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTSoakTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FSoak> S = MakeShared<FSoak>();
+	S->Test = this;
+	S->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), S->World)) return false;
+	S->GM = ATTGameMode::Get(S->World);
+	FParse::Value(FCommandLine::Get(), TEXT("SoakMinutes="), S->Minutes);
+	ADD_LATENT_AUTOMATION_COMMAND(FTTSoakCommand(S));
+	return true;
+}
+
+#endif

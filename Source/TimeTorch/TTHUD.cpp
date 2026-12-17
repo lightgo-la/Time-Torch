@@ -1,0 +1,851 @@
+#include "TTHUD.h"
+
+#include "CanvasItem.h"
+#include "Engine/Canvas.h"
+#include "Engine/Font.h"
+#include "Engine/World.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
+#include "GameFramework/PlayerController.h"
+#include "TTCityGenerator.h"
+#include "TTGameMode.h"
+#include "TTMazeMission.h"
+#include "TTPlayerCharacter.h"
+#include "TTPlayerController.h"
+#include "TTProfile.h"
+#include "TTShared.h"
+#include "TTStoryDirector.h"
+#include "TTVehicle.h"
+#include "TTWantedSystem.h"
+#include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+	const FLinearColor Ink(0.012f, 0.014f, 0.02f, 0.72f);
+	const FLinearColor Gold(1.f, 0.62f, 0.16f, 1.f);
+	const FLinearColor Pale(0.93f, 0.92f, 0.88f, 1.f);
+	const FLinearColor Dim(0.55f, 0.56f, 0.58f, 1.f);
+
+	FLinearColor Fade(FLinearColor C, float A)
+	{
+		C.A *= A;
+		return C;
+	}
+
+	FString ClockText(float Seconds)
+	{
+		const int32 S = FMath::Max(0, FMath::RoundToInt(Seconds));
+		return FString::Printf(TEXT("%d:%02d"), S / 60, S % 60);
+	}
+}
+
+// ---- text and panels ---------------------------------------------------------------------------
+
+FSlateFontInfo ATTHUD::FontFor(float Size, bool bBold) const
+{
+	// Slate sizes are points at 96 dpi. Whole sizes keep the glyph cache small.
+	const float Points = FMath::Max(6.f, FMath::RoundToFloat(Size * UIScale * 0.75f));
+	return FSlateFontInfo(Roboto.Get(), Points, bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular")));
+}
+
+FVector2D ATTHUD::Measure(const FString& Text, float Size, bool bBold) const
+{
+	if (!FSlateApplication::IsInitialized() || !FSlateApplication::Get().GetRenderer())
+	{
+		return FVector2D(Text.Len() * Size * UIScale * 0.5, Size * UIScale);
+	}
+	return FVector2D(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Text, FontFor(Size, bBold)));
+}
+
+void ATTHUD::Label(const FString& Text, float X, float Y, float Size, const FLinearColor& Color, bool bBold, float Align)
+{
+	const float Left = Align > 0.f ? X - static_cast<float>(Measure(Text, Size, bBold).X) * Align : X;
+	FCanvasTextItem Item(FVector2D(FMath::RoundToFloat(Left), FMath::RoundToFloat(Y)), FText::FromString(Text), FontFor(Size, bBold), Color);
+	Item.BlendMode = SE_BLEND_Translucent;
+	Item.EnableShadow(FLinearColor(0.f, 0.f, 0.f, 0.75f * Color.A), FVector2D(1.0, 1.0));
+	Canvas->DrawItem(Item);
+}
+
+TArray<FString> ATTHUD::Wrap(const FString& Text, float Size, float Width, bool bBold) const
+{
+	TArray<FString> Words, Lines;
+	Text.ParseIntoArray(Words, TEXT(" "));
+	for (const FString& W : Words)
+	{
+		const FString Longer = Lines.IsEmpty() ? W : Lines.Last() + TEXT(" ") + W;
+		if (Lines.IsEmpty() || Measure(Longer, Size, bBold).X > Width)
+		{
+			Lines.Add(W);
+		}
+		else
+		{
+			Lines.Last() = Longer;
+		}
+	}
+	return Lines;
+}
+
+void ATTHUD::Panel(float X, float Y, float W, float H, float Alpha, bool bAccent)
+{
+	DrawRect(Fade(Ink, Alpha), X, Y, W, H);
+	if (bAccent)
+	{
+		DrawRect(Fade(Gold, Alpha), X, Y, 4.f * UIScale, H);
+	}
+}
+
+void ATTHUD::DrawOutline(float X, float Y, float W, float H, const FLinearColor& Color, float T)
+{
+	DrawRect(Color, X, Y, W, T);
+	DrawRect(Color, X, Y + H - T, W, T);
+	DrawRect(Color, X, Y, T, H);
+	DrawRect(Color, X + W - T, Y, T, H);
+}
+
+void ATTHUD::Bar(float X, float Y, float W, float H, float Fraction, const FLinearColor& Color)
+{
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), X, Y, W, H);
+	DrawRect(Color, X, Y, W * FMath::Clamp(Fraction, 0.f, 1.f), H);
+}
+
+// ---- frame -------------------------------------------------------------------------------------
+
+ATTHUD::ATTHUD()
+{
+	static ConstructorHelpers::FObjectFinder<UFont> Found(TEXT("/Engine/EngineFonts/Roboto.Roboto"));
+	Roboto = Found.Object;
+}
+
+void ATTHUD::DrawHUD()
+{
+	Super::DrawHUD();
+	ATTGameMode* GM = ATTGameMode::Get(this);
+	ATTPlayerController* PC = Cast<ATTPlayerController>(PlayerOwner);
+	if (!Canvas || !GM || !GM->Story || !GM->Story->GetProfile() || !PC)
+	{
+		return;
+	}
+	UIScale = FMath::Max(0.5f, Canvas->ClipY / 1080.f);
+	TextScale = GM->Story->GetProfile()->TextScale;
+	bGamepad = PC->IsUsingGamepad();
+	PC->Menu.ViewSize = FVector2D(Canvas->ClipX, Canvas->ClipY);
+
+	if (GM->Story->HasStarted() && !PC->Menu.IsOpen())
+	{
+		const APawn* Pawn = PC->GetPawn();
+		const ATTPlayerCharacter* Player = GM->GetPlayerCharacter();
+		if (GM->IsPlayerRespawning())
+		{
+			DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.45f), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
+		}
+		const float Margin = 32.f * UIScale;
+		const float MapSize = 236.f * UIScale;
+		const float MapY = Canvas->ClipY - Margin - MapSize;
+		DrawMarker(GM, Pawn);
+		DrawWanted(GM);
+		DrawMinimap(GM, Pawn, Margin, MapY, MapSize);
+		if (Player)
+		{
+			DrawVitals(GM, Player, Margin, MapY - 44.f * UIScale, MapSize);
+			DrawPrompt(Player, Pawn);
+			DrawCrosshair(Player);
+			DrawWeapon(Player);
+		}
+		DrawVehicleInfo(Pawn);
+		DrawObjective(GM, Pawn);
+		DrawLesson(GM);
+		DrawRadio(GM);
+		if (const FTTResult* Result = GM->Story->GetResult())
+		{
+			DrawResult(*Result);
+		}
+		else
+		{
+			DrawMessage(GM);
+		}
+	}
+	if (PC->Menu.IsOpen())
+	{
+		DrawMenu(GM, PC->Menu);
+	}
+}
+
+// ---- in the game -------------------------------------------------------------------------------
+
+void ATTHUD::DrawMarker(const ATTGameMode* GM, const APawn* Pawn)
+{
+	const ATTMazeMission* Mission = GM->Mission;
+	if (!Mission || !Pawn || Mission->GetState() == ETTMissionState::Complete)
+	{
+		return;
+	}
+	// The gate on the way there and back, in the maze the next thing to find. The way around the walls stays the puzzle.
+	FVector Gate = Mission->GetEntranceLocation() + FVector(0.f, 0.f, 420.f);
+	float Closest = 900.f;
+	FString Name;
+	if (Mission->GetState() == ETTMissionState::Searching)
+	{
+		const TArray<FVector> Goals = Mission->GetGoals(Pawn->GetActorLocation());
+		if (Goals.IsEmpty())
+		{
+			return;
+		}
+		Gate = Goals[0] + FVector(0.f, 0.f, 130.f);
+		Closest = 450.f;
+		const bool bKey = Mission->GetJob().Keys > 0 && Mission->GetTokensLeft() > 0;
+		const bool bPiece = Mission->GetJob().Pieces > 0;
+		Name = FString(bKey ? TEXT("KEY CARD") : bPiece ? TEXT("PIECE OF THE COIN") : TEXT("BITCOIN BOX")) + TEXT("   ");
+	}
+	const float Distance = static_cast<float>(FVector::Dist2D(Pawn->GetActorLocation(), Gate));
+	if (Distance < Closest)
+	{
+		return;
+	}
+	FVector At = Project(Gate);
+	const float Edge = 70.f * UIScale;
+	if (At.Z <= 0.0)
+	{
+		// Behind the camera: point to the side to turn to.
+		const FVector To = Gate - Pawn->GetActorLocation();
+		const FVector Right = FRotationMatrix(PlayerOwner->GetControlRotation()).GetUnitAxis(EAxis::Y);
+		At.X = FVector::DotProduct(To, Right) > 0.0 ? Canvas->ClipX - Edge : Edge;
+		At.Y = Canvas->ClipY * 0.4;
+	}
+	const float X = FMath::Clamp(static_cast<float>(At.X), Edge, Canvas->ClipX - Edge);
+	const float Y = FMath::Clamp(static_cast<float>(At.Y), 190.f * UIScale, Canvas->ClipY * 0.6f);
+	const float R = 9.f * UIScale;
+	for (int32 K = 0; K <= 8; ++K)
+	{
+		// A filled diamond out of nine rows.
+		const float T = K / 8.f * 2.f - 1.f;
+		const float Half = R * (1.f - FMath::Abs(T));
+		DrawRect(Gold, X - Half, Y + T * R, Half * 2.f + 1.f, R / 4.f + 1.f);
+	}
+	const FString Text = Name + FString::Printf(TEXT("%d m"), FMath::RoundToInt(Distance / 100.f));
+	const float Half = static_cast<float>(Measure(Text, 18.f, true).X) * 0.5f + 12.f * UIScale;
+	Label(Text, FMath::Clamp(X, Half, Canvas->ClipX - Half), Y + R + 5.f * UIScale, 18.f, Pale, true, 0.5f);
+}
+
+void ATTHUD::DrawWanted(const ATTGameMode* GM)
+{
+	const ATTWantedSystem* Wanted = GM->Wanted;
+	if (!Wanted || Wanted->GetWantedLevel() <= 0)
+	{
+		return;
+	}
+	const int32 Level = Wanted->GetWantedLevel();
+	const bool bEvading = Wanted->IsEvading();
+	const float Box = 26.f * UIScale, Gap = 8.f * UIScale;
+	const float W = TTLogic::MaxWanted * (Box + Gap) - Gap + 130.f * UIScale;
+	const float X = Canvas->ClipX - 32.f * UIScale - W, Y = 28.f * UIScale;
+	Panel(X - 16.f * UIScale, Y - 10.f * UIScale, W + 32.f * UIScale, Box + (bEvading ? 34.f : 20.f) * UIScale);
+	const bool bBlinkOff = bEvading && FMath::Fmod(GetWorld()->GetRealTimeSeconds(), 1.0) > 0.6;
+	Label(bEvading ? TEXT("EVADING") : TEXT("WANTED"), X, Y + 1.f * UIScale, 20.f, Gold, true);
+	for (int32 K = 0; K < TTLogic::MaxWanted; ++K)
+	{
+		const float BX = X + 130.f * UIScale + K * (Box + Gap);
+		if (K < Level && !bBlinkOff)
+		{
+			DrawRect(Gold, BX, Y, Box, Box);
+		}
+		DrawOutline(BX, Y, Box, Box, Fade(Pale, 0.7f), 2.f * UIScale);
+	}
+	if (bEvading)
+	{
+		Bar(X, Y + Box + 9.f * UIScale, W, 5.f * UIScale, Wanted->GetEvadeFraction(), FLinearColor(0.4f, 0.95f, 0.5f, 0.95f));
+	}
+	const float Arrest = static_cast<float>(Wanted->GetArrestFraction());
+	if (Arrest > 0.f)
+	{
+		const float BarW = 340.f * UIScale, CX = Canvas->ClipX * 0.5f, BY = Canvas->ClipY * 0.62f;
+		Label(TEXT("BEING ARRESTED - RUN!"), CX, BY - 34.f * UIScale, 24.f, FLinearColor(0.65f, 0.8f, 1.f), true, 0.5f);
+		Bar(CX - BarW * 0.5f, BY, BarW, 8.f * UIScale, Arrest, FLinearColor(0.35f, 0.55f, 1.f, 0.95f));
+	}
+}
+
+void ATTHUD::DrawVitals(const ATTGameMode* GM, const ATTPlayerCharacter* Player, float X, float Y, float W)
+{
+	const float H = 8.f * UIScale;
+	const float Health = Player->GetMaxHealth() > 0.f ? Player->GetHealth() / Player->GetMaxHealth() : 0.f;
+	Bar(X, Y, W, H, Health, Health < 0.35f ? FLinearColor(0.95f, 0.28f, 0.15f) : Pale);
+
+	const TTStory::Torch& Torch = GM->Story->GetTorch();
+	const float Fuel = static_cast<float>(Torch.Fuel);
+	const bool bReady = Fuel >= TTStory::MinFuelToLight;
+	const float TY = Y + 16.f * UIScale;
+	Bar(X, TY, W, H, Fuel, bReady ? Gold : Dim);
+	Label(bGamepad ? TEXT("B") : TEXT("Q"), X + W + 10.f * UIScale, TY - 7.f * UIScale, 17.f, Torch.bLit ? Gold : Dim, true);
+}
+
+void ATTHUD::DrawMinimap(const ATTGameMode* GM, const APawn* Pawn, float X, float Y, float Size)
+{
+	DrawRect(FLinearColor(0.02f, 0.03f, 0.04f, 0.72f), X, Y, Size, Size);
+	if (!Pawn)
+	{
+		DrawOutline(X, Y, Size, Size, FLinearColor(1.f, 1.f, 1.f, 0.6f), 2.f);
+		return;
+	}
+	// World cm shown across the map: closer in the maze, where the corridors matter.
+	const bool bInMaze = GM->Mission && GM->Mission->IsInMaze(Pawn->GetActorLocation());
+	const float Span = bInMaze ? 9000.f : 13000.f;
+	const float Scale = Size / Span;
+	const FVector P = Pawn->GetActorLocation();
+	const float CX = X + Size * 0.5f;
+	const float CY = Y + Size * 0.5f;
+	// North-up: world +X is screen up, world +Y is screen right.
+	auto ToScreen = [&](const FVector& W, float& OutX, float& OutY)
+	{
+		OutX = CX + static_cast<float>(W.Y - P.Y) * Scale;
+		OutY = CY - static_cast<float>(W.X - P.X) * Scale;
+	};
+	auto ClippedRect = [&](float L, float T, float R, float B, const FLinearColor& C)
+	{
+		L = FMath::Max(L, X);
+		T = FMath::Max(T, Y);
+		R = FMath::Min(R, X + Size);
+		B = FMath::Min(B, Y + Size);
+		if (R > L && B > T)
+		{
+			DrawRect(C, L, T, R - L, B - T);
+		}
+	};
+
+	// Roads.
+	const float Edge = static_cast<float>(TTLogic::HalfExtent + TTLogic::RoadWidth * 0.5);
+	const float RoadW = static_cast<float>(TTLogic::RoadWidth) * Scale;
+	const FLinearColor RoadColor(0.45f, 0.47f, 0.5f, 0.9f);
+	for (int32 K = 0; K < TTLogic::GridLines; ++K)
+	{
+		const float C = static_cast<float>(-TTLogic::HalfExtent + K * TTLogic::Pitch);
+		float SX0, SY0, SX1, SY1;
+		// Road along world X at Y = C (vertical on screen).
+		ToScreen(FVector(-Edge, C, 0), SX0, SY0);
+		ToScreen(FVector(Edge, C, 0), SX1, SY1);
+		ClippedRect(SX0 - RoadW * 0.5f, SY1, SX0 + RoadW * 0.5f, SY0, RoadColor);
+		// Road along world Y at X = C (horizontal on screen).
+		ToScreen(FVector(C, -Edge, 0), SX0, SY0);
+		ToScreen(FVector(C, Edge, 0), SX1, SY1);
+		ClippedRect(SX0, SY0 - RoadW * 0.5f, SX1, SY0 + RoadW * 0.5f, RoadColor);
+	}
+
+	// Landmarks.
+	if (GM->City)
+	{
+		float LX, LY;
+		const float M = 7.f * UIScale;
+		ToScreen(GM->City->GetHospitalLocation(), LX, LY);
+		ClippedRect(LX - M, LY - M, LX + M, LY + M, FLinearColor(0.95f, 0.95f, 0.95f, 1.f));
+		ClippedRect(LX - M * 0.7f, LY - M * 0.2f, LX + M * 0.7f, LY + M * 0.2f, FLinearColor(0.85f, 0.05f, 0.05f, 1.f));
+		ClippedRect(LX - M * 0.2f, LY - M * 0.7f, LX + M * 0.2f, LY + M * 0.7f, FLinearColor(0.85f, 0.05f, 0.05f, 1.f));
+		ToScreen(GM->City->GetStationLocation(), LX, LY);
+		ClippedRect(LX - M, LY - M, LX + M, LY + M, FLinearColor(0.15f, 0.3f, 0.9f, 1.f));
+	}
+
+	// Maze compound, the corridors the player has walked and the entrance. What is still to be found stays dark.
+	if (const ATTMazeMission* Mission = GM->Mission)
+	{
+		float AX, AY, BX, BY;
+		const TTMaze::Maze& Maze = Mission->GetMaze();
+		ToScreen(FVector(TTMaze::OriginX, Maze.MinY(), 0), AX, AY);
+		ToScreen(FVector(TTMaze::OriginX + Maze.SizeX(), Maze.MinY() + Maze.SizeY(), 0), BX, BY);
+		ClippedRect(FMath::Min(AX, BX), FMath::Min(AY, BY), FMath::Max(AX, BX), FMath::Max(AY, BY), FLinearColor(0.35f, 0.25f, 0.08f, 0.55f));
+		if (bInMaze)
+		{
+			const FLinearColor Walked(0.62f, 0.6f, 0.54f, 0.85f);
+			const float Cell = static_cast<float>(TTMaze::CellSize) * Scale, Half = Cell * 0.34f, Stub = Cell * 0.5f;
+			TTMaze::Cell Here;
+			Mission->CellAt(P, Here);
+			const int32 Reach = FMath::CeilToInt(Size / Cell * 0.5f) + 1;
+			for (int32 I = Here.I - Reach; I <= Here.I + Reach; ++I)
+			{
+				for (int32 J = Here.J - Reach; J <= Here.J + Reach; ++J)
+				{
+					const TTMaze::Cell C(I, J);
+					if (!Mission->WasSeen(C))
+					{
+						continue;
+					}
+					float MX, MY;
+					ToScreen(Mission->CellWorld(C), MX, MY);
+					ClippedRect(MX - Half, MY - Half, MX + Half, MY + Half, Walked);
+					// Openings to all sides, also those not taken yet.
+					if (Maze.IsOpen(C, 0)) ClippedRect(MX - Half, MY - Stub, MX + Half, MY - Half, Walked);
+					if (Maze.IsOpen(C, 1)) ClippedRect(MX + Half, MY - Half, MX + Stub, MY + Half, Walked);
+					if (Maze.IsOpen(C, 2)) ClippedRect(MX - Half, MY + Half, MX + Half, MY + Stub, Walked);
+					if (Maze.IsOpen(C, 3)) ClippedRect(MX - Stub, MY - Half, MX - Half, MY + Half, Walked);
+				}
+			}
+		}
+		float EX, EY;
+		ToScreen(Mission->GetEntranceLocation(), EX, EY);
+		const bool bPulse = Mission->IsCarryingBox() && FMath::Fmod(static_cast<float>(GetWorld()->GetRealTimeSeconds()), 0.6f) < 0.3f;
+		const float M = (bPulse ? 9.f : 6.f) * UIScale;
+		// Outside the map it sticks to the edge and shows the direction.
+		EX = FMath::Clamp(EX, X + M, X + Size - M);
+		EY = FMath::Clamp(EY, Y + M, Y + Size - M);
+		DrawRect(FLinearColor(1.f, 0.75f, 0.1f, 1.f), EX - M, EY - M, M * 2.f, M * 2.f);
+		if (Mission->GetState() == ETTMissionState::Searching)
+		{
+			// What has to be found: a ring of gold, at the edge when it is farther away than the map shows.
+			for (const FVector& Goal : Mission->GetGoals(P))
+			{
+				float GX, GY;
+				ToScreen(Goal, GX, GY);
+				const float G = 7.f * UIScale;
+				GX = FMath::Clamp(GX, X + G, X + Size - G);
+				GY = FMath::Clamp(GY, Y + G, Y + Size - G);
+				DrawRect(FLinearColor(0.02f, 0.02f, 0.02f, 1.f), GX - G, GY - G, G * 2.f, G * 2.f);
+				DrawRect(Gold, GX - G * 0.75f, GY - G * 0.75f, G * 1.5f, G * 1.5f);
+				DrawRect(Pale, GX - G * 0.3f, GY - G * 0.3f, G * 0.6f, G * 0.6f);
+			}
+		}
+		TArray<FVector> Contacts;
+		Mission->GetContacts(P, Contacts);
+		for (const FVector& C : Contacts)
+		{
+			float SX, SY;
+			ToScreen(C, SX, SY);
+			const float R = 4.f * UIScale;
+			ClippedRect(SX - R, SY - R, SX + R, SY + R, FLinearColor(1.f, 0.18f, 0.08f, 1.f));
+		}
+	}
+
+	// Police.
+	if (GM->Wanted)
+	{
+		TArray<FVector> Officers, Cars;
+		GM->Wanted->GetPoliceLocations(Officers, Cars);
+		const bool bRed = FMath::Fmod(static_cast<float>(GetWorld()->GetRealTimeSeconds()), 1.f) < 0.5f;
+		const FLinearColor Siren = GM->Wanted->GetWantedLevel() > 0 ? (bRed ? FLinearColor(1.f, 0.15f, 0.15f) : FLinearColor(0.2f, 0.4f, 1.f)) : FLinearColor(0.3f, 0.45f, 0.9f);
+		for (const FVector& L : Officers)
+		{
+			float SX, SY;
+			ToScreen(L, SX, SY);
+			const float R = 3.f * UIScale;
+			ClippedRect(SX - R, SY - R, SX + R, SY + R, Siren);
+		}
+		for (const FVector& L : Cars)
+		{
+			float SX, SY;
+			ToScreen(L, SX, SY);
+			const float R = 5.f * UIScale;
+			ClippedRect(SX - R, SY - R, SX + R, SY + R, Siren);
+		}
+	}
+
+	DrawMapFigure(FVector2D(CX, CY), Pawn);
+
+	DrawOutline(X, Y, Size, Size, FLinearColor(1.f, 1.f, 1.f, 0.6f), 2.f);
+	Label(TEXT("N"), CX, Y + 4.f * UIScale, 15.f, Pale, true, 0.5f);
+}
+
+void ATTHUD::DrawMapFigure(const FVector2D& At, const APawn* Pawn)
+{
+	auto Fill = [this](const FVector2D& A, const FVector2D& B, const FVector2D& C, const FLinearColor& Color)
+	{
+		FCanvasTriangleItem Item(A, B, C, GWhiteTexture);
+		Item.SetColor(Color);
+		Item.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Item);
+	};
+	auto Forward = [](float YawDegrees)
+	{
+		const float Yaw = FMath::DegreesToRadians(YawDegrees);
+		return FVector2D(FMath::Sin(Yaw), -FMath::Cos(Yaw));
+	};
+	const double U = UIScale;
+	// Where the camera looks: a fan of light.
+	const float View = PlayerOwner ? PlayerOwner->GetControlRotation().Yaw : Pawn->GetActorRotation().Yaw;
+	for (int32 K = -3; K < 3; ++K)
+	{
+		Fill(At, At + Forward(View + K * 11.f) * 46.0 * U, At + Forward(View + (K + 1) * 11.f) * 46.0 * U, FLinearColor(1.f, 0.85f, 0.4f, 0.28f));
+	}
+	// The character from above: shoulders, hair, face to the front and a pointer on the rim.
+	const FVector2D Front = Forward(Pawn->GetActorRotation().Yaw), Side(-Front.Y, Front.X);
+	auto Round = [&](const FVector2D& Middle, double Along, double Across, const FLinearColor& Color)
+	{
+		constexpr int32 Parts = 20;
+		for (int32 K = 0; K < Parts; ++K)
+		{
+			const double A = UE_TWO_PI * K / Parts, B = UE_TWO_PI * (K + 1) / Parts;
+			Fill(Middle, Middle + (Front * FMath::Cos(A) * Along + Side * FMath::Sin(A) * Across) * U, Middle + (Front * FMath::Cos(B) * Along + Side * FMath::Sin(B) * Across) * U, Color);
+		}
+	};
+	const FLinearColor Rim(0.01f, 0.01f, 0.015f, 1.f);
+	Fill(At + Front * 22.0 * U, At + (Front * 9.0 + Side * 9.0) * U, At + (Front * 9.0 - Side * 9.0) * U, Rim);
+	Fill(At + Front * 19.0 * U, At + (Front * 9.0 + Side * 6.5) * U, At + (Front * 9.0 - Side * 6.5) * U, Gold);
+	Round(At, 9.0, 14.5, Rim);
+	Round(At, 7.0, 12.5, FLinearColor(0.95f, 0.3f, 0.07f, 1.f));
+	Round(At + Front * 1.0 * U, 7.6, 7.2, Rim);
+	Round(At + Front * 2.6 * U, 5.0, 5.2, FLinearColor(0.86f, 0.6f, 0.44f, 1.f));
+	Round(At - Front * 0.6 * U, 5.2, 5.9, FLinearColor(0.09f, 0.045f, 0.025f, 1.f));
+}
+
+void ATTHUD::DrawVehicleInfo(const APawn* Pawn)
+{
+	const ATTVehicle* Vehicle = Cast<ATTVehicle>(Pawn);
+	if (!Vehicle)
+	{
+		return;
+	}
+	const float X = Canvas->ClipX - 92.f * UIScale, Y = Canvas->ClipY - 104.f * UIScale;
+	Label(FString::FromInt(FMath::RoundToInt(Vehicle->GetSpeedKmh())), X, Y, 58.f, Pale, true, 1.f);
+	Label(TEXT("km/h"), X + 8.f * UIScale, Y + 34.f * UIScale, 20.f, Dim);
+}
+
+void ATTHUD::DrawPrompt(const ATTPlayerCharacter* Player, const APawn* Pawn)
+{
+	const FString Key = bGamepad ? TEXT("[Y]  ") : TEXT("[F]  ");
+	if (Player->IsInVehicle())
+	{
+		Label(Key + TEXT("Get out"), Canvas->ClipX - 40.f * UIScale, Canvas->ClipY - 148.f * UIScale, 18.f, Dim, false, 1.f);
+		return;
+	}
+	if (const ATTVehicle* Near = Player->GetNearbyVehicle())
+	{
+		const FString Text = Key + (Near->HasAIDriver() ? TEXT("Take this car") : Near->IsPolice() ? TEXT("Take the police car") : TEXT("Get in"));
+		const float W = static_cast<float>(Measure(Text, 22.f, true).X) + 36.f * UIScale;
+		const float Y = Canvas->ClipY * 0.72f;
+		Panel(Canvas->ClipX * 0.5f - W * 0.5f, Y - 8.f * UIScale, W, 44.f * UIScale);
+		Label(Text, Canvas->ClipX * 0.5f, Y, 22.f, Pale, true, 0.5f);
+	}
+}
+
+void ATTHUD::DrawCrosshair(const ATTPlayerCharacter* Player)
+{
+	if (Player->IsInVehicle() || Player->IsDead() || Player->IsUnarmed())
+	{
+		return;
+	}
+	const float CX = Canvas->ClipX * 0.5f, CY = Canvas->ClipY * 0.5f;
+	const bool bAim = Player->IsAiming();
+	const float Gap = (bAim ? 4.f : 7.f) * UIScale, Len = (bAim ? 9.f : 6.f) * UIScale, T = 2.f * UIScale;
+	const FLinearColor C(1.f, 1.f, 1.f, bAim ? 0.95f : 0.5f);
+	DrawRect(C, CX - Gap - Len, CY - T * 0.5f, Len, T);
+	DrawRect(C, CX + Gap, CY - T * 0.5f, Len, T);
+	DrawRect(C, CX - T * 0.5f, CY - Gap - Len, T, Len);
+	DrawRect(C, CX - T * 0.5f, CY + Gap, T, Len);
+}
+
+void ATTHUD::DrawWeapon(const ATTPlayerCharacter* Player)
+{
+	if (Player->IsInVehicle() || Player->IsDead() || Player->IsUnarmed())
+	{
+		return;
+	}
+	const TTWeapons::Weapon W = Player->GetCurrentWeapon();
+	const TTWeapons::Ammo& Ammo = Player->GetAmmo(W);
+	const float Right = Canvas->ClipX - 36.f * UIScale;
+	const float Y = Canvas->ClipY - 92.f * UIScale;
+	const FString Reserve = Ammo.Reserve < 0 ? FString(TEXT("/ unlimited")) : FString::Printf(TEXT("/ %d"), Ammo.Reserve);
+	const float RW = static_cast<float>(Measure(Reserve, 20.f, false).X);
+	Label(Reserve, Right, Y + 24.f * UIScale, 20.f, Dim, false, 1.f);
+	Label(FString::FromInt(Ammo.Mag), Right - RW - 8.f * UIScale, Y, 46.f, Ammo.Mag == 0 ? FLinearColor(1.f, 0.35f, 0.25f) : Pale, true, 1.f);
+	Label(UTF8_TO_TCHAR(TTWeapons::Spec(W).Name), Right, Y - 24.f * UIScale, 20.f, Gold, true, 1.f);
+
+	// One bar per slot: bright = in the hand, grey = owned, dark = not found yet.
+	const float SlotW = 30.f * UIScale, Gap = 6.f * UIScale;
+	for (int32 K = 0; K < TTWeapons::PlayerWeaponCount; ++K)
+	{
+		const TTWeapons::Weapon Slot = static_cast<TTWeapons::Weapon>(K);
+		const float X = Right - (TTWeapons::PlayerWeaponCount - K) * (SlotW + Gap) + Gap;
+		DrawRect(Slot == W ? Gold : Player->OwnsWeapon(Slot) ? Dim : FLinearColor(0.f, 0.f, 0.f, 0.5f), X, Y - 38.f * UIScale, SlotW, 5.f * UIScale);
+	}
+	if (Player->IsReloading())
+	{
+		const float BarW = 150.f * UIScale, CX = Canvas->ClipX * 0.5f, BY = Canvas->ClipY * 0.5f + 44.f * UIScale;
+		Bar(CX - BarW * 0.5f, BY, BarW, 5.f * UIScale, Player->GetReloadFraction(), Gold);
+		Label(TEXT("RELOADING"), CX, BY + 9.f * UIScale, 16.f, Pale, false, 0.5f);
+	}
+}
+
+void ATTHUD::DrawMessage(const ATTGameMode* GM)
+{
+	const float Alpha = GM->GetMessageAlpha();
+	if (Alpha > 0.f)
+	{
+		Label(GM->GetMessage(), Canvas->ClipX * 0.5f, Canvas->ClipY * 0.25f, 40.f, Fade(GM->GetMessageColor(), Alpha), true, 0.5f);
+	}
+}
+
+void ATTHUD::DrawObjective(const ATTGameMode* GM, const APawn* Pawn)
+{
+	const ATTMazeMission* Mission = GM->Mission;
+	if (!Mission)
+	{
+		return;
+	}
+	const float T = TextScale;
+	const int32 Vault = GM->Story->GetVault();
+	const FString Job = UTF8_TO_TCHAR(Mission->GetJob().Name);
+	const FString Head = Vault <= TTStory::Chapters ? FString::Printf(TEXT("VAULT %d OF %d  -  %s"), Vault, TTStory::Chapters, *Job) : FString::Printf(TEXT("VAULT %d  -  %s"), Vault, *Job);
+	const FString Text = Mission->GetObjectiveText();
+	FString Facts;
+	if (Mission->GetState() == ETTMissionState::Searching || Mission->GetState() == ETTMissionState::Escaping)
+	{
+		Facts = FString::Printf(TEXT("%s   good time %s"), *ClockText(Mission->GetRunSeconds()), *ClockText(Mission->GetParSeconds()));
+		if (Mission->GetRobbersTotal() > 0)
+		{
+			Facts += FString::Printf(TEXT("   machines %d"), Mission->GetRobbersAlive());
+		}
+		else if (GM->Story->IsExplorer())
+		{
+			Facts += TEXT("   explorer mode: no machines");
+		}
+		const int32 Signal = Pawn ? Mission->GetSignal(Pawn->GetActorLocation()) : -1;
+		if (Signal >= 0)
+		{
+			Facts += FString::Printf(TEXT("   signal %d m"), Signal);
+		}
+	}
+	const float W = FMath::Max3(Measure(Head, 17.f * T, true).X, Measure(Text, 23.f * T, true).X, Measure(Facts, 18.f * T, false).X) + 40.f * UIScale;
+	const float X = 32.f * UIScale, Y = 28.f * UIScale;
+	Panel(X, Y, W, (Facts.IsEmpty() ? 68.f : 94.f) * UIScale * T, 1.f, true);
+	Label(Head, X + 20.f * UIScale, Y + 9.f * UIScale * T, 17.f * T, Gold, true);
+	Label(Text, X + 20.f * UIScale, Y + 31.f * UIScale * T, 23.f * T, Pale, true);
+	if (!Facts.IsEmpty())
+	{
+		Label(Facts, X + 20.f * UIScale, Y + 62.f * UIScale * T, 18.f * T, Pale);
+	}
+}
+
+void ATTHUD::DrawLesson(const ATTGameMode* GM)
+{
+	if (!GM->Story->IsTeaching() || GM->IsPlayerRespawning())
+	{
+		return;
+	}
+	const TTStory::Lesson L = GM->Story->GetLesson();
+	const TTStory::LessonText& Words = TTStory::TextFor(L);
+	FString How = bGamepad ? UTF8_TO_TCHAR(Words.Gamepad) : UTF8_TO_TCHAR(Words.Keyboard);
+	if (GM->Story->IsExplorer() && L == TTStory::Lesson::EnterMaze)
+	{
+		How = TEXT("Walk in through the gate - the clock starts inside");
+	}
+	const float T = TextScale;
+	const FString Head = FString::Printf(TEXT("%s   %d / %d"), UTF8_TO_TCHAR(Words.Title), static_cast<int32>(L) + 1, static_cast<int32>(TTStory::Lesson::Done));
+	const float W = FMath::Max(Measure(Head, 18.f * T, true).X, Measure(How, 22.f * T, false).X) + 44.f * UIScale;
+	const float X = Canvas->ClipX * 0.5f - W * 0.5f, Y = Canvas->ClipY * 0.135f;
+	Panel(X, Y, W, 72.f * UIScale * T, 1.15f);
+	DrawRect(Gold, X, Y, W * (static_cast<float>(L) + 0.5f) / static_cast<float>(TTStory::Lesson::Done), 3.f * UIScale);
+	Label(Head, Canvas->ClipX * 0.5f, Y + 11.f * UIScale * T, 18.f * T, Gold, true, 0.5f);
+	Label(How, Canvas->ClipX * 0.5f, Y + 36.f * UIScale * T, 22.f * T, Pale, false, 0.5f);
+}
+
+void ATTHUD::DrawRadio(const ATTGameMode* GM)
+{
+	const FTTRadioLine* Line = GM->Story->GetLine();
+	if (!Line || !GM->Story->GetProfile()->bSubtitles)
+	{
+		return;
+	}
+	const float T = TextScale;
+	const float Width = FMath::Min(Canvas->ClipX * 0.5f, 900.f * UIScale * T);
+	const TArray<FString> Rows = Wrap(Line->Text, 23.f * T, Width, false);
+	float W = static_cast<float>(Measure(Line->Speaker, 18.f * T, true).X);
+	for (const FString& R : Rows)
+	{
+		W = FMath::Max(W, static_cast<float>(Measure(R, 23.f * T, false).X));
+	}
+	W += 48.f * UIScale;
+	const float RowH = 31.f * UIScale * T;
+	const float H = 40.f * UIScale * T + RowH * Rows.Num();
+	const float X = Canvas->ClipX * 0.5f - W * 0.5f, Y = Canvas->ClipY - 46.f * UIScale - H;
+	Panel(X, Y, W, H, 1.1f);
+	Label(Line->Speaker, Canvas->ClipX * 0.5f, Y + 8.f * UIScale * T, 18.f * T, Line->Speaker == TEXT("EMBER") ? FLinearColor(1.f, 0.42f, 0.2f) : Gold, true, 0.5f);
+	for (int32 K = 0; K < Rows.Num(); ++K)
+	{
+		Label(Rows[K], Canvas->ClipX * 0.5f, Y + 32.f * UIScale * T + K * RowH, 23.f * T, Pale, false, 0.5f);
+	}
+}
+
+void ATTHUD::DrawResult(const FTTResult& R)
+{
+	const float W = 640.f * UIScale, H = 290.f * UIScale;
+	const float X = Canvas->ClipX * 0.5f - W * 0.5f, Y = Canvas->ClipY * 0.2f;
+	Panel(X, Y, W, H, 1.25f);
+	DrawRect(Gold, X, Y, W, 4.f * UIScale);
+	const float L = X + 36.f * UIScale;
+	Label(FString::Printf(TEXT("VAULT %d SECURED  -  %s"), R.Vault, UTF8_TO_TCHAR(TTStory::LevelFor(R.Level).Name)), L, Y + 26.f * UIScale, 28.f, Gold, true);
+	Label(UTF8_TO_TCHAR(TTStory::RankName(R.Rank)), X + W - 40.f * UIScale, Y + 52.f * UIScale, 150.f, R.Rank == TTStory::Rank::S ? Gold : Pale, true, 1.f);
+	auto Row = [&](int32 K, const TCHAR* Name, const FString& Value)
+	{
+		Label(Name, L, Y + (80.f + K * 32.f) * UIScale, 20.f, Dim);
+		Label(Value, L + 150.f * UIScale, Y + (80.f + K * 32.f) * UIScale, 20.f, Pale, true);
+	};
+	Row(0, TEXT("Time"), ClockText(R.Seconds));
+	Row(1, TEXT("Good time"), ClockText(R.Par));
+	int32 Next = 2;
+	if (R.Robbers > 0)
+	{
+		Row(Next++, TEXT("Switched off"), FString::Printf(TEXT("%d of %d"), R.RobbersSent, R.Robbers));
+		Row(Next++, TEXT("Rewinds"), FString::FromInt(R.Rewinds));
+	}
+	Label(FString::Printf(TEXT("%d POINTS%s"), R.Score, R.bBestScore ? TEXT("   NEW BEST") : TEXT("")), L, Y + H - 58.f * UIScale, 28.f, R.bBestScore ? Gold : Pale, true);
+}
+
+// ---- menus -------------------------------------------------------------------------------------
+
+void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
+{
+	const UTTProfile* P = GM->Story->GetProfile();
+	const ETTScreen Screen = Menu.GetScreen();
+	const bool bTitle = Screen == ETTScreen::Title;
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, bTitle ? 0.12f : 0.6f), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
+
+	const float X = Canvas->ClipX * 0.085f;
+	const bool bWide = Screen == ETTScreen::Ratings || Screen == ETTScreen::Controls || Screen == ETTScreen::Advice || Screen == ETTScreen::Credits;
+	const float W = (bWide ? 1120.f : 700.f) * UIScale;
+	DrawRect(FLinearColor(0.008f, 0.01f, 0.016f, bTitle ? 0.62f : 0.85f), 0.f, 0.f, X + W, Canvas->ClipY);
+	DrawRect(Gold, X + W, 0.f, 3.f * UIScale, Canvas->ClipY);
+
+	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS")};
+	float Y = Canvas->ClipY * (bTitle ? 0.2f : 0.1f);
+	const float TW = W - 70.f * UIScale;
+	Label(Names[static_cast<int32>(Screen)], X, Y, bTitle ? 84.f : 46.f, bTitle ? Gold : Pale, true);
+	Y += (bTitle ? 112.f : 80.f) * UIScale;
+
+	auto Text = [&](const FString& S, const FLinearColor& C, float Size = 21.f)
+	{
+		for (const FString& R : Wrap(S, Size * TextScale, TW, false))
+		{
+			Label(R, X, Y, Size * TextScale, C);
+			Y += Size * 1.38f * UIScale * TextScale;
+		}
+		Y += 12.f * UIScale;
+	};
+	auto Row = [&](const FString& A, const FString& B, const FString& C, bool bMark = false)
+	{
+		const float S = 19.f * FMath::Min(TextScale, 1.25f);
+		Label(A, X, Y, S, bMark ? Gold : Pale, true);
+		Label(B, X + W * 0.33f, Y, S, bMark ? Gold : Pale);
+		Label(C, X + W * 0.66f, Y, S, bMark ? Gold : Pale);
+		Y += S * 1.62f * UIScale;
+	};
+
+	static const TCHAR* FlashWarning = TEXT("CAUTION: flashing lights can trigger seizures in people with photosensitive epilepsy. If you or somebody in your family ever had one, ask a doctor before you play. Stop at once if you feel dizzy or see strangely.");
+	const TTStory::Region& Region = P->GetRegion();
+	switch (Screen)
+	{
+	case ETTScreen::Title:
+		Text(TEXT("Burn a little time. Bring the coin home."), Pale, 24.f);
+		if (P->VaultsCleared > 0)
+		{
+			Text(FString::Printf(TEXT("Vaults %d     Best rank on this level %s     Best score %d     Best time %s"), P->VaultsCleared,
+				UTF8_TO_TCHAR(TTStory::RankName(static_cast<TTStory::Rank>(P->LevelRanks.IsValidIndex(P->Level) ? P->LevelRanks[P->Level] : 0))), P->BestScore, *ClockText(P->BestSeconds)), Dim, 19.f);
+		}
+		break;
+	case ETTScreen::Age:
+		Text(TEXT("Please enter your year of birth. It decides which version of the game you see."), Pale);
+		Text(TEXT("The year is not stored or sent anywhere. The game only remembers the resulting age group on this computer."), Dim, 18.f);
+		break;
+	case ETTScreen::Advice:
+		if (P->GetAudience() == TTStory::Audience::OldEnough)
+		{
+			Text(TEXT("This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases. There is no blood: a machine that goes down vanishes in sparks. Passers-by and police officers are never killed."), Pale);
+			Text(TEXT("No bad language, no gambling, no purchases, no online chat. The Bitcoin in the story is only a prop."), Pale);
+			Text(FString::Printf(TEXT("The author recommends the full game from %d years (%s). This is not an official rating."), Region.MinAge, UTF8_TO_TCHAR(Region.Name)), Gold);
+			Text(TEXT("You can switch off all fighting at any time: Settings, Explorer mode."), Dim, 19.f);
+		}
+		else
+		{
+			Text(TEXT("You will play in EXPLORER MODE: the whole city, the cars and every vault maze - without weapons, guard machines or police chases."), Pale);
+			Text(TEXT("Beat the clock: find the coin in the maze and bring it out. Your Time Torch slows the world down when you need it."), Pale);
+		}
+		Text(FlashWarning, Pale, 19.f);
+		Text(TEXT("Settings, Calm effects: no muzzle flashes and no blinking police lights."), Dim, 19.f);
+		break;
+	case ETTScreen::Controls:
+		Row(TEXT(""), TEXT("KEYBOARD AND MOUSE"), TEXT("GAMEPAD"), true);
+		Row(TEXT("Walk, look"), TEXT("W A S D, mouse"), TEXT("Left stick, right stick"));
+		Row(TEXT("Run, jump"), TEXT("Shift, Space"), TEXT("Click left stick, A"));
+		Row(TEXT("Time Torch"), TEXT("hold Q"), TEXT("hold B"), true);
+		Row(TEXT("Get in / out"), TEXT("F"), TEXT("Y"));
+		Row(TEXT("Drive"), TEXT("W S A D, Space handbrake"), TEXT("RT, LT, left stick, A"));
+		if (!GM->Story->IsExplorer())
+		{
+			Row(TEXT("Aim, fire"), TEXT("Right, left mouse button"), TEXT("LT, RT"));
+			Row(TEXT("Reload, weapon"), TEXT("R, 1-4 or mouse wheel"), TEXT("X, LB / RB"));
+		}
+		Row(TEXT("Menu"), TEXT("Esc or P"), TEXT("Start"));
+		Y += 14.f * UIScale;
+		Text(TEXT("The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank."), Pale, 20.f);
+		Text(TEXT("If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank."), Dim, 19.f);
+		break;
+	case ETTScreen::Ratings:
+		Row(TEXT("REGION"), TEXT("RECOMMENDED AGE"), TEXT(""), true);
+		for (const TTStory::Region& R : TTStory::Regions())
+		{
+			Row(UTF8_TO_TCHAR(R.Name), FString::Printf(TEXT("%d+"), R.MinAge), &R == &Region ? TEXT("your region") : TEXT(""), &R == &Region);
+		}
+		Y += 10.f * UIScale;
+		Text(TEXT("These ages are the author's own recommendation for the full game. No rating board has rated it."), Gold, 19.f);
+		Text(TEXT("Why: realistic-looking weapons used against human-shaped machines, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases, no contact with strangers."), Pale, 19.f);
+		Text(GM->Story->IsExplorer() ? TEXT("Now active: explorer mode, without weapons, machines and chases.") : TEXT("Now active: full game."), Dim, 19.f);
+		Text(FlashWarning, Dim, 19.f);
+		break;
+	case ETTScreen::Credits:
+		Text(TEXT("Idea and direction: the author of Time Torch."), Pale);
+		Text(TEXT("Code, shaders, models, faces, sounds, music, story and tests: written with Claude Code (Claude Opus 5.5, Anthropic). No image, voice, music or 3D generator was used."), Pale);
+		Text(TEXT("Time Torch uses Unreal\u00AE Engine. Unreal\u00AE is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere."), Pale);
+		Text(TEXT("Unreal\u00AE Engine, Copyright 1998 \u2013 2026, Epic Games, Inc. All rights reserved."), Pale);
+		Text(TEXT("The body of the characters, its animations and the weapons are content of Epic Games from the templates of Unreal Engine."), Pale);
+		Text(TEXT("Libraries and fonts of others: see THIRD_PARTY_NOTICES.txt next to the game. Own code and art: Apache License 2.0."), Pale);
+		Text(TEXT("All people, shops and places are invented. The Bitcoin in the story is only a prop."), Dim, 19.f);
+		break;
+	default:
+		break;
+	}
+
+	Y += 16.f * UIScale;
+	const float RowH = 50.f * UIScale * FMath::Min(TextScale, 1.2f);
+	for (int32 K = 0; K < Menu.Items.Num(); ++K)
+	{
+		FTTMenuItem& I = Menu.Items[K];
+		const bool bSel = K == Menu.Selected;
+		const float IW = 630.f * UIScale;
+		I.Rect = FBox2D(FVector2D(X - 18.f * UIScale, Y), FVector2D(X - 18.f * UIScale + IW, Y + RowH));
+		if (bSel)
+		{
+			DrawRect(FLinearColor(1.f, 0.62f, 0.16f, 0.16f), X - 18.f * UIScale, Y, IW, RowH);
+			DrawRect(Gold, X - 18.f * UIScale, Y, 4.f * UIScale, RowH);
+		}
+		const float S = 24.f * FMath::Min(TextScale, 1.2f);
+		const float TY = Y + (RowH - S * 1.25f * UIScale) * 0.5f;
+		Label(I.Label, X, TY, S, bSel ? Gold : Pale, true);
+		if (I.bAdjustable)
+		{
+			Label((bSel ? TEXT("<  ") : TEXT("")) + I.Value + (bSel ? TEXT("  >") : TEXT("")), X + IW - 40.f * UIScale, TY, S, bSel ? Gold : Pale, false, 1.f);
+		}
+		Y += RowH + 4.f * UIScale;
+	}
+	if (Menu.Items.IsValidIndex(Menu.Selected) && Menu.Items[Menu.Selected].Label == FTTMenu::DifficultyLabel())
+	{
+		Y += 10.f * UIScale;
+		Text(UTF8_TO_TCHAR(TTStory::LevelFor(P->Level).Text), Pale, 20.f);
+		if (!bTitle && GM->Story->HasStarted() && GM->Mission && GM->Mission->GetLevel() != P->Level)
+		{
+			Text(TEXT("It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu."), Gold, 19.f);
+		}
+	}
+	if (!Menu.Note.IsEmpty())
+	{
+		Label(Menu.Note, X, Y + 10.f * UIScale, 20.f, FLinearColor(1.f, 0.5f, 0.35f));
+	}
+	const FString Keys = bGamepad ? TEXT("D-pad: choose and change     A: confirm     B: back")
+		: Screen == ETTScreen::Age ? TEXT("Type the year or use the arrow keys     Enter: confirm") : TEXT("Arrow keys or mouse: choose and change     Enter: confirm     Esc: back");
+	Label(Keys, X, Canvas->ClipY - 58.f * UIScale, 17.f, Dim);
+
+	if (Menu.bPointerUsed)
+	{
+		// A small arrow pointer.
+		const FVector2D A = Menu.Pointer;
+		const float S = 20.f * UIScale;
+		FCanvasTriangleItem Back(A - FVector2D(1.5, 3.0), A + FVector2D(-1.5, S + 3.0), A + FVector2D(S * 0.78 + 2.5, S * 0.74 + 1.5), GWhiteTexture);
+		Back.SetColor(FLinearColor::Black);
+		Canvas->DrawItem(Back);
+		FCanvasTriangleItem Front(A, A + FVector2D(0.0, S), A + FVector2D(S * 0.72, S * 0.7), GWhiteTexture);
+		Front.SetColor(Gold);
+		Canvas->DrawItem(Front);
+	}
+}

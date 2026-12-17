@@ -1,0 +1,688 @@
+#include "TTCityGenerator.h"
+
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/TextRenderComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "TimeTorch.h"
+#include "TTArt.h"
+#include "TTMazeLogic.h"
+#include "TTShared.h"
+
+namespace
+{
+	constexpr double FloorHeight = 340.0;
+	/** Furniture stands close to the kerb; people walk along the middle of the pavement (BlockLoop). */
+	constexpr double KerbInset = 55.0;
+	constexpr double CityEdge = TTLogic::HalfExtent + TTLogic::RoadWidth * 0.5;
+	constexpr double WorldEdge = CityEdge + 4000.0;
+	constexpr double NorthEdge = TTMaze::NorthWorldEdge;
+	constexpr double ShoreX = -WorldEdge + 300.0;
+
+	enum EFacade { Sand, Slate, Brick, Concrete };
+}
+
+ATTCityGenerator::ATTCityGenerator()
+{
+	PrimaryActorTick.bCanEverTick = false;
+	USceneComponent* Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	Root->SetMobility(EComponentMobility::Movable);
+	SetRootComponent(Root);
+}
+
+bool ATTCityGenerator::IsParkBlock(int32 BI, int32 BJ)
+{
+	if ((BI == HospitalBlockI && BJ == HospitalBlockJ) || (BI == StationBlockI && BJ == StationBlockJ))
+	{
+		return false;
+	}
+	// Keep the downtown core (4 central blocks) built up.
+	if (BI >= 3 && BI <= 4 && BJ >= 3 && BJ <= 4)
+	{
+		return false;
+	}
+	return TTLogic::Hash(BI, BJ, 77) % 6 == 0;
+}
+
+void ATTCityGenerator::AddBox(UInstancedStaticMeshComponent* Layer, const FVector& Center, const FVector& Size, float Yaw)
+{
+	Layer->AddInstance(FTransform(FRotator(0.f, Yaw, 0.f), Center, Size / 100.0), /*bWorldSpace=*/true);
+}
+
+void ATTCityGenerator::Place(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, float Scale)
+{
+	Layer->AddInstance(FTransform(FRotator(0.f, Yaw, 0.f), Where, FVector(Scale)), true);
+}
+
+void ATTCityGenerator::AddBuilding(const FVector& Base, const FVector& Size, int32 Style, const FLinearColor& Color, float LitShare, bool bCollision)
+{
+	UInstancedStaticMeshComponent* Layer = bCollision ? L.Facade : L.Skyline;
+	const int32 Index = Layer->AddInstance(FTransform(FRotator::ZeroRotator, Base + FVector(0, 0, Size.Z * 0.5), Size / 100.0), true);
+	// Read by M_Facade: it draws floors, windows and the rooms behind them from these numbers.
+	const float Data[12] = {
+		static_cast<float>(Base.X), static_cast<float>(Base.Y), static_cast<float>(Base.Z),
+		static_cast<float>(Size.X), static_cast<float>(Size.Y), static_cast<float>(Size.Z),
+		static_cast<float>(Index % 97) + 1.f, static_cast<float>(Style), LitShare, Color.R, Color.G, Color.B};
+	Layer->SetCustomData(Index, MakeArrayView(Data), false);
+}
+
+void ATTCityGenerator::AddRoof(const FVector& Top, double SizeX, double SizeY, int32 Style, FRandomStream& Rng)
+{
+	// Parapet, then machinery and sometimes a water tank.
+	const double W = 24.0, H = 95.0;
+	AddBox(L.Parapet, Top + FVector(SizeX * 0.5 - W * 0.5 + 5, 0, H * 0.5 - 12), FVector(W, SizeY + 10, H));
+	AddBox(L.Parapet, Top + FVector(-SizeX * 0.5 + W * 0.5 - 5, 0, H * 0.5 - 12), FVector(W, SizeY + 10, H));
+	AddBox(L.Parapet, Top + FVector(0, SizeY * 0.5 - W * 0.5 + 5, H * 0.5 - 12), FVector(SizeX - 2 * W + 10, W, H));
+	AddBox(L.Parapet, Top + FVector(0, -SizeY * 0.5 + W * 0.5 - 5, H * 0.5 - 12), FVector(SizeX - 2 * W + 10, W, H));
+	for (int32 K = 0; K < 3; ++K)
+	{
+		Place(L.RoofUnit, Top + FVector(Rng.FRandRange(-0.28f, 0.28f) * SizeX, (K - 1) * 0.27 * SizeY, 0), Rng.RandRange(0, 3) * 90.f, Rng.FRandRange(0.8f, 1.25f));
+	}
+	if (Style == Brick && Rng.FRand() < 0.6f)
+	{
+		Place(L.WaterTank, Top + FVector(SizeX * 0.24, SizeY * 0.08, 0), Rng.FRandRange(0.f, 90.f), 0.85f);
+	}
+}
+
+void ATTCityGenerator::AddTree(const FVector& Where, float Scale, FRandomStream& Rng)
+{
+	Place(L.Trees[Rng.RandRange(0, 2)], Where, Rng.FRandRange(0.f, 360.f), Scale);
+	AddBox(L.Blocker, Where + FVector(0, 0, 150), FVector(36.0 * Scale, 36.0 * Scale, 300));
+}
+
+void ATTCityGenerator::AddSign(const FVector& Where, float Yaw, const TCHAR* Text, float Size, const FColor& Color, float VisibleTo)
+{
+	UTextRenderComponent* Sign = NewObject<UTextRenderComponent>(this);
+	Sign->SetupAttachment(GetRootComponent());
+	Sign->SetRelativeLocationAndRotation(Where, FRotator(0.f, Yaw, 0.f));
+	Sign->SetHorizontalAlignment(EHTA_Center);
+	Sign->SetVerticalAlignment(EVRTA_TextCenter);
+	Sign->SetWorldSize(Size);
+	Sign->SetText(FText::FromString(Text));
+	Sign->SetTextRenderColor(Color);
+	Sign->SetTextMaterial(LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/UnlitText.UnlitText")));
+	Sign->SetCullDistance(VisibleTo);
+	Sign->SetCastShadow(false);
+	Sign->RegisterComponent();
+	AddInstanceComponent(Sign);
+}
+
+void ATTCityGenerator::CreateLayers()
+{
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TT::CubePath());
+	auto Solid = [this](const FLinearColor& Color, float Roughness) { return TTArt::Make(this, TEXT("M_Solid"), Color, {Roughness}); };
+	auto Own = [this](const TCHAR* Mesh) { return TTArt::Layer(this, Mesh, TTArt::Mesh(Mesh), nullptr, false); };
+
+	L.Road = TTArt::Layer(this, TEXT("Road"), Cube, TTArt::Material(TEXT("M_Road")), true);
+	L.Grass = TTArt::Layer(this, TEXT("Grass"), Cube, TTArt::Material(TEXT("M_Grass")), true);
+	L.Sand = TTArt::Layer(this, TEXT("Sand"), Cube, TTArt::Material(TEXT("M_Sand")), true);
+	L.Water = TTArt::Layer(this, TEXT("Water"), Cube, TTArt::Material(TEXT("M_Water")), false);
+	L.Pavement = TTArt::Layer(this, TEXT("Pavement"), Cube, TTArt::Make(this, TEXT("M_Paving"), FLinearColor(0.36f, 0.35f, 0.33f)), true);
+	L.Path = TTArt::Layer(this, TEXT("Path"), Cube, TTArt::Make(this, TEXT("M_Paving"), FLinearColor(0.42f, 0.36f, 0.27f)), false);
+	L.Kerb = TTArt::Layer(this, TEXT("Kerb"), Cube, Solid(FLinearColor(0.47f, 0.46f, 0.44f), 0.85f), false);
+	L.Yellow = TTArt::Layer(this, TEXT("LineYellow"), Cube, TTArt::Make(this, TEXT("M_Marking"), FLinearColor(0.78f, 0.5f, 0.06f)), false);
+	L.White = TTArt::Layer(this, TEXT("LineWhite"), Cube, TTArt::Make(this, TEXT("M_Marking"), FLinearColor(0.72f, 0.72f, 0.7f)), false);
+	L.Facade = TTArt::Layer(this, TEXT("Facade"), Cube, TTArt::Material(TEXT("M_Facade")), true);
+	L.Skyline = TTArt::Layer(this, TEXT("Skyline"), Cube, TTArt::Material(TEXT("M_Facade")), false);
+	L.Parapet = TTArt::Layer(this, TEXT("Parapet"), Cube, Solid(FLinearColor(0.33f, 0.32f, 0.30f), 0.85f), true);
+	L.Blocker = TTArt::Layer(this, TEXT("Blocker"), Cube, nullptr, true);
+	TTArt::FFinish Glow;
+	Glow.Emissive = 1.5f;
+	L.Cross = TTArt::Layer(this, TEXT("Cross"), Cube, TTArt::Make(this, TEXT("M_Solid"), FLinearColor(0.85f, 0.03f, 0.03f), Glow), false);
+	L.Blue = TTArt::Layer(this, TEXT("Blue"), Cube, TTArt::Make(this, TEXT("M_Solid"), FLinearColor(0.02f, 0.07f, 0.32f), {0.35f}), false);
+	L.Trees[0] = Own(TEXT("SM_Tree1"));
+	L.Trees[1] = Own(TEXT("SM_Tree2"));
+	L.Trees[2] = Own(TEXT("SM_Tree3"));
+	L.Tuft = Own(TEXT("SM_Grass"));
+	L.Hedge = Own(TEXT("SM_Hedge"));
+	L.Lamp = Own(TEXT("SM_Lamp"));
+	L.Bench = Own(TEXT("SM_Bench"));
+	L.Bin = Own(TEXT("SM_Bin"));
+	L.Hydrant = Own(TEXT("SM_Hydrant"));
+	L.Planter = Own(TEXT("SM_Planter"));
+	L.BusStop = Own(TEXT("SM_BusStop"));
+	L.RoofUnit = Own(TEXT("SM_RoofUnit"));
+	L.WaterTank = Own(TEXT("SM_WaterTank"));
+	L.Signal = Own(TEXT("SM_Signal"));
+	L.Signal->SetNumCustomDataFloats(2);
+	L.Houses[0] = Own(TEXT("SM_House1"));
+	L.Houses[1] = Own(TEXT("SM_House2"));
+	L.Houses[2] = Own(TEXT("SM_House3"));
+	for (int32 K = 0; K < 3; ++K)
+	{
+		static const TCHAR* Names[] = {TEXT("SM_Tree1"), TEXT("SM_Tree2"), TEXT("SM_Tree3")};
+		static const TCHAR* LayerNames[] = {TEXT("FarTree1"), TEXT("FarTree2"), TEXT("FarTree3")};
+		L.FarTrees[K] = TTArt::Layer(this, LayerNames[K], TTArt::Mesh(Names[K]), nullptr, false);
+	}
+	L.OuterRoad = TTArt::Layer(this, TEXT("OuterRoad"), Cube, TTArt::Material(TEXT("M_Road")), false);
+	L.Field = TTArt::Layer(this, TEXT("Field"), Cube, TTArt::Material(TEXT("M_Field")), false);
+
+	// Custom data layout: see AddBuilding.
+	L.Facade->SetNumCustomDataFloats(12);
+	L.Skyline->SetNumCustomDataFloats(12);
+	// Things you bump into but never see: tree trunks, lamp posts and the edge of the world.
+	L.Blocker->SetVisibility(false);
+	L.Blocker->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	for (UInstancedStaticMeshComponent* Flat : {L.Road, L.Yellow, L.White, L.Path, L.Water, L.Skyline, L.Tuft, L.Grass, L.Sand, L.OuterRoad, L.Field,
+		L.FarTrees[0], L.FarTrees[1], L.FarTrees[2]})
+	{
+		Flat->SetCastShadow(false);
+	}
+	// Flat slabs have useless distance fields: near their edges Lumen would see a wall that is not there.
+	for (UInstancedStaticMeshComponent* Slab : {L.Pavement, L.Kerb, L.Path, L.Yellow, L.White, L.Grass, L.Sand, L.Water, L.Tuft, L.Parapet, L.OuterRoad, L.Field, L.FarTrees[0], L.FarTrees[1], L.FarTrees[2]})
+	{
+		Slab->SetAffectDistanceFieldLighting(false);
+	}
+	L.Tuft->SetCullDistances(3800, 5200);
+	for (UInstancedStaticMeshComponent* Small : {L.Bench, L.Bin, L.Hydrant})
+	{
+		Small->SetCullDistances(12000, 15000);
+	}
+}
+
+void ATTCityGenerator::BuildGround(FRandomStream& Rng)
+{
+	const double Belt = WorldEdge - CityEdge;
+	// Roads are simply the gaps between the blocks.
+	AddBox(L.Road, FVector(0, 0, -50), FVector(2 * CityEdge, 2 * CityEdge, 100));
+	// The north side reaches further: the Bitcoin maze compound sits there (TTMazeLogic.h).
+	AddBox(L.Grass, FVector((CityEdge + NorthEdge) * 0.5, 0, -50), FVector(NorthEdge - CityEdge, 2 * WorldEdge, 100));
+	AddBox(L.Grass, FVector(0, CityEdge + Belt * 0.5, -50), FVector(2 * CityEdge, Belt, 100));
+	AddBox(L.Grass, FVector(0, -CityEdge - Belt * 0.5, -50), FVector(2 * CityEdge, Belt, 100));
+
+	// South: a strip of grass, the beach and the sea.
+	const double GrassEnd = -CityEdge - 1100.0;
+	AddBox(L.Grass, FVector((GrassEnd - CityEdge) * 0.5, 0, -50), FVector(1100, 2 * WorldEdge, 100));
+	AddBox(L.Sand, FVector((GrassEnd + ShoreX) * 0.5, 0, -51), FVector(GrassEnd - ShoreX, 2 * WorldEdge, 100));
+	L.Sand->AddInstance(FTransform(FRotator(5.f, 0.f, 0.f), FVector(ShoreX - 1490, 0, -181), FVector(30.0, 2 * WorldEdge / 100.0 + 800, 1.0)), true);
+	AddBox(L.Water, FVector(-WorldEdge - 150000 + 700, 0, -95), FVector(300000, 400000, 100));
+
+	// Land beyond the edge of the world; only seen from far away.
+	AddBox(L.Grass, FVector((NorthEdge + 130000) * 0.5 - 20, 0, -58), FVector(130000 - NorthEdge + 40, 260000, 100));
+	for (const double Side : {-1.0, 1.0})
+	{
+		AddBox(L.Grass, FVector((NorthEdge - WorldEdge) * 0.5, Side * (WorldEdge + 60000), -58), FVector(NorthEdge + WorldEdge, 120000 + 40, 100));
+	}
+
+	// Invisible walls keep everyone inside; a hedge marks them on land.
+	const double WallH = 3000.0;
+	AddBox(L.Blocker, FVector(NorthEdge, 0, WallH * 0.5), FVector(200, 2 * WorldEdge + 200, WallH));
+	AddBox(L.Blocker, FVector(-WorldEdge, 0, WallH * 0.5), FVector(200, 2 * WorldEdge + 200, WallH));
+	for (const double Side : {-1.0, 1.0})
+	{
+		AddBox(L.Blocker, FVector((NorthEdge - WorldEdge) * 0.5, Side * WorldEdge, WallH * 0.5), FVector(NorthEdge + WorldEdge + 200, 200, WallH));
+		for (double X = -CityEdge - 900; X < NorthEdge; X += 290)
+		{
+			Place(L.Hedge, FVector(X, Side * (WorldEdge - 60), 0), 0.f, 1.5f);
+		}
+	}
+	for (double Y = -WorldEdge + 100; Y < WorldEdge; Y += 290)
+	{
+		Place(L.Hedge, FVector(NorthEdge - 60, Y, 0), 90.f, 1.5f);
+	}
+
+	// Trees in the green belt.
+	for (int32 K = 0; K < 270; ++K)
+	{
+		const double Out = Rng.FRandRange(CityEdge + 500, WorldEdge - 500);
+		const double Along = Rng.FRandRange(-CityEdge, CityEdge);
+		const FVector Base = K % 3 == 0 ? FVector(Rng.FRandRange(CityEdge + 500, NorthEdge - 400), Along * 1.12, 0) : FVector(Along, K % 3 == 1 ? Out : -Out, 0);
+		if (TTMaze::IsInCompound(TT::ToVec2(Base), 300.0) || (Base.X > CityEdge && FMath::Abs(Base.Y) < 2200.0))
+		{
+			continue; // keep the maze and its approach clear
+		}
+		AddTree(Base, Rng.FRandRange(0.9f, 1.45f), Rng);
+	}
+	ScatterGrass(FVector2D(CityEdge, -WorldEdge), FVector2D(NorthEdge, WorldEdge), 0.f, 19000, Rng);
+	ScatterGrass(FVector2D(GrassEnd, -WorldEdge), FVector2D(-CityEdge, WorldEdge), 0.f, 5200, Rng);
+	for (const double Side : {-1.0, 1.0})
+	{
+		const double A = Side * CityEdge, B = Side * WorldEdge;
+		ScatterGrass(FVector2D(-CityEdge, FMath::Min(A, B)), FVector2D(CityEdge, FMath::Max(A, B)), 0.f, 7000, Rng);
+	}
+}
+
+void ATTCityGenerator::ScatterGrass(const FVector2D& Min, const FVector2D& Max, float Z, int32 Count, FRandomStream& Rng)
+{
+	TArray<FTransform> Tufts;
+	Tufts.Reserve(Count);
+	for (int32 K = 0; K < Count; ++K)
+	{
+		const FVector Where(Rng.FRandRange(Min.X, Max.X), Rng.FRandRange(Min.Y, Max.Y), Z);
+		if (Where.X > CityEdge && (TTMaze::IsInCompound(TT::ToVec2(Where)) || (FMath::Abs(Where.Y) < 1850.0 && Where.X < TTMaze::OriginX + 50.0)))
+		{
+			continue;
+		}
+		Tufts.Add(FTransform(FRotator(0.f, Rng.FRandRange(0.f, 360.f), 0.f), Where, FVector(Rng.FRandRange(0.8f, 1.7f))));
+	}
+	L.Tuft->AddInstances(Tufts, false, true);
+}
+
+void ATTCityGenerator::BuildSkyline(FRandomStream& Rng)
+{
+	// Towers in the haze on the three land sides.
+	for (int32 K = 0; K < 260; ++K)
+	{
+		const double Angle = FMath::DegreesToRadians(Rng.FRandRange(-112.f, 112.f));
+		const double Far = Rng.FRandRange(50000.f, 92000.f);
+		FVector Base(FMath::Cos(Angle) * Far, FMath::Sin(Angle) * Far, -8);
+		if (Base.X < NorthEdge + 4000.0 && FMath::Abs(Base.Y) < WorldEdge + 4000.0)
+		{
+			Base.X += NorthEdge + 4000.0 - CityEdge; // not on the ground of the largest maze
+		}
+		const double H = FMath::Square(Rng.FRandRange(1.f, 2.6f)) * 2600.0;
+		const int32 Style = Rng.RandRange(0, 3);
+		const float Shade = Rng.FRandRange(0.26f, 0.5f);
+		const double TowerX = Rng.FRandRange(1800.f, 4200.f), TowerY = Rng.FRandRange(1800.f, 4200.f);
+		Towers.Add(FVector(Base.X, Base.Y, FMath::Max(TowerX, TowerY) * 0.5));
+		AddBuilding(Base, FVector(TowerX, TowerY, FMath::RoundToDouble(H / FloorHeight) * FloorHeight), Style, FLinearColor(Shade, Shade * 0.97f, Shade * 0.93f), 0.25f, false);
+	}
+}
+
+void ATTCityGenerator::BuildSuburbs(FRandomStream& Rng)
+{
+	// Beyond the hedge nobody can walk, but everybody can look: streets with houses, fields and woods up to the skyline.
+	const double Reach = 24000.0, Step = 4200.0;
+	auto Outside = [](const FVector& P, double Margin) { return P.X > NorthEdge + Margin || P.X < -WorldEdge - Margin || FMath::Abs(P.Y) > WorldEdge + Margin; };
+	const double X0 = -CityEdge, X1 = NorthEdge + Reach, Y1 = WorldEdge + Reach;
+	auto Plant = [this](UInstancedStaticMeshComponent* Layer, const FVector& P, float Yaw, float Scale, double Radius)
+	{
+		for (const FVector& T : Towers)
+		{
+			if (FMath::Abs(P.X - T.X) < T.Z + Radius && FMath::Abs(P.Y - T.Y) < T.Z + Radius)
+			{
+				return; // a tower stands there
+			}
+		}
+		Place(Layer, P, Yaw, Scale);
+	};
+	// A wide grid of country roads.
+	for (double Y = -Y1; Y <= Y1; Y += Step)
+	{
+		const bool bBeside = FMath::Abs(Y) > WorldEdge + 300.0;
+		const double From = bBeside ? X0 : NorthEdge + 150.0;
+		AddBox(L.OuterRoad, FVector((From + X1) * 0.5, Y, -6), FVector(X1 - From, 620, 8));
+	}
+	for (double X = X0 + 700.0; X <= X1; X += Step)
+	{
+		if (X > NorthEdge + 300.0)
+		{
+			AddBox(L.OuterRoad, FVector(X, 0, -5), FVector(620, 2 * Y1, 8));
+			continue;
+		}
+		for (const double Side : {-1.0, 1.0})
+		{
+			AddBox(L.OuterRoad, FVector(X, Side * (WorldEdge + 150.0 + Reach * 0.5), -5), FVector(620, Reach, 8));
+		}
+	}
+	// What lies between the roads.
+	for (double X = X0 + 700.0; X < X1; X += Step)
+	{
+		for (double Y = -Y1; Y < Y1; Y += Step)
+		{
+			const FVector C(X + Step * 0.5, Y + Step * 0.5, -8);
+			if (!Outside(C, Step * 0.5 + 200.0))
+			{
+				// Too close to the edge for houses: a few trees.
+				for (int32 K = 0; K < 14; ++K)
+				{
+					const FVector P = C + FVector(Rng.FRandRange(-1900.f, 1900.f), Rng.FRandRange(-1900.f, 1900.f), 0);
+					if (Outside(P, 250.0))
+					{
+						Plant(L.FarTrees[K % 3], P, Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.8f, 1.4f), 250.0);
+					}
+				}
+				continue;
+			}
+			const float Kind = Rng.FRand();
+			if (Kind < 0.62f)
+			{
+				// Houses on all four sides, each with its front to the road.
+				for (int32 Side = 0; Side < 4; ++Side)
+				{
+					const FVector Out = FRotator(0.f, 90.f * Side, 0.f).Vector(), Along(-Out.Y, Out.X, 0);
+					for (int32 K = -1; K <= 1; ++K)
+					{
+						if (Rng.FRand() < 0.14f || (K != 0 && Side % 2))
+						{
+							continue;
+						}
+						const FVector P = C + Out * (Step * 0.5 - 1050.0) + Along * (K * 1150.0 + Rng.FRandRange(-60.f, 60.f));
+						Plant(L.Houses[Rng.RandRange(0, 2)], P, static_cast<float>(Out.Rotation().Yaw) - 90.f, Rng.FRandRange(0.85f, 1.1f), 950.0);
+					}
+				}
+				for (int32 K = 0; K < 9; ++K)
+				{
+					Plant(L.FarTrees[K % 3], C + FVector(Rng.FRandRange(-1750.f, 1750.f), Rng.FRandRange(-1750.f, 1750.f), 0), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.6f, 1.1f), 250.0);
+				}
+			}
+			else if (Kind < 0.82f)
+			{
+				const int32 Index = L.Field->AddInstance(FTransform(FRotator::ZeroRotator, C + FVector(0, 0, 4), FVector(Step - 800, Step - 800, 10) / 100.0), true);
+				(void)Index;
+				for (double T = -Step * 0.5 + 450; T < Step * 0.5 - 400; T += 520)
+				{
+					Plant(L.FarTrees[Rng.RandRange(0, 2)], C + FVector(T, Step * 0.5 - 420, 0), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.5f, 0.8f), 250.0);
+				}
+			}
+			else
+			{
+				for (int32 K = 0; K < 34; ++K)
+				{
+					Plant(L.FarTrees[Rng.RandRange(0, 2)], C + FVector(Rng.FRandRange(-1750.f, 1750.f), Rng.FRandRange(-1750.f, 1750.f), 0), Rng.FRandRange(0.f, 360.f), Rng.FRandRange(0.9f, 1.6f), 250.0);
+				}
+			}
+		}
+	}
+}
+
+void ATTCityGenerator::BuildStreetSide(const FVector& Corner, const FVector& Along, const FVector& Out, double Length, bool bPark, FRandomStream& Rng)
+{
+	// Corner is the kerb corner of the block; Along runs along the kerb; Out points at the road.
+	const float OutYaw = static_cast<float>(Out.Rotation().Yaw);
+	const FVector Line = Corner - Out * KerbInset + FVector(0, 0, TTLogic::SidewalkHeight);
+	auto At = [&](double T) { return Line + Along * T; };
+
+	for (const double T : {0.22, 0.78})
+	{
+		Place(L.Lamp, At(Length * T), OutYaw, 1.f);
+		AddBox(L.Blocker, At(Length * T) + FVector(0, 0, 150), FVector(24, 24, 300));
+	}
+	for (const double T : {0.36, 0.5, 0.64})
+	{
+		if (Rng.FRand() < 0.8f)
+		{
+			AddTree(At(Length * T) + Along * Rng.FRandRange(-60.f, 60.f), Rng.FRandRange(0.62f, 0.8f), Rng);
+			AddBox(L.Path, At(Length * T) + FVector(0, 0, 0.4), FVector(120, 120, 2));
+		}
+	}
+	Place(L.Bin, At(Length * 0.22 + 130), Rng.FRandRange(0.f, 360.f), 1.f);
+	if (Rng.FRand() < 0.45f)
+	{
+		Place(L.Hydrant, At(Length * 0.86), OutYaw, 1.f);
+	}
+	if (Rng.FRand() < 0.2f)
+	{
+		Place(L.BusStop, At(Length * 0.71) - Out * 25.0, OutYaw, 1.f);
+	}
+	if (bPark)
+	{
+		return;
+	}
+	// In front of the buildings: benches and planters with their back to the wall.
+	const FVector Wall = Corner - Out * (TTLogic::SidewalkWidth + 5.0) + FVector(0, 0, TTLogic::SidewalkHeight);
+	for (const double T : {0.3, 0.7})
+	{
+		if (Rng.FRand() < 0.5f)
+		{
+			Place(L.Bench, Wall + Along * (Length * T), OutYaw, 1.f);
+		}
+	}
+}
+
+void ATTCityGenerator::BuildPark(const FVector& Centre, double Inner, double Z, FRandomStream& Rng)
+{
+	AddBox(L.Grass, Centre + FVector(0, 0, Z + 2), FVector(Inner, Inner, 4));
+	// Two crossing paths with a round plaza, hedges around the lawn with gaps at the paths.
+	AddBox(L.Path, Centre + FVector(0, 0, Z + 4), FVector(Inner + 60, 260, 3));
+	AddBox(L.Path, Centre + FVector(0, 0, Z + 4), FVector(260, Inner + 60, 3));
+	AddBox(L.Path, Centre + FVector(0, 0, Z + 4.2), FVector(760, 760, 3), 45.f);
+	Place(L.Planter, Centre + FVector(0, 0, Z + 5), 45.f, 1.5f);
+	Place(L.Trees[0], Centre + FVector(0, 0, Z + 60), 0.f, 0.75f);
+	const double Half = Inner * 0.5 - 45;
+	for (double T = 230; T < Half; T += 190)
+	{
+		for (const double S : {-1.0, 1.0})
+		{
+			for (const double E : {-1.0, 1.0})
+			{
+				Place(L.Hedge, Centre + FVector(S * T, E * Half, Z + 3), 0.f, 1.f);
+				Place(L.Hedge, Centre + FVector(E * Half, S * T, Z + 3), 90.f, 1.f);
+			}
+		}
+	}
+	for (int32 K = 0; K < 4; ++K)
+	{
+		const FVector Dir = FRotator(0.f, 90.f * K, 0.f).Vector(), Side(-Dir.Y, Dir.X, 0);
+		Place(L.Bench, Centre + Dir * 900 + Side * 185 + FVector(0, 0, Z + 3), static_cast<float>((-Side).Rotation().Yaw), 1.f);
+		Place(L.Bench, Centre + Dir * 1300 - Side * 185 + FVector(0, 0, Z + 3), static_cast<float>(Side.Rotation().Yaw), 1.f);
+	}
+	for (int32 K = 0; K < 22; ++K)
+	{
+		const double X = Rng.FRandRange(290.f, static_cast<float>(Half) - 160.f) * (K & 1 ? 1 : -1);
+		const double Y = Rng.FRandRange(290.f, static_cast<float>(Half) - 160.f) * (K & 2 ? 1 : -1);
+		if (FMath::Abs(X) + FMath::Abs(Y) > 900)
+		{
+			AddTree(Centre + FVector(X, Y, Z + 3), Rng.FRandRange(0.85f, 1.3f), Rng);
+		}
+	}
+	for (const double SX : {-1.0, 1.0})
+	{
+		for (const double SY : {-1.0, 1.0})
+		{
+			const FVector2D A(Centre.X + SX * 150, Centre.Y + SY * 150), B(Centre.X + SX * Half, Centre.Y + SY * Half);
+			ScatterGrass(FVector2D(FMath::Min(A.X, B.X), FMath::Min(A.Y, B.Y)), FVector2D(FMath::Max(A.X, B.X), FMath::Max(A.Y, B.Y)), static_cast<float>(Z + 4), 520, Rng);
+		}
+	}
+}
+
+void ATTCityGenerator::Build(int32 Seed)
+{
+	if (bBuilt)
+	{
+		return;
+	}
+	bBuilt = true;
+	CreateLayers();
+
+	FRandomStream Rng(Seed);
+	auto Rand = [&Rng](double Min, double Max) { return (double)Rng.FRandRange((float)Min, (float)Max); };
+	const double RW = TTLogic::RoadWidth;
+	const double SW = TTLogic::SidewalkWidth;
+	const double SH = TTLogic::SidewalkHeight;
+	BuildGround(Rng);
+	BuildSkyline(Rng);
+	FRandomStream Outer(Seed + 17); // its own numbers, so that the city itself stays the same
+	BuildSuburbs(Outer);
+
+	static const FLinearColor Tints[4][3] = {
+		{FLinearColor(0.56f, 0.48f, 0.37f), FLinearColor(0.62f, 0.57f, 0.50f), FLinearColor(0.50f, 0.36f, 0.27f)},
+		{FLinearColor(0.16f, 0.18f, 0.21f), FLinearColor(0.10f, 0.12f, 0.14f), FLinearColor(0.23f, 0.22f, 0.21f)},
+		{FLinearColor(0.34f, 0.13f, 0.08f), FLinearColor(0.42f, 0.20f, 0.12f), FLinearColor(0.27f, 0.15f, 0.11f)},
+		{FLinearColor(0.52f, 0.51f, 0.48f), FLinearColor(0.42f, 0.43f, 0.43f), FLinearColor(0.60f, 0.56f, 0.49f)}};
+
+	for (int32 BI = 0; BI < TTLogic::Blocks; ++BI)
+	{
+		for (int32 BJ = 0; BJ < TTLogic::Blocks; ++BJ)
+		{
+			const TTLogic::Vec2 A = TTLogic::NodePos(TTLogic::Node(BI, BJ));
+			const TTLogic::Vec2 B = TTLogic::NodePos(TTLogic::Node(BI + 1, BJ + 1));
+			const double X0 = A.X + RW * 0.5, X1 = B.X - RW * 0.5;
+			const double Y0 = A.Y + RW * 0.5, Y1 = B.Y - RW * 0.5;
+			const FVector C((X0 + X1) * 0.5, (Y0 + Y1) * 0.5, 0);
+			const double Block = X1 - X0;
+			AddBox(L.Pavement, FVector(C.X, C.Y, SH * 0.5), FVector(Block, Block, SH));
+			for (const double S : {-1.0, 1.0})
+			{
+				AddBox(L.Kerb, FVector(C.X, C.Y + S * (Block * 0.5 - 9), SH * 0.5 + 0.6), FVector(Block + 4, 22, SH));
+				AddBox(L.Kerb, FVector(C.X + S * (Block * 0.5 - 9), C.Y, SH * 0.5 + 0.7), FVector(22, Block + 4, SH));
+			}
+			const double IX0 = X0 + SW, IY0 = Y0 + SW;
+			const double Inner = Block - 2 * SW; // 3800
+			const bool bPark = IsParkBlock(BI, BJ);
+			BuildStreetSide(FVector(X1, Y0, 0), FVector(0, 1, 0), FVector(1, 0, 0), Block, bPark, Rng);
+			BuildStreetSide(FVector(X1, Y1, 0), FVector(-1, 0, 0), FVector(0, 1, 0), Block, bPark, Rng);
+			BuildStreetSide(FVector(X0, Y1, 0), FVector(0, -1, 0), FVector(-1, 0, 0), Block, bPark, Rng);
+			BuildStreetSide(FVector(X0, Y0, 0), FVector(1, 0, 0), FVector(0, -1, 0), Block, bPark, Rng);
+
+			if (BI == HospitalBlockI && BJ == HospitalBlockJ)
+			{
+				AddBox(L.Grass, FVector(C.X, C.Y, SH + 2), FVector(Inner, Inner, 4));
+				AddBox(L.Path, FVector(C.X + 1650, C.Y, SH + 4), FVector(700, 900, 3));
+				const double Hgt = 7 * FloorHeight;
+				AddBuilding(FVector(C.X, C.Y, SH), FVector(3000, 2600, Hgt), Concrete, FLinearColor(0.78f, 0.79f, 0.78f), 0.7f, true);
+				AddRoof(FVector(C.X, C.Y, SH + Hgt), 3000, 2600, Concrete, Rng);
+				// Red cross on the +X facade, facing the road.
+				const FVector Face(C.X + 1506, C.Y, SH + 1980);
+				AddBox(L.Parapet, Face - FVector(2, 0, 0), FVector(8, 820, 820));
+				AddBox(L.Cross, Face + FVector(6, 0, 0), FVector(14, 620, 200));
+				AddBox(L.Cross, Face + FVector(6, 0, 0), FVector(14, 200, 620));
+				AddBox(L.Blue, FVector(C.X + 1620, C.Y, SH + 305), FVector(260, 900, 40));
+				AddSign(FVector(C.X + 1754, C.Y, SH + 355), 0.f, TEXT("CITY HOSPITAL"), 95.f, FColor(235, 240, 245));
+				continue;
+			}
+			if (BI == StationBlockI && BJ == StationBlockJ)
+			{
+				const double Hgt = 4 * FloorHeight;
+				AddBuilding(FVector(C.X, C.Y, SH), FVector(3200, 3000, Hgt), Concrete, FLinearColor(0.35f, 0.41f, 0.5f), 0.7f, true);
+				AddRoof(FVector(C.X, C.Y, SH + Hgt), 3200, 3000, Concrete, Rng);
+				AddBox(L.Blue, FVector(C.X - 1606, C.Y, SH + Hgt - 120), FVector(16, 1900, 190));
+				AddBox(L.Blue, FVector(C.X - 1700, C.Y, SH + 305), FVector(220, 1000, 40));
+				AddSign(FVector(C.X - 1618, C.Y, SH + Hgt - 120), 180.f, TEXT("POLICE"), 150.f, FColor(235, 240, 250));
+				continue;
+			}
+			if (bPark)
+			{
+				BuildPark(C, Inner, SH, Rng);
+				continue;
+			}
+
+			// 2 x 2 building lots. Downtown (near the centre) is taller.
+			const double DistFromCentre = FVector2D(C.X, C.Y).Size();
+			const double Downtown = FMath::Max(0.0, 1.0 - DistFromCentre / 13000.0);
+			const double Lot = Inner * 0.5;
+			for (int32 LI = 0; LI < 2; ++LI)
+			{
+				for (int32 LJ = 0; LJ < 2; ++LJ)
+				{
+					const double MarginX = Rand(50, 170);
+					const double MarginY = Rand(50, 170);
+					const double FX = Lot - 2 * MarginX;
+					const double FY = Lot - 2 * MarginY;
+					const FVector Base(IX0 + Lot * (LI + 0.5), IY0 + Lot * (LJ + 0.5), SH);
+					const int32 Floors = FMath::Clamp(FMath::RoundToInt(Rand(3, 14) * (1.0 + 2.2 * Downtown)), 2, 42);
+					const uint32 Pick = TTLogic::Hash(BI * 2 + LI, BJ * 2 + LJ, Seed);
+					// Glass and concrete for towers, brick and plaster for low houses.
+					const int32 Style = Floors > 16 ? (Pick % 3 == 0 ? Concrete : Slate) : (Floors > 9 ? static_cast<int32>(Pick % 4) : (Pick % 3 == 0 ? Sand : (Pick % 3 == 1 ? Brick : Concrete)));
+					const FLinearColor Tint = Tints[Style][(Pick / 7) % 3] * Rng.FRandRange(0.88f, 1.1f);
+					const double Hgt = Floors * FloorHeight;
+					if (Floors > 18)
+					{
+						// Towers step back once.
+						const double LowH = FMath::RoundToDouble(Floors * 0.62) * FloorHeight;
+						AddBuilding(Base, FVector(FX, FY, LowH), Style, Tint, Rng.FRandRange(0.2f, 0.45f), true);
+						AddRoof(Base + FVector(0, 0, LowH), FX, FY, Slate, Rng);
+						AddBuilding(Base + FVector(0, 0, LowH - 1), FVector(FX * 0.72, FY * 0.72, Hgt - LowH), Style, Tint, Rng.FRandRange(0.2f, 0.45f), true);
+						AddRoof(Base + FVector(0, 0, Hgt - 1), FX * 0.72, FY * 0.72, Style, Rng);
+					}
+					else
+					{
+						AddBuilding(Base, FVector(FX, FY, Hgt), Style, Tint, Rng.FRandRange(0.2f, 0.45f), true);
+						AddRoof(Base + FVector(0, 0, Hgt), FX, FY, Style, Rng);
+					}
+					// Shop names over every other window on the two street sides (bays as in M_Facade).
+					static const TCHAR* Names[] = {TEXT("WICK & SONS"), TEXT("SLOW COFFEE"), TEXT("LAST MINUTE"), TEXT("NOON BAKERY"), TEXT("SECOND HAND"), TEXT("TICK TOCK REPAIRS"),
+						TEXT("EARLY BIRD"), TEXT("CANDLE HOUSE"), TEXT("HALF PAST EIGHT"), TEXT("OLD TIMES BOOKS"), TEXT("THE LONG LUNCH"), TEXT("LEAP YEAR FLOWERS"), TEXT("MIDNIGHT NOODLES"),
+						TEXT("PENDULUM DANCE"), TEXT("SUNDIAL TRAVEL"), TEXT("TOMORROW'S NEWS"), TEXT("QUARTER MARKET"), TEXT("SPARE HOUR GAMES")};
+					const double SX = LI ? 1.0 : -1.0, SY = LJ ? 1.0 : -1.0;
+					for (int32 Side = 0; Side < 2; ++Side)
+					{
+						const double Width = Side ? FX : FY;
+						const int32 Bays = FMath::Max(1, FMath::RoundToInt(Width / 480.0));
+						for (int32 Bay = (Pick + Side) % 2; Bay < Bays; Bay += 2)
+						{
+							const double Along = (Bay + 0.5) / Bays * Width - Width * 0.5;
+							const FVector At = Base + (Side ? FVector(Along, SY * (FY * 0.5 + 3), 300) : FVector(SX * (FX * 0.5 + 3), Along, 300));
+							AddSign(At, Side ? SY * 90.f : (SX > 0 ? 0.f : 180.f), Names[(Pick / 11 + Bay * 5 + Side * 7) % UE_ARRAY_COUNT(Names)], 36.f, FColor(255, 238, 205), 7000.f);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Road markings and crosswalks.
+	const double SegLen = TTLogic::Pitch - RW - 400;
+	for (int32 Line = 0; Line < TTLogic::GridLines; ++Line)
+	{
+		for (int32 K = 0; K + 1 < TTLogic::GridLines; ++K)
+		{
+			// Segment along X at Y = line, and along Y at X = line.
+			const TTLogic::Vec2 AX = TTLogic::NodePos(TTLogic::Node(K, Line));
+			const TTLogic::Vec2 BX = TTLogic::NodePos(TTLogic::Node(K + 1, Line));
+			const FVector MidX((AX.X + BX.X) * 0.5, AX.Y, 1);
+			AddBox(L.Yellow, MidX, FVector(SegLen, 20, 2));
+			AddBox(L.White, MidX + FVector(0, RW * 0.5 - 60, 0), FVector(SegLen, 14, 2));
+			AddBox(L.White, MidX - FVector(0, RW * 0.5 - 60, 0), FVector(SegLen, 14, 2));
+
+			const TTLogic::Vec2 AY = TTLogic::NodePos(TTLogic::Node(Line, K));
+			const TTLogic::Vec2 BY = TTLogic::NodePos(TTLogic::Node(Line, K + 1));
+			const FVector MidY(AY.X, (AY.Y + BY.Y) * 0.5, 1);
+			AddBox(L.Yellow, MidY, FVector(20, SegLen, 2));
+			AddBox(L.White, MidY + FVector(RW * 0.5 - 60, 0, 0), FVector(14, SegLen, 2));
+			AddBox(L.White, MidY - FVector(RW * 0.5 - 60, 0, 0), FVector(14, SegLen, 2));
+		}
+	}
+	for (int32 I = 0; I < TTLogic::GridLines; ++I)
+	{
+		for (int32 J = 0; J < TTLogic::GridLines; ++J)
+		{
+			const TTLogic::Node N(I, J);
+			const FVector P = TT::ToVector(TTLogic::NodePos(N), 1);
+			for (int32 D = 0; D < 4; ++D)
+			{
+				if (!TTLogic::IsValid(TTLogic::Step(N, D)))
+				{
+					continue;
+				}
+				const FVector Dir = TT::ToVector(TTLogic::DirVec(D));
+				const FVector Right = TT::ToVector(TTLogic::RightOf(TTLogic::DirVec(D)));
+				const FVector Centre = P + Dir * (RW * 0.5 + 220);
+				const bool bAlongX = (D % 2) == 0;
+				if (TTLogic::HasSignal(N))
+				{
+					// On the corner to the right of the drivers who come from this arm; its arm reaches over their lane.
+					const FVector Corner = P + Dir * (RW * 0.5 + 70) - Right * (RW * 0.5 + 70) + FVector(0, 0, SH - 1);
+					const int32 Index = L.Signal->AddInstance(FTransform(FRotator(0.f, static_cast<float>(Dir.Rotation().Yaw), 0.f), Corner), true);
+					const float Data[2] = {static_cast<float>(TTLogic::SignalOffset(N)), static_cast<float>(D % 2)};
+					L.Signal->SetCustomData(Index, MakeArrayView(Data), false);
+					AddBox(L.Blocker, Corner + FVector(0, 0, 150), FVector(22, 22, 300));
+				}
+				for (int32 S = 0; S < 7; ++S)
+				{
+					const double Across = -RW * 0.5 + 160 + S * ((RW - 320) / 6.0);
+					AddBox(L.White, Centre + Right * Across, bAlongX ? FVector(320, 80, 2) : FVector(80, 320, 2));
+				}
+			}
+		}
+	}
+
+	TArray<UInstancedStaticMeshComponent*> All;
+	GetComponents(All);
+	int32 Instances = 0;
+	for (UInstancedStaticMeshComponent* Layer : All)
+	{
+		Instances += Layer->GetInstanceCount();
+		Layer->MarkRenderStateDirty();
+	}
+	UE_LOG(LogTimeTorch, Log, TEXT("City built: %d layers, %d instances"), All.Num(), Instances);
+}
+
+FVector ATTCityGenerator::GetHospitalLocation() const
+{
+	const std::vector<TTLogic::Vec2> Loop = TTLogic::BlockLoop(HospitalBlockI, HospitalBlockJ);
+	return TT::ToVector(Loop[2], TTLogic::SidewalkHeight + 100.0);
+}
+
+FVector ATTCityGenerator::GetStationLocation() const
+{
+	const std::vector<TTLogic::Vec2> Loop = TTLogic::BlockLoop(StationBlockI, StationBlockJ);
+	return TT::ToVector(Loop[0], TTLogic::SidewalkHeight + 100.0);
+}
+
+FTransform ATTCityGenerator::GetPlayerStart() const
+{
+	// Sidewalk corner of block (3,3) next to the central intersection.
+	const std::vector<TTLogic::Vec2> Loop = TTLogic::BlockLoop(3, 3);
+	return FTransform(FRotator(0, 0, 0), TT::ToVector(Loop[2], TTLogic::SidewalkHeight + 100.0));
+}

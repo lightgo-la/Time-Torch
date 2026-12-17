@@ -1,0 +1,88 @@
+#include "TTProfile.h"
+
+#include "Internationalization/Culture.h"
+#include "Internationalization/Internationalization.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+
+namespace
+{
+	const TCHAR* SlotName = TEXT("TimeTorch");
+}
+
+UTTProfile* UTTProfile::LoadOrCreate()
+{
+	const bool bSkip = FParse::Param(FCommandLine::Get(), TEXT("SkipIntro"));
+	const bool bTemp = bSkip || FParse::Param(FCommandLine::Get(), TEXT("NewProfile"));
+	UTTProfile* P = nullptr;
+	if (!bTemp && UGameplayStatics::DoesSaveGameExist(SlotName, 0))
+	{
+		P = Cast<UTTProfile>(UGameplayStatics::LoadGameFromSlot(SlotName, 0));
+	}
+	if (!P)
+	{
+		P = CastChecked<UTTProfile>(UGameplayStatics::CreateSaveGameObject(StaticClass()));
+		P->LevelSteps = TTStory::StepsPerTier;
+	}
+	P->bSkipIntro = bSkip;
+	P->bTemporary = bTemp;
+	P->bAskAge = FParse::Param(FCommandLine::Get(), TEXT("AskAge"));
+	if (P->Country.IsEmpty())
+	{
+		// The country of the system, not the language the game runs in.
+		const FCulturePtr System = FInternationalization::Get().GetCulture(FPlatformMisc::GetDefaultLocale());
+		P->Country = System.IsValid() ? System->GetRegion() : FString();
+	}
+	if (bSkip)
+	{
+		P->SetAudience(TTStory::Audience::OldEnough);
+		P->bTutorialDone = true;
+	}
+	else if (P->bAskAge)
+	{
+		P->SetAudience(TTStory::Audience::Unknown);
+	}
+	// A damaged or edited file must not break the game.
+	P->Audience = FMath::Min<uint8>(P->Audience, 2);
+	P->VaultsCleared = FMath::Clamp(P->VaultsCleared, 0, 100000);
+	P->Volume = FMath::Clamp(P->Volume, 0.f, 1.f);
+	P->MusicVolume = FMath::Clamp(P->MusicVolume, 0.f, 1.f);
+	P->LookSpeed = FMath::Clamp(P->LookSpeed, 0.2f, 3.f);
+	P->TextScale = FMath::Clamp(P->TextScale, 1.f, 1.5f);
+	P->MaxFps = P->MaxFps <= 0 ? 0 : FMath::Clamp(P->MaxFps, 30, 240);
+	P->BestRank = FMath::Min<uint8>(P->BestRank, 4);
+	if (P->LevelSteps == 0)
+	{
+		const TArray<uint8> Old = MoveTemp(P->LevelRanks);
+		P->LevelRanks.Reset();
+		P->LevelRanks.SetNumZeroed(TTStory::LevelCount);
+		for (int32 K = 0; K < FMath::Min(Old.Num(), TTStory::TierCount); ++K)
+		{
+			P->LevelRanks[TTStory::FromOldLevel(K)] = Old[K];
+		}
+		// NORMAL was the default and is not in the file, so the new default stands there.
+		P->Level = static_cast<uint8>(TTStory::FromOldLevel(P->Level));
+		P->LevelSteps = TTStory::StepsPerTier;
+	}
+	P->Level = FMath::Min<uint8>(P->Level, TTStory::LevelCount - 1);
+	P->LevelRanks.SetNumZeroed(TTStory::LevelCount);
+	for (uint8& Best : P->LevelRanks)
+	{
+		Best = FMath::Min<uint8>(Best, 4);
+	}
+	return P;
+}
+
+void UTTProfile::Save() const
+{
+	if (!bTemporary)
+	{
+		UGameplayStatics::SaveGameToSlot(const_cast<UTTProfile*>(this), SlotName, 0);
+	}
+}
+
+const TTStory::Region& UTTProfile::GetRegion() const
+{
+	return TTStory::RegionFor(TCHAR_TO_UTF8(*Country));
+}

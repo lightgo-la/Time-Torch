@@ -1,0 +1,65 @@
+// Small helpers shared by the Time Torch gameplay classes.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "CollisionQueryParams.h"
+#include "Engine/EngineTypes.h"
+#include "TTCoreLogic.h"
+
+namespace TT
+{
+	// Engine content that ships with every Unreal install: the prototype uses no imported assets.
+	inline const TCHAR* CubePath() { return TEXT("/Engine/BasicShapes/Cube.Cube"); }
+	inline const TCHAR* SpherePath() { return TEXT("/Engine/BasicShapes/Sphere.Sphere"); }
+	inline const TCHAR* CylinderPath() { return TEXT("/Engine/BasicShapes/Cylinder.Cylinder"); }
+	inline const TCHAR* ConePath() { return TEXT("/Engine/BasicShapes/Cone.Cone"); }
+	inline const TCHAR* BaseMaterialPath() { return TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"); }
+
+	/** Vector parameter exposed by BasicShapeMaterial. */
+	inline FName ColorParam() { return FName(TEXT("Color")); }
+
+	inline FVector ToVector(const TTLogic::Vec2& V, double Z = 0.0) { return FVector(V.X, V.Y, Z); }
+	inline TTLogic::Vec2 ToVec2(const FVector& V) { return TTLogic::Vec2(V.X, V.Y); }
+
+	// ECC_WorldDynamic is used only by the invisible touch spheres of the Bitcoin box and the pickups. Object
+	// queries ignore collision responses, so including it would let those spheres stop bullets and lift wheels.
+
+	/** Everything a bullet can hit. */
+	inline FCollisionObjectQueryParams ShotObjects()
+	{
+		FCollisionObjectQueryParams P;
+		P.AddObjectTypesToQuery(ECC_WorldStatic);
+		P.AddObjectTypesToQuery(ECC_Pawn);
+		P.AddObjectTypesToQuery(ECC_PhysicsBody);
+		P.AddObjectTypesToQuery(ECC_Vehicle);
+		return P;
+	}
+
+	/** Surfaces a wheel can stand on (never people). */
+	inline FCollisionObjectQueryParams GroundObjects()
+	{
+		FCollisionObjectQueryParams P;
+		P.AddObjectTypesToQuery(ECC_WorldStatic);
+		P.AddObjectTypesToQuery(ECC_PhysicsBody);
+		P.AddObjectTypesToQuery(ECC_Vehicle);
+		return P;
+	}
+
+	/** Only the city geometry: used for line-of-sight checks. */
+	inline FCollisionObjectQueryParams StaticObjects()
+	{
+		FCollisionObjectQueryParams P;
+		P.AddObjectTypesToQuery(ECC_WorldStatic);
+		return P;
+	}
+
+	/** Things an AI driver must brake for. */
+	inline FCollisionObjectQueryParams TrafficObstacleObjects()
+	{
+		FCollisionObjectQueryParams P;
+		P.AddObjectTypesToQuery(ECC_Pawn);
+		P.AddObjectTypesToQuery(ECC_PhysicsBody);
+		P.AddObjectTypesToQuery(ECC_Vehicle);
+		return P;
+	}
+}

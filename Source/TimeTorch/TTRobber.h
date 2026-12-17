@@ -1,0 +1,89 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "TTHumanBase.h"
+#include "TTStoryLogic.h"
+#include "TTRobber.generated.h"
+
+class ATTMazeMission;
+class UStaticMeshComponent;
+
+UENUM(BlueprintType)
+enum class ETTRobberState : uint8
+{
+	Patrol, // wander around the home cell
+	Hunt,   // chase the last known player position and fight
+	Dead,
+};
+
+/**
+ * Armed machine guarding the Bitcoin maze. Navigates the maze graph (TTMazeLogic), spots the player by
+ * line of sight, hears gunshots, radios nearby robbers and fights with its type's weapon.
+ */
+UCLASS()
+class TIMETORCH_API ATTRobber : public ATTHumanBase
+{
+	GENERATED_BODY()
+
+public:
+	ATTRobber();
+
+	void Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, ATTMazeMission* InMission, const TTStory::Difficulty& InSkill, int32 InNumber = 0);
+
+	virtual void Tick(float DeltaSeconds) override;
+	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
+	virtual void Die(AController* Killer) override;
+
+	/** Start hunting towards a position (heard a shot, got a radio call, got hit). */
+	void Alert(const FVector& Where, bool bRadioOthers);
+	/** Another machine sees the player. */
+	void Inform(const FVector& Where);
+
+	TTWeapons::RobberType GetRobberType() const { return Type; }
+	/** Place in the crew of this maze. */
+	int32 GetNumber() const { return Number; }
+	bool IsHunting() const { return State == ETTRobberState::Hunt; }
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled) override;
+
+	void TickPatrol(float DeltaSeconds);
+	void TickHunt(float DeltaSeconds);
+	void UpdatePerception();
+	bool CanSeeTarget(const APawn* Target, float& OutDistance) const;
+	void SetPathTo(const FVector& Goal);
+	/** Walks the current path; returns true when it is finished. */
+	bool FollowPath(float DeltaSeconds);
+	void Attack(APawn* Target, float Distance);
+	void StopHunting();
+	void FaceTowards(const FVector& Where, float DeltaSeconds);
+	float Now() const;
+
+	virtual float GetAimPitch() const override { return AimPitch; }
+	/** Visor: the colour of the weapon while it patrols, red while it hunts, off when it is down. */
+	void UpdateLights();
+
+	FTimerHandle SendHomeTimer;
+	float AimPitch = 0.f;
+	TWeakObjectPtr<ATTMazeMission> Mission;
+	TTStory::Difficulty Skill;
+	TTWeapons::RobberType Type = TTWeapons::RobberType::Thug;
+	TTMaze::Cell Home;
+	/** Place in the crew: on the harder levels every second one cuts off the way instead of following. */
+	int32 Number = 0;
+	float LastReport = -1000.f;
+	ETTRobberState State = ETTRobberState::Patrol;
+
+	TArray<FVector> PathPoints;
+	int32 PathIndex = 0;
+	FVector LastKnown = FVector::ZeroVector;
+	float LastSeenTime = -1000.f;
+	bool bTargetVisible = false;
+	float TargetDistance = 0.f;
+	float SightTimer = 0.f;
+	float RepathTimer = 0.f;
+	float PatrolWait = 0.f;
+	float NextShotTime = 0.f;
+	int32 RoundsInMag = 0;
+};

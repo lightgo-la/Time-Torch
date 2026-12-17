@@ -1,0 +1,56 @@
+// node --test Tests/Web/*.test.mjs : is the JavaScript port equal to the C++ rules?
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import * as R from '../../site/play/rules.mjs';
+
+const golden = JSON.parse(fs.readFileSync(new URL('golden.json', import.meta.url)));
+const hash = numbers => {
+  let h = 2166136261;
+  for (const v of numbers) for (let k = 0; k < 4; ++k) h = Math.imul(h ^ (v >>> (8 * k) & 255), 16777619);
+  return h >>> 0;
+};
+const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)), `${what}: ${a} instead of ${b}`);
+
+test('100 mazes with crews, supplies, key cards and results equal the C++ version', () => {
+  assert.equal(golden.length, 100);
+  for (const g of golden) {
+    const at = `seed ${g.seed} level ${g.level} vault ${g.vault}`, m = R.mazeFor(g.seed, g.level), job = R.jobFor(g.vault);
+    const cells = list => list.flatMap(c => [m.i(c), m.j(c)]);
+    assert.equal(hash(m.open), g.walls, `${at}: walls`);
+    assert.deepEqual([m.i(m.box), m.j(m.box)], g.box, `${at}: box`);
+    const types = R.crewFor(g.vault, g.level), spots = R.placeRobbers(m, types.length, g.seed);
+    assert.equal(hash([...cells(spots), ...types]), g.crew, `${at}: crew`);
+    const tokens = R.placeTokens(m, job.keys + job.pieces);
+    assert.equal(hash([...cells(R.placeSupplies(m, R.suppliesFor(g.level))), ...cells(tokens)]), g.things, `${at}: supplies and key cards`);
+    const steps = R.tourSteps(m, job.pieces ? [...tokens, m.box] : tokens, m.box);
+    assert.equal(steps, g.steps, `${at}: round trip`);
+    const par = R.parSeconds(steps, spots.length, g.level, tokens.length), k = golden.indexOf(g) % 4, d = R.forVault(g.vault, g.level), seconds = par * (0.5 + 0.4 * k);
+    near(par, g.par, `${at}: par`);
+    near(R.gateSeconds(Math.trunc(steps / 2), g.level), g.gate, `${at}: gate`);
+    for (const key of ['accuracy', 'reaction', 'damage']) near(d[key], g[key], `${at}: ${key}`);
+    assert.equal(R.rankFor(seconds, par, k % 3), g.rank, `${at}: rank`);
+    assert.ok(Math.abs(R.scoreFor(g.vault, seconds, par, k, k % 3, g.level) - g.score) <= 1, `${at}: score`);
+    near(R.hitChance(k % 4, 3 * (k + 1)) * R.evadeScale(1.5 * k), g.hit, `${at}: hit chance`);
+  }
+});
+
+test('the torch burns 5 seconds, goes out by itself and needs the key released', () => {
+  const t = new R.Torch();
+  let s = 0;
+  while (t.update(0.01, true) || t.lit) s += 0.01;
+  assert.ok(Math.abs(s - 5) < 0.05, `${s}`);
+  for (let k = 0; k < 600; ++k) t.update(0.01, true);
+  assert.ok(!t.lit, 'still held: stays out');
+  t.update(0.01, false);
+  t.update(0.01, true);
+  assert.ok(t.lit);
+});
+
+test('ages', () => {
+  const korea = {age: 15};
+  assert.equal(R.audienceFor(2026 - 16, 2026, korea), 'oldEnough');
+  assert.equal(R.audienceFor(2026 - 15, 2026, korea), 'younger');
+  assert.equal(R.audienceFor(2026, 2026, korea), 'unknown');
+  assert.equal(R.audienceFor(NaN, 2026, korea), 'unknown');
+});

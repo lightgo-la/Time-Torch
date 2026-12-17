@@ -1,0 +1,29 @@
+# Lets an imperfect automatic player try all five vaults on the first step of every tier and on the last level (without drawing, one process per level)
+# and prints how often it succeeds.
+# Usage:  powershell -ExecutionPolicy Bypass -File Scripts\balance_test.ps1 [-Runs 3] [-Tries 8] [-Levels 0,5,10,15,20,24] [-NoBuild]
+param(
+    [string]$EngineDir = '',
+    [string]$WorkDir = 'C:\Projects\TimeTorch',
+    [int]$Runs = 3,
+    [int]$Tries = 8,
+    [int[]]$Levels = @(0, 5, 10, 15, 20, 24),
+    [switch]$NoBuild
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+$EngineDir = Resolve-UnrealEngine $EngineDir
+if (-not $NoBuild) { & (Join-Path $PSScriptRoot 'build_editor.ps1') -EngineDir $EngineDir -WorkDir $WorkDir | Out-Host }
+$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ($Root -match '\\OneDrive') { $Root = $WorkDir }
+
+$Games = foreach ($Level in $Levels) {
+    $Log = Join-Path $Root "Saved\Logs\Balance$Level.log"
+    Remove-Item $Log -ErrorAction SilentlyContinue
+    $GameArgs = @("`"$Root\TimeTorch.uproject`"", '-game', '-nullrhi', '-unattended', '-nosplash', '-nosound', '-SkipIntro', '-benchmark', '-fps=40', "-BalanceLevel=$Level", "-BalanceRuns=$Runs", "-BalanceTries=$Tries",
+        '-ExecCmds="Automation RunTests TimeTorch.Balance; Quit"', "-abslog=`"$Log`"")
+    [pscustomobject]@{ Log = $Log; Process = Start-Process (Join-Path $EngineDir 'Engine\Binaries\Win64\UnrealEditor.exe') -ArgumentList $GameArgs -PassThru }
+}
+foreach ($Game in $Games) {
+    if (-not $Game.Process.WaitForExit(7200000)) { Stop-Process -Id $Game.Process.Id -Force; throw "The balance test did not finish within two hours. See $($Game.Log)" }
+    Select-String -Path $Game.Log -Pattern 'BALANCE .*' | Where-Object { $_.Line -notmatch '\[log\]' } | ForEach-Object { Write-Host $_.Matches[0].Value }
+}

@@ -1,0 +1,150 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "TTStoryLogic.h"
+#include "TTStoryDirector.generated.h"
+
+class ACameraActor;
+class ATTGameMode;
+class ATTPlayerCharacter;
+class UAudioComponent;
+class UTTProfile;
+
+/** What the result card shows after a vault. */
+struct FTTResult
+{
+	int32 Vault = 0;
+	int32 Level = TTStory::NormalLevel;
+	float Seconds = 0.f;
+	float Par = 0.f;
+	int32 RobbersSent = 0;
+	int32 Robbers = 0;
+	int32 Rewinds = 0;
+	int32 Score = 0;
+	TTStory::Rank Rank = TTStory::Rank::None;
+	bool bBestScore = false;
+};
+
+struct FTTRadioLine
+{
+	FString Id;
+	FString Speaker;
+	FString Text;
+};
+
+/**
+ * Tells the story and teaches the game: radio lines, tutorial, the Time Torch (slow time), vault progress,
+ * results and music. The rules are in TTStoryLogic.h; this actor connects them to the world.
+ */
+UCLASS()
+class TIMETORCH_API ATTStoryDirector : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ATTStoryDirector();
+
+	virtual void Tick(float DeltaSeconds) override;
+
+	UTTProfile* GetProfile() const { return Profile; }
+	bool IsExplorer() const;
+	int32 GetVault() const;
+
+	/** Title camera over the city until the player starts. */
+	void ShowTitle();
+	void StartGame();
+	bool HasStarted() const { return bStarted; }
+	/** Age group or explorer mode changed: repopulates the maze and (dis)arms the player. */
+	void ApplyMode();
+	/** Volume, frame rate and the other values of the profile. */
+	void ApplySettings();
+
+	// ---- radio ----
+	void Say(TTStory::Moment Moment, bool bInterrupt = false);
+	/** Line on the radio right now; null when silent. */
+	const FTTRadioLine* GetLine() const { return LineLeft > 0.f ? &Line : nullptr; }
+
+	// ---- torch ----
+	const TTStory::Torch& GetTorch() const { return Torch; }
+	/** 0 = normal time, 1 = the torch burns. */
+	float GetTorchGlow() const { return Glow; }
+
+	// ---- tutorial ----
+	TTStory::Lesson GetLesson() const { return Lesson; }
+	bool IsTeaching() const { return bStarted && Lesson != TTStory::Lesson::Done; }
+	void RestartTutorial();
+	void SkipTutorial();
+
+	// ---- vault ----
+	void OnVaultOpened();
+	void OnVaultEntered();
+	void OnBoxTaken();
+	/** Key card or piece of the coin: Key, Unlocked or Piece. */
+	void OnToken(TTStory::Moment Moment);
+	void OnSecured(float Seconds, float Par, int32 RobbersSent, int32 Robbers);
+	void OnRewind(bool bGateShut = false);
+	void OnArrested();
+	void OnWanted();
+	void ClearRewinds() { Rewinds = 0; }
+	int32 GetRewinds() const { return Rewinds; }
+	/** Result card while it is on the screen. */
+	const FTTResult* GetResult() const { return ResultLeft > 0.f ? &Result : nullptr; }
+
+protected:
+	virtual void PostInitializeComponents() override;
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+private:
+	void UpdateRadio(float RealSeconds);
+	void UpdateTorch(float RealSeconds);
+	void UpdateLesson(float RealSeconds);
+	void UpdateMusic(float RealSeconds);
+	void StartLesson(TTStory::Lesson Next);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTTProfile> Profile;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ACameraActor> TitleCamera;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> CityMusic;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> VaultMusic;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> Ambience;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> Voice;
+
+	ATTGameMode* GameMode() const;
+
+	bool bStarted = false;
+	float TitleTime = 0.f;
+	TArray<float> TitleHeights; // of the title camera, one per degree: always above the roofs it passes
+	void FindTitleHeights();
+
+	TArray<FTTRadioLine> Queue;
+	FTTRadioLine Line;
+	float LineLeft = 0.f;
+	float WantedLineAfter = 0.f;
+
+	TTStory::Torch Torch;
+	float Glow = 0.f;
+
+	TTStory::Lesson Lesson = TTStory::Lesson::Done;
+	TTStory::Deeds Deeds;
+	FVector LastLocation = FVector::ZeroVector;
+	FRotator LastView = FRotator::ZeroRotator;
+	TWeakObjectPtr<APawn> LastPawn;
+
+	int32 Rewinds = 0;
+	FTTResult Result;
+	float ResultLeft = 0.f;
+	float VaultMix = 0.f;
+	double Clock = 0.0;
+};

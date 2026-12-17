@@ -1,0 +1,169 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "TTHumanBase.generated.h"
+
+class UMaterialInstanceDynamic;
+class UStaticMeshComponent;
+class ATTVehicle;
+
+/** What the hand holds (only the look; the rules are in TTWeapons). */
+enum class ETTGunLook : uint8
+{
+	None,
+	Pistol,
+	SMG,
+	Shotgun,
+	Rifle,
+	Knife,
+};
+
+/**
+ * Shared body for the player, pedestrians, police and robbers: a capsule character with a dressed
+ * mannequin (material M_Person), code-driven animation (UTTHumanAnim), a gun, health and going down.
+ * Civilians are never killed: at zero health they are knocked down and get up again.
+ */
+UCLASS(Abstract)
+class TIMETORCH_API ATTHumanBase : public ACharacter
+{
+	GENERATED_BODY()
+
+public:
+	ATTHumanBase();
+
+	virtual void Tick(float DeltaSeconds) override;
+	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
+
+	bool IsDead() const { return bDead; }
+	float GetHealth() const { return Health; }
+	float GetMaxHealth() const { return MaxHealth; }
+
+	/** Point to aim at (upper chest). */
+	FVector GetAimPoint() const;
+
+	/** Called by vehicles that run into this character. */
+	virtual void HitByVehicle(ATTVehicle* Vehicle, float Speed);
+
+	void SetBodyColors(const FLinearColor& Shirt, const FLinearColor& Pants, const FLinearColor& Skin);
+
+	void SetOpenJacket(bool bOpen) { bOpenJacket = bOpen; }
+
+	/** Knocked down for a few seconds (civilians) - not dead. */
+	bool IsDown() const { return DownTimer > 0.f; }
+	void KnockDown(const FVector& From, float Seconds);
+
+	/** Tip of the barrel (where tracers start), or the chest without a gun. */
+	FVector GetMuzzleLocation() const;
+
+	/** Kills the character. Killer may be null. */
+	virtual void Die(AController* Killer);
+
+protected:
+	virtual void BeginPlay() override;
+
+	/** Hook for subclasses (crime reporting, panic). Called after health was reduced. */
+	virtual void OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled) {}
+
+	/** Restores a dead character (used by the player respawn). */
+	void Revive();
+
+	/** AI helper: steers towards a point with simple unstick behaviour. Returns the 2D distance left. */
+	float MoveTowards(const FVector& Target, float DeltaSeconds);
+
+	/** Civilians return true: they are knocked down instead of killed. */
+	virtual bool IsProtected() const { return false; }
+	virtual void OnGotUp() {}
+
+	void ApplyColors();
+	void SetGun(ETTGunLook Look);
+	/** Cap in the given colour; a negative alpha hides it. */
+	void SetCap(const FLinearColor& Color);
+	/** Muzzle flash, recoil of the arms. */
+	void ShowShot();
+	virtual float GetAimPitch() const { return 0.f; }
+	/** How much the mouth moves, 0..1. */
+	void SetTalking(float Amount);
+	/** Lights of a machine: in the body and behind the visor. */
+	/** Puts the plates and the head on; call it again after bBossBody changed. */
+	void DressAsMachine();
+	void SetMachineLights(const FLinearColor& BodyGlow, const FLinearColor& Visor, float VisorPower);
+
+	UPROPERTY(VisibleAnywhere, Category = "Body")
+	TObjectPtr<UStaticMeshComponent> Cap;
+
+	/** A modelled head (SM_Head_*) in place of the mannequin's blank one. */
+	UPROPERTY(VisibleAnywhere, Category = "Body")
+	TObjectPtr<UStaticMeshComponent> Head;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> FaceMID;
+
+	UPROPERTY(VisibleAnywhere, Category = "Body")
+	TObjectPtr<UStaticMeshComponent> Gun;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> BodyMIDs;
+
+	UPROPERTY(EditAnywhere, Category = "Body")
+	FLinearColor ShirtColor = FLinearColor(0.2f, 0.35f, 0.6f);
+
+	UPROPERTY(EditAnywhere, Category = "Body")
+	FLinearColor PantsColor = FLinearColor(0.12f, 0.12f, 0.15f);
+
+	UPROPERTY(EditAnywhere, Category = "Body")
+	FLinearColor SkinColor = FLinearColor(0.60f, 0.38f, 0.27f);
+
+	UPROPERTY(EditAnywhere, Category = "Health")
+	float MaxHealth = 100.f;
+
+	UPROPERTY(VisibleAnywhere, Category = "Health")
+	float Health = 100.f;
+
+	/** Hair colour and sleeves; chosen at random unless a subclass sets them before BeginPlay. */
+	FLinearColor HairColor = FLinearColor(0.f, 0.f, 0.f, -1.f);
+	float ShortSleeves = -1.f;
+	/** 0 = Manny, 1 = Quinn, -1 = random. */
+	int32 BodyType = -1;
+	/** Name after SM_Head_; empty = a random one that fits the body. */
+	FString HeadName;
+	/** A machine: plates instead of clothes, a visor instead of a face. */
+	bool bAndroid = false;
+	bool bBossBody = false;
+	FLinearColor PlateColor = FLinearColor(0.42f, 0.44f, 0.47f);
+	/** Dark suit, white shirt and tie. */
+	bool bSuit = false;
+	FLinearColor TieColor = FLinearColor(0.02f, 0.02f, 0.022f);
+	bool bOpenJacket = false;
+
+	bool bDead = false;
+	float DownTimer = 0.f;
+	int32 DownVariant = 0;
+	float Recoil = 0.f;
+	ETTGunLook GunLook = ETTGunLook::None;
+	/** Negative alpha = no cap. */
+	FLinearColor CapColor = FLinearColor(0.f, 0.f, 0.f, -1.f);
+	float StuckTime = 0.f;
+	float AvoidTime = 0.f;
+	float AvoidSign = 1.f;
+	/** Gun raised while aiming / shooting. */
+	bool bWantsAimPose = false;
+
+private:
+	/** Adds a part that was modelled in the space of the reference pose. Origin = its pivot there; null = the bone itself. */
+	UStaticMeshComponent* AddBodyPart(const TCHAR* MeshName, FName Bone, const FVector* Origin, bool bMirror);
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> MachineParts;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> LightMIDs;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> VisorMID;
+
+	float Talking = 0.f;
+
+	/** Picks the falling animation from where the push came from. */
+	void ChooseDownVariant(const FVector& From);
+};

@@ -1,0 +1,135 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "InputActionValue.h"
+#include "TTHumanBase.h"
+#include "TTMazeLogic.h"
+#include "TTPlayerCharacter.generated.h"
+
+class UCameraComponent;
+class UPointLightComponent;
+class USpringArmComponent;
+class ATTVehicle;
+
+/** Third-person player: walk / sprint / jump, aim and shoot, enter and leave vehicles. */
+UCLASS()
+class TIMETORCH_API ATTPlayerCharacter : public ATTHumanBase
+{
+	GENERATED_BODY()
+
+public:
+	ATTPlayerCharacter();
+
+	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+	virtual void Tick(float DeltaSeconds) override;
+	virtual void Die(AController* Killer) override;
+
+	bool IsInVehicle() const { return CurrentVehicle.IsValid(); }
+	ATTVehicle* GetCurrentVehicle() const { return CurrentVehicle.Get(); }
+	/** Closest vehicle within reach that can be entered (for the HUD prompt). */
+	ATTVehicle* GetNearbyVehicle() const { return NearbyVehicle.Get(); }
+
+	void EnterVehicle(ATTVehicle* Vehicle);
+	void ExitVehicle();
+
+	/** Moves the player to a respawn point with full health, on foot. */
+	void RespawnAt(const FVector& Location, float Yaw);
+
+	bool IsAiming() const { return bAiming; }
+	bool IsSprinting() const { return bSprinting; }
+	/** Glow of the Time Torch, 0..1. */
+	void SetTorch(float Glow);
+	/** Explorer mode: empty hands. */
+	bool IsUnarmed() const;
+	/** Shows the current weapon. */
+	void UpdateGunVisual();
+	float GetLastShotTime() const { return LastShotTime; }
+
+	// ---- weapons ----
+	TTWeapons::Weapon GetCurrentWeapon() const { return CurrentWeapon; }
+	const TTWeapons::Ammo& GetAmmo(TTWeapons::Weapon W) const { return AmmoState[SlotOf(W)]; }
+	bool OwnsWeapon(TTWeapons::Weapon W) const { return bOwned[SlotOf(W)]; }
+	bool IsReloading() const { return ReloadEndTime > 0.f; }
+	/** 0..1 while reloading. */
+	float GetReloadFraction() const;
+	/** Adds reserve ammo and unlocks the weapon. Returns false if nothing was needed. */
+	bool GiveAmmo(TTWeapons::Weapon W, int32 Rounds);
+	/** Returns false at full health (the pickup stays). */
+	bool Heal(float Amount);
+
+	/** Player controller currently driving this character, also while sitting in a vehicle. */
+	APlayerController* GetOwningPlayerController() const;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled) override;
+
+	void OnMove(const FInputActionValue& Value);
+	void OnLook(const FInputActionValue& Value);
+	void OnLookStick(const FInputActionValue& Value);
+	void OnJumpStarted(const FInputActionValue& Value);
+	void OnJumpCompleted(const FInputActionValue& Value);
+	void OnSprintStarted(const FInputActionValue& Value);
+	void OnSprintCompleted(const FInputActionValue& Value);
+	void OnAimStarted(const FInputActionValue& Value);
+	void OnAimCompleted(const FInputActionValue& Value);
+	void OnFire(const FInputActionValue& Value);
+	void OnFireStarted(const FInputActionValue& Value);
+	void OnReload(const FInputActionValue& Value);
+	void OnWeapon1(const FInputActionValue& Value);
+	void OnWeapon2(const FInputActionValue& Value);
+	void OnWeapon3(const FInputActionValue& Value);
+	void OnWeapon4(const FInputActionValue& Value);
+	void OnNextWeapon(const FInputActionValue& Value);
+	void OnPrevWeapon(const FInputActionValue& Value);
+
+	void TryShoot();
+	void StartReload();
+	void SelectWeapon(TTWeapons::Weapon W);
+	void CycleWeapon(int32 Step);
+	static int32 SlotOf(TTWeapons::Weapon W) { return FMath::Clamp(static_cast<int32>(W), 0, TTWeapons::PlayerWeaponCount - 1); }
+	void OnInteract(const FInputActionValue& Value);
+
+	void FireOnce();
+	void UpdateMovementMode();
+	ATTVehicle* FindNearbyVehicle() const;
+
+	UPROPERTY(VisibleAnywhere, Category = "Camera")
+	TObjectPtr<USpringArmComponent> CameraBoom;
+
+	UPROPERTY(VisibleAnywhere, Category = "Camera")
+	TObjectPtr<UCameraComponent> FollowCamera;
+
+	UPROPERTY(VisibleAnywhere, Category = "Torch")
+	TObjectPtr<UPointLightComponent> TorchLight;
+
+	virtual float GetAimPitch() const override;
+
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float WalkSpeed = 360.f;
+
+	UPROPERTY(EditAnywhere, Category = "Movement")
+	float SprintSpeed = 680.f;
+
+	TWeakObjectPtr<ATTVehicle> CurrentVehicle;
+	TWeakObjectPtr<ATTVehicle> NearbyVehicle;
+	TWeakObjectPtr<APlayerController> DrivingController;
+	/** The player's own clock: while the torch burns it runs faster than the world. */
+	float OwnTime() const { return Clock; }
+	float Clock = 0.f;
+	float TorchGlow = 0.f;
+	float SparkTimer = 0.f;
+	float StepTravel = 0.f;
+	bool bAiming = false;
+	bool bSprinting = false;
+	float NextShotTime = 0.f;
+	float LastShotTime = -100.f;
+	float HealthRegenDelay = 0.f;
+
+	TTWeapons::Weapon CurrentWeapon = TTWeapons::Weapon::Pistol;
+	bool bOwned[TTWeapons::PlayerWeaponCount] = {true, true, false, false};
+	TTWeapons::Ammo AmmoState[TTWeapons::PlayerWeaponCount];
+	float ReloadEndTime = 0.f;
+	float ReloadDuration = 0.f;
+	float LastEmptyMessage = -100.f;
+};

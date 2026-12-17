@@ -1,0 +1,128 @@
+// Every sound is calculated while the game runs. There are no sound files.
+
+export class Sound {
+  constructor() { this.volume = 0.8; this.context = null; this.beat = 0; this.lit = null; }
+  /** Browsers allow sound only after a click or a key. */
+  start() {
+    if (!this.context) {
+      const Context = window.AudioContext || window.webkitAudioContext;
+      if (!Context) return;
+      const c = this.context = new Context(), limit = c.createDynamicsCompressor();
+      this.out = c.createGain();
+      this.soft = c.createBiquadFilter(); // the world sounds dull in torch light
+      this.soft.type = 'lowpass';
+      this.soft.frequency.value = 18000;
+      this.out.connect(limit).connect(c.destination);
+      this.soft.connect(this.out);
+      this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
+      const d = this.noise.getChannelData(0);
+      for (let k = 0; k < d.length; ++k) d[k] = Math.random() * 2 - 1;
+      this.setVolume(this.volume);
+      this.next = c.currentTime + 0.2;
+    }
+    if (this.context.state === 'suspended') this.context.resume().catch(() => {});
+  }
+  pause() { if (this.context && this.context.state === 'running') this.context.suspend().catch(() => {}); }
+  setVolume(v) { this.volume = v; if (this.out) this.out.gain.value = v * v; }
+
+  /** Where a sound comes from: volume by distance, left or right by the view. */
+  place(at, ear, gain, reach) {
+    const c = this.context, g = c.createGain();
+    let level = gain, pan = 0;
+    if (at && ear) {
+      const dx = at.x - ear.x, dy = at.y - ear.y, d = Math.hypot(dx, dy);
+      level *= 1 / (1 + (d / reach) ** 2);
+      pan = d > 0.5 ? Math.max(-0.8, Math.min(0.8, (-dx * Math.sin(ear.yaw) + dy * Math.cos(ear.yaw)) / d)) : 0;
+    }
+    if (level < 0.004) return null;
+    g.gain.value = level;
+    if (pan && c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = pan; g.connect(p).connect(this.soft); } else g.connect(this.soft);
+    return g;
+  }
+  hiss(to, when, length, gain, type, from, end = from, q = 0.8) {
+    if (!to) return;
+    const c = this.context, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.noise;
+    s.loop = true;
+    f.type = type; f.Q.value = q;
+    f.frequency.setValueAtTime(from, when);
+    f.frequency.exponentialRampToValueAtTime(Math.max(20, end), when + length);
+    g.gain.setValueAtTime(gain, when);
+    g.gain.exponentialRampToValueAtTime(0.0008, when + length);
+    s.connect(f).connect(g).connect(to);
+    s.start(when, Math.random() * 0.9);
+    s.stop(when + length + 0.02);
+  }
+  tone(to, when, length, gain, from, end = from, type = 'sine', attack = 0.004) {
+    if (!to) return;
+    const c = this.context, o = c.createOscillator(), g = c.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(from, when);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, end), when + length);
+    g.gain.setValueAtTime(0.0008, when);
+    g.gain.exponentialRampToValueAtTime(gain, when + attack);
+    g.gain.exponentialRampToValueAtTime(0.0008, when + length);
+    o.connect(g).connect(to);
+    o.start(when);
+    o.stop(when + length + 0.02);
+  }
+
+  event(e, ear) {
+    const c = this.context;
+    if (!c || c.state !== 'running') return;
+    const t = c.currentTime + 0.002, own = (gain = 1) => this.place(null, null, gain, 1);
+    switch (e.type) {
+      case 'shot': {
+        const [low, length, crack, gain] = [[150, 0.16, 3200, 0.5], [190, 0.10, 4200, 0.34], [90, 0.34, 2100, 0.8], [120, 0.22, 3000, 0.6]][e.weapon] || [150, 0.1, 3000, 0.4], to = this.place(e.own ? null : e, ear, gain, 9);
+        this.hiss(to, t, length, 0.9, 'lowpass', crack, 260);
+        this.hiss(to, t, 0.03, 0.7, 'highpass', 2600, 1800);
+        this.tone(to, t, length * 0.8, 0.9, low, low * 0.35);
+        this.hiss(to, t + 0.05, length * 3.2, 0.16, 'bandpass', 900, 280);
+        break;
+      }
+      case 'impact': this.tone(this.place(e, ear, 0.16, 6), t, 0.06, 0.8, e.machine ? 1900 + Math.random() * 900 : 900, 500, 'triangle'); this.hiss(this.place(e, ear, 0.14, 6), t, 0.07, 0.8, 'bandpass', 2400, 900); break;
+      case 'hit': this.tone(own(0.14), t, e.killed ? 0.16 : 0.05, 0.8, e.killed ? 720 : 1500, e.killed ? 1450 : 1500, 'square'); break;
+      case 'down': { const to = this.place(e, ear, 0.6, 11); this.tone(to, t, 0.7, 0.6, 420, 38, 'sawtooth'); this.hiss(to, t, 0.5, 0.6, 'bandpass', 2600, 300); this.tone(to, t + 0.22, 0.2, 0.9, 90, 40); break; }
+      case 'sentHome': this.hiss(this.place(e, ear, 0.4, 9), t, 0.5, 0.6, 'bandpass', 500, 5200, 2); break;
+      case 'slash': this.hiss(this.place(e, ear, 0.6, 7), t, 0.16, 0.8, 'bandpass', 1600, 5200, 2); break;
+      case 'hurt': this.tone(own(0.5), t, 0.18, 0.8, 130, 60); this.hiss(own(0.3), t, 0.12, 0.7, 'lowpass', 900, 200); break;
+      case 'alert': { const to = this.place(e, ear, 0.34, 12); this.tone(to, t, 0.11, 0.6, 620, 640, 'square'); this.tone(to, t + 0.13, 0.17, 0.6, 930, 900, 'square'); break; }
+      case 'step': this.hiss(own(0.16 * e.loud), t, 0.07, 0.8, 'lowpass', 700 + Math.random() * 300, 180); this.tone(own(0.12 * e.loud), t, 0.06, 0.8, 95, 55); break;
+      case 'reload': for (const [d, f] of [[0.08, 1900], [0.42, 1300], [0.9, 2300]]) { this.hiss(own(0.2), t + d, 0.05, 0.8, 'bandpass', f, f * 0.7, 3); this.tone(own(0.1), t + d, 0.04, 0.7, f * 0.5, f * 0.3, 'square'); } break;
+      case 'select': this.hiss(own(0.2), t, 0.06, 0.8, 'bandpass', 2000, 1200, 3); break;
+      case 'empty': this.tone(own(0.16), t, 0.05, 0.8, 320, 240, 'square'); break;
+      case 'pickup': this.tone(own(0.2), t, 0.09, 0.7, 660, 700, 'triangle'); this.tone(own(0.2), t + 0.07, 0.14, 0.7, 990, 1000, 'triangle'); break;
+      case 'lesson': this.tone(own(0.16), t, 0.2, 0.7, 880, 880, 'triangle'); break;
+      case 'token': this.chord([523, 784, 1047], 0.09); break;
+      case 'unlocked': this.hiss(own(0.4), t, 0.1, 0.8, 'bandpass', 1500, 700, 3); this.chord([392, 523, 784, 1047], 0.1); break;
+      case 'coin': this.chord([523, 659, 784, 1047, 1319], 0.07); this.tone(own(0.35), t + 0.5, 1.3, 0.6, 98, 92, 'sawtooth', 0.2); break;
+      case 'secured': this.chord([392, 523, 659, 784, 1047, 1319], 0.12, 1.4); break;
+      case 'rewind': this.hiss(own(0.5), t, 1.5, 0.5, 'bandpass', 5200, 220, 2); this.tone(own(0.3), t, 1.6, 0.6, 900, 70, 'sawtooth'); break;
+      case 'torchOn': this.hiss(own(0.5), t, 0.5, 0.6, 'bandpass', 300, 2600, 1.4); this.tone(own(0.4), t, 0.7, 0.6, 320, 90); break;
+      case 'torchOff': this.hiss(own(0.3), t, 0.4, 0.5, 'bandpass', 1800, 300, 1.4); this.tone(own(0.25), t, 0.4, 0.5, 110, 260); break;
+      case 'click': this.tone(own(0.12), t, 0.05, 0.7, 700, 620, 'triangle'); break;
+    }
+  }
+  chord(notes, gap, length = 0.7) {
+    const t = this.context.currentTime + 0.002;
+    notes.forEach((f, k) => { this.tone(this.place(null, null, 0.2, 1), t + k * gap, length, 0.7, f, f, 'triangle'); this.tone(this.place(null, null, 0.07, 1), t + k * gap, length * 0.6, 0.7, f * 2.01); });
+  }
+
+  /** The clock in the walls: a tick, and a bass that comes when machines hunt. heat 0 to 1, glow of the torch 0 to 1. */
+  update(heat, glow, hurry) {
+    const c = this.context;
+    if (!c || c.state !== 'running') return;
+    this.soft.frequency.setTargetAtTime(18000 - 16600 * glow, c.currentTime, 0.06);
+    if (this.next < c.currentTime - 1) this.next = c.currentTime;
+    while (this.next < c.currentTime + 0.15) {
+      const t = this.next, beat = this.beat++, step = beat % 16, tempo = (hurry ? 138 : 96 + 28 * heat) * (1 - 0.45 * glow), to = this.place(null, null, 1, 1);
+      if (beat % 4 === 0) this.tone(to, t, 0.03, 0.035 + (hurry ? 0.06 : 0), beat % 8 ? 1500 : 2000, 1400, 'square');
+      const bass = [55, 0, 0, 55, 0, 0, 65.4, 0, 55, 0, 0, 55, 0, 82.4, 73.4, 0][step];
+      if (bass && heat > 0.05) this.tone(to, t, 0.24, 0.20 * heat, bass, bass * 0.98, 'sawtooth', 0.01);
+      if (heat > 0.3 && step % 4 === 0) this.tone(to, t, 0.16, 0.34 * heat, 110, 42);
+      if (heat > 0.5 && step % 2) this.hiss(to, t, 0.04, 0.05 * heat, 'highpass', 7000, 7000);
+      if (step === 0) [110, 164.8, beat % 32 ? 196 : 220].forEach(f => this.tone(to, t, 240 / tempo, 0.022, f, f, 'triangle', 0.8));
+      this.next += 15 / tempo;
+    }
+  }
+}

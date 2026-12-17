@@ -1,0 +1,139 @@
+// An automatic player goes through the browser edition without a browser.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Game, LESSONS} from '../../site/play/game.mjs';
+import {LEVELS} from '../../site/play/rules.mjs';
+
+const STILL = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1};
+
+/** Walks to the nearest goal or to the gate and fights what it sees. Returns the events of the run. */
+function play(game, seconds, until) {
+  const input = {...STILL}, all = [], dt = 1 / 40;
+  for (let t = 0; t < seconds; t += dt) {
+    const p = game.player, maze = game.maze, at = maze.at(p.x, p.y);
+    let to;
+    if (at < 0) to = game.state === 'escaping' || game.state === 'complete' ? [-9, 0] : p.x < -1.5 ? [-1.2, 0] : [2.1, 0];
+    else {
+      const goal = game.state === 'escaping' ? null : game.goals()[0], end = goal ? maze.at(goal.x, goal.y) : maze.entrance, way = maze.path(at, end);
+      to = way.length > 1 ? [maze.x(way[1]), maze.y(way[1])] : goal ? [goal.x, goal.y] : [-3, 0];
+    }
+    const walk = Math.atan2(to[1] - p.y, to[0] - p.x), far = m => Math.hypot(m.x - p.x, m.y - p.y);
+    const foe = game.machines.filter(m => !m.dead && far(m) < 25 && game.walls.sees(p.x, p.y, 1.5, m.x, m.y, 1.1 * m.size)).sort((a, b) => far(a) - far(b))[0];
+    input.fire = input.aim = input.torch = false;
+    if (foe) {
+      const c = game.cam, dx = foe.x - c.x, dy = foe.y - c.y;
+      input.yaw = Math.atan2(dy, dx);
+      input.pitch = Math.atan2(1.1 * foe.size - c.z, Math.hypot(dx, dy));
+      input.aim = input.torch = true;
+      input.fire = t * 10 % 2 < 1;
+    } else { input.yaw = walk; input.pitch = -0.05; }
+    input.sprint = !foe;
+    input.forward = Math.cos(walk - input.yaw);
+    input.right = Math.sin(walk - input.yaw);
+    input.weapon = [3, 1, 2, 0].find(k => p.owned[k] && p.ammo[k].mag + Math.max(0, p.ammo[k].reserve) > 0) ?? 0;
+    game.update(dt, input);
+    for (const v of [p.x, p.y, p.health, game.cam.x, game.cam.z, game.time]) assert.ok(Number.isFinite(v), 'numbers stay finite');
+    for (const b of game.walls.near(p.x, p.y)) assert.ok(!(p.x > b.x0 && p.x < b.x1 && p.y > b.y0 && p.y < b.y1), 'nobody stands in a wall');
+    all.push(...game.events.splice(0));
+    if (until(all)) return all;
+  }
+  return all;
+}
+const secured = n => all => all.reduce((k, e) => k + (e.type === 'secured'), 0) >= n;
+
+test('explorer mode: five chapters and a sixth vault can be finished, without machines or weapons', () => {
+  const game = new Game({level: 0, explorer: true, seed: 77}), all = play(game, 1500, secured(6)), done = all.filter(e => e.type === 'secured');
+  assert.deepEqual(done.map(e => e.vault), [1, 2, 3, 4, 5, 6]);
+  assert.ok(done.every(e => e.rewinds === 0 && e.rank === 4), 'a run without detours is an S');
+  assert.ok(!all.some(e => e.type === 'shot') && game.crewSize === 0);
+});
+
+test('the full game: the first vault is won on BEGINNER 1, NORMAL 1 and HARD 1', () => {
+  for (const level of [0, 5, 10]) {
+    const all = play(new Game({level, seed: 4242}), 2400, secured(1)), done = all.find(e => e.type === 'secured');
+    assert.ok(done, LEVELS[level].name);
+    assert.ok(all.some(e => e.type === 'shot' && e.own) && all.some(e => e.type === 'down'), 'there was a fight');
+    console.log(`  ${LEVELS[level].name}: ${done.seconds.toFixed(0)} s of ${done.par.toFixed(0)} s, ${done.sent} of ${done.crew} machines, ${done.rewinds} rewinds`);
+  }
+});
+
+test('a machine hurts who stands in front of it and the torch rewinds the player', () => {
+  const game = new Game({level: 5, seed: 9}), m = game.machines[0], cell = game.maze.at(m.x, m.y);
+  m.yaw = 0;
+  m.x = game.maze.x(cell) - 1.2;
+  game.player.x = game.maze.x(cell) + 1.2;
+  game.player.y = m.y;
+  let hurt = 0, rewound = false;
+  for (let k = 0; k < 2400 && !rewound; ++k) {
+    game.update(1 / 40, STILL);
+    for (const e of game.events.splice(0)) { hurt += e.type === 'hurt'; rewound ||= e.type === 'rewind'; }
+  }
+  assert.ok(hurt > 0 && rewound);
+  for (let k = 0; k < 120; ++k) game.update(1 / 40, STILL);
+  assert.ok(game.player.x < 0 && game.player.health === game.player.maxHealth && game.alive === game.crewSize, 'back at the gate, the crew is complete again');
+});
+
+test('nobody is seen outside the gate', () => {
+  const game = new Game({level: 5, seed: 9});
+  for (let k = 0; k < 1200; ++k) game.update(1 / 40, STILL);
+  assert.ok(!game.events.some(e => e.type === 'hurt' || e.type === 'alert'));
+});
+
+test('from VERY HARD 1 on a machine that was sent home stays away after a rewind', () => {
+  for (const [level, away] of [[14, 0], [15, 1]]) {
+    const game = new Game({level, seed: 5});
+    game.hurtMachine(game.machines[3], 1e5);
+    assert.equal(game.sent, 1);
+    game.rewind(false);
+    for (let k = 0; k < 120; ++k) game.update(1 / 40, STILL);
+    assert.equal(game.sent, away, LEVELS[level].name);
+  }
+});
+
+test('the closing gate shuts and costs a rewind; torch light slows it down', () => {
+  const run = torch => {
+    const game = new Game({level: 5, vault: 3, seed: 3, explorer: true});
+    game.player.x = game.maze.x(game.maze.box);
+    game.player.y = game.maze.y(game.maze.box);
+    let t = 0;
+    for (; t < 400 && !game.rewinds; t += 1 / 40) game.update(1 / 40, {...STILL, torch});
+    assert.equal(game.rewinds, 1);
+    return t;
+  };
+  const plain = run(false), lit = run(true);
+  assert.ok(lit > plain + 3, `${lit.toFixed(1)} s with the torch, ${plain.toFixed(1)} s without`);
+});
+
+test('the locked case opens only with the key cards', () => {
+  const game = new Game({level: 0, vault: 2, seed: 8, explorer: true}), at = c => { game.player.x = game.maze.x(c); game.player.y = game.maze.y(c); game.update(1 / 40, STILL); };
+  at(game.maze.box);
+  assert.ok(!game.boxTaken);
+  for (const t of [...game.things]) at(game.maze.at(t.x, t.y));
+  assert.equal(game.tokensLeft, 0);
+  at(game.maze.box);
+  assert.equal(game.state, 'escaping');
+});
+
+test('the tutorial ends when everything was really done', () => {
+  const game = new Game({level: 0, explorer: true, seed: 21});
+  assert.equal(LESSONS.length, 8);
+  const input = {...STILL};
+  const go = (seconds, more) => { Object.assign(input, {forward: 0, sprint: false, torch: false}, more); for (let k = 0; k < seconds * 40; ++k) game.update(1 / 40, input); };
+  go(0.5, {yaw: 1});
+  assert.equal(game.lesson, 1);
+  go(1.5, {yaw: 0, forward: 0.5});
+  go(1.2, {forward: 1, sprint: true});
+  go(1.5, {torch: true});
+  assert.ok(game.lesson >= 4, `lesson ${game.lesson}`);
+  play(game, 400, secured(1));
+  assert.equal(game.lesson, 8);
+});
+
+test('the largest level runs much faster than real time', () => {
+  const game = new Game({level: 24, vault: 9, seed: 11}), start = performance.now();
+  game.alertNear(0, 0, 1e6, null, false);
+  for (let k = 0; k < 600; ++k) { game.update(1 / 60, {...STILL, forward: 1, sprint: true}); game.events.length = 0; }
+  const share = (performance.now() - start) / 10000;
+  console.log(`  ${game.crewSize} machines: ${(share * 100).toFixed(1)}% of one core`);
+  assert.ok(game.crewSize === 70 && share < 0.4);
+});

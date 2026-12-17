@@ -1,0 +1,521 @@
+#include "TTRobber.h"
+
+#include "AIController.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/DamageType.h"
+#include "Kismet/GameplayStatics.h"
+#include "TimerManager.h"
+#include "TTEffects.h"
+#include "TTGameMode.h"
+#include "TTMazeMission.h"
+#include "TTPickup.h"
+#include "TTPlayerCharacter.h"
+#include "TTShared.h"
+
+namespace
+{
+	/** The colour of the lights tells the weapon. Red is kept for "it has seen you". */
+	FLinearColor GlowFor(TTWeapons::RobberType Type)
+	{
+		switch (Type)
+		{
+		case TTWeapons::RobberType::Shotgunner: return FLinearColor(1.f, 0.36f, 0.02f);
+		case TTWeapons::RobberType::Rifleman: return FLinearColor(0.1f, 1.f, 0.28f);
+		case TTWeapons::RobberType::Rusher: return FLinearColor(0.62f, 0.1f, 1.f);
+		case TTWeapons::RobberType::Boss: return FLinearColor(1.f, 0.68f, 0.14f);
+		default: return FLinearColor(0.06f, 0.62f, 1.f);
+		}
+	}
+}
+
+ATTRobber::ATTRobber()
+{
+	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+	AIControllerClass = AAIController::StaticClass();
+	GetCharacterMovement()->MaxWalkSpeed = 170.f;
+	GetCharacterMovement()->RotationRate = FRotator(0.f, 600.f, 0.f);
+	BodyType = 0;
+	ShortSleeves = 0.f;
+	bAndroid = true;
+}
+
+void ATTRobber::UpdateLights()
+{
+	const FLinearColor Glow = GlowFor(Type);
+	const bool bHunt = State == ETTRobberState::Hunt;
+	const bool bOff = State == ETTRobberState::Dead;
+	SetMachineLights(bOff ? FLinearColor(0.02f, 0.02f, 0.02f) : Glow, bOff ? FLinearColor(0.02f, 0.02f, 0.02f) : bHunt ? FLinearColor(1.f, 0.02f, 0.01f) : Glow, bOff ? 0.f : bHunt ? 14.f : 7.f);
+}
+
+float ATTRobber::Now() const
+{
+	return static_cast<float>(GetWorld()->GetTimeSeconds());
+}
+
+void ATTRobber::BeginPlay()
+{
+	Super::BeginPlay();
+}
+
+void ATTRobber::Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, ATTMazeMission* InMission, const TTStory::Difficulty& InSkill, int32 InNumber)
+{
+	Number = InNumber;
+	Skill = InSkill;
+	Type = InType;
+	Home = InHome;
+	Mission = InMission;
+	const TTWeapons::RobberSpec& Spec = TTWeapons::Robber(Type);
+	MaxHealth = static_cast<float>(Spec.Health * Skill.Health);
+	Health = MaxHealth;
+	RoundsInMag = TTWeapons::Spec(Spec.Gun).MagSize;
+	State = ETTRobberState::Patrol;
+	PatrolWait = FMath::FRandRange(0.5f, 3.f);
+
+	// Harder levels send darker machines; the vault guards are black and gold.
+	const bool bBoss = Type == TTWeapons::RobberType::Boss;
+	PlateColor = bBoss ? FLinearColor(0.035f, 0.035f, 0.04f) : FLinearColor(0.42f, 0.44f, 0.47f) * static_cast<float>(FMath::Clamp(1.45 - 0.75 * Skill.Health, 0.12, 1.0));
+	if (bBoss && !bBossBody)
+	{
+		bBossBody = true;
+		DressAsMachine();
+	}
+	UpdateLights();
+	switch (Spec.Gun)
+	{
+	case TTWeapons::Weapon::Knife: SetGun(ETTGunLook::Knife); break;
+	case TTWeapons::Weapon::SMG: SetGun(ETTGunLook::SMG); break;
+	case TTWeapons::Weapon::Shotgun: SetGun(ETTGunLook::Shotgun); break;
+	case TTWeapons::Weapon::Rifle: SetGun(ETTGunLook::Rifle); break;
+	default: SetGun(ETTGunLook::Pistol); break;
+	}
+	// The whole body grows, so a giant is also easier to hit. It is set down on its feet again.
+	const double Size = Skill.Size * (bBoss ? 1.12 : 1.0);
+	SetActorScale3D(FVector(Size));
+	AddActorWorldOffset(FVector(0.0, 0.0, 90.0 * (Size - 1.0)));
+}
+
+// ---------------------------------------------------------------------------------------------
+
+void ATTRobber::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bDead || !Mission.IsValid())
+	{
+		return;
+	}
+	SightTimer -= DeltaSeconds;
+	if (SightTimer <= 0.f)
+	{
+		SightTimer = 0.2f;
+		UpdatePerception();
+	}
+	if (State == ETTRobberState::Hunt)
+	{
+		TickHunt(DeltaSeconds);
+	}
+	else
+	{
+		TickPatrol(DeltaSeconds);
+	}
+}
+
+bool ATTRobber::CanSeeTarget(const APawn* Target, float& OutDistance) const
+{
+	if (!Target)
+	{
+		return false;
+	}
+	const FVector Eye = GetActorLocation() + FVector(0.f, 0.f, 60.f * GetActorScale3D().Z);
+	const FVector Aim = Target->GetActorLocation() + FVector(0.f, 0.f, 30.f);
+	OutDistance = static_cast<float>(FVector::Dist(Eye, Aim));
+	const TTWeapons::RobberSpec& Spec = TTWeapons::Robber(Type);
+	if (OutDistance > Spec.SightRange * Skill.Sight)
+	{
+		return false;
+	}
+	// 150 degree view cone while patrolling; all-round awareness once hunting or at close range.
+	if (State == ETTRobberState::Patrol && OutDistance > 400.f)
+	{
+		const FVector To = (Aim - Eye).GetSafeNormal2D();
+		if (FVector::DotProduct(To, GetActorForwardVector()) < FMath::Cos(FMath::DegreesToRadians(75.f)))
+		{
+			return false;
+		}
+	}
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTRobberSight), false, this);
+	Params.AddIgnoredActor(Target);
+	return !GetWorld()->LineTraceSingleByObjectType(Hit, Eye, Aim, TT::StaticObjects(), Params);
+}
+
+void ATTRobber::UpdatePerception()
+{
+	ATTGameMode* GM = ATTGameMode::Get(this);
+	APawn* Target = GM ? GM->GetPlayerPawn() : nullptr;
+	const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	if (!Target || !Player || Player->IsDead() || GM->IsPlayerRespawning())
+	{
+		bTargetVisible = false;
+		if (State == ETTRobberState::Hunt && (!Player || Player->IsDead()))
+		{
+			StopHunting();
+		}
+		return;
+	}
+	float Dist = 0.f;
+	bTargetVisible = CanSeeTarget(Target, Dist);
+	TargetDistance = Dist;
+	if (bTargetVisible)
+	{
+		const bool bFirstSight = State != ETTRobberState::Hunt;
+		LastKnown = Target->GetActorLocation();
+		LastSeenTime = Now();
+		if (bFirstSight)
+		{
+			// Reaction time before the first shot, then call the others.
+			NextShotTime = FMath::Max(NextShotTime, Now() + static_cast<float>(TTWeapons::Robber(Type).ReactionSeconds * Skill.Reaction));
+			Alert(LastKnown, true);
+		}
+		else if (Skill.Tactics > 0 && Mission.IsValid() && Now() - LastReport > 1.f)
+		{
+			LastReport = Now();
+			Mission->ShareSighting(LastKnown, static_cast<float>(Skill.Radio), this);
+		}
+	}
+}
+
+void ATTRobber::Inform(const FVector& Where)
+{
+	if (bDead)
+	{
+		return;
+	}
+	if (State != ETTRobberState::Hunt)
+	{
+		Alert(Where, false);
+		return;
+	}
+	LastKnown = Where;
+	LastSeenTime = Now();
+}
+
+void ATTRobber::StopHunting()
+{
+	State = ETTRobberState::Patrol;
+	PathPoints.Reset();
+	GetCharacterMovement()->MaxWalkSpeed = 170.f;
+	UpdateLights();
+}
+
+void ATTRobber::Alert(const FVector& Where, bool bRadioOthers)
+{
+	if (bDead)
+	{
+		return;
+	}
+	const bool bWasHunting = State == ETTRobberState::Hunt;
+	State = ETTRobberState::Hunt;
+	if (!bWasHunting)
+	{
+		UpdateLights();
+		if (ATTEffects* FX = bRadioOthers ? ATTEffects::Get(this) : nullptr)
+		{
+			FX->Play(TEXT("S_BotAlert"), GetActorLocation(), 0.8f, FMath::FRandRange(0.9f, 1.1f));
+		}
+	}
+	LastKnown = Where;
+	LastSeenTime = FMath::Max(LastSeenTime, Now());
+	GetCharacterMovement()->MaxWalkSpeed = static_cast<float>(FMath::Min(760.0, TTWeapons::Robber(Type).RunSpeed * Skill.Speed));
+	RepathTimer = 0.f;
+	if (bRadioOthers && Mission.IsValid())
+	{
+		Mission->AlertRobbers(Where, static_cast<float>(Skill.Radio), this, !bWasHunting);
+	}
+}
+
+void ATTRobber::SetPathTo(const FVector& Goal)
+{
+	PathPoints.Reset();
+	PathIndex = 0;
+	ATTMazeMission* M = Mission.Get();
+	if (!M)
+	{
+		return;
+	}
+	TTMaze::Cell From, To;
+	const bool bFromInside = M->CellAt(GetActorLocation(), From);
+	const bool bToInside = M->CellAt(Goal, To);
+	if (!bFromInside)
+	{
+		PathPoints.Add(Goal);
+		return;
+	}
+	if (!bToInside)
+	{
+		// Target outside the maze: hold the entrance instead of following into the city.
+		To = M->GetMaze().Entrance;
+	}
+	const std::vector<TTMaze::Cell> Cells = TTMaze::Path(M->GetMaze(), From, To);
+	for (size_t K = 1; K < Cells.size(); ++K)
+	{
+		PathPoints.Add(M->CellWorld(Cells[K]));
+	}
+	if (bToInside)
+	{
+		PathPoints.Add(FVector(Goal.X, Goal.Y, GetActorLocation().Z));
+	}
+}
+
+bool ATTRobber::FollowPath(float DeltaSeconds)
+{
+	while (PathPoints.IsValidIndex(PathIndex) && FVector::Dist2D(GetActorLocation(), PathPoints[PathIndex]) < 70.f)
+	{
+		++PathIndex;
+	}
+	if (!PathPoints.IsValidIndex(PathIndex))
+	{
+		return true;
+	}
+	MoveTowards(PathPoints[PathIndex], DeltaSeconds);
+	return false;
+}
+
+void ATTRobber::FaceTowards(const FVector& Where, float DeltaSeconds)
+{
+	const FVector To = (Where - GetActorLocation()).GetSafeNormal2D();
+	if (!To.IsNearlyZero())
+	{
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), To.Rotation(), DeltaSeconds, 12.f));
+	}
+}
+
+void ATTRobber::TickPatrol(float DeltaSeconds)
+{
+	bWantsAimPose = false;
+	if (PatrolWait > 0.f)
+	{
+		PatrolWait -= DeltaSeconds;
+		return;
+	}
+	if (PathPoints.Num() == 0 || FollowPath(DeltaSeconds))
+	{
+		ATTMazeMission* M = Mission.Get();
+		if (!PathPoints.IsEmpty() || !M)
+		{
+			PathPoints.Reset();
+			PatrolWait = FMath::FRandRange(1.f, 3.5f);
+			return;
+		}
+		const TTMaze::Maze& Maze = M->GetMaze();
+		TTMaze::Cell Goal = Home;
+		if (Type == TTWeapons::RobberType::Boss || Number == 1 || Number == 2)
+		{
+			// The guard stays close to the box and two keep to the way there, counted in steps: the cell behind a wall can be a long walk away.
+			const std::vector<TTMaze::Cell> Near = TTMaze::CellsWithin(Maze, Home, 2);
+			if (!Near.empty())
+			{
+				Goal = Near[FMath::RandRange(0, static_cast<int32>(Near.size()) - 1)];
+			}
+		}
+		else
+		{
+			// The others wander to a random cell around home.
+			constexpr int32 Radius = 5;
+			Goal = TTMaze::Cell(
+				FMath::Clamp(Home.I + FMath::RandRange(-Radius, Radius), 0, Maze.W - 1),
+				FMath::Clamp(Home.J + FMath::RandRange(-Radius, Radius), 0, Maze.H - 1));
+		}
+		SetPathTo(M->CellWorld(Goal));
+		GetCharacterMovement()->MaxWalkSpeed = 170.f;
+	}
+}
+
+void ATTRobber::TickHunt(float DeltaSeconds)
+{
+	ATTGameMode* GM = ATTGameMode::Get(this);
+	APawn* Target = GM ? GM->GetPlayerPawn() : nullptr;
+	const TTWeapons::RobberSpec& Spec = TTWeapons::Robber(Type);
+
+	if (Target && bTargetVisible && TargetDistance <= Spec.FireRange)
+	{
+		bWantsAimPose = Spec.Gun != TTWeapons::Weapon::Knife;
+		AimPitch = static_cast<float>((Target->GetActorLocation() - GetActorLocation()).Rotation().Pitch);
+		FaceTowards(Target->GetActorLocation(), DeltaSeconds);
+		// Shotgunners and rushers keep closing in; shooters hold position, on the hardest levels they come closer as well.
+		if (Type == TTWeapons::RobberType::Rusher || (Type == TTWeapons::RobberType::Shotgunner && TargetDistance > 500.f) || (Skill.Tactics > 1 && TargetDistance > 900.f))
+		{
+			MoveTowards(Target->GetActorLocation(), DeltaSeconds);
+		}
+		if (Now() >= NextShotTime && (Spec.Gun == TTWeapons::Weapon::Knife || !Mission.IsValid() || Mission->ClaimShot(this, Skill.Shooters)))
+		{
+			Attack(Target, TargetDistance);
+		}
+		PathPoints.Reset();
+		return;
+	}
+
+	bWantsAimPose = false;
+	RepathTimer -= DeltaSeconds;
+	if (RepathTimer <= 0.f || PathPoints.IsEmpty())
+	{
+		RepathTimer = 0.8f;
+		FVector Goal = LastKnown;
+		if (Skill.Tactics > 0 && Number % 2 == 1 && Type != TTWeapons::RobberType::Rusher && Mission.IsValid())
+		{
+			Mission->FindAmbush(LastKnown, 4 + Number % 5, Goal);
+		}
+		SetPathTo(Goal);
+	}
+	const bool bArrived = FollowPath(DeltaSeconds);
+	if (bArrived && Now() - LastSeenTime > 10.f)
+	{
+		// Lost them: go back to patrolling around home.
+		StopHunting();
+		PatrolWait = 1.f;
+	}
+}
+
+void ATTRobber::Attack(APawn* Target, float Distance)
+{
+	const TTWeapons::RobberSpec& RSpec = TTWeapons::Robber(Type);
+	const TTWeapons::WeaponSpec& WSpec = TTWeapons::Spec(RSpec.Gun);
+	UWorld* World = GetWorld();
+	const float Damage = static_cast<float>(WSpec.Damage * RSpec.DamageScale * Skill.Damage);
+
+	if (WSpec.MagSize == 0)
+	{
+		// Melee.
+		if (Distance <= WSpec.Range)
+		{
+			NextShotTime = Now() + static_cast<float>(WSpec.Interval * Skill.Cadence);
+			FHitResult Hit;
+			Hit.ImpactPoint = Target->GetActorLocation();
+			UGameplayStatics::ApplyPointDamage(Target, Damage, GetActorForwardVector(), Hit, GetController(), this, UDamageType::StaticClass());
+		}
+		return;
+	}
+
+	if (RoundsInMag <= 0)
+	{
+		RoundsInMag = WSpec.MagSize;
+		NextShotTime = Now() + static_cast<float>(WSpec.ReloadSeconds * FMath::Max(0.6, Skill.Cadence));
+		return;
+	}
+	--RoundsInMag;
+	// Robbers fire slower than the player so fights stay readable.
+	NextShotTime = Now() + static_cast<float>(WSpec.Interval * Skill.Cadence) * 2.5f * FMath::FRandRange(0.8f, 1.3f);
+
+	const FVector Muzzle = GetActorLocation() + (GetActorForwardVector() * 55.f + FVector(0.f, 0.f, 40.f)) * GetActorScale3D().Z;
+	const FVector AimPoint = Target->GetActorLocation() + FVector(0.f, 0.f, 25.f);
+	const FVector AimDir = (AimPoint - Muzzle).GetSafeNormal();
+	ATTEffects* FX = ATTEffects::Get(this);
+	ShowShot();
+	if (FX)
+	{
+		static const TCHAR* Shots[] = {TEXT("S_Pistol"), TEXT("S_SMG"), TEXT("S_Shotgun"), TEXT("S_Rifle")};
+		FX->Play(Shots[FMath::Clamp(static_cast<int32>(RSpec.Gun), 0, 3)], Muzzle, 0.75f, 0.92f);
+	}
+	const double Chance = FMath::Min(0.95, TTWeapons::HitChance(Type, Distance) * Skill.Accuracy * TTStory::EvadeScale(Target->GetVelocity().Size2D()));
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTRobberShot), false, this);
+	for (int32 P = 0; P < WSpec.Pellets; ++P)
+	{
+		const bool bOnTarget = FMath::FRand() < Chance;
+		const FVector Dir = bOnTarget ? AimDir : FMath::VRandCone(AimDir, FMath::DegreesToRadians(7.f));
+		const FVector End = Muzzle + Dir * static_cast<float>(WSpec.Range);
+		FHitResult Hit;
+		const bool bHit = World->LineTraceSingleByObjectType(Hit, Muzzle, End, TT::ShotObjects(), Params);
+		if (FX)
+		{
+			FX->Tracer(GetMuzzleLocation(), bHit ? FVector(Hit.ImpactPoint) : End, FLinearColor(3.f, 0.4f, 0.2f));
+			if (bHit)
+			{
+				FX->Impact(Hit.ImpactPoint, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>());
+			}
+		}
+		if (bHit && Hit.GetActor() && !Hit.GetActor()->IsA<ATTRobber>())
+		{
+			UGameplayStatics::ApplyPointDamage(Hit.GetActor(), Damage, Dir, Hit, GetController(), this, UDamageType::StaticClass());
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+
+float ATTRobber::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	// No friendly fire inside the crew.
+	if (DamageCauser && DamageCauser->IsA<ATTRobber>())
+	{
+		return 0.f;
+	}
+	return Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+}
+
+void ATTRobber::OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled)
+{
+	if (bKilled)
+	{
+		return;
+	}
+	const APawn* Shooter = EventInstigator ? EventInstigator->GetPawn() : nullptr;
+	Alert(Shooter ? Shooter->GetActorLocation() : GetActorLocation(), true);
+}
+
+void ATTRobber::Die(AController* Killer)
+{
+	if (bDead)
+	{
+		return;
+	}
+	Super::Die(Killer);
+	State = ETTRobberState::Dead;
+	bWantsAimPose = false;
+	Gun->SetVisibility(false);
+	UpdateLights();
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(TEXT("S_BotDown"), GetActorLocation(), 0.8f, FMath::FRandRange(0.9f, 1.1f));
+		FX->Impact(GetActorLocation() + FVector(0.f, 0.f, 30.f), GetActorForwardVector(), false);
+	}
+	// Nothing is left lying around: the torch sends the machine back to its own time.
+	GetWorldTimerManager().SetTimer(SendHomeTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		if (ATTEffects* FX = ATTEffects::Get(this))
+		{
+			FX->TimeBurst(GetActorLocation() - FVector(0.f, 0.f, 45.f * GetActorScale3D().Z));
+			FX->Play(TEXT("S_SendHome"), GetActorLocation(), 0.8f);
+		}
+		SetActorHiddenInGame(true);
+	}), 1.6f, false);
+	SetLifeSpan(6.f);
+
+	// Drop loot: ammo for the robber's gun (which also unlocks it), or a medkit.
+	const TTWeapons::Weapon W = TTWeapons::Robber(Type).Gun;
+	const FVector Drop = GetActorLocation() + FVector(0.f, 0.f, 50.f - 90.f * GetActorScale3D().Z);
+	if (W == TTWeapons::Weapon::Knife)
+	{
+		ATTPickup::SpawnPickup(GetWorld(), Drop, ETTPickupKind::Health, W, 40, 120.f);
+	}
+	else
+	{
+		const int32 Rounds = TTWeapons::Spec(W).MagSize * (Type == TTWeapons::RobberType::Boss ? 3 : 1);
+		ATTPickup::SpawnPickup(GetWorld(), Drop, ETTPickupKind::Ammo, W, Rounds, 120.f);
+		if (Type == TTWeapons::RobberType::Boss)
+		{
+			ATTPickup::SpawnPickup(GetWorld(), Drop + FVector(90.f, 0.f, 0.f), ETTPickupKind::Health, W, 60, 120.f);
+		}
+	}
+	if (ATTMazeMission* M = Mission.Get())
+	{
+		M->OnRobberKilled(this);
+	}
+	if (AController* C = GetController())
+	{
+		C->UnPossess();
+		C->Destroy();
+	}
+}

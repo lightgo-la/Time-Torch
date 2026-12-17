@@ -1,0 +1,643 @@
+#include "TTPlayerCharacter.h"
+
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "EnhancedInputComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/DamageType.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
+#include "TimeTorch.h"
+#include "TTEffects.h"
+#include "TTGameMode.h"
+#include "TTMazeMission.h"
+#include "TTPlayerController.h"
+#include "TTShared.h"
+#include "TTStoryDirector.h"
+#include "TTTrafficManager.h"
+#include "TTVehicle.h"
+#include "TTWantedSystem.h"
+
+ATTPlayerCharacter::ATTPlayerCharacter()
+{
+	MaxHealth = 150.f;
+	Health = MaxHealth;
+	ShirtColor = FLinearColor(0.50f, 0.15f, 0.035f);
+	PantsColor = FLinearColor(0.10f, 0.16f, 0.32f);
+	SkinColor = FLinearColor(0.60f, 0.30f, 0.155f);
+
+	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+	GetCharacterMovement()->bOrientRotationToMovement = true;
+
+	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
+	CameraBoom->SetupAttachment(GetCapsuleComponent());
+	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, 55.f));
+	CameraBoom->TargetArmLength = 380.f;
+	CameraBoom->SocketOffset = FVector(0.f, 55.f, 20.f);
+	CameraBoom->bUsePawnControlRotation = true;
+	CameraBoom->bEnableCameraLag = true;
+	CameraBoom->CameraLagSpeed = 14.f;
+
+	FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
+	FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
+	FollowCamera->bUsePawnControlRotation = false;
+
+	TorchLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("TorchLight"));
+	TorchLight->SetupAttachment(GetCapsuleComponent());
+	TorchLight->SetRelativeLocation(FVector(45.f, -20.f, 45.f));
+	TorchLight->SetLightColor(FLinearColor(1.f, 0.55f, 0.16f));
+	TorchLight->SetAttenuationRadius(900.f);
+	TorchLight->SetIntensity(0.f);
+	TorchLight->SetCastShadows(false);
+	TorchLight->SetVisibility(false);
+
+	BodyType = 1;
+	HeadName = TEXT("F1");
+	bOpenJacket = true;
+	ShortSleeves = 0.f;
+	HairColor = FLinearColor(0.16f, 0.045f, 0.015f);
+	GunLook = ETTGunLook::Pistol;
+
+	for (int32 K = 0; K < TTWeapons::PlayerWeaponCount; ++K)
+	{
+		AmmoState[K] = TTWeapons::StartingAmmo(static_cast<TTWeapons::Weapon>(K));
+	}
+}
+
+void ATTPlayerCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+	UpdateGunVisual();
+}
+
+APlayerController* ATTPlayerCharacter::GetOwningPlayerController() const
+{
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		return PC;
+	}
+	return DrivingController.Get();
+}
+
+void ATTPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+	Super::SetupPlayerInputComponent(PlayerInputComponent);
+	ATTPlayerController* PC = Cast<ATTPlayerController>(GetController());
+	UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(PlayerInputComponent);
+	if (!PC || !Input)
+	{
+		UE_LOG(LogTimeTorch, Warning, TEXT("Player input needs ATTPlayerController and EnhancedInputComponent."));
+		return;
+	}
+	PC->EnsureInput();
+	Input->BindAction(PC->MoveAction, ETriggerEvent::Triggered, this, &ATTPlayerCharacter::OnMove);
+	Input->BindAction(PC->LookAction, ETriggerEvent::Triggered, this, &ATTPlayerCharacter::OnLook);
+	Input->BindAction(PC->LookStickAction, ETriggerEvent::Triggered, this, &ATTPlayerCharacter::OnLookStick);
+	Input->BindAction(PC->JumpAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnJumpStarted);
+	Input->BindAction(PC->JumpAction, ETriggerEvent::Completed, this, &ATTPlayerCharacter::OnJumpCompleted);
+	Input->BindAction(PC->SprintAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnSprintStarted);
+	Input->BindAction(PC->SprintAction, ETriggerEvent::Completed, this, &ATTPlayerCharacter::OnSprintCompleted);
+	Input->BindAction(PC->AimAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnAimStarted);
+	Input->BindAction(PC->AimAction, ETriggerEvent::Completed, this, &ATTPlayerCharacter::OnAimCompleted);
+	Input->BindAction(PC->FireAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnFireStarted);
+	Input->BindAction(PC->FireAction, ETriggerEvent::Triggered, this, &ATTPlayerCharacter::OnFire);
+	Input->BindAction(PC->ReloadAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnReload);
+	Input->BindAction(PC->Weapon1Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon1);
+	Input->BindAction(PC->Weapon2Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon2);
+	Input->BindAction(PC->Weapon3Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon3);
+	Input->BindAction(PC->Weapon4Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon4);
+	Input->BindAction(PC->NextWeaponAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnNextWeapon);
+	Input->BindAction(PC->PrevWeaponAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnPrevWeapon);
+	Input->BindAction(PC->InteractAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnInteract);
+}
+
+void ATTPlayerCharacter::OnMove(const FInputActionValue& Value)
+{
+	if (bDead || !Controller)
+	{
+		return;
+	}
+	const FVector2D V = Value.Get<FVector2D>();
+	const FRotator YawRot(0.f, Controller->GetControlRotation().Yaw, 0.f);
+	const FRotationMatrix M(YawRot);
+	AddMovementInput(M.GetUnitAxis(EAxis::X), V.Y);
+	AddMovementInput(M.GetUnitAxis(EAxis::Y), V.X);
+}
+
+void ATTPlayerCharacter::OnLook(const FInputActionValue& Value)
+{
+	if (ATTPlayerController* PC = Cast<ATTPlayerController>(GetController()))
+	{
+		const FVector2D V = Value.Get<FVector2D>();
+		const float Scale = PC->MouseSensitivity * (bAiming ? 0.6f : 1.f);
+		PC->ApplyLook(V.X * Scale, V.Y * Scale);
+	}
+}
+
+void ATTPlayerCharacter::OnLookStick(const FInputActionValue& Value)
+{
+	if (ATTPlayerController* PC = Cast<ATTPlayerController>(GetController()))
+	{
+		const FVector2D V = Value.Get<FVector2D>();
+		const float Rate = PC->StickLookRate * static_cast<float>(FApp::GetDeltaTime()) * (bAiming ? 0.5f : 1.f);
+		PC->ApplyLook(V.X * Rate, V.Y * Rate);
+	}
+}
+
+void ATTPlayerCharacter::OnJumpStarted(const FInputActionValue& Value)
+{
+	if (!bDead)
+	{
+		Jump();
+	}
+}
+
+void ATTPlayerCharacter::OnJumpCompleted(const FInputActionValue& Value) { StopJumping(); }
+void ATTPlayerCharacter::OnSprintStarted(const FInputActionValue& Value) { bSprinting = true; }
+void ATTPlayerCharacter::OnSprintCompleted(const FInputActionValue& Value) { bSprinting = false; }
+void ATTPlayerCharacter::OnAimStarted(const FInputActionValue& Value) { bAiming = true; }
+void ATTPlayerCharacter::OnAimCompleted(const FInputActionValue& Value) { bAiming = false; }
+
+void ATTPlayerCharacter::OnFireStarted(const FInputActionValue& Value)
+{
+	TryShoot();
+}
+
+void ATTPlayerCharacter::OnFire(const FInputActionValue& Value)
+{
+	// Held trigger: only automatic weapons keep firing.
+	if (TTWeapons::Spec(CurrentWeapon).bAutomatic)
+	{
+		TryShoot();
+	}
+}
+
+void ATTPlayerCharacter::TryShoot()
+{
+	if (bDead || IsInVehicle() || IsReloading() || IsUnarmed())
+	{
+		return;
+	}
+	const float Now = OwnTime();
+	if (Now < NextShotTime)
+	{
+		return;
+	}
+	TTWeapons::Ammo& Ammo = AmmoState[SlotOf(CurrentWeapon)];
+	if (!TTWeapons::TryFire(Ammo, CurrentWeapon))
+	{
+		if (TTWeapons::CanReload(Ammo, CurrentWeapon))
+		{
+			StartReload();
+		}
+		else if (Now - LastEmptyMessage > 2.f)
+		{
+			LastEmptyMessage = Now;
+			if (ATTGameMode* GM = ATTGameMode::Get(this))
+			{
+				GM->ShowMessage(TEXT("OUT OF AMMO"), 1.2f, FLinearColor(1.f, 0.4f, 0.3f));
+			}
+		}
+		return;
+	}
+	FireOnce();
+}
+
+void ATTPlayerCharacter::OnReload(const FInputActionValue& Value) { StartReload(); }
+
+void ATTPlayerCharacter::StartReload()
+{
+	if (bDead || IsUnarmed() || IsReloading() || !TTWeapons::CanReload(AmmoState[SlotOf(CurrentWeapon)], CurrentWeapon))
+	{
+		return;
+	}
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(TEXT("S_Reload"), GetActorLocation(), 0.8f);
+	}
+	ReloadDuration = static_cast<float>(TTWeapons::Spec(CurrentWeapon).ReloadSeconds);
+	ReloadEndTime = OwnTime() + ReloadDuration;
+}
+
+float ATTPlayerCharacter::GetReloadFraction() const
+{
+	if (!IsReloading() || ReloadDuration <= 0.f)
+	{
+		return 0.f;
+	}
+	const float Left = ReloadEndTime - OwnTime();
+	return FMath::Clamp(1.f - Left / ReloadDuration, 0.f, 1.f);
+}
+
+void ATTPlayerCharacter::OnWeapon1(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::Pistol); }
+void ATTPlayerCharacter::OnWeapon2(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::SMG); }
+void ATTPlayerCharacter::OnWeapon3(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::Shotgun); }
+void ATTPlayerCharacter::OnWeapon4(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::Rifle); }
+void ATTPlayerCharacter::OnNextWeapon(const FInputActionValue& Value) { CycleWeapon(1); }
+void ATTPlayerCharacter::OnPrevWeapon(const FInputActionValue& Value) { CycleWeapon(-1); }
+
+void ATTPlayerCharacter::SelectWeapon(TTWeapons::Weapon W)
+{
+	if (bDead || W == CurrentWeapon || !OwnsWeapon(W) || static_cast<int32>(W) >= TTWeapons::PlayerWeaponCount)
+	{
+		return;
+	}
+	CurrentWeapon = W;
+	ReloadEndTime = 0.f;
+	NextShotTime = OwnTime() + 0.25f;
+	UpdateGunVisual();
+}
+
+void ATTPlayerCharacter::CycleWeapon(int32 Step)
+{
+	int32 Slot = SlotOf(CurrentWeapon);
+	for (int32 K = 0; K < TTWeapons::PlayerWeaponCount; ++K)
+	{
+		Slot = (Slot + Step + TTWeapons::PlayerWeaponCount) % TTWeapons::PlayerWeaponCount;
+		if (bOwned[Slot])
+		{
+			SelectWeapon(static_cast<TTWeapons::Weapon>(Slot));
+			return;
+		}
+	}
+}
+
+void ATTPlayerCharacter::UpdateGunVisual()
+{
+	static const ETTGunLook Looks[TTWeapons::PlayerWeaponCount] = {ETTGunLook::Pistol, ETTGunLook::SMG, ETTGunLook::Shotgun, ETTGunLook::Rifle};
+	SetGun(IsUnarmed() ? ETTGunLook::None : Looks[SlotOf(CurrentWeapon)]);
+}
+
+bool ATTPlayerCharacter::IsUnarmed() const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	return GM && GM->Story && GM->Story->IsExplorer();
+}
+
+void ATTPlayerCharacter::SetTorch(float Glow)
+{
+	TorchGlow = Glow;
+	TorchLight->SetVisibility(Glow > 0.01f);
+	TorchLight->SetIntensity(5200.f * Glow);
+}
+
+float ATTPlayerCharacter::GetAimPitch() const
+{
+	return Controller ? static_cast<float>(FRotator::NormalizeAxis(Controller->GetControlRotation().Pitch)) : 0.f;
+}
+
+bool ATTPlayerCharacter::GiveAmmo(TTWeapons::Weapon W, int32 Rounds)
+{
+	if (static_cast<int32>(W) >= TTWeapons::PlayerWeaponCount)
+	{
+		return false;
+	}
+	const int32 Slot = SlotOf(W);
+	const bool bNew = !bOwned[Slot];
+	bOwned[Slot] = true;
+	TTWeapons::AddReserve(AmmoState[Slot], Rounds);
+	if (ATTGameMode* GM = ATTGameMode::Get(this))
+	{
+		const FString Name = UTF8_TO_TCHAR(TTWeapons::Spec(W).Name);
+		GM->ShowMessage(bNew ? FString::Printf(TEXT("NEW WEAPON: %s  [%d]"), *Name, Slot + 1) : FString::Printf(TEXT("+%d %s AMMO"), Rounds, *Name),
+			1.5f, FLinearColor(0.8f, 0.9f, 1.f));
+	}
+	if (bNew)
+	{
+		SelectWeapon(W);
+	}
+	return true;
+}
+
+bool ATTPlayerCharacter::Heal(float Amount)
+{
+	if (bDead || Health >= MaxHealth)
+	{
+		return false;
+	}
+	Health = FMath::Min(MaxHealth, Health + Amount);
+	if (ATTGameMode* GM = ATTGameMode::Get(this))
+	{
+		GM->ShowMessage(FString::Printf(TEXT("+%d HEALTH"), FMath::RoundToInt(Amount)), 1.2f, FLinearColor(0.5f, 1.f, 0.5f));
+	}
+	return true;
+}
+
+void ATTPlayerCharacter::OnInteract(const FInputActionValue& Value)
+{
+	if (bDead || IsInVehicle())
+	{
+		return;
+	}
+	if (ATTVehicle* Vehicle = FindNearbyVehicle())
+	{
+		EnterVehicle(Vehicle);
+	}
+}
+
+void ATTPlayerCharacter::FireOnce()
+{
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	UWorld* World = GetWorld();
+	if (!PC || !World)
+	{
+		return;
+	}
+	const TTWeapons::WeaponSpec& Spec = TTWeapons::Spec(CurrentWeapon);
+	const float Now = OwnTime();
+	NextShotTime = Now + static_cast<float>(Spec.Interval);
+	LastShotTime = Now;
+	const float Range = static_cast<float>(Spec.Range);
+
+	FVector CamLoc;
+	FRotator CamRot;
+	PC->GetPlayerViewPoint(CamLoc, CamRot);
+	const FVector AimDir = CamRot.Vector();
+	SetActorRotation(FRotator(0.f, CamRot.Yaw, 0.f));
+
+	// Start the camera ray level with the character so nothing behind the player is hit.
+	const float Skip = FMath::Max(0.f, static_cast<float>(FVector::DotProduct(GetActorLocation() - CamLoc, AimDir)));
+	const FVector Start = CamLoc + AimDir * Skip;
+	const FVector Muzzle = GetActorLocation() + GetActorForwardVector() * 60.f + FVector(0.f, 0.f, 40.f);
+	const float Spread = FMath::DegreesToRadians(static_cast<float>(Spec.SpreadDeg) * (bAiming ? 0.5f : 1.f));
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPlayerShot), false, this);
+	ATTEffects* FX = ATTEffects::Get(this);
+	bWantsAimPose = true;
+	ShowShot();
+	if (FX)
+	{
+		static const TCHAR* Shots[TTWeapons::PlayerWeaponCount] = {TEXT("S_Pistol"), TEXT("S_SMG"), TEXT("S_Shotgun"), TEXT("S_Rifle")};
+		FX->Play(Shots[SlotOf(CurrentWeapon)], Muzzle);
+	}
+
+	for (int32 Pellet = 0; Pellet < Spec.Pellets; ++Pellet)
+	{
+		const FVector Dir = Spread > 0.f ? FMath::VRandCone(AimDir, Spread) : AimDir;
+		FHitResult Hit;
+		bool bHit = World->LineTraceSingleByObjectType(Hit, Start, Start + Dir * Range, TT::ShotObjects(), Params);
+		FVector Impact = bHit ? FVector(Hit.ImpactPoint) : Start + Dir * Range;
+
+		// The bullet really leaves from the gun: anything between gun and aim point is hit first.
+		FHitResult MuzzleHit;
+		if (World->LineTraceSingleByObjectType(MuzzleHit, Muzzle, Impact + Dir * 5.f, TT::ShotObjects(), Params))
+		{
+			Hit = MuzzleHit;
+			bHit = true;
+			Impact = MuzzleHit.ImpactPoint;
+		}
+
+		if (FX)
+		{
+			FX->Tracer(GetMuzzleLocation(), Impact, FLinearColor(3.f, 2.2f, 0.9f));
+			if (bHit)
+			{
+				FX->Impact(Impact, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>());
+			}
+		}
+		if (bHit && Hit.GetActor())
+		{
+			UGameplayStatics::ApplyPointDamage(Hit.GetActor(), static_cast<float>(Spec.Damage), Dir, Hit, PC, this, UDamageType::StaticClass());
+			if (UPrimitiveComponent* Comp = Hit.GetComponent())
+			{
+				if (Comp->IsSimulatingPhysics())
+				{
+					Comp->AddImpulseAtLocation(Dir * 40000.f, Impact);
+				}
+			}
+		}
+	}
+
+	if (ATTGameMode* GM = ATTGameMode::Get(this))
+	{
+		if (GM->Mission)
+		{
+			GM->Mission->OnPlayerShot(GetActorLocation());
+		}
+		if (GM->Wanted)
+		{
+			GM->Wanted->ReportCrime(TTLogic::Crime::ShotsFired, GetActorLocation());
+		}
+		if (GM->Traffic)
+		{
+			GM->Traffic->PanicAround(GetActorLocation(), 3500.f);
+		}
+	}
+}
+
+ATTVehicle* ATTPlayerCharacter::FindNearbyVehicle() const
+{
+	ATTVehicle* Best = nullptr;
+	float BestDist = 420.f;
+	const bool bUnarmed = IsUnarmed();
+	for (TActorIterator<ATTVehicle> It(GetWorld()); It; ++It)
+	{
+		ATTVehicle* V = *It;
+		// Without weapons nobody is pulled out of a car either.
+		if (V->HasPlayerDriver() || V->IsUpsideDown() || (bUnarmed && (V->HasAIDriver() || V->IsPolice())))
+		{
+			continue;
+		}
+		const float Dist = FVector::Dist2D(V->GetActorLocation(), GetActorLocation());
+		if (Dist < BestDist && FMath::Abs(V->GetActorLocation().Z - GetActorLocation().Z) < 250.f)
+		{
+			Best = V;
+			BestDist = Dist;
+		}
+	}
+	return Best;
+}
+
+void ATTPlayerCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	Clock += DeltaSeconds;
+	ATTEffects* FX = ATTEffects::Get(this);
+	if (TorchGlow > 0.5f && FX && !IsInVehicle())
+	{
+		SparkTimer -= DeltaSeconds;
+		if (SparkTimer <= 0.f)
+		{
+			SparkTimer = 0.09f;
+			FX->TimeBurst(GetActorLocation() - FVector(0.f, 0.f, 50.f), 2);
+		}
+	}
+	if (bDead || IsInVehicle())
+	{
+		NearbyVehicle.Reset();
+		return;
+	}
+	NearbyVehicle = FindNearbyVehicle();
+	UpdateMovementMode();
+	if (GetCharacterMovement()->IsMovingOnGround())
+	{
+		StepTravel += static_cast<float>(GetVelocity().Size2D()) * DeltaSeconds;
+		if (StepTravel > (bSprinting ? 190.f : 125.f))
+		{
+			StepTravel = 0.f;
+			if (FX)
+			{
+				FX->Play(TEXT("S_Step"), GetActorLocation() - FVector(0.f, 0.f, 80.f), bSprinting ? 0.5f : 0.3f);
+			}
+		}
+	}
+
+	if (IsReloading() && OwnTime() >= ReloadEndTime)
+	{
+		TTWeapons::Reload(AmmoState[SlotOf(CurrentWeapon)], CurrentWeapon);
+		ReloadEndTime = 0.f;
+	}
+
+	// Slow regeneration after a few quiet seconds; how far depends on the level.
+	const ATTGameMode* Rules = ATTGameMode::Get(this);
+	const float RegenTo = MaxHealth * static_cast<float>(TTStory::LevelFor(Rules && Rules->Mission ? Rules->Mission->GetLevel() : TTStory::NormalLevel).Regen);
+	HealthRegenDelay -= DeltaSeconds;
+	if (HealthRegenDelay <= 0.f && Health < RegenTo)
+	{
+		Health = FMath::Min(RegenTo, Health + 5.f * DeltaSeconds);
+	}
+
+	// Camera: tighter over-the-shoulder view while aiming.
+	const float TargetArm = bAiming ? 190.f : 380.f;
+	CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetArm, DeltaSeconds, 10.f);
+	const FVector TargetOffset = bAiming ? FVector(0.f, 65.f, 15.f) : FVector(0.f, 55.f, 20.f);
+	CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetOffset, DeltaSeconds, 10.f);
+}
+
+void ATTPlayerCharacter::UpdateMovementMode()
+{
+	const bool bCombatStance = !IsUnarmed() && (bAiming || OwnTime() - LastShotTime < 0.8f);
+	bWantsAimPose = bCombatStance;
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	Move->bOrientRotationToMovement = !bCombatStance;
+	bUseControllerRotationYaw = bCombatStance;
+	Move->MaxWalkSpeed = bCombatStance ? WalkSpeed * 0.65f : (bSprinting ? SprintSpeed : WalkSpeed);
+}
+
+void ATTPlayerCharacter::OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled)
+{
+	HealthRegenDelay = 6.f;
+}
+
+void ATTPlayerCharacter::EnterVehicle(ATTVehicle* Vehicle)
+{
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	if (!PC || !Vehicle || bDead || IsInVehicle() || Vehicle->HasPlayerDriver())
+	{
+		return;
+	}
+	const bool bJacked = Vehicle->EjectAIDriver(GetActorLocation());
+	bAiming = false;
+	bSprinting = false;
+	bWantsAimPose = false;
+	CurrentVehicle = Vehicle;
+	DrivingController = PC;
+
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	Move->StopMovementImmediately();
+	Move->DisableMovement();
+	SetActorEnableCollision(false);
+	SetActorHiddenInGame(true);
+	AttachToActor(Vehicle, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+
+	Vehicle->SetPlayerDriver(this);
+	PC->Possess(Vehicle);
+	PC->SetControlRotation(FRotator(-12.f, Vehicle->GetActorRotation().Yaw, 0.f));
+
+	ATTGameMode* GM = ATTGameMode::Get(this);
+	if (GM && GM->Wanted)
+	{
+		if (Vehicle->IsPolice())
+		{
+			GM->Wanted->ReportCrime(TTLogic::Crime::CopAssault, GetActorLocation());
+		}
+		else if (bJacked)
+		{
+			GM->Wanted->ReportCrime(TTLogic::Crime::CarJack, GetActorLocation());
+		}
+	}
+}
+
+void ATTPlayerCharacter::ExitVehicle()
+{
+	ATTVehicle* Vehicle = CurrentVehicle.Get();
+	if (!Vehicle)
+	{
+		return;
+	}
+	APlayerController* PC = DrivingController.Get();
+	if (!PC)
+	{
+		PC = Cast<APlayerController>(Vehicle->GetController());
+	}
+
+	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	Vehicle->SetPlayerDriver(nullptr);
+	CurrentVehicle.Reset();
+	DrivingController.Reset();
+
+	SetActorEnableCollision(true);
+	SetActorHiddenInGame(false);
+	const FRotator Rot(0.f, Vehicle->GetActorRotation().Yaw, 0.f);
+	UWorld* World = GetWorld();
+	FVector Loc = Vehicle->GetExitLocation(true);
+	if (!World->FindTeleportSpot(this, Loc, Rot))
+	{
+		Loc = Vehicle->GetExitLocation(false);
+		if (!World->FindTeleportSpot(this, Loc, Rot))
+		{
+			Loc = Vehicle->GetActorLocation() + FVector(0.f, 0.f, 260.f);
+		}
+	}
+	SetActorLocationAndRotation(Loc, Rot, false, nullptr, ETeleportType::TeleportPhysics);
+	GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+
+	if (PC)
+	{
+		PC->Possess(this);
+		PC->SetControlRotation(FRotator(-10.f, Rot.Yaw, 0.f));
+	}
+}
+
+void ATTPlayerCharacter::Die(AController* Killer)
+{
+	if (bDead)
+	{
+		return;
+	}
+	if (IsInVehicle())
+	{
+		ExitVehicle();
+	}
+	Super::Die(Killer);
+	if (ATTGameMode* GM = ATTGameMode::Get(this))
+	{
+		GM->OnPlayerDown(this);
+	}
+}
+
+void ATTPlayerCharacter::RespawnAt(const FVector& Location, float Yaw)
+{
+	if (IsInVehicle())
+	{
+		ExitVehicle();
+	}
+	Revive();
+	bAiming = false;
+	bSprinting = false;
+	HealthRegenDelay = 0.f;
+	ReloadEndTime = 0.f;
+	// Refill the pistol so the player is never unarmed after a respawn.
+	AmmoState[SlotOf(TTWeapons::Weapon::Pistol)] = TTWeapons::StartingAmmo(TTWeapons::Weapon::Pistol);
+	SetActorLocationAndRotation(Location, FRotator(0.f, Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+	GetCharacterMovement()->StopMovementImmediately();
+	if (APlayerController* PC = GetOwningPlayerController())
+	{
+		PC->SetControlRotation(FRotator(-10.f, Yaw, 0.f));
+	}
+}
