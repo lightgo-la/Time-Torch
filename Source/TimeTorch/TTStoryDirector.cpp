@@ -1,0 +1,502 @@
+#include "TTStoryDirector.h"
+#include "TimeTorch.h"
+
+#include "AudioDevice.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Components/AudioComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "GameFramework/WorldSettings.h"
+#include "Kismet/GameplayStatics.h"
+#include "TTEffects.h"
+#include "TTEnvironment.h"
+#include "TTGameMode.h"
+#include "TTMazeMission.h"
+#include "TTPlayerCharacter.h"
+#include "TTPlayerController.h"
+#include "TTProfile.h"
+#include "TTVehicle.h"
+
+ATTStoryDirector::ATTStoryDirector()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+}
+
+ATTGameMode* ATTStoryDirector::GameMode() const
+{
+	return ATTGameMode::Get(this);
+}
+
+void ATTStoryDirector::PostInitializeComponents()
+{
+	// Not in BeginPlay: the vault and the HUD read the profile, and the order in which actors begin play is not fixed.
+	Super::PostInitializeComponents();
+	if (GetWorld() && GetWorld()->IsGameWorld())
+	{
+		Profile = UTTProfile::LoadOrCreate();
+	}
+}
+
+void ATTStoryDirector::BeginPlay()
+{
+	Super::BeginPlay();
+
+	auto Loop = [this](const TCHAR* Name) -> UAudioComponent*
+	{
+		USoundBase* Sound = ATTEffects::Sound(Name);
+		return Sound ? UGameplayStatics::SpawnSound2D(this, Sound, 0.001f, 1.f, 0.f, nullptr, false, false) : nullptr;
+	};
+	CityMusic = Loop(TEXT("M_City"));
+	VaultMusic = Loop(TEXT("M_Vault"));
+	Ambience = Loop(TEXT("A_City"));
+	ApplySettings();
+}
+
+void ATTStoryDirector::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (Glow > 0.f)
+	{
+		UGameplayStatics::SetGlobalTimeDilation(this, 1.f);
+	}
+	Super::EndPlay(Reason);
+}
+
+bool ATTStoryDirector::IsExplorer() const { return Profile && Profile->IsExplorer(); }
+int32 ATTStoryDirector::GetVault() const { return Profile ? Profile->GetVault() : 1; }
+
+void ATTStoryDirector::ShowTitle()
+{
+	if (!TitleCamera)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		TitleCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity, Params);
+		TitleCamera->GetCameraComponent()->SetConstraintAspectRatio(false);
+		TitleCamera->GetCameraComponent()->SetFieldOfView(62.f);
+	}
+	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+	{
+		PC->SetViewTarget(TitleCamera);
+	}
+}
+
+void ATTStoryDirector::StartGame()
+{
+	if (bStarted)
+	{
+		return;
+	}
+	bStarted = true;
+	APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (PC && TitleCamera)
+	{
+		PC->SetViewTargetWithBlend(PC->GetPawn(), 1.6f, VTBlend_EaseInOut, 2.f);
+	}
+	if (!Profile->bSkipIntro)
+	{
+		ApplyMode();
+		Queue.Reset();
+		if (Profile->VaultsCleared == 0)
+		{
+			Say(TTStory::Moment::Intro);
+		}
+		Say(TTStory::Moment::VaultOpen);
+	}
+	StartLesson(Profile->bTutorialDone ? TTStory::Lesson::Done : TTStory::Lesson::Look);
+}
+
+void ATTStoryDirector::ApplyMode()
+{
+	ATTGameMode* GM = GameMode();
+	if (!GM)
+	{
+		return;
+	}
+	if (ATTPlayerCharacter* Player = GM->GetPlayerCharacter())
+	{
+		Player->UpdateGunVisual();
+	}
+	if (GM->Mission)
+	{
+		GM->Mission->RestartRun();
+	}
+}
+
+void ATTStoryDirector::ApplySettings()
+{
+	if (FAudioDevice* Audio = GetWorld()->GetAudioDeviceRaw())
+	{
+		Audio->SetTransientPrimaryVolume(Profile->Volume);
+	}
+	if (!Profile->bSkipIntro && GEngine)
+	{
+		GEngine->SetMaxFPS(static_cast<float>(Profile->MaxFps));
+	}
+	if (ATTPlayerController* PC = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController()))
+	{
+		PC->LookSpeed = Profile->LookSpeed;
+		PC->bInvertY = Profile->bInvertY;
+	}
+}
+
+// ---- radio -------------------------------------------------------------------------------------
+
+void ATTStoryDirector::Say(TTStory::Moment Moment, bool bInterrupt)
+{
+	if (bInterrupt)
+	{
+		Queue.Reset();
+		LineLeft = FMath::Min(LineLeft, 0.1f);
+	}
+	for (const TTStory::Line& L : TTStory::Lines(Moment, GetVault(), IsExplorer()))
+	{
+		Queue.Add({UTF8_TO_TCHAR(L.Id), UTF8_TO_TCHAR(L.Speaker), UTF8_TO_TCHAR(L.Text)});
+	}
+}
+
+void ATTStoryDirector::UpdateRadio(float RealSeconds)
+{
+	if (LineLeft > 0.f)
+	{
+		LineLeft -= RealSeconds;
+		if (LineLeft <= 0.f && Voice)
+		{
+			Voice->Stop();
+			Voice = nullptr;
+		}
+		return;
+	}
+	// Short pause between two lines.
+	LineLeft -= RealSeconds;
+	if (Queue.IsEmpty() || LineLeft > -0.35f)
+	{
+		return;
+	}
+	Line = Queue[0];
+	Queue.RemoveAt(0);
+	LineLeft = FMath::Max(2.8f, 1.4f + 0.056f * Line.Text.Len());
+	ATTGameMode* GM = GameMode();
+	if (GM && GM->Effects)
+	{
+		GM->Effects->Play2D(TEXT("S_Radio"), 0.5f);
+	}
+	// Optional recordings made with Scripts/voices.py; without them a garbled voice speaks on the radio.
+	if (USoundBase* Spoken = ATTEffects::Sound(*(TEXT("VO_") + Line.Id)))
+	{
+		LineLeft = Spoken->GetDuration() + 0.6f;
+		Voice = UGameplayStatics::SpawnSound2D(this, Spoken, 1.f);
+	}
+	else if (USoundBase* Murmur = ATTEffects::Sound(Line.Speaker == TEXT("EMBER") ? TEXT("V_Ember") : TEXT("V_Wick")))
+	{
+		// A long recording, started somewhere in the middle and stopped with the line.
+		Voice = UGameplayStatics::SpawnSound2D(this, Murmur, 0.5f, 1.f, FMath::FRandRange(0.f, 6.f));
+	}
+}
+
+// ---- torch -------------------------------------------------------------------------------------
+
+void ATTStoryDirector::UpdateTorch(float RealSeconds)
+{
+	ATTGameMode* GM = GameMode();
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	const bool bCan = bStarted && PC && Player && !Player->IsDead() && !GM->IsPlayerRespawning();
+	const bool bWanted = bCan && (PC->IsInputKeyDown(EKeys::Q) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Right));
+	Torch.RefillScale = GM && GM->Mission ? TTStory::LevelFor(GM->Mission->GetLevel()).Refill : 1.0;
+	if (Torch.Update(RealSeconds, bWanted) && GM && GM->Effects)
+	{
+		GM->Effects->Play2D(Torch.bLit ? TEXT("S_TorchOn") : TEXT("S_TorchOff"), 0.8f);
+	}
+	const float Before = Glow;
+	Glow = FMath::FInterpConstantTo(Glow, Torch.bLit ? 1.f : 0.f, RealSeconds, 5.f);
+	if (Glow != Before)
+	{
+		const float World = FMath::Lerp(1.f, static_cast<float>(TTStory::WorldSpeedLit), Glow);
+		UGameplayStatics::SetGlobalTimeDilation(this, World);
+		if (Player)
+		{
+			Player->CustomTimeDilation = FMath::Lerp(1.f, static_cast<float>(TTStory::PlayerSpeedLit), Glow) / World;
+			Player->SetTorch(Glow);
+		}
+		if (GM && GM->Environment)
+		{
+			GM->Environment->SetTorch(Glow, Profile->bCalmEffects);
+		}
+	}
+}
+
+// ---- tutorial ----------------------------------------------------------------------------------
+
+void ATTStoryDirector::StartLesson(TTStory::Lesson Next)
+{
+	if (Next == TTStory::Lesson::Aim && IsExplorer())
+	{
+		Next = TTStory::Lesson::EnterMaze;
+	}
+	Lesson = Next;
+	Deeds = TTStory::Deeds();
+}
+
+void ATTStoryDirector::RestartTutorial() { StartLesson(TTStory::Lesson::Look); }
+
+void ATTStoryDirector::SkipTutorial()
+{
+	StartLesson(TTStory::Lesson::Done);
+	Profile->bTutorialDone = true;
+	Profile->Save();
+}
+
+void ATTStoryDirector::UpdateLesson(float RealSeconds)
+{
+	ATTGameMode* GM = GameMode();
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
+	const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	if (!Pawn || !Player || !PC || !GM->Mission)
+	{
+		return;
+	}
+	const FVector Where = Pawn->GetActorLocation();
+	const FRotator View = PC->GetControlRotation();
+	if (LastPawn == Pawn)
+	{
+		// Teleports and camera resets are not the player's doing.
+		const double Moved = FVector::Dist2D(Where, LastLocation);
+		const double Turned = FMath::Abs(FRotator::NormalizeAxis(View.Yaw - LastView.Yaw)) + FMath::Abs(FRotator::NormalizeAxis(View.Pitch - LastView.Pitch));
+		Deeds.Turned += Turned < 60.0 ? Turned : 0.0;
+		if (Moved < 500.0)
+		{
+			(Player->IsInVehicle() ? Deeds.Driven : Deeds.Walked) += Moved;
+			Deeds.Sprinted += Player->IsSprinting() && !Player->IsInVehicle() ? Moved : 0.0;
+		}
+	}
+	LastPawn = Pawn;
+	LastLocation = Where;
+	LastView = View;
+	if (!IsTeaching() || GM->IsPlayerRespawning())
+	{
+		return;
+	}
+	Deeds.TorchSeconds += Torch.bLit ? RealSeconds : 0.f;
+	Deeds.Aimed += Player->IsAiming() ? RealSeconds : 0.f;
+	Deeds.bInCar = Player->IsInVehicle();
+	Deeds.bInMaze = GM->Mission->IsInMaze(Where);
+	Deeds.bNearMaze = Deeds.bInMaze || FVector::Dist2D(Where, GM->Mission->GetEntranceLocation()) < 4000.f;
+	Deeds.bHasBox = GM->Mission->IsCarryingBox();
+	if (TTStory::IsLessonDone(Lesson, Deeds))
+	{
+		if (GM->Effects)
+		{
+			GM->Effects->Play2D(TEXT("S_Lesson"), 0.7f);
+		}
+		StartLesson(static_cast<TTStory::Lesson>(static_cast<uint8>(Lesson) + 1));
+		if (Lesson == TTStory::Lesson::Done)
+		{
+			Profile->bTutorialDone = true;
+			Profile->Save();
+		}
+	}
+}
+
+// ---- vault -------------------------------------------------------------------------------------
+
+void ATTStoryDirector::OnVaultOpened()
+{
+	Rewinds = 0;
+	if (bStarted && !Profile->bSkipIntro)
+	{
+		Say(TTStory::Moment::VaultOpen);
+	}
+}
+
+void ATTStoryDirector::OnVaultEntered()
+{
+	if (Rewinds == 0)
+	{
+		Say(TTStory::Moment::Enter, true);
+	}
+}
+
+void ATTStoryDirector::OnBoxTaken()
+{
+	Torch.Refill(1.0);
+	const ATTGameMode* GM = GameMode();
+	Say(GM && GM->Mission && GM->Mission->GetJob().bGateCloses ? TTStory::Moment::GateCloses : TTStory::Moment::BoxTaken, true);
+}
+
+void ATTStoryDirector::OnToken(TTStory::Moment Moment)
+{
+	Torch.Refill(0.5);
+	Say(Moment, true);
+	const ATTGameMode* GM = GameMode();
+	if (GM && GM->Effects)
+	{
+		GM->Effects->Play2D(Moment == TTStory::Moment::Unlocked ? TEXT("S_Unlock") : TEXT("S_Token"), 0.8f);
+	}
+}
+
+void ATTStoryDirector::OnSecured(float Seconds, float Par, int32 RobbersSent, int32 Robbers)
+{
+	Result = FTTResult();
+	Result.Vault = GetVault();
+	Result.Level = GameMode() && GameMode()->Mission ? GameMode()->Mission->GetLevel() : TTStory::NormalLevel;
+	Result.Seconds = Seconds;
+	Result.Par = Par;
+	Result.RobbersSent = RobbersSent;
+	Result.Robbers = Robbers;
+	Result.Rewinds = Rewinds;
+	Result.Rank = TTStory::RankFor(Seconds, Par, Rewinds);
+	Result.Score = TTStory::ScoreFor(Result.Vault, Seconds, Par, RobbersSent, Rewinds, Result.Level);
+	Result.bBestScore = Result.Score > Profile->BestScore;
+	ResultLeft = 9.f;
+
+	Say(TTStory::Moment::Secured, true);
+	if (Result.Vault == TTStory::Chapters)
+	{
+		Say(TTStory::Moment::Ending);
+	}
+	Profile->TotalScore += Result.Score;
+	Profile->BestScore = FMath::Max(Profile->BestScore, Result.Score);
+	Profile->BestSeconds = Profile->BestSeconds <= 0.f ? Seconds : FMath::Min(Profile->BestSeconds, Seconds);
+	Profile->BestRank = FMath::Max(Profile->BestRank, static_cast<uint8>(Result.Rank));
+	if (Profile->LevelRanks.IsValidIndex(Result.Level))
+	{
+		uint8& Best = Profile->LevelRanks[Result.Level];
+		Best = FMath::Max(Best, static_cast<uint8>(Result.Rank));
+	}
+	++Profile->VaultsCleared;
+	Profile->Save();
+	Deeds.bSecured = true;
+	Rewinds = 0;
+
+	ATTGameMode* GM = GameMode();
+	if (GM && GM->Effects)
+	{
+		GM->Effects->Play2D(TEXT("S_Win"), 0.9f);
+	}
+}
+
+void ATTStoryDirector::OnRewind(bool bGateShut)
+{
+	++Rewinds;
+	Torch.Refill(1.0);
+	Say(bGateShut ? TTStory::Moment::GateShut : TTStory::Moment::Rewind, true);
+	ATTGameMode* GM = GameMode();
+	if (GM && GM->Effects)
+	{
+		GM->Effects->Play2D(TEXT("S_Rewind"), 0.9f);
+	}
+}
+
+void ATTStoryDirector::OnArrested() { Say(TTStory::Moment::Arrested, true); }
+
+void ATTStoryDirector::OnWanted()
+{
+	if (Clock >= WantedLineAfter)
+	{
+		WantedLineAfter = static_cast<float>(Clock) + 90.f;
+		Say(TTStory::Moment::Wanted);
+	}
+}
+
+// ---- music -------------------------------------------------------------------------------------
+
+void ATTStoryDirector::UpdateMusic(float RealSeconds)
+{
+	const ATTGameMode* GM = GameMode();
+	const APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
+	const bool bVault = bStarted && Pawn && GM->Mission && GM->Mission->IsInMaze(Pawn->GetActorLocation(), 400.f);
+	VaultMix = FMath::FInterpConstantTo(VaultMix, bVault ? 1.f : 0.f, RealSeconds, 0.6f);
+	// The radio comes first.
+	const float Duck = GetLine() ? 0.55f : 1.f;
+	auto Set = [this](UAudioComponent* C, float Volume)
+	{
+		if (!C)
+		{
+			return;
+		}
+		C->SetVolumeMultiplier(FMath::Max(0.001f, Volume));
+		C->SetPitchMultiplier(FMath::Lerp(1.f, 0.62f, Glow));
+		if (!C->IsPlaying())
+		{
+			C->Play();
+		}
+	};
+	Set(CityMusic, Profile->MusicVolume * (1.f - VaultMix) * Duck * 0.8f);
+	Set(VaultMusic, Profile->MusicVolume * VaultMix * Duck);
+	Set(Ambience, 0.45f * (1.f - VaultMix * 0.6f));
+}
+
+// ------------------------------------------------------------------------------------------------
+
+static constexpr float TitleRadius = 25500.f;
+
+void ATTStoryDirector::FindTitleHeights()
+{
+	constexpr int32 Reach = 12; // degrees
+	float Roof[360], High[360];
+	for (int32 I = 0; I < 360; ++I)
+	{
+		Roof[I] = 4600.f;
+		const FVector Out = FRotator(0.f, I, 0.f).Vector();
+		for (float R = TitleRadius - 2000.f; R <= TitleRadius + 1000.f; R += 500.f)
+		{
+			FHitResult Hit;
+			if (GetWorld()->LineTraceSingleByChannel(Hit, Out * R + FVector(0, 0, 60000), Out * R, ECC_Visibility))
+			{
+				Roof[I] = FMath::Max(Roof[I], Hit.ImpactPoint.Z + 900.f);
+			}
+		}
+	}
+	// The highest roof nearby, then the mean of that: it rises early, softly, and never below a roof.
+	for (int32 I = 0; I < 360; ++I)
+	{
+		High[I] = 0.f;
+		for (int32 K = -Reach; K <= Reach; ++K)
+		{
+			High[I] = FMath::Max(High[I], Roof[(I + K + 360) % 360]);
+		}
+	}
+	TitleHeights.Init(0.f, 360);
+	for (int32 I = 0; I < 360; ++I)
+	{
+		for (int32 K = -Reach; K <= Reach; ++K)
+		{
+			TitleHeights[I] += High[(I + K + 360) % 360] / (2 * Reach + 1);
+		}
+	}
+	UE_LOG(LogTimeTorch, Log, TEXT("Title camera between %.0f and %.0f m high"), FMath::Min(TitleHeights) / 100.f, FMath::Max(TitleHeights) / 100.f);
+}
+
+void ATTStoryDirector::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	// The torch, the radio and the menus run on the player's clock, not on the slowed one.
+	const float RealSeconds = DeltaSeconds / FMath::Max(0.01f, GetWorld()->GetWorldSettings()->GetEffectiveTimeDilation());
+	Clock += RealSeconds;
+
+	if (!bStarted && TitleCamera)
+	{
+		TitleTime += RealSeconds;
+		if (TitleHeights.Num() == 0)
+		{
+			FindTitleHeights();
+		}
+		const float Degrees = FMath::Fmod(205.f + TitleTime * 1.1f, 360.f);
+		const float A = FMath::DegreesToRadians(Degrees);
+		const int32 Near = FMath::FloorToInt32(Degrees);
+		const FVector Eye(FMath::Cos(A) * TitleRadius, FMath::Sin(A) * TitleRadius,
+			FMath::Lerp(TitleHeights[Near % 360], TitleHeights[(Near + 1) % 360], Degrees - Near));
+		TitleCamera->SetActorLocationAndRotation(Eye, (FVector(0.f, 0.f, 3200.f) - Eye).Rotation());
+	}
+	ResultLeft -= RealSeconds;
+	UpdateTorch(RealSeconds);
+	if (bStarted)
+	{
+		UpdateRadio(RealSeconds);
+		UpdateLesson(RealSeconds);
+	}
+	UpdateMusic(RealSeconds);
+}

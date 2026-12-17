@@ -1,0 +1,608 @@
+"""Procedural materials of Time Torch. Everything is computed in the shader, so no texture files are needed."""
+import unreal
+
+MEL = unreal.MaterialEditingLibrary
+MP = unreal.MaterialProperty
+ROOT = '/Game/TT/Materials'
+
+# HLSL helpers pasted in front of every custom node.
+NOISE = """
+struct TTNoise
+{
+    float h1(float2 p) { float3 q = frac(float3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return frac((q.x + q.y) * q.z); }
+    float2 h2(float2 p) { return float2(h1(p), h1(p + 71.7)); }
+    float vn(float2 p)
+    {
+        float2 i = floor(p), f = frac(p); f = f * f * (3 - 2 * f);
+        return lerp(lerp(h1(i), h1(i + float2(1, 0)), f.x), lerp(h1(i + float2(0, 1)), h1(i + float2(1, 1)), f.x), f.y);
+    }
+    float fbm(float2 p) { return vn(p) * .5 + vn(p * 2.03 + 17.1) * .27 + vn(p * 4.1 + 41.3) * .15 + vn(p * 8.3 + 5.7) * .08; }
+    float edge(float2 p)
+    {
+        float2 n = floor(p), f = frac(p); float a = 8, b = 8;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++)
+        {
+            float2 g = float2(i, j); float2 r = g + h2(n + g) - f; float d = dot(r, r);
+            if (d < a) { b = a; a = d; } else if (d < b) b = d;
+        }
+        return sqrt(b) - sqrt(a);
+    }
+};
+TTNoise N_;
+"""
+
+
+class Builder:
+    def __init__(self, name, blend='BLEND_OPAQUE', shading='MSM_DEFAULT_LIT', two_sided=False, skeletal=False, world_normal=False):
+        tools = unreal.AssetToolsHelpers.get_asset_tools()
+        self.m = tools.create_asset(name, ROOT, unreal.Material, unreal.MaterialFactoryNew())
+        self.m.set_editor_property('blend_mode', getattr(unreal.BlendMode, blend))
+        self.m.set_editor_property('shading_model', getattr(unreal.MaterialShadingModel, shading))
+        self.m.set_editor_property('two_sided', two_sided)
+        self.m.set_editor_property('tangent_space_normal', not world_normal)
+        usage = unreal.MaterialUsage
+        MEL.set_material_usage(self.m, usage.MATUSAGE_SKELETAL_MESH if skeletal else usage.MATUSAGE_INSTANCED_STATIC_MESHES)
+        self.y = 0
+
+    def node(self, cls, **props):
+        e = MEL.create_material_expression(self.m, getattr(unreal, 'MaterialExpression' + cls), -800, self.y)
+        self.y += 120
+        for k, v in props.items():
+            e.set_editor_property(k, v)
+        return e
+
+    def vec(self, name, rgb):
+        return self.node('VectorParameter', parameter_name=name, default_value=unreal.LinearColor(*rgb, 1))
+
+    def num(self, name, value):
+        return self.node('ScalarParameter', parameter_name=name, default_value=value)
+
+    def link(self, a, b, pin, out=''):
+        if not MEL.connect_material_expressions(a, out, b, pin):
+            raise RuntimeError(f'{self.m.get_name()}: cannot connect {a.get_name()}.{out} -> {b.get_name()}.{pin}')
+
+    def position(self):
+        w = self.node('WorldPosition')
+        t = self.node('TruncateLWC')
+        self.link(w, t, '')
+        return t
+
+    def custom(self, code, inputs, outputs=(), result=3):
+        """inputs: {name: node or (node, output)}; outputs: extra [(name, components)]."""
+        e = self.node('Custom', code=NOISE + code, description=self.m.get_name(),
+                      output_type=getattr(unreal.CustomMaterialOutputType, f'CMOT_FLOAT{result}'))
+        ins = []
+        for n in inputs:
+            i = unreal.CustomInput()
+            i.set_editor_property('input_name', n)
+            ins.append(i)
+        e.set_editor_property('inputs', ins)
+        outs = []
+        for n, c in outputs:
+            o = unreal.CustomOutput()
+            o.set_editor_property('output_name', n)
+            o.set_editor_property('output_type', getattr(unreal.CustomMaterialOutputType, f'CMOT_FLOAT{c}'))
+            outs.append(o)
+        e.set_editor_property('additional_outputs', outs)
+        for n, src in inputs.items():
+            src, out = src if isinstance(src, tuple) else (src, '')
+            self.link(src, e, n, out)
+        return e
+
+    def out(self, node, prop, pin=''):
+        if not MEL.connect_material_property(node, pin, getattr(MP, 'MP_' + prop)):
+            raise RuntimeError(f'{self.m.get_name()}: cannot connect {pin} to {prop}')
+
+    def done(self):
+        MEL.recompile_material(self.m)
+        unreal.EditorAssetLibrary.save_loaded_asset(self.m)
+        return self.m
+
+
+def solid():
+    """One colour with optional fine surface variation; the workhorse for small props."""
+    b = Builder('M_Solid')
+    c = b.custom("""
+float n = N_.fbm(P.xy * .013 + P.z * .017) - .5;
+Rough = saturate(R + n * .25 * Var);
+Glow = C * E;
+return C * (1 + n * .35 * Var);""",
+                 {'P': b.position(), 'C': b.vec('Color', (.5, .5, .5)), 'R': b.num('Roughness', .55), 'E': b.num('Emissive', 0), 'Var': b.num('Variation', 0)},
+                 [('Rough', 1), ('Glow', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'EMISSIVE_COLOR', 'Glow')
+    b.out(b.num('Metallic', 0), 'METALLIC')
+    return b.done()
+
+
+def prop():
+    """Vertex colour = paint. Vertex alpha: 1 painted, 0.5 metal, 0 light source."""
+    b = Builder('M_Prop')
+    v = b.node('VertexColor')
+    c = b.custom("""
+float lamp = step(A, .25), metal = step(A, .75) * (1 - lamp);
+Rough = lerp(.55, .28, metal); Metal = metal * .9; Glow = C * lamp * E;
+return C;""", {'C': v, 'A': (v, 'A'), 'E': b.num('Emissive', 6)}, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'METALLIC', 'Metal'); b.out(c, 'EMISSIVE_COLOR', 'Glow')
+    return b.done()
+
+
+def paint():
+    """Glossy car paint (the clear coat model renders black in 5.9 with Lumen); Livery > 0 paints the doors in a second colour (police cars)."""
+    b = Builder('M_Paint')
+    lp = b.node('LocalPosition')
+    c = b.custom("""
+float door = step(abs(L.x + 18), 78) * step(L.z, 96) * step(40, abs(L.y)) * Livery;
+float band = step(abs(L.z - 62), 4) * step(60, abs(L.y)) * Livery;
+float3 col = lerp(lerp(C, C2, door), float3(.02, .09, .5), band);
+float2 q = float2(L.x + L.y * .8, L.z) * .05; float worn = N_.fbm(q * 1.3) * .75 + N_.vn(float2(L.x * .9, L.z * .12 + L.y * .1)) * .4;
+float bare = smoothstep(1.02 - Damage * .62, 1.10 - Damage * .62, worn) * step(.01, Damage);
+Rough = lerp(R, .62, bare); return lerp(col, float3(.07, .065, .06), bare * .85);""",
+                 {'L': lp, 'Damage': b.num('Damage', 0), 'R': b.num('Roughness', .2), 'C': b.vec('Color', (.5, .05, .05)), 'C2': b.vec('Color2', (.01, .01, .012)), 'Livery': b.num('Livery', 0)}, [('Rough', 1)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough')
+    b.out(b.custom('float n = N_.vn(float2(L.x + L.y * .7, L.z * 1.3) * .035 + 3); return -Nv * smoothstep(.45, .9, n) * Damage * 11;',
+                   {'L': lp, 'Nv': b.node('VertexNormalWS'), 'Damage': b.num('Damage', 0)}), 'WORLD_POSITION_OFFSET')
+    b.out(b.num('Metallic', .1), 'METALLIC'); b.out(b.num('Specular', .75), 'SPECULAR')
+    return b.done()
+
+
+def glass():
+    b = Builder('M_Glass')
+    b.out(b.vec('Color', (.012, .016, .02)), 'BASE_COLOR')
+    b.out(b.num('Roughness', .05), 'ROUGHNESS'); b.out(b.num('Specular', .9), 'SPECULAR')
+    return b.done()
+
+
+def road():
+    b = Builder('M_Road', world_normal=True)
+    c = b.custom("""
+float2 p = P.xy; float aa = max(fwidth(p.x), fwidth(p.y)) + .001; float nearF = saturate(1 - aa / 1.5);
+float big = N_.fbm(p * .0011), mid = N_.fbm(p * .009 + 9);
+float grain = N_.vn(p * .9) * .6 + N_.vn(p * 2.1) * .4;
+float2 r = abs(frac((p + 3000 + 24000) / 6000) * 6000 - 3000);
+float lane = r.x < r.y ? r.x : r.y;                        // distance to the nearest road centre line
+float tyre = exp(-pow((abs(lane - 350) - 85) / 55, 2.0)) * step(lane, 700);
+float crack = smoothstep(.035, .0, N_.edge(p * .0042 + mid * .6)) * smoothstep(.52, .62, big) * nearF;
+float puddle = smoothstep(.66, .71, N_.fbm(p * .0024 + 31) + mid * .08) * (1 - tyre * .5);
+float3 col = lerp(float3(.095, .097, .103), float3(.15, .15, .152), big * .7 + mid * .3);
+col *= 1 - tyre * .22; col *= 1 + (grain - .5) * .5 * nearF; col *= 1 - crack * .75; col *= 1 - puddle * .45;
+Rough = lerp(lerp(.86, .70, tyre) + (grain - .5) * .12, .07, puddle);
+float e = .7; float hx = N_.vn((p + float2(e, 0)) * .9) - N_.vn((p - float2(e, 0)) * .9), hy = N_.vn((p + float2(0, e)) * .9) - N_.vn((p - float2(0, e)) * .9);
+Nrm = normalize(float3(-hx, -hy, 2.2 / max(nearF * (1 - puddle), .02)));
+return col;""", {'P': b.position()}, [('Rough', 1), ('Nrm', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'NORMAL', 'Nrm')
+    return b.done()
+
+
+def marking():
+    b = Builder('M_Marking')
+    c = b.custom("""
+float w = smoothstep(.56, .72, N_.fbm(P.xy * .05) * .6 + N_.vn(P.xy * 1.1) * .28 + N_.vn(P.xy * .35) * .2);
+return lerp(C, float3(.12, .12, .125), w * .7);""", {'P': b.position(), 'C': b.vec('Color', (.8, .8, .8))})
+    b.out(c, 'BASE_COLOR'); b.out(b.num('Roughness', .55), 'ROUGHNESS')
+    return b.done()
+
+
+def paving():
+    """Sidewalk slabs; also used for plazas and kerbs (Tile = slab size in cm)."""
+    b = Builder('M_Paving', world_normal=True)
+    c = b.custom("""
+float2 p = abs(Nv.z) > .5 ? P.xy : float2(P.x + P.y, P.z);
+float aa = max(fwidth(p.x), fwidth(p.y)) + .001; float nearF = saturate(1 - aa / 6);
+float2 q = p / Tile; q.x += .5 * fmod(abs(floor(q.y)), 2); float2 id = floor(q), f = (q - id) * Tile;
+float2 dd = min(f, Tile - f); float d = min(dd.x, dd.y);
+float joint = 1 - smoothstep(.6, 1.4 + aa, d);
+float tone = N_.h1(id) - .5, dirt = N_.fbm(p * .006), grain = N_.vn(p * 1.3) - .5;
+float3 col = C * (1 + tone * .16 * nearF + (dirt - .5) * .35 + grain * .12 * nearF);
+col *= 1 - joint * .55 * nearF;
+Rough = .78 - dirt * .15 + grain * .08;
+float2 g = (dd.x < dd.y ? float2(f.x < Tile * .5 ? -1 : 1, 0) : float2(0, f.y < Tile * .5 ? -1 : 1)) * smoothstep(2.5, .5, d) * .35 * nearF;
+Nrm = Nv.z > .5 ? normalize(float3(g, 1)) : Nv;
+return col;""", {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'C': b.vec('Color', (.40, .39, .37)), 'Tile': b.num('Tile', 60)},
+                 [('Rough', 1), ('Nrm', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'NORMAL', 'Nrm')
+    return b.done()
+
+
+def grass():
+    b = Builder('M_Grass', world_normal=True)
+    c = b.custom("""
+float2 p = P.xy; float aa = max(fwidth(p.x), fwidth(p.y)) + .001; float nearF = saturate(1 - aa / 3);
+float big = N_.fbm(p * .0008), mid = N_.fbm(p * .006 + 3), fine = N_.vn(float2(p.x * .45, p.y * .18)) * .5 + N_.vn(float2(p.x * .2, p.y * .5) + 8) * .5;
+float3 col = lerp(float3(.052, .115, .026), float3(.125, .175, .045), big * .6 + mid * .4);
+col = lerp(col, float3(.20, .18, .085), smoothstep(.58, .78, mid) * .45);
+col *= 1 + (fine - .5) * .9 * nearF;
+float e = 1.2; float hx = N_.vn((p + float2(e, 0)) * .3) - N_.vn((p - float2(e, 0)) * .3), hy = N_.vn((p + float2(0, e)) * .3) - N_.vn((p - float2(0, e)) * .3);
+Nrm = normalize(float3(-hx, -hy, .8 / max(nearF, .05)));
+return col;""", {'P': b.position()}, [('Nrm', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(b.num('Roughness', .92), 'ROUGHNESS'); b.out(b.num('Specular', .2), 'SPECULAR'); b.out(c, 'NORMAL', 'Nrm')
+    return b.done()
+
+
+def sand():
+    b = Builder('M_Sand')
+    c = b.custom("""
+float n = N_.fbm(P.xy * .004), f = N_.vn(P.xy * .25);
+return lerp(float3(.46, .37, .25), float3(.58, .49, .34), n) * (.92 + f * .14);""", {'P': b.position()})
+    b.out(c, 'BASE_COLOR'); b.out(b.num('Roughness', .95), 'ROUGHNESS')
+    return b.done()
+
+
+def water():
+    b = Builder('M_Water', world_normal=True)
+    c = b.custom("""
+float2 p = P.xy; float2 g = 0; float aa = max(fwidth(p.x), fwidth(p.y));
+float amp = .16; float k = .0032; float a = .4;
+for (int i = 0; i < 7; i++)
+{
+    float2 d = float2(cos(a), sin(a)); float ph = dot(p, d) * k + T * sqrt(k * 980) * .55 + i * 1.7;
+    float fade = saturate(1 - aa * k * .5);
+    g += d * cos(ph + sin(ph * .5) * .8) * amp * fade; k *= 1.73; a += 1.9; amp *= .86;
+}
+Nrm = normalize(float3(-g * .42, 1));
+float shore = smoothstep(-31500, -28600, p.x);
+return lerp(float3(.006, .035, .05), float3(.03, .12, .12), shore);""", {'P': b.position(), 'T': b.node('Time')}, [('Nrm', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(b.num('Roughness', .09), 'ROUGHNESS'); b.out(b.num('Specular', .6), 'SPECULAR'); b.out(c, 'NORMAL', 'Nrm')
+    return b.done()
+
+
+def field():
+    """Farm land outside the city, only seen from far away: every field has its own crop and direction."""
+    b = Builder('M_Field', world_normal=True)
+    c = b.custom("""
+float2 id = floor(P.xy / 4200 + .31); float h = N_.h1(id), k = N_.h1(id + 7); float v = h > .5 ? P.x : P.y; float aa = fwidth(v);
+float row = lerp(.5, .5 + .5 * sin(v * .045), saturate(1 - aa / 60)), n = N_.fbm(P.xy * .0016), m = N_.fbm(P.xy * .02);
+float3 crop = k < .4 ? float3(.34, .25, .075) : k < .75 ? float3(.085, .16, .035) : float3(.15, .10, .055);
+return crop * (.65 + .35 * row) * (.75 + .5 * n) * (.85 + .3 * m);""", {'P': b.position()})
+    b.out(c, 'BASE_COLOR'); b.out(b.num('Roughness', .95), 'ROUGHNESS'); b.out(b.num('Specular', .15), 'SPECULAR')
+    return b.done()
+
+
+def concrete():
+    """Maze walls: cast panels with joints, tie holes and grime."""
+    b = Builder('M_Concrete', world_normal=True)
+    c = b.custom("""
+float2 p = abs(Nv.z) > .5 ? P.xy : float2(abs(Nv.x) > .5 ? P.y : P.x, P.z);
+float aa = max(fwidth(p.x), fwidth(p.y)) + .001; float nearF = saturate(1 - aa / 4);
+float2 cell = float2(210, 140); float2 q = p / cell; float2 id = floor(q), f = (q - id) * cell;
+float2 dd = min(f, cell - f); float d = min(dd.x, dd.y);
+float joint = 1 - smoothstep(.8, 1.8 + aa, d);
+float hole = 1 - smoothstep(2.2, 3.2 + aa, length(dd - float2(32, 30)));
+float n = N_.fbm(p * .012), pit = N_.vn(p * .8), streak = N_.fbm(float2(p.x * .05, p.y * .004));
+float3 col = C * (.82 + n * .38 + (N_.h1(id) - .5) * .10);
+col *= 1 - streak * .28; col *= 1 - smoothstep(90, 0, P.z) * .4 * step(abs(Nv.z), .5);
+col *= 1 - joint * .6 * nearF; col *= 1 - hole * .75 * nearF; col *= 1 - smoothstep(.83, .95, pit) * .35 * nearF;
+Rough = .72 + (n - .5) * .2; return col;""",
+                 {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'C': b.vec('Color', (.36, .35, .33))}, [('Rough', 1)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(b.node('VertexNormalWS'), 'NORMAL')
+    return b.done()
+
+
+FACADE = """
+float2 sz = D1.xy; float H = D1.z; float seed = D2.x; int style = (int)(D2.y + .5);
+float3 L = P - float3(D0.xy, D0.z);
+if (Nv.z > .5)
+{
+    float n = N_.fbm(P.xy * .01); Rough = .9; Glow = 0; Spec = .3; Nrm = Nv;
+    return float3(.17, .165, .16) * (.75 + n * .5) * (1 - .4 * step(.97, N_.vn(P.xy * .5)));
+}
+bool xf = abs(Nv.x) > .5; float s = xf ? sign(Nv.x) : sign(Nv.y);
+float3 Ud = xf ? float3(0, -s, 0) : float3(s, 0, 0);
+float W = xf ? sz.y : sz.x; float u = dot(L, Ud) + W * .5, z = L.z;
+float aa = max(fwidth(u), fwidth(z)) + .01; float nearF = saturate(1.15 - aa / 9);
+const float FH = 340; float fl = floor(z / FH), cz = z - fl * FH; bool ground = fl < .5;
+float bay = style == 0 ? 340 : style == 1 ? 190 : style == 2 ? 290 : 420; if (ground) bay = 480;
+float nb = max(1, round(W / bay)), bw = W / nb, ci = floor(u / bw), fu = u - ci * bw;
+float hw = style == 0 ? bw * .31 : style == 1 ? bw * .5 - 3 : style == 2 ? bw * .25 : bw * .5 - 4;
+float z0 = style == 0 ? 90 : style == 1 ? 16 : style == 2 ? 78 : 118, z1 = style == 0 ? 272 : style == 1 ? 330 : style == 2 ? 284 : 276;
+if (ground) { hw = bw * .5 - 22; z0 = 24; z1 = 258; }
+float2 wc = float2(abs(fu - bw * .5), abs(cz - (z0 + z1) * .5)); float2 wh = float2(hw, (z1 - z0) * .5);
+float2 dd = wh - wc; float d = min(dd.x, dd.y);
+float win = smoothstep(-aa * .5, aa * .5, d);
+float fw = ground ? 7 : 5.5; float frame = win * (1 - smoothstep(fw - aa * .5, fw + aa * .5, d));
+float mull = 0;
+if (style == 0 || style == 2 || ground) mull = 1 - smoothstep(2, 2 + aa, abs(fu - bw * .5));
+if (style == 2) mull = max(mull, 1 - smoothstep(2, 2 + aa, abs(cz - lerp(z0, z1, .62))));
+frame = saturate(frame + mull * win);
+float2 id = float2(ci + (xf ? 7 : 0) + s * 31 + seed * 13, fl + seed * 5); float r1 = N_.h1(id), r2 = N_.h1(id + 19.7), r3 = N_.h1(id + 47.1);
+
+// Rooms behind the glass: the view ray is followed into a box per window.
+float3 R = -V; float3 ray = float3(dot(R, Ud), R.z, max(.05, -dot(R, Nv)));
+float3 pos = float3(fu, cz, 0), lo = float3(0, 0, 0), hi = float3(bw, FH, ground ? 620 : 420);
+float3 t3 = (lerp(lo, hi, step(0, ray)) - pos) / (abs(ray) < 1e-4 ? 1e-4 : ray); float t = min(t3.x, min(t3.y, t3.z));
+float3 h = pos + ray * t; float depth = h.z / hi.z;
+float3 wall = lerp(float3(.55, .50, .43), float3(.36, .42, .48), r2);
+float3 room = t == t3.z ? wall * .85 : t == t3.y ? (ray.y > 0 ? float3(.75, .74, .7) : float3(.22, .15, .10)) : wall;
+float item = step(.35, N_.vn(float2(floor(h.x / 45) + r1 * 90, 3))) * step(h.y, ground ? 150 : 110 + r3 * 50) * (t == t3.z);
+room = lerp(room, float3(.16, .12, .10) + r3 * .12, item * .8);
+if (ground && t != t3.y && h.y < 236)
+{
+    // Shops: shelves with goods along the walls.
+    float along = t == t3.z ? h.x : h.z; float2 sc = float2(along / 15, h.y / 47), si = floor(sc), sf = sc - si; float g1 = N_.h1(si + id * 3 + (t == t3.z ? 0 : 50)), g2 = N_.h1(si + id * 3 + 77);
+    float3 goods = lerp(float3(.30, .24, .18), .26 + .24 * cos(6.283 * (g1 * .45 + r2 + float3(0, .3, .6))), .6) * (.25 + g2 * .4);
+    room = lerp(room * .55, goods, step(sf.y, .55 + g2 * .3) * step(abs(sf.x - .5), .46) * step(.05, g1));
+    room = lerp(room, float3(.30, .22, .15), step(.93, sf.y));
+}
+float lit = step(r1, ground ? .85 : D2.z);
+float lampd = (t == t3.y && ray.y > 0) ? smoothstep(70, 30, length(float2(h.x - bw * .5, h.z - hi.z * .5))) : 0;
+float3 warm = lerp(float3(1, .72, .42), float3(.85, .92, 1), step(.7, r2));
+float3 inside = room * (1 - depth * .55) * lerp(.10, 1, lit);
+float blind = step(.45, r3) * step(z1 - (z1 - z0) * frac(r3 * 7.3) * .75, cz) * (ground ? 0 : 1) * (style == 1 ? .6 : 1);
+inside = lerp(inside, float3(.62, .60, .55) * (.8 + .2 * step(.5, frac(cz / 9))) * lerp(.35, .75, lit), blind);
+inside *= smoothstep(0, 26, z1 - cz) * .6 + .4;
+inside = lerp(float3(.10, .12, .14), inside, nearF * .85 + .15);
+
+// Solid wall.
+float3 wcol = C; float rough = .82; float grime = N_.fbm(float2(u, z) * .004 + seed), fine = N_.fbm(float2(u, z) * .03 + seed);
+if (style == 2)
+{
+    float2 bq = float2(u / 24, z / 8); bq.x += .5 * fmod(abs(floor(bq.y)), 2); float2 bi = floor(bq), bf = (bq - bi) * float2(24, 8);
+    float2 be = min(bf, float2(24, 8) - bf); float bn = saturate(1 - aa / 2.2);
+    wcol *= 1 + (N_.h1(bi) - .5) * .45 * bn; wcol = lerp(wcol, float3(.42, .39, .35), (1 - smoothstep(.3, .9, min(be.x, be.y))) * bn * .8); rough = .9;
+}
+else if (style == 0) wcol *= 1 + (fine - .5) * .14;
+else { float jd = min(min(fu, bw - fu), min(cz, FH - cz)); wcol *= 1 - (1 - smoothstep(.8, 2 + aa, jd)) * .5 * nearF; wcol *= 1 + (fine - .5) * .12; }
+float sill = step(z0 - 12, cz) * step(cz, z0) * step(wc.x, hw + 8) * (style == 0 || style == 2) * !ground; wcol = lerp(wcol, float3(.62, .60, .56), sill * .8);
+float slab = smoothstep(9 + aa, 9, cz) * !ground * (style != 1); wcol = lerp(wcol, C * 1.25 + .03, slab * .6);
+wcol *= 1 - smoothstep(z0, z0 - 90, cz) * step(wc.x, hw) * grime * .35; wcol *= lerp(.72, 1, smoothstep(0, 260, z)); wcol *= .86 + grime * .28;
+float3 glow = 0;
+if (ground)
+{
+    wcol = lerp(C * .55, float3(.10, .10, .11), .55); float sg = step(272, cz) * step(cz, 328) * step(wc.x, hw);
+    float3 hue = .5 + .5 * cos(6.283 * (N_.h1(id + 3) + float3(0, .33, .67))); hue = lerp(dot(hue, .333), hue, .6);
+    wcol = lerp(wcol, hue * .16 + .01, sg); glow += hue * sg * .03; rough = lerp(rough, .4, sg);
+}
+float3 fcol = style == 0 ? float3(.72, .71, .68) : style == 2 ? float3(.09, .10, .10) : float3(.05, .055, .06);
+float g = win * (1 - frame);
+float3 col = lerp(lerp(wcol, fcol, frame), inside * .55, g);
+Rough = lerp(lerp(rough, .4, frame), .045 + .05 * N_.vn(float2(u, z) * .006), g); Spec = lerp(.45, .85, g);
+Glow = glow + g * (inside * lit * warm * (ground ? 1.6 : 1.25) + lampd * lit * warm * 6) * nearF + g * lit * warm * .22 * (1 - nearF);
+// Recessed windows: bend the normal along the reveal, plus slightly uneven panes.
+float3 nn = Nv; float rim = smoothstep(7, 0, abs(d)) * nearF * (1 - g);
+nn += (dd.x < dd.y ? Ud * sign(fu - bw * .5) : float3(0, 0, sign(cz - (z0 + z1) * .5))) * rim * .5 * (style == 1 ? .3 : 1);
+nn += (Ud * (r2 - .5) + float3(0, 0, r3 - .5)) * g * .012; Nrm = normalize(nn);
+return col;"""
+
+
+def facade():
+    """Buildings. Custom data per instance: centre x/y, base z, size x/y, height, seed, style, lit share, colour."""
+    b = Builder('M_Facade', world_normal=True)
+    zero = unreal.LinearColor(0, 0, 0, 1)
+    d = [b.node('PerInstanceCustomData3Vector', data_index=i * 3, const_default_value=zero) for i in range(4)]
+    c = b.custom(FACADE, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'C': d[3]},
+                 [('Rough', 1), ('Spec', 1), ('Glow', 3), ('Nrm', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'SPECULAR', 'Spec'); b.out(c, 'EMISSIVE_COLOR', 'Glow'); b.out(c, 'NORMAL', 'Nrm')
+    return b.done()
+
+
+def leaf():
+    b = Builder('M_Leaf', shading='MSM_TWO_SIDED_FOLIAGE', two_sided=True)
+    v = b.node('VertexColor')
+    c = b.custom("""
+float tone = N_.fbm(P.xy * .0012 + 5);
+float3 col = C * lerp(float3(.75, .9, .7), float3(1.35, 1.12, .75), tone) * (.55 + V.g * .9);
+Sub = col * float3(1.1, 1.25, .5) * 1.2; return col;""", {'P': b.position(), 'C': b.vec('Color', (.095, .19, .045)), 'V': v}, [('Sub', 3)])
+    w = b.custom("""
+float t = T * 1.3 + dot(P.xy, float2(.004, .003));
+return float3(sin(t) + .5 * sin(t * 2.7 + P.z * .02), cos(t * .9) * .7, sin(t * 1.9 + P.x * .03) * .35) * Amt * saturate(P.z * .002);""",
+                 {'P': b.position(), 'T': b.node('Time'), 'Amt': b.num('Wind', 3)})
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'SUBSURFACE_COLOR', 'Sub'); b.out(b.num('Roughness', .7), 'ROUGHNESS')
+    b.out(b.num('Specular', .25), 'SPECULAR'); b.out(w, 'WORLD_POSITION_OFFSET')
+    return b.done()
+
+
+def person(folder):
+    """Dresses the mannequin: clothes and skin are zones of the reference pose."""
+    b = Builder('M_Person', skeletal=True, blend='BLEND_MASKED', world_normal=True)
+    pre, vi = b.node('PreSkinnedPosition'), b.node('VertexInterpolator')
+    b.link(pre, vi, '')
+    tex = lambda n, st: b.node('TextureSampleParameter2D', parameter_name=n, sampler_type=getattr(unreal.MaterialSamplerType, st))
+    nrm, mra = tex('Normal', 'SAMPLERTYPE_NORMAL'), tex('MRA', 'SAMPLERTYPE_MASKS')
+    for node, path in ((nrm, f'{folder}/Manny/T_Manny_01_BN'), (mra, f'{folder}/Manny/T_Manny_01_MRA')):
+        node.set_editor_property('texture', unreal.load_asset(path))
+    c = b.custom("""
+float ax = abs(L.x); float3 col; float r = .82; float nl = 147.5 + ax * ax * .05; bool suit = Suit > .5, front = L.y > 0; Soft = .25;
+float arm = smoothstep(17.5, 19, ax - max(0, L.z - 138) * .3) * step(max(70, 110 - (ax - 17.5) * 1.3), L.z);
+if (nl < L.z && ax < 12.6) { bool shirt = suit && L.z < nl + 3.2 - .9 * smoothstep(4, 0, ax) * front; col = shirt ? float3(.74, .74, .72) : Skin; r = .5; }
+else if (arm > .5)
+{
+    bool bare = ax > lerp(48.5, 31, Sleeve); col = bare ? Skin : Shirt; r = bare ? .5 : .82; Soft = bare ? .9 : .2;
+    if (suit && !bare && ax > 47) col = float3(.72, .72, .70);
+    if (!suit && !bare) col *= 1 - .4 * smoothstep(.5, .2, abs(ax - lerp(47, 29.6, Sleeve)));
+}
+else if (L.z > (suit ? 86 : 96))
+{
+    col = Shirt;
+    if (suit && front)
+    {
+        float v = max(0, L.z - 116) * .19; float lapel = v + 3.4 - 1.4 * step(133, L.z) * step(L.z, 134.5);
+        if (L.z > 116 && ax < v)
+        {
+            col = float3(.74, .74, .72); r = .7; float tie = L.z > 142.5 ? 1.9 + (L.z - 142.5) * .18 : 1.35 + (142.5 - L.z) * .035;
+            if (ax < tie) { col = Tie * (1 + .25 * step(.5, frac((L.x + L.z) * .35))); r = .45; } col *= .55 + .45 * smoothstep(0, .9, abs(v - ax)) * smoothstep(-.1, .35, abs(ax - tie) + .12);
+        }
+        else if (L.z > 110 && ax < lapel) { col = Shirt * 1.5 + .006; r = .5; col *= .5 + .5 * smoothstep(0, .35, lapel - ax); }
+        else if (ax < .18) col *= .35;
+        if (length(float2(L.x - 1.2, L.z - 112)) < .75 || length(float2(L.x - 1.2, L.z - 103)) < .75) { col = float3(.05, .05, .05); r = .25; }
+        if (L.x > 8.2 && L.x < 11 && L.z > 130.8 && L.z < 131.8 + .3 * sin(L.x * 4)) { col = float3(.74, .74, .72); }
+    }
+    else if (!suit)
+    {
+        if (front && Open > .5) { float o = 1.6 + (L.z - 96) * .035; if (ax < o) { col = Inner; } else if (ax < o + .5) col *= .5; }
+        else if (front) { col *= 1 - smoothstep(.25, .1, abs(ax - 1.2)) * .4; if (ax < .42 && abs(frac(L.z / 8.5) - .5) * 8.5 < .42) { col = lerp(col, float3(.8, .8, .78), .6); r = .35; } }
+        float collar = smoothstep(2.6, 2.2, nl - L.z); col = lerp(col, col * 1.15 + .02, collar); col *= 1 - .45 * smoothstep(.35, .1, abs(nl - L.z - 2.5));
+    }
+}
+else if (L.z > 92) { col = float3(.03, .02, .015); r = .45; if (front && ax < 2.2) { col = float3(.45, .42, .36); r = .3; } }
+else if (L.z > 10.5) { col = Pants; float crease = smoothstep(.5, .1, abs(ax - 10.5 - (90 - L.z) * .035)) * (suit ? .5 : .15) * front; col *= 1 + crease; if (!suit) col *= 1 - .35 * smoothstep(.35, .1, abs(L.z - 13)); }
+else { col = suit ? float3(.012, .012, .013) : L.z < 2.2 ? float3(.65, .64, .6) : Shoes; r = suit ? .2 : .6; }
+float weave = N_.vn(float2(L.x + L.y, L.z) * 3.1) - .5; col *= 1 + weave * .16 * step(.8, r);
+float fold = N_.fbm(float2(L.x + L.y * .7, L.z * .45) * .16); if (r > .75) col *= .84 + .32 * fold;
+Rough = r; return col * lerp(1, M.b, .35);""",
+                 {'L': vi, 'M': mra, 'Shirt': b.vec('Shirt', (.2, .35, .6)), 'Pants': b.vec('Pants', (.1, .1, .14)), 'Skin': b.vec('Skin', (.6, .4, .28)),
+                  'Shoes': b.vec('Shoes', (.05, .05, .055)), 'Sleeve': b.num('ShortSleeves', 0), 'Suit': b.num('Suit', 0), 'Tie': b.vec('Tie', (.02, .02, .022)),
+                  'Open': b.num('OpenJacket', 0), 'Inner': b.vec('Inner', (.6, .6, .58))}, [('Rough', 1), ('Soft', 1)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(b.num('Specular', .35), 'SPECULAR')
+    # The mannequin has muscles. Cloth hides them: below clothes the normal comes from a smooth body (ellipses and
+    # cylinders in the reference pose) and is turned into the current pose with the screen derivatives of both positions.
+    psn, vn2 = b.node('PreSkinnedNormal'), b.node('VertexInterpolator')
+    b.link(psn, vn2, '')
+    b.out(b.custom("""
+float ax = abs(L.x), sx = L.x < 0 ? -1 : 1; float3 Ng = normalize(Nw);
+float arm = smoothstep(15.5, 21, ax - max(0, L.z - 138) * .3) * step(max(70, 110 - (ax - 17.5) * 1.3), L.z);
+float3 I, Ia; float k, ka;
+{ float3 a = float3(18.5 * sx, -1.5, 141), d = normalize(float3(50 * sx, 1.5, 106) - a); float3 q = L - a; Ia = q - d * dot(q, d); ka = .8 * step(ax, lerp(48.5, 31, Sleeve)); }
+if (L.z > 84) { float w = lerp(17, 14.5, saturate(abs(L.z - 112) / 30)); I = float3(L.x / (w * w), (L.y - .2) / 110., L.z > 138 ? .05 : 0); k = .85 * step(L.z, 144); }
+else { float3 q = float3(L.x - sx * lerp(13.5, 9.5, saturate(L.z / 90)), L.y - lerp(-3.5, 0, saturate(L.z / 90)), 0); I = q; k = .8 * step(12, L.z) * smoothstep(84, 78, L.z); }
+I = lerp(normalize(I + 1e-4), normalize(Ia + 1e-4), arm); k = lerp(k, ka, arm);
+float3 n = normalize(lerp(normalize(Nl), normalize(I + 1e-4), k));
+float fold = N_.fbm(float2(L.x * .5 + L.y * .5, L.z * .22) * .55); float fx = N_.fbm(float2((L.x + .6) * .5 + L.y * .5, L.z * .22) * .55), fz = N_.fbm(float2(L.x * .5 + L.y * .5, (L.z + .9) * .22) * .55);
+n = normalize(n - float3(fx - fold, 0, fz - fold) * 1.6 * step(.01, k));   // soft folds in the cloth
+float3 lx = ddx(L), ly = ddy(L), wx = ddx(P), wy = ddy(P);
+float3 tl = normalize(lx + 1e-7), nl = normalize(cross(lx, ly) + 1e-9), tw = normalize(wx + 1e-7), nw = normalize(cross(wx, wy) + 1e-9);
+float3 bl = cross(nl, tl), bw = cross(nw, tw);
+float3 W = tw * dot(n, tl) + bw * dot(n, bl) + nw * dot(n, nl);
+bool ok = k > .01 && dot(wx, wx) > 1e-8 && dot(wy, wy) > 1e-8 && dot(W, Ng) > .35;   // never against the real surface
+return ok ? normalize(W) : Ng;""",
+                   {'L': vi, 'P': b.position(), 'Nw': b.node('VertexNormalWS'), 'Nl': vn2, 'Sleeve': b.num('ShortSleeves', 0)}), 'NORMAL')
+    # Cloth has volume: sleeves, trousers and the jacket stand off the body.
+    w = b.custom("""
+float ax = abs(L.x); float arm = smoothstep(17.5, 21, ax - max(0, L.z - 138) * .3) * step(max(70, 110 - (ax - 17.5) * 1.3), L.z); float cuff = lerp(46.5, 29.5, Sleeve);
+float legs = smoothstep(10.5, 15, L.z) * smoothstep(92, 82, L.z) * (1 - arm) * (1.0 + .9 * smoothstep(60, 20, L.z));
+float body = smoothstep(86, 92, L.z) * smoothstep(147, 138, L.z) * (1 - arm) * (1.1 + Suit * 1.0);
+float sleeve = arm * smoothstep(cuff + 1, cuff - 1.5, ax) * 1.0;
+float hem = Suit * (1 - arm) * smoothstep(83, 88, L.z) * smoothstep(104, 90, L.z) * 1.2;
+float tuck = smoothstep(148.5, 152.5, L.z) * smoothstep(24, 14, ax) * -1.0;
+float seam = smoothstep(9, 13, ax) * smoothstep(31, 26, ax) * smoothstep(118, 126, L.z);   // the shoulder joint is split
+return Nv * ((legs + body + sleeve + hem) * (1 - seam) + tuck);""", {'L': pre, 'Nv': b.node('VertexNormalWS'), 'Sleeve': b.num('ShortSleeves', 0), 'Suit': b.num('Suit', 0)})
+    b.out(w, 'WORLD_POSITION_OFFSET')
+    # The blank head of the mannequin is cut off; heads.py provides a new one that covers the edge.
+    b.out(b.custom('return L.z < 153 ? 1 : lerp(1, 0, Cut);', {'L': vi, 'Cut': b.num('CutHead', 1)}, result=1), 'OPACITY_MASK')
+    return b.done()
+
+
+def face():
+    """Heads from heads.py. Vertex colour: hair, lips, mask, shade; the eyes and brows are drawn from the position."""
+    b = Builder('M_Face')
+    MEL.set_material_usage(b.m, unreal.MaterialUsage.MATUSAGE_NANITE)
+    v = b.node('VertexColor')
+    c = b.custom("""
+L.z += 165; float ax = abs(L.x); bool front = L.y > 5; float r = .46; float3 col = Skin;
+float tone = N_.fbm(float2(L.x + L.y * .6, L.z) * .9), pore = N_.vn(float2(L.x + L.y * .5, L.z) * 9);
+col *= .93 + .14 * tone; col *= .97 + .06 * pore;
+float blush = exp(-(pow(ax - 4, 2) + pow(L.z - 161.6, 2)) / 5) * front + exp(-(ax * ax + pow(L.z - 161.4, 2)) / 1.5) * front * .7 + smoothstep(6.8, 7.6, ax) * smoothstep(160, 162, L.z) * .5;
+col *= 1 - saturate(blush) * float3(.01, .10, .11);
+float beard = Stubble * front * smoothstep(161.2, 159.6, L.z + .09 * (ax - 2) * (ax - 2) * step(2, ax)) * smoothstep(152, 154, L.z); col = lerp(col, Hair * .6 + Skin * .25, beard * (.45 + .25 * pore));
+float lip = smoothstep(.46, .58, F.g) * front; col = lerp(col, Skin * float3(.80, .60, .57), lip * .85); r = lerp(r, .34, lip);
+float bz = 168.0 + .05 * min(ax - 1.2, 2.6) - .25 * pow(max(ax - 3.6, 0), 1.3);
+float hairs = N_.vn(float2((ax * .8 - L.z) * 7, (ax + L.z * .3) * 2));
+float brow = smoothstep(.5, .1, abs(L.z - bz) + (hairs - .5) * .22) * smoothstep(1.0, 1.7, ax) * smoothstep(5.5, 4.6, ax) * front; col = lerp(col, Hair * .75, brow * .9); r = lerp(r, .7, brow);
+float3 E = float3(ax, L.yz) - float3(3.15, 6.95, 165.4); float e = length(E), sx = E.x / 1.62;
+if (e < 1.25 && front)
+{
+    float i = length(float2(E.x + .05, E.z - .03)), a = atan2(E.z, E.x); float fib = N_.vn(float2(a * 9, i * 5));
+    float3 iris = Iris * (.55 + .9 * fib) * (1 - .6 * smoothstep(.44, .58, i));
+    col = i < .24 ? .004 : lerp(iris, float3(.66, .63, .60) * (1 - .25 * smoothstep(.9, 1.2, length(E.xz))), smoothstep(.55, .62, i)); col *= .55 + .45 * smoothstep(.62, .25, E.z); r = .07;
+}
+float up = .60 * max(0, 1 - sx * sx) + .05 * E.x, lo = .42 * max(0, 1 - sx * sx) - .05 * E.x;
+float every = 2.6 + 2.2 * Phase, since = frac(T / every + Phase * 7.3) * every; float shut = saturate(1 - abs(since - .10) / .09);   // a blink takes a fifth of a second
+if (front && e < 1.6 && abs(sx) < 1.04 && shut > .01) { float lid = lerp(up, -lo, shut); if (E.z > lid) { col = Skin * (.80 + .1 * tone); r = .46; } up = lid; }
+if (front && e < 2 && abs(sx) < 1.04) { col = lerp(col, .012, smoothstep(.11, .04, abs(E.z - up)) * .95); col = lerp(col, Skin * .35, smoothstep(.09, .03, abs(E.z + lo)) * .6); }
+float gape = Talk * (.10 + .34 * saturate(N_.vn(float2(T * 7.5, Phase * 50)) * 1.5 - .25)) * max(0, 1 - ax * ax / 4.2);
+if (front && Talk > .01 && L.y > 6) { float mz = abs(L.z - 158.42); float in_ = smoothstep(gape, gape - .07, mz) * step(.02, gape); col = lerp(col, L.z > 158.42 + gape * .35 ? float3(.5, .47, .43) : float3(.05, .008, .008), in_); }
+float str = N_.fbm(float2(atan2(L.x, -L.y - 1) * 26, L.z * .35 + L.y * .2)); float edge = F.r + (str - .5) * .16;
+float h = smoothstep(.49, .58, edge); col = lerp(col, Hair * (.55 + .95 * str), h); r = lerp(r, .52, h); col = lerp(col, Hair * .5 + Skin * .4, smoothstep(.40, .5, edge) * (1 - h) * .6);
+float m = smoothstep(.48, .52, F.b); float wv = N_.vn(float2(L.x * 12, L.z * 12)); col = lerp(col, Mask * (.85 + .3 * wv), m); r = lerp(r, .9, m);
+Rough = r; return col * F.a;""", {'L': b.node('LocalPosition'), 'F': v_rgba(b, v), 'Skin': b.vec('Skin', (.6, .4, .28)), 'Hair': b.vec('Hair', (.03, .02, .015)),
+                                  'Iris': b.vec('Iris', (.13, .07, .035)), 'Mask': b.vec('Mask', (.015, .015, .017)), 'Stubble': b.num('Stubble', 0),
+                                  'T': b.node('Time'), 'Phase': b.num('Phase', .3), 'Talk': b.num('Talk', 0)}, [('Rough', 1)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(b.num('Specular', .42), 'SPECULAR')
+    return b.done()
+
+
+def android(folder):
+    """The machines that guard the vaults: ceramic plates over dark metal joints, with lines of light that pulse through the body."""
+    b = Builder('M_Android', skeletal=True, blend='BLEND_MASKED')
+    pre, vi = b.node('PreSkinnedPosition'), b.node('VertexInterpolator')
+    b.link(pre, vi, '')
+    tex = lambda n, st: b.node('TextureSampleParameter2D', parameter_name=n, sampler_type=getattr(unreal.MaterialSamplerType, st))
+    nrm, mra = tex('Normal', 'SAMPLERTYPE_NORMAL'), tex('MRA', 'SAMPLERTYPE_MASKS')
+    for node, path in ((nrm, f'{folder}/Manny/T_Manny_01_BN'), (mra, f'{folder}/Manny/T_Manny_01_MRA')):
+        node.set_editor_property('texture', unreal.load_asset(path))
+    c = b.custom("""
+float ax = abs(L.x); bool front = L.y > 0; float plate = 0, line_ = 0, rib = 0, s = 1e3, flow = 0;   // s = distance to the edge of a plate
+float arm = smoothstep(17.5, 19, ax - max(0, L.z - 138) * .3) * step(max(70, 110 - (ax - 17.5) * 1.3), L.z);
+#define SEG(v, a, b) if (v > a && v < b) { plate = 1; s = min(s, min(v - a, b - v)); }
+if (arm > .5)
+{
+    SEG(ax, 20.5, 30) SEG(ax, 35.5, 46.5) SEG(ax, 49.5, 54) rib = ax; flow = ax;
+    line_ = step(abs(L.y - 1), .32) * step(21.5, ax) * step(ax, 45.5);
+}
+else if (L.z > 118)
+{
+    SEG(L.z, 119, 144.5) s = min(s, abs(ax - 1.1)); s = min(s, abs(L.z - 127 - (ax - 1) * .35)); rib = L.z; flow = -L.z;
+    float core = length(float2(L.x, L.z - 133.5)); if (front && core < 4.6) { plate = 0; rib = 0; line_ = core < 3.0 ? 1 : 0; if (core > 3.0) { s = 9; } }
+    if (front) line_ = max(line_, step(abs(ax - 8.5 - (L.z - 130) * .12), .28) * step(121, L.z) * step(L.z, 141));
+    if (!front) line_ = max(line_, step(ax, .4) * step(121, L.z) * step(L.z, 142));
+}
+else if (L.z > 98) { rib = L.z; if (ax > 10.5) { SEG(L.z, 100, 117) } flow = -L.z; }
+else if (L.z > 83) { SEG(L.z, 84.5, 97) s = min(s, abs(ax - 3.5 - (97 - L.z) * .2)); flow = -L.z; }
+else { SEG(L.z, 54, 81) SEG(L.z, 14, 44) SEG(L.z, 0, 8) SEG(L.z, 46, 52.5) rib = L.z; flow = -L.z; line_ = step(abs(L.y - 0), .34) * step(10, ax) * (step(17, L.z) * step(L.z, 42) + step(57, L.z) * step(L.z, 78)); }
+float gap = smoothstep(.28, .55, s);                                                              // dark joint around every plate
+float wear = N_.fbm(float2(L.x + L.y, L.z) * .35), dirt = N_.fbm(float2(L.x - L.y, L.z) * .9);
+float3 joint = float3(.035, .038, .045) * (.8 + .5 * dirt); float ribs = .55 + .45 * smoothstep(.1, .35, abs(frac(rib * .42) - .5)); joint *= lerp(1, ribs, step(.01, abs(rib)));
+float3 shell = Plate * (.9 + .16 * wear); shell = lerp(shell, joint * 2.5, smoothstep(.70, .78, wear) * .5);   // scuffed paint
+float p = plate * gap; float3 col = lerp(joint, shell, p) * lerp(1, M.b, .7);
+float pulse = .45 + .55 * pow(saturate(sin(flow * .16 - T * 4.2) * .5 + .5), 4); float g = line_;
+Rough = lerp(.34, .42 + .2 * dirt, p); Metal = lerp(.85, .05, p); Light = Glow * g * pulse * E;
+return col * (1 - g);""",
+                 {'L': vi, 'M': mra, 'Plate': b.vec('Plate', (.5, .52, .55)), 'Glow': b.vec('Glow', (.1, .7, 1)), 'E': b.num('Emissive', 9), 'T': b.node('Time')},
+                 [('Rough', 1), ('Metal', 1), ('Light', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'METALLIC', 'Metal'); b.out(c, 'EMISSIVE_COLOR', 'Light')
+    b.out(b.custom('return normalize(float3(N.xy * .8, N.z));', {'N': nrm}), 'NORMAL')
+    b.out(b.custom('return Nv * smoothstep(148.5, 152.5, L.z) * smoothstep(24, 14, abs(L.x)) * -1.0;', {'L': pre, 'Nv': b.node('VertexNormalWS')}), 'WORLD_POSITION_OFFSET')
+    b.out(b.custom('return L.z < 153 ? 1 : 0;', {'L': vi}, result=1), 'OPACITY_MASK')
+    return b.done()
+
+
+def signal():
+    """Traffic light. The lamps follow TTLogic::SignalFor: instance data 0 = offset in seconds, 1 = axis (0 or 1)."""
+    b = Builder('M_Signal')
+    v = b.node('VertexColor')
+    c = b.custom("""
+float lamp = step(A, .25), metal = step(A, .75) * (1 - lamp); Rough = lerp(.5, .3, metal); Metal = metal * .8;
+float t = frac((T + Off + Axis * 10) / 20) * 20; int on = t < 7.5 ? 2 : t < 9.5 ? 1 : 0;
+int me = C.g > C.r ? 2 : C.g > C.r * .4 ? 1 : 0; Light = C * lamp * (me == on ? 14 : .02);
+return lerp(C, C * .06, lamp);""", {'C': v, 'A': (v, 'A'), 'T': b.node('Time'), 'Off': b.node('PerInstanceCustomData', data_index=0, const_default_value=0.0),
+                                  'Axis': b.node('PerInstanceCustomData', data_index=1, const_default_value=0.0)}, [('Rough', 1), ('Metal', 1), ('Light', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'METALLIC', 'Metal'); b.out(c, 'EMISSIVE_COLOR', 'Light')
+    return b.done()
+
+
+def v_rgba(b, v):
+    a = b.node('AppendVector')
+    b.link(v, a, 'A')
+    b.link(v, a, 'B', 'A')
+    return a
+
+
+def particles():
+    """Sparks (additive) and smoke (soft balls); the opacity comes from per-instance data."""
+    b = Builder('M_Spark', blend='BLEND_ADDITIVE', shading='MSM_UNLIT')
+    a = b.node('PerInstanceCustomData', data_index=0, const_default_value=1.0)
+    b.out(b.custom('return C * A * E;', {'C': b.vec('Color', (1, .6, .2)), 'A': a, 'E': b.num('Emissive', 12)}), 'EMISSIVE_COLOR')
+    b.done()
+    b = Builder('M_Smoke', blend='BLEND_TRANSLUCENT', shading='MSM_UNLIT')
+    a = b.node('PerInstanceCustomData', data_index=0, const_default_value=1.0)
+    b.out(b.vec('Color', (.55, .52, .48)), 'EMISSIVE_COLOR')
+    b.out(b.custom("""float f = saturate(dot(normalize(Nv), normalize(V))); return f * f * A * (.6 + .4 * N_.fbm(P.xy * .05 + P.z * .04));""",
+                   {'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'A': a, 'P': b.position()}, result=1), 'OPACITY')
+    b.done()
+
+
+def build_all(textures):
+    for f in (solid, prop, paint, glass, road, marking, paving, grass, sand, water, field, concrete, facade, leaf, face, signal):
+        f()
+        unreal.log(f'TTART material {f.__name__}')
+    particles()
+    person(textures)
+    android(textures)

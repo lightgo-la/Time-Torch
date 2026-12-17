@@ -1,0 +1,42 @@
+# Makes the Content folder: copies Epic's mannequin and weapons from the installed engine, then generates
+# every other mesh, material and sound from the Python code in Scripts\art. Skipped when nothing changed.
+# Needs a finished editor build. Called by the other scripts.
+# Usage:  powershell -ExecutionPolicy Bypass -File Scripts\make_assets.ps1 [-EngineDir ...] [-Root folder] [-Force]
+param(
+    [string]$EngineDir = '',
+    [string]$Root = '',
+    [string]$WorkDir = 'C:\Projects\TimeTorch',
+    [switch]$Force
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+$EngineDir = Resolve-UnrealEngine $EngineDir
+if (-not $Root) { $Root = Get-BuildRoot $WorkDir }
+$Content = Join-Path $Root 'Content'
+$Art = Join-Path $Root 'Scripts\art'
+
+$Inputs = @(Get-ChildItem $Art -Filter *.py) + @(Get-ChildItem (Join-Path $Root 'Voices') -Filter *.wav -ErrorAction SilentlyContinue) + @(Get-Item $PSCommandPath)
+$Stamp = (($Inputs | Sort-Object Name | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash }) -join '') + (Get-EngineBranch $EngineDir)
+$StampFile = Join-Path $Content 'TT\made_by.txt'
+if (-not $Force -and (Test-Path $StampFile) -and ((Get-Content $StampFile -Raw).Trim() -eq $Stamp)) { Write-Host 'Assets are up to date.'; return }
+
+# Epic template content: licensed for use in the game, so it is taken from the engine and never stored in the repository.
+$Templates = Join-Path $EngineDir 'Templates\TemplateResources'
+foreach ($Pair in @(
+        @{ From = 'High\Characters\Content\Mannequins'; To = 'Characters\Mannequins' },
+        @{ From = 'Standard\Weapons\Content'; To = 'Weapons' })) {
+    $From = Join-Path $Templates $Pair.From
+    if (-not (Test-Path $From)) { throw "Template content not found: $From. Install the engine with the option 'Templates and Feature Packs'." }
+    # Blueprints, rigs and blend spaces of the templates are not used.
+    robocopy $From (Join-Path $Content $Pair.To) *.uasset /E /XF ABP_* BS_* AO_* CR_* /NJH /NJS /NDL /NFL /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy $From failed ($LASTEXITCODE)" }
+}
+
+$Log = Join-Path $Root 'Saved\Logs\MakeAssets.log'
+Write-Host 'Generating meshes, materials and sounds (some minutes)...'
+$Cmd = Join-Path $EngineDir 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+& $Cmd (Join-Path $Root 'TimeTorch.uproject') -run=pythonscript "-script=$(Join-Path $Art 'make_assets.py')" -unattended -nosplash -nopause -AllowCommandletRendering "-abslog=$Log" | Out-Null
+if ($LASTEXITCODE -ne 0 -or -not (Select-String -Path $Log -Pattern 'TTART done' -Quiet)) { throw "Asset generation failed. See $Log" }
+Set-Content $StampFile $Stamp
+$Count = @(Get-ChildItem (Join-Path $Content 'TT') -Recurse -Filter *.uasset).Count
+Write-Host "Assets ready: $Count generated files in $Content\TT"

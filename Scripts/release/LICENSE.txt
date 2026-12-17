@@ -1,0 +1,34 @@
+TIME TORCH - LICENCE OF THIS DOWNLOAD
+
+You may play this game for free and pass the whole, unchanged package on.
+The package has parts with different owners:
+
+
+1. Made for this game: Apache License 2.0
+
+The game code, the generated models, faces, shaders, sounds and music, the story and the texts.
+Copyright 2026 The Time Torch authors. Source: https://github.com/lightgo-la/Time-Torch
+The text of the Apache licence is at the end of this file.
+
+
+2. Unreal Engine and content of Epic Games: NOT under the Apache licence
+
+Time Torch uses Unreal(R) Engine. Unreal(R) is a trademark or registered trademark of Epic Games, Inc. in the
+United States of America and elsewhere. Unreal(R) Engine, Copyright 1998 - 2026, Epic Games, Inc. All rights reserved.
+
+The engine inside this program, the body of the characters with its animations and the weapons belong to Epic Games.
+They are included in compiled form as a part of this game only, under the Unreal Engine End User License Agreement
+(https://www.unrealengine.com/eula/unreal). Do not take them out of the game or use them anywhere else.
+Epic Games did not make, sponsor or check this game and gives no warranty for it.
+
+
+3. Libraries and fonts of others
+
+Their notices are in THIRD_PARTY_NOTICES.txt.
+
+
+NO WARRANTY. The game is provided "as is", without warranty of any kind, as far as the law allows.
+All other names and marks belong to their owners.
+
+------------------------------------------------------------------------------------------------------------------------
+

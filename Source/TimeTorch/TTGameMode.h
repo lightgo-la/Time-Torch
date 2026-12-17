@@ -1,0 +1,97 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "TTGameMode.generated.h"
+
+class APlayerStart;
+class ATTCityGenerator;
+class ATTEffects;
+class ATTEnvironment;
+class ATTMazeMission;
+class ATTPlayerCharacter;
+class ATTStoryDirector;
+class ATTTrafficManager;
+class ATTWantedSystem;
+
+/**
+ * Builds the world at startup (environment, city, traffic, police) so the game runs on any map,
+ * including the engine's empty Entry map. Also owns HUD messages and the down / arrest respawn flow.
+ */
+UCLASS()
+class TIMETORCH_API ATTGameMode : public AGameModeBase
+{
+	GENERATED_BODY()
+
+public:
+	ATTGameMode();
+
+	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
+	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
+	virtual void StartPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	static ATTGameMode* Get(const UObject* WorldContext);
+
+	UPROPERTY(Transient)
+	TObjectPtr<ATTCityGenerator> City;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ATTEnvironment> Environment;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ATTEffects> Effects;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ATTTrafficManager> Traffic;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ATTWantedSystem> Wanted;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ATTMazeMission> Mission;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ATTStoryDirector> Story;
+
+	/** The player's character (also while it sits in a vehicle). */
+	ATTPlayerCharacter* GetPlayerCharacter() const;
+	/** The pawn the player currently controls: the character or a vehicle. */
+	APawn* GetPlayerPawn() const;
+
+	void ShowMessage(const FString& Text, float Seconds, const FLinearColor& Color = FLinearColor::White);
+	const FString& GetMessage() const { return MessageText; }
+	FLinearColor GetMessageColor() const { return MessageColor; }
+	/** 1 while the message is fully visible, fading to 0 at the end. */
+	float GetMessageAlpha() const;
+
+	void OnPlayerDown(ATTPlayerCharacter* Player);
+	/** Too late: the gate of the vault closed before the player was out. */
+	void OnGateShut();
+	/** Same maze from the start, with the player at its gate. */
+	void RestartVault();
+	void OnPlayerArrested(ATTPlayerCharacter* Player);
+	bool IsPlayerRespawning() const { return RespawnTimer > 0.f; }
+
+	/** Seconds since the match started. */
+	float GetPlayTime() const;
+
+private:
+	void BeginRespawn(ATTPlayerCharacter* Player, const FVector& Where, const FString& Text, const FLinearColor& Color, float Seconds = 4.f);
+	/** Opens the first menu and, on shared screens, asks the next person for their age again. */
+	void UpdateMenus();
+
+	UPROPERTY(Transient)
+	TObjectPtr<APlayerStart> StartSpot;
+
+	FString MessageText;
+	FLinearColor MessageColor = FLinearColor::White;
+	float MessageStart = -100.f;
+	float MessageDuration = 0.f;
+
+	float RespawnTimer = 0.f;
+	FVector RespawnLocation = FVector::ZeroVector;
+	TWeakObjectPtr<ATTPlayerCharacter> RespawnTarget;
+	float StartTime = 0.f;
+	bool bMenuShown = false;
+};

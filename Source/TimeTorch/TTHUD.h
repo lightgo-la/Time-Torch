@@ -1,0 +1,60 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Fonts/SlateFontInfo.h"
+#include "GameFramework/HUD.h"
+#include "TTHUD.generated.h"
+
+class ATTGameMode;
+class ATTPlayerCharacter;
+class FTTMenu;
+class UFont;
+struct FTTResult;
+
+/** Canvas HUD and menus. Sizes are given for a 1080 pixel high view and scale with it. */
+UCLASS()
+class TIMETORCH_API ATTHUD : public AHUD
+{
+	GENERATED_BODY()
+
+public:
+	ATTHUD();
+	virtual void DrawHUD() override;
+
+private:
+	// In the game
+	void DrawMarker(const ATTGameMode* GM, const APawn* Pawn);
+	void DrawWanted(const ATTGameMode* GM);
+	void DrawVitals(const ATTGameMode* GM, const ATTPlayerCharacter* Player, float X, float Y, float W);
+	void DrawMinimap(const ATTGameMode* GM, const APawn* Pawn, float X, float Y, float Size);
+	/** The character on the map: seen from above, with the direction of the body and of the camera. */
+	void DrawMapFigure(const FVector2D& At, const APawn* Pawn);
+	void DrawVehicleInfo(const APawn* Pawn);
+	void DrawPrompt(const ATTPlayerCharacter* Player, const APawn* Pawn);
+	void DrawCrosshair(const ATTPlayerCharacter* Player);
+	void DrawMessage(const ATTGameMode* GM);
+	void DrawObjective(const ATTGameMode* GM, const APawn* Pawn);
+	void DrawWeapon(const ATTPlayerCharacter* Player);
+	void DrawLesson(const ATTGameMode* GM);
+	void DrawRadio(const ATTGameMode* GM);
+	void DrawResult(const FTTResult& R);
+
+	void DrawMenu(const ATTGameMode* GM, FTTMenu& Menu);
+
+	// Drawing
+	FSlateFontInfo FontFor(float Size, bool bBold) const;
+	FVector2D Measure(const FString& Text, float Size, bool bBold) const;
+	TArray<FString> Wrap(const FString& Text, float Size, float Width, bool bBold) const;
+	/** Align: 0 = X is the left edge, 0.5 = the centre, 1 = the right edge. */
+	void Label(const FString& Text, float X, float Y, float Size, const FLinearColor& Color, bool bBold = false, float Align = 0.f);
+	void Panel(float X, float Y, float W, float H, float Alpha = 1.f, bool bAccent = false);
+	void Bar(float X, float Y, float W, float H, float Fraction, const FLinearColor& Color);
+	void DrawOutline(float X, float Y, float W, float H, const FLinearColor& Color, float T);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UFont> Roboto;
+
+	float UIScale = 1.f;
+	float TextScale = 1.f;
+	bool bGamepad = false;
+};

@@ -1,0 +1,60 @@
+# Architecture
+
+```
+ rules (plain C++, no engine)          game (Unreal C++)                         generated at build time
+ ─────────────────────────────         ──────────────────────────────            ────────────────────────
+ TTCoreLogic.h    roads, wanted,  ──►  TTCityGenerator, TTTrafficManager,   ◄──  Scripts/art/meshes.py
+                  tyre physics         TTVehicle, TTWantedSystem                 Scripts/art/materials.py
+ TTMazeLogic.h    maze, weapons,  ──►  TTMazeMission, TTRobber, TTPickup         Scripts/art/heads.py
+                  guard machines                                                 Scripts/art/audio.py
+ TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
+                  ranks, lessons,      TTHUD
+                  age regions
+      │                                     │
+ Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
+```
+
+**Rules first.** Everything that can be decided without a world is a pure function in one of three headers. They compile with
+any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
+
+**One game mode, no maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
+meshes (about 70,000 instances in 37 layers). Rooms behind windows exist only in the shader.
+
+**Two clocks.** The torch sets the global time dilation to 0.32 and gives the player a time of their own, so they run at 0.8.
+Weapons, reloads and recovery of the player use their own clock (`OwnTime()`), the vault clock uses the world's.
+
+**People.** One skeletal body, one code-driven animation instance, one shader that dresses it (shirt, open jacket, suit), and a
+static head on the head bone. The mannequin's own head is cut off in the shader. Hiding the bone instead breaks the motion vectors and smears the face.
+
+**The guard machines** (`TTRobber`) patrol, see in a cone of 150 degrees blocked by walls, hear shots, call others by radio and follow
+the shortest way through the maze. From Hard on they share every sighting, and every second one walks to a crossing ahead of the player
+instead of behind them. Only a few may shoot at the same time (`TTMazeMission::ClaimShot`), so a fight against twenty machines stays a fight.
+
+**The maze** is made by `TTMaze::Generate` from a seed, a size, the share of side ways and the share of walls opened again. The gate is
+always at the same place in the city; larger mazes grow behind it. `TTStory::LevelFor` holds the numbers of
+the first step of each tier in one row and mixes the steps between them, so 25 levels need six rows.
+
+**Nobody crosses an empty maze.** `TTMaze::PlaceRobbers` puts one machine on the way soon after the gate and one half-way; the others are
+spread out. A beam of light over the box, a marker and the map tell where things are, never how to get there. The map draws
+only corridors the player has walked (`TTMazeMission::WasSeen`).
+
+**Balance is measured.** `Tests/TTBalanceTest.cpp` is an automatic player with a reaction time and an unsteady hand that plays all vaults
+on all levels with key presses. `Scripts/balance_test.ps1` prints how often it gets out.
+It showed that nobody beats forty machines in one go, so on Very Hard and Master a machine that was switched off stays off after a
+rewind (`Level::bStaysHome`, `TTMazeMission::SentHome`). A restarted vault has its whole crew again.
+
+**Light.** Lumen and virtual shadow maps need Shader Model 6, so `DefaultEngine.ini` asks for it. Without that line the engine silently
+falls back to distance field shadows, which leave streaks behind fast cars.
+
+**The level belongs to a run.** `TTMazeMission` keeps the level it was opened with, so changing it in the middle cannot turn an easy
+run into a Master score.
+
+**Profile.** Settings, progress and the age group are one `USaveGame`. All values are limited when it is loaded, so a damaged
+file cannot break the game. Tests use `-SkipIntro` or `-NewProfile`, which never touch the real profile.
+
+**Assets.** `Scripts/make_assets.ps1` copies the template body from the installed engine and runs the generators in the
+editor without a window. A hash of the scripts decides whether anything has to be made again.
+
+**Browser version.** `Web/start_web.ps1` starts Epic's signalling server and the packaged game, which sends video by WebRTC.
+`Web/gate.mjs` stands in front of it: it asks for the access code, lets one visitor play, keeps the others in line and asks for a new game
+for each of them. The server behind it listens on this computer only.

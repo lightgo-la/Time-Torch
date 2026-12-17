@@ -1,0 +1,15 @@
+# Checks the engine-independent rules. The game itself needs Unreal Engine and is tested with Scripts/play_test.ps1.
+name: rules
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run
+        shell: cmd
+        working-directory: Tests\Offline
+        run: run_tests.bat

@@ -1,0 +1,284 @@
+#include "TTGameMode.h"
+
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerStart.h"
+#include "Kismet/GameplayStatics.h"
+#include "TimeTorch.h"
+#include "TTCityGenerator.h"
+#include "TTEffects.h"
+#include "TTEnvironment.h"
+#include "TTHUD.h"
+#include "TTMazeMission.h"
+#include "TTPlayerCharacter.h"
+#include "TTPlayerController.h"
+#include "TTProfile.h"
+#include "TTStoryDirector.h"
+#include "TTTrafficManager.h"
+#include "TTVehicle.h"
+#include "TTWantedSystem.h"
+
+ATTGameMode::ATTGameMode()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	DefaultPawnClass = ATTPlayerCharacter::StaticClass();
+	PlayerControllerClass = ATTPlayerController::StaticClass();
+	HUDClass = ATTHUD::StaticClass();
+}
+
+ATTGameMode* ATTGameMode::Get(const UObject* WorldContext)
+{
+	return Cast<ATTGameMode>(UGameplayStatics::GetGameMode(WorldContext));
+}
+
+void ATTGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
+{
+	Super::InitGame(MapName, Options, ErrorMessage);
+	UWorld* World = GetWorld();
+
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	Environment = World->SpawnActor<ATTEnvironment>(ATTEnvironment::StaticClass(), FTransform::Identity, Params);
+	ATTEnvironment::RemoveOtherEnvironmentActors(World, Environment);
+
+	Effects = World->SpawnActor<ATTEffects>(ATTEffects::StaticClass(), FTransform::Identity, Params);
+	City = World->SpawnActor<ATTCityGenerator>(ATTCityGenerator::StaticClass(), FTransform::Identity, Params);
+	if (City)
+	{
+		City->Build();
+		StartSpot = World->SpawnActor<APlayerStart>(APlayerStart::StaticClass(), City->GetPlayerStart(), Params);
+	}
+}
+
+AActor* ATTGameMode::ChoosePlayerStart_Implementation(AController* Player)
+{
+	if (StartSpot)
+	{
+		return StartSpot;
+	}
+	return Super::ChoosePlayerStart_Implementation(Player);
+}
+
+void ATTGameMode::StartPlay()
+{
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	Traffic = GetWorld()->SpawnActor<ATTTrafficManager>(ATTTrafficManager::StaticClass(), FTransform::Identity, Params);
+	Wanted = GetWorld()->SpawnActor<ATTWantedSystem>(ATTWantedSystem::StaticClass(), FTransform::Identity, Params);
+	Story = GetWorld()->SpawnActor<ATTStoryDirector>(ATTStoryDirector::StaticClass(), FTransform::Identity, Params);
+	Mission = GetWorld()->SpawnActor<ATTMazeMission>(ATTMazeMission::StaticClass(), FTransform::Identity, Params);
+	Super::StartPlay();
+	StartTime = GetWorld()->GetTimeSeconds();
+}
+
+float ATTGameMode::GetPlayTime() const
+{
+	return GetWorld()->GetTimeSeconds() - StartTime;
+}
+
+ATTPlayerCharacter* ATTGameMode::GetPlayerCharacter() const
+{
+	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	if (!PC)
+	{
+		return nullptr;
+	}
+	APawn* Pawn = PC->GetPawn();
+	if (ATTPlayerCharacter* Character = Cast<ATTPlayerCharacter>(Pawn))
+	{
+		return Character;
+	}
+	if (const ATTVehicle* Vehicle = Cast<ATTVehicle>(Pawn))
+	{
+		return Vehicle->GetPlayerDriver();
+	}
+	return nullptr;
+}
+
+APawn* ATTGameMode::GetPlayerPawn() const
+{
+	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	return PC ? PC->GetPawn() : nullptr;
+}
+
+void ATTGameMode::ShowMessage(const FString& Text, float Seconds, const FLinearColor& Color)
+{
+	MessageText = Text;
+	MessageColor = Color;
+	MessageStart = GetWorld()->GetTimeSeconds();
+	MessageDuration = FMath::Max(0.1f, Seconds);
+}
+
+float ATTGameMode::GetMessageAlpha() const
+{
+	if (MessageText.IsEmpty())
+	{
+		return 0.f;
+	}
+	const float Age = GetWorld()->GetTimeSeconds() - MessageStart;
+	if (Age >= MessageDuration)
+	{
+		return 0.f;
+	}
+	return FMath::Clamp((MessageDuration - Age) / 0.5f, 0.f, 1.f);
+}
+
+void ATTGameMode::OnGateShut()
+{
+	ATTPlayerCharacter* Player = GetPlayerCharacter();
+	if (!Player || !Mission || IsPlayerRespawning())
+	{
+		return;
+	}
+	if (Story)
+	{
+		Story->OnRewind(true);
+	}
+	BeginRespawn(Player, Mission->GetEntranceLocation(), TEXT("THE GATE IS SHUT - TIME REWINDS"), FLinearColor(1.f, 0.7f, 0.25f), 2.2f);
+}
+
+void ATTGameMode::OnPlayerDown(ATTPlayerCharacter* Player)
+{
+	// Already on the way back (the gate was shut a moment ago): that counts once.
+	if (City && !IsPlayerRespawning())
+	{
+		// In the maze the torch pulls the player back to the gate: the next try starts right away.
+		if (Mission && Mission->GetState() != ETTMissionState::Complete && Mission->IsInMaze(Player->GetActorLocation(), 400.f))
+		{
+			if (Story)
+			{
+				Story->OnRewind();
+			}
+			BeginRespawn(Player, Mission->GetEntranceLocation(), TEXT("TIME REWINDS"), FLinearColor(1.f, 0.7f, 0.25f), 2.2f);
+			return;
+		}
+		BeginRespawn(Player, City->GetHospitalLocation(), TEXT("YOU WENT DOWN"), FLinearColor(1.f, 0.55f, 0.3f));
+	}
+}
+
+void ATTGameMode::RestartVault()
+{
+	ATTPlayerCharacter* Player = GetPlayerCharacter();
+	if (!Player || !Mission || IsPlayerRespawning() || Player->IsDead() || Mission->GetState() == ETTMissionState::Complete)
+	{
+		return;
+	}
+	if (Story)
+	{
+		Story->ClearRewinds();
+	}
+	if (Wanted)
+	{
+		Wanted->Clear(false);
+	}
+	// Move first: the new box and pickups may appear exactly where the player stands.
+	Player->RespawnAt(Mission->GetEntranceLocation(), 0.f);
+	Mission->RestartRun();
+}
+
+void ATTGameMode::UpdateMenus()
+{
+	ATTPlayerController* Controls = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController());
+	UTTProfile* Profile = Story ? Story->GetProfile() : nullptr;
+	if (!Controls || !Profile || !Controls->GetPawn())
+	{
+		return;
+	}
+	if (!bMenuShown)
+	{
+		bMenuShown = true;
+		Story->ApplySettings();
+		if (Profile->bSkipIntro)
+		{
+			Story->StartGame();
+			return;
+		}
+		Story->ShowTitle();
+		Controls->Menu.Open(Profile->GetAudience() == TTStory::Audience::Unknown ? ETTScreen::Age : ETTScreen::Title);
+	}
+	else if (Profile->bAskAge && Profile->GetAudience() != TTStory::Audience::Unknown && Controls->GetIdleSeconds() > 180.0)
+	{
+		Profile->SetAudience(TTStory::Audience::Unknown);
+		if (Controls->Menu.IsOpen())
+		{
+			Controls->Menu.Close();
+		}
+		Story->ApplyMode();
+		Controls->Menu.Open(ETTScreen::Age);
+	}
+}
+
+void ATTGameMode::OnPlayerArrested(ATTPlayerCharacter* Player)
+{
+	if (City)
+	{
+		BeginRespawn(Player, City->GetStationLocation(), TEXT("ARRESTED"), FLinearColor(0.35f, 0.55f, 1.f));
+		if (Story)
+		{
+			Story->OnArrested();
+		}
+	}
+}
+
+void ATTGameMode::BeginRespawn(ATTPlayerCharacter* Player, const FVector& Where, const FString& Text, const FLinearColor& Color, float Seconds)
+{
+	if (!Player || IsPlayerRespawning())
+	{
+		return;
+	}
+	// Leave any vehicle first so input is only ever disabled on the character.
+	if (Player->IsInVehicle())
+	{
+		Player->ExitVehicle();
+	}
+	RespawnTarget = Player;
+	RespawnLocation = Where;
+	RespawnTimer = Seconds;
+	ShowMessage(Text, Seconds, Color);
+	if (APlayerController* PC = Player->GetOwningPlayerController())
+	{
+		if (APawn* Pawn = PC->GetPawn())
+		{
+			Pawn->DisableInput(PC);
+		}
+	}
+}
+
+void ATTGameMode::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	UpdateMenus();
+	if (RespawnTimer <= 0.f)
+	{
+		return;
+	}
+	RespawnTimer -= DeltaSeconds;
+	if (RespawnTimer > 0.f)
+	{
+		return;
+	}
+	RespawnTimer = 0.f;
+	if (Wanted)
+	{
+		Wanted->Clear(false);
+	}
+	if (ATTPlayerCharacter* Player = RespawnTarget.Get())
+	{
+		Player->RespawnAt(RespawnLocation, 0.f);
+		if (APlayerController* PC = Player->GetOwningPlayerController())
+		{
+			if (APawn* Pawn = PC->GetPawn())
+			{
+				Pawn->EnableInput(PC);
+			}
+		}
+	}
+	if (Mission && Mission->GetState() != ETTMissionState::Complete)
+	{
+		// Same maze, fresh crew and the box back in its cell. After the player has left: somebody who still stands there would take it.
+		Mission->ResetRun();
+	}
+
+	RespawnTarget.Reset();
+}

@@ -1,0 +1,76 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "InputCoreTypes.h"
+
+class ATTPlayerController;
+class ATTStoryDirector;
+class UTTProfile;
+
+enum class ETTScreen : uint8
+{
+	None,
+	Age,       // year of birth and country
+	Advice,    // what the game contains and which mode is used
+	Title,
+	Pause,
+	Settings,
+	Controls,
+	Ratings,   // the ages the author recommends per region
+	Credits,   // who made it, notices of others
+};
+
+struct FTTMenuItem
+{
+	FString Label;
+	FString Value;
+	/** 0 = pressed, -1 / +1 = changed with left / right. */
+	TFunction<void(int32)> Act;
+	bool bAdjustable = false;
+	/** Written by the HUD, used for the mouse. */
+	FBox2D Rect = FBox2D(ForceInit);
+};
+
+/**
+ * All menus: works with keyboard, mouse and gamepad. The HUD draws what this class holds. The pointer is
+ * drawn by the game as well, so that it also works in the browser, where the mouse is captured.
+ */
+class FTTMenu
+{
+public:
+	void Init(ATTPlayerController* InOwner) { Owner = InOwner; }
+
+	static const TCHAR* DifficultyLabel() { return TEXT("DIFFICULTY"); }
+	void Open(ETTScreen New);
+	void Close();
+	void Back();
+	bool IsOpen() const { return Screen != ETTScreen::None; }
+	ETTScreen GetScreen() const { return Screen; }
+
+	void HandleKey(const FKey& Key, EInputEvent Event, float Amount);
+
+	TArray<FTTMenuItem> Items;
+	int32 Selected = 0;
+	FVector2D Pointer = FVector2D(-1.0, -1.0);
+	FVector2D ViewSize = FVector2D(1920.0, 1080.0);
+	bool bPointerUsed = false;
+
+	/** Digits of the year typed so far. Cleared as soon as the age group is known. */
+	FString Year;
+	FString Note;
+
+private:
+	void Build();
+	void Move(int32 Step);
+	void Act(int32 Direction);
+	void ConfirmAge();
+	void ChangeYear(int32 Step);
+	void Sound(const TCHAR* Name) const;
+	ATTStoryDirector* Story() const;
+	UTTProfile* Profile() const;
+
+	ATTPlayerController* Owner = nullptr;
+	ETTScreen Screen = ETTScreen::None;
+	TArray<ETTScreen> History;
+	bool bStickReady = true;
+};

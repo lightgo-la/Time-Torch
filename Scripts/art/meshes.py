@@ -1,0 +1,543 @@
+"""Original meshes of Time Torch, modelled in code with Geometry Script. Units: cm, X forward, Z up."""
+import math
+import random
+import heads
+import unreal
+
+G = unreal
+ROOT = '/Game/TT/Meshes'
+PRIM, EDIT, NORM = G.GeometryScript_Primitives, G.GeometryScript_MeshEdits, G.GeometryScript_Normals
+CENTER = G.GeometryScriptPrimitiveOriginMode.CENTER
+BASE = G.GeometryScriptPrimitiveOriginMode.BASE
+MAT = lambda n: unreal.load_asset(f'/Game/TT/Materials/{n}')
+V = lambda x, y, z: unreal.Vector(x, y, z)
+
+PAINTED, METAL, LAMP = 1.0, 0.5, 0.0
+
+
+def xf(loc=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1)):
+    """rot = (roll, pitch, yaw) in degrees."""
+    return unreal.Transform(V(*loc), unreal.Rotator(*rot), V(*scale))
+
+
+class Model:
+    """Collects parts. Every part has a material slot, a vertex colour and a finish (vertex alpha)."""
+
+    def __init__(self):
+        self.mesh = unreal.DynamicMesh()
+
+    def _add(self, part, color, finish, slot, smooth_angle):
+        opt, split = G.GeometryScriptCalculateNormalsOptions(), G.GeometryScriptSplitNormalsOptions()
+        split.set_editor_property('split_by_opening_angle', True)
+        split.set_editor_property('opening_angle_deg', smooth_angle)
+        split.set_editor_property('split_by_face_group', False)
+        NORM.compute_split_normals(part, split, opt)
+        G.GeometryScript_VertexColors.set_mesh_constant_vertex_color(part, unreal.LinearColor(*color, finish), G.GeometryScriptColorFlags(), True)
+        G.GeometryScript_Materials.enable_material_i_ds(part)
+        if slot:
+            G.GeometryScript_Materials.remap_material_i_ds(part, 0, slot)
+        EDIT.append_mesh(self.mesh, part, xf())
+
+    def add(self, build, color=(.5, .5, .5), finish=PAINTED, slot=0, smooth=35):
+        part = unreal.DynamicMesh()
+        build(part, G.GeometryScriptPrimitiveOptions())
+        self._add(part, color, finish, slot, smooth)
+        return self
+
+    def box(self, size, loc, color=(.5, .5, .5), finish=PAINTED, slot=0, bevel=0.0, rot=(0, 0, 0)):
+        def build(p, o):
+            PRIM.append_box(p, o, xf(loc, rot), *size, origin=CENTER)
+            if bevel:
+                b = G.GeometryScriptMeshBevelOptions()
+                b.set_editor_property('bevel_distance', bevel)
+                b.set_editor_property('subdivisions', 2)
+                G.GeometryScript_MeshModeling.apply_mesh_polygroup_bevel(p, b)
+        return self.add(build, color, finish, slot, 50)
+
+    def cyl(self, r, h, loc, color=(.5, .5, .5), finish=PAINTED, slot=0, rot=(0, 0, 0), top=None, steps=20):
+        return self.add(lambda p, o: PRIM.append_cone(p, o, xf(loc, rot), r, r if top is None else max(top, .05), h, steps, 0, True, BASE), color, finish, slot)
+
+    def ball(self, r, loc, color=(.5, .5, .5), finish=PAINTED, slot=0, scale=(1, 1, 1), steps=8):
+        return self.add(lambda p, o: PRIM.append_sphere_box(p, o, xf(loc, (0, 0, 0), scale), r, steps, steps, steps, CENTER), color, finish, slot, 80)
+
+    def loft(self, stations, color=(.5, .5, .5), finish=PAINTED, slot=0, n=28, power=4.0, cut=None, smooth=38):
+        """Skins a car-body-like shape through stations (x, z_bottom, z_top, half_width[, half_width_at_top])."""
+        verts, tris = [], []
+        for st in stations:
+            x, zb, zt, hw = st[:4]
+            tw = st[4] if len(st) > 4 else hw
+            for k in range(n):
+                a = 2 * math.pi * (k + .5) / n
+                c, s = math.cos(a), math.sin(a)
+                cy = math.copysign(abs(c) ** (2 / power), c)
+                cz = math.copysign(abs(s) ** (2 / power), s)
+                w = hw + (tw - hw) * (cz * .5 + .5)
+                verts.append((x, cy * w, (zb + zt) / 2 + cz * (zt - zb) / 2))
+        m = len(stations)
+        for i in range(m - 1):
+            for k in range(n):
+                a, b = i * n + k, i * n + (k + 1) % n
+                c, d = a + n, b + n
+                tris += [(a, c, b), (b, c, d)]   # Unreal is left-handed: clockwise seen from outside
+        for i, flip in ((0, True), (m - 1, False)):
+            x, zb, zt = stations[i][0], stations[i][1], stations[i][2]
+            verts.append((x, 0, (zb + zt) / 2))
+            for k in range(n):
+                a, b = i * n + k, i * n + (k + 1) % n
+                tris.append((len(verts) - 1, a, b) if flip else (len(verts) - 1, b, a))
+
+        def build(p, o):
+            add_buffers(p, verts, tris)
+            for tool in cut or []:
+                t = unreal.DynamicMesh()
+                tool(t, G.GeometryScriptPrimitiveOptions())
+                G.GeometryScript_MeshBooleans.apply_mesh_boolean(p, xf(), t, xf(), G.GeometryScriptBooleanOperation.SUBTRACT, G.GeometryScriptMeshBooleanOptions())
+        return self.add(build, color, finish, slot, smooth)
+
+    def save(self, name, materials=('M_Prop',), collision=False, nanite=False):
+        o = G.GeometryScriptCreateNewStaticMeshAssetOptions()
+        o.set_editor_property('enable_recompute_normals', False)
+        o.set_editor_property('enable_recompute_tangents', True)
+        o.set_editor_property('enable_collision', collision)
+        o.set_editor_property('enable_nanite', nanite)
+        asset, _ = G.GeometryScript_NewAssetUtils.create_new_static_mesh_asset_from_mesh(self.mesh, f'{ROOT}/{name}', o)
+        if not asset:
+            raise RuntimeError(f'could not create {name}')
+        if collision:
+            c = G.GeometryScriptCollisionFromMeshOptions()
+            c.set_editor_property('method', G.GeometryScriptCollisionGenerationMethod.ALIGNED_BOXES)
+            G.GeometryScript_Collision.set_static_mesh_collision_from_mesh(self.mesh, asset, c)
+        slots = []
+        for i, m in enumerate(materials):
+            s = unreal.StaticMaterial()
+            s.set_editor_property('material_interface', MAT(m))
+            s.set_editor_property('material_slot_name', f'Slot{i}')
+            slots.append(s)
+        asset.set_editor_property('static_materials', slots)
+        unreal.EditorAssetLibrary.save_loaded_asset(asset)
+        unreal.log(f'TTART mesh {name}: {asset.get_num_triangles(0)} triangles')
+        return asset
+
+
+def add_buffers(p, verts, tris, normals=None, colors=None):
+    b = G.GeometryScriptSimpleMeshBuffers()
+    b.set_editor_property('vertices', [V(*v) for v in verts])
+    b.set_editor_property('triangles', [unreal.IntVector(*t) for t in tris])
+    b.set_editor_property('uv0', [unreal.Vector2D(v[0] * .01, v[2] * .01) for v in verts])
+    if normals:
+        b.set_editor_property('normals', [V(*n) for n in normals])
+    if colors:
+        b.set_editor_property('vertex_colors', [unreal.LinearColor(*c) for c in colors])
+    EDIT.append_buffers_to_mesh(p, b)
+
+
+# ------------------------------------------------------------------------------------------- nature
+
+def tree(name, seed, height, spread, blobs, leaves):
+    """A tapered trunk with branches and a crown of thousands of small leaves with crown-shaped normals."""
+    rnd = random.Random(seed)
+    m = Model()
+    bark = (.085, .055, .035)
+    m.cyl(17, height * .52, (0, 0, -10), bark, top=10, steps=12)
+    centres = []
+    for i in range(blobs):
+        a = 2.4 * i + rnd.random()
+        ring = 0 if i == 0 else spread * (.42 + .3 * rnd.random())
+        z = height * (.80 if i == 0 else .56 + .26 * rnd.random())
+        r = spread * (.62 if i == 0 else .42 + .16 * rnd.random())
+        centres.append((math.cos(a) * ring, math.sin(a) * ring, z, r))
+        if i:
+            base = (0, 0, height * (.28 + .16 * rnd.random()))
+            d = [centres[-1][k] - base[k] for k in range(3)]
+            ln = math.sqrt(sum(q * q for q in d))
+            pitch, yaw = math.degrees(math.acos(d[2] / ln)), math.degrees(math.atan2(d[1], d[0]))
+            m.cyl(6.5, ln * .9, base, bark, rot=(0, -pitch, yaw), top=2, steps=7)
+    crown = unreal.DynamicMesh()
+    verts, tris, normals, colors = [], [], [], []
+    for _ in range(leaves):
+        cx, cy, cz, r = rnd.choice(centres)
+        u, t = rnd.uniform(-1, 1), rnd.uniform(0, 2 * math.pi)
+        s = math.sqrt(1 - u * u)
+        n = (s * math.cos(t), s * math.sin(t), u)
+        depth = rnd.random() ** .35
+        p = (cx + n[0] * r * depth, cy + n[1] * r * depth, cz + n[2] * r * .8 * depth)
+        if any((p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + ((p[2] - c[2]) / .8) ** 2 < (c[3] * .72) ** 2 for c in centres):
+            continue   # hidden inside the crown
+        size = rnd.uniform(13, 23)
+        a = [rnd.gauss(0, 1) + n[k] * -.2 for k in range(3)]
+        d = sum(a[k] * n[k] for k in range(3)) * .75
+        a = [a[k] - d * n[k] for k in range(3)]
+        la = math.sqrt(sum(q * q for q in a)) or 1
+        a = [q / la for q in a]
+        b = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]]
+        k0 = len(verts)
+        for fa, fb in ((-1, 0), (0, -.46), (1, 0), (0, .46)):
+            verts.append(tuple(p[k] + (a[k] * fa + b[k] * fb) * size for k in range(3)))
+            up = (n[0] * .85, n[1] * .85, n[2] * .85 + .35)
+            lu = math.sqrt(sum(q * q for q in up))
+            normals.append(tuple(q / lu for q in up))
+            shade = min(1, max(0, .25 + .55 * depth * (.5 + .5 * n[2]) + rnd.uniform(0, .2)))
+            colors.append((1, shade, 1, 1))
+        tris += [(k0, k0 + 1, k0 + 2), (k0, k0 + 2, k0 + 3)]
+    add_buffers(crown, verts, tris, normals, colors)
+    G.GeometryScript_Materials.enable_material_i_ds(crown)
+    G.GeometryScript_Materials.remap_material_i_ds(crown, 0, 1)
+    EDIT.append_mesh(m.mesh, crown, xf())
+    for c in centres:
+        m.ball(c[3] * .74, (c[0], c[1], c[2]), (1, .12, 1), slot=1, scale=(1, 1, .8), steps=5)
+    m.save(name, ('M_Prop', 'M_Leaf'))
+
+
+def grass_tuft():
+    rnd = random.Random(5)
+    verts, tris, normals, colors = [], [], [], []
+    for _ in range(46):
+        x, y, a = rnd.gauss(0, 17), rnd.gauss(0, 17), rnd.uniform(0, 6.283)
+        h, w, lean = rnd.uniform(9, 21), rnd.uniform(.8, 1.4), rnd.uniform(2, 9)
+        dx, dy = math.cos(a), math.sin(a)
+        k = len(verts)
+        verts += [(x - dy * w, y + dx * w, -1), (x + dy * w, y - dx * w, -1), (x + dx * lean, y + dy * lean, h)]
+        normals += [(0, 0, 1)] * 3
+        colors += [(1, .15, 1, 1), (1, .15, 1, 1), (1, .95, 1, 1)]
+        tris.append((k, k + 1, k + 2))
+    m = Model()
+    add_buffers(m.mesh, verts, tris, normals, colors)
+    m.save('SM_Grass', ('M_Leaf',))
+
+
+def hedge():
+    """A 2 m piece of clipped hedge, 90 cm high."""
+    rnd = random.Random(9)
+    m = Model()
+    m.box((196, 52, 80), (0, 0, 42), (1, .1, 1), bevel=8)
+    verts, tris, normals, colors = [], [], [], []
+    for _ in range(1500):
+        f = rnd.choice(('x', 'y', 'y', 'z', 'z'))
+        s = rnd.choice((-1, 1))
+        p = [rnd.uniform(-100, 100), rnd.uniform(-28, 28), rnd.uniform(2, 86)]
+        n = [0, 0, 0]
+        if f == 'x': p[0], n[0] = s * 99, s
+        elif f == 'y': p[1], n[1] = s * 27, s
+        else: p[2], n[2] = 84, 1
+        a = [rnd.gauss(0, 1) for _ in range(3)]; b = [rnd.gauss(0, 1) for _ in range(3)]
+        k = len(verts)
+        for fa, fb in ((-4.5, 0), (0, -2.3), (4.5, 0), (0, 2.3)):
+            verts.append(tuple(p[q] + a[q] * fa * .6 + b[q] * fb * .6 for q in range(3)))
+            normals.append((n[0] * .8, n[1] * .8, n[2] * .8 + .5)); colors.append((1, rnd.uniform(.35, .95), 1, 1))
+        tris += [(k, k + 1, k + 2), (k, k + 2, k + 3)]
+    add_buffers(m.mesh, verts, tris, normals, colors)
+    m.save('SM_Hedge', ('M_Leaf',))
+
+
+# ------------------------------------------------------------------------------------------- street
+
+STEEL, DARK, WARM = (.42, .43, .45), (.035, .038, .042), (1, .78, .5)
+
+
+def street():
+    m = Model()                                             # street lamp, arm along +X
+    m.cyl(15, 10, (0, 0, 0), DARK, METAL).cyl(8, 60, (0, 0, 8), DARK, METAL, top=6).cyl(5.5, 700, (0, 0, 60), DARK, METAL, top=4)
+    m.box((190, 7, 6), (88, 0, 757), DARK, METAL, bevel=2, rot=(0, 4, 0)).box((74, 24, 8), (176, 0, 763), DARK, METAL, bevel=3)
+    m.box((60, 17, 2), (178, 0, 758), WARM, LAMP)
+    m.save('SM_Lamp')
+
+    m = Model()                                             # bench, seat faces +X
+    for i in range(5): m.box((8.5, 180, 4), (-18 + i * 10, 0, 45), (.32, .17, .075), bevel=1)
+    for i in range(3): m.box((4, 180, 9), (-27 - i * 3, 0, 58 + i * 12), (.32, .17, .075), bevel=1, rot=(0, 14, 0))
+    for y in (-72, 72): m.box((46, 5, 4), (0, y, 41), DARK, METAL).box((5, 5, 41), (18, y, 20), DARK, METAL).box((5, 5, 90), (-26, y, 43), DARK, METAL, rot=(0, 8, 0))
+    m.save('SM_Bench')
+
+    m = Model().cyl(26, 78, (0, 0, 4), (.05, .12, .075), METAL, top=29).cyl(31, 7, (0, 0, 82), DARK, METAL).cyl(20, 2, (0, 0, 89), (.01, .01, .01)).cyl(22, 5, (0, 0, 0), DARK, METAL)
+    for i in range(12):
+        a = i * math.pi / 6
+        m.box((2, 3, 70), (math.cos(a) * 28, math.sin(a) * 28, 43), (.07, .16, .10), METAL, rot=(0, 0, math.degrees(a)))
+    m.save('SM_Bin')
+
+    red = (.55, .035, .025)
+    m = Model().cyl(15, 6, (0, 0, 0), red).cyl(11, 52, (0, 0, 5), red).cyl(14, 4, (0, 0, 56), red).ball(11, (0, 0, 60), red)
+    m.cyl(6, 40, (0, -20, 40), red, rot=(-90, 0, 0)).cyl(7.5, 19, (0, 0, 38), STEEL, METAL, rot=(0, -90, 0)).cyl(4, 6, (0, 0, 70), STEEL, METAL, steps=6)
+    m.save('SM_Hydrant')
+
+    m = Model().box((150, 150, 46), (0, 0, 23), (.33, .32, .30), bevel=5).box((128, 128, 4), (0, 0, 45), (.05, .035, .025))
+    m.save('SM_Planter')
+
+    m = Model().box((200, 120, 110), (0, 0, 62), (.40, .41, .42), METAL, bevel=3)                 # roof unit
+    for x in (-48, 48): m.cyl(42, 8, (x, 0, 116), DARK, METAL).cyl(36, 3, (x, 0, 123), (.12, .12, .13), METAL)
+    for i in range(7): m.box((190, 3, 5), (0, -61, 25 + i * 12), (.18, .18, .19), METAL, rot=(25, 0, 0))
+    m.save('SM_RoofUnit')
+
+    m = Model().cyl(130, 250, (0, 0, 150), (.20, .115, .06)).cyl(140, 80, (0, 0, 400), (.10, .10, .10), METAL, top=8)
+    for z in (180, 260, 350): m.cyl(133, 6, (0, 0, z), DARK, METAL)
+    for x in (-80, 80):
+        for y in (-80, 80): m.box((12, 12, 152), (x, y, 76), DARK, METAL)
+    m.save('SM_WaterTank')
+
+    m = Model().cyl(9, 100, (0, 0, 0), (.75, .48, .04), top=9).ball(9, (0, 0, 100), (.75, .48, .04)).cyl(9.5, 14, (0, 0, 66), (.02, .02, .02)).cyl(13, 4, (0, 0, 0), DARK, METAL)
+    m.save('SM_Bollard', collision=True)
+
+    m = Model().cyl(13, 12, (0, 0, 0), DARK, METAL).cyl(7.5, 590, (0, 0, 10), DARK, METAL, top=6)    # traffic light: lamps face +X, arm along +Y
+    m.box((7, 350, 7), (0, 172, 585), DARK, METAL, bevel=2)
+    for y, z in ((330, 560), (0, 330)):
+        x = 0 if y else 12
+        m.box((20, 34, 96), (x, y, z), (.03, .03, .032), bevel=3).box((3, 48, 110), (x - 9, y, z), (.015, .015, .016), bevel=1)
+        for k, color in enumerate(((1, .03, .01), (1, .5, .02), (.05, 1, .35))):
+            m.cyl(11, 3, (x + 9, y, z + 30 - 30 * k), color, LAMP, rot=(0, -90, 0)).box((13, 25, 1.6), (x + 16, y, z + 42.5 - 30 * k), (.015, .015, .016))
+            for s in (-1, 1): m.box((11, 1.4, 12), (x + 15, y + s * 12, z + 37 - 30 * k), (.015, .015, .016))
+    m.save('SM_Signal', ('M_Signal',))
+
+    m = Model()                                             # bus shelter, opens towards +X
+    for y in (-190, 190): m.box((8, 8, 250), (-55, y, 125), DARK, METAL).box((8, 8, 250), (45, y, 125), DARK, METAL)
+    m.box((150, 420, 10), (0, 0, 254), DARK, METAL, bevel=2).box((3, 372, 190), (-57, 0, 130), slot=1)
+    m.box((110, 4, 190), (0, 194, 130), slot=1).box((40, 250, 5), (-32, 0, 46), (.32, .17, .075), bevel=1).box((4, 10, 46), (-32, 0, 23), DARK, METAL)
+    m.box((120, 12, 18), (0, -120, 244), (.05, .25, .75), LAMP)
+    m.save('SM_BusStop', ('M_Prop', 'M_Glass'))
+
+    m = Model().box((100, 100, 100), (0, 0, 0), (1, 1, 1), bevel=6)
+    m.save('SM_Box', ('M_Solid',))
+
+
+def house(name, wall, roof, size, floors, garage):
+    """Small house for the suburbs: gable roof along X, seen from a distance only."""
+    w, d = size
+    h = 290 * floors
+    m = Model().box((w, d, h), (0, 0, h / 2), wall)
+    rise, over = d * .42, 45
+    a, b = w / 2 + over, d / 2 + over
+    verts = [(-a, -b, h - 15), (a, -b, h - 15), (a, 0, h + rise), (-a, 0, h + rise), (-a, b, h - 15), (a, b, h - 15)]
+    tris = [(0, 2, 1), (0, 3, 2), (3, 5, 2), (3, 4, 5), (0, 4, 3), (1, 2, 5), (0, 1, 5), (0, 5, 4)]
+    m.add(lambda p, o: add_buffers(p, verts, tris), roof, smooth=10)
+    m.box((70, 70, 150), (w * .28, d * .12, h + rise * .8), (.30, .16, .11))
+    for f in range(floors):
+        for x in (-.32, 0, .32):
+            for s in (-1, 1):
+                if not (f == 0 and x == 0 and s == 1): m.box((120, 6, 125), (x * w, s * d / 2, 165 + 290 * f), slot=1).box((140, 8, 12), (x * w, s * d / 2, 95 + 290 * f), (.72, .71, .68))
+        for s in (-1, 1): m.box((6, 130, 125), (s * w / 2, 0, 165 + 290 * f), slot=1)
+    m.box((105, 10, 215), (0, d / 2, 107), (.20, .10, .06))
+    if garage: m.box((400, d * .8, 270), (w / 2 + 190, 0, 135), wall).box((430, d * .8 + 40, 25), (w / 2 + 190, 0, 280), roof).box((290, 10, 215), (w / 2 + 190, d * .4, 108), (.55, .55, .53))
+    m.save(name, ('M_Prop', 'M_Glass'))
+
+
+# ------------------------------------------------------------------------------------------- cars
+
+def car(name, body, cabin, pillars, roof, length, width, wheels=(138, -138), lamp_z=74, grille=True, sign=False, tail=None, window=None):
+    """Slots: 0 paint, 1 glass, 2 trim (vertex colours)."""
+    black = (.012, .012, .014)
+    arches = []
+    for x in wheels:
+        for s in (-1, 1):
+            arches.append(lambda p, o, x=x, s=s: PRIM.append_cylinder(p, o, xf((x, s * (width / 2 + 12), 35), (90, 0, 0)), 43, 70, 28, 0, True, CENTER))
+    m = Model()
+    m.loft(body, cut=arches, power=5.2)
+    m.loft(cabin, slot=1, power=4.6)
+    for st in pillars: m.loft(st, power=4.6)
+    if roof: m.loft(roof, power=5)
+    if window: m.loft([(x, window[2], hi, a - 11, b - 11) for x, lo, hi, a, b in pillar(*window[:2], cabin, 2.6)], slot=1, power=7)   # rear window
+    # underbody and arch liners
+    m.box((length * .84, width * .62, 22), (0, 0, 30), black, slot=2)
+    for x in wheels: m.box((92, width * .66, 44), (x, 0, 50), black, slot=2)
+    front, rear = length / 2, tail or -length / 2
+    for s in (-1, 1):
+        m.box((16, 40, 11), (front - 10, s * (width * .5 - 30), lamp_z), (1, .95, .86), LAMP, 2, bevel=3, rot=(0, 0, s * 16))
+        if tail:                                            # van: tall lamps beside two doors with windows
+            m.box((5, 10, 44), (rear + 1, s * (width * .5 - 18), lamp_z + 22), (.75, .012, .008), LAMP, 2, bevel=2)
+            m.box((3, 52, 46), (rear - .3, s * 32, 156), (.02, .025, .03), METAL, 2, bevel=1.2).box((2.4, 1.2, 130), (rear - .4, 0, 122), black, slot=2).box((4, 14, 3), (rear - 1, s * 10, 112), black, slot=2, bevel=1)
+        else: m.box((9, 42, 12), (rear + 5, s * (width * .5 - 29), lamp_z + 9), (.75, .012, .008), LAMP, 2, bevel=2, rot=(0, 0, -s * 10))
+        m.box((15, 20, 13), (62, s * (width * .5 + 8), 101), black, slot=2, bevel=4).box((16, 2, 3), (-8, s * (width * .5 + .2), 82), (.5, .5, .52), METAL, 2, bevel=.8)
+        m.box((length * .5, 4, 9), (0, s * (width * .5 - 3), 27), black, slot=2, bevel=1.5)
+    if grille:
+        m.box((8, width * .48, 15), (front - 3, 0, lamp_z - 16), black, slot=2, bevel=2)
+        for i in range(4): m.box((2, width * .46, 1.2), (front + 1.4, 0, lamp_z - 21 + i * 3.4), (.5, .5, .52), METAL, 2)
+    m.box((12, width * .80, 13), (front - 6, 0, 40), black, slot=2, bevel=3).box((12, width * .80, 13), (rear + 6, 0, 43), black, slot=2, bevel=3)
+    m.box((1.5, 46, 12), (rear + .2, 0, 62), (.78, .78, .74), slot=2).box((1.5, 46, 12), (front + .8, 0, 41), (.78, .78, .74), slot=2)
+    if sign: m.box((24, 62, 16), (-20, 0, 157), (1, .72, .2), LAMP, 2, bevel=4).box((28, 66, 3), (-20, 0, 148), black, slot=2)
+    m.save(name, ('M_Paint', 'M_Glass', 'M_Prop'))
+
+
+def pillar(x0, x1, cabin, grow=1.2):
+    """A painted band over the cabin glass between two x positions."""
+    def at(x):
+        for a, b in zip(cabin, cabin[1:]):
+            if a[0] <= x <= b[0]:
+                t = (x - a[0]) / (b[0] - a[0])
+                return [p + (q - p) * t for p, q in zip(a, b)]
+        return list(cabin[-1])
+    out = []
+    for x in sorted({x0, x1, *[s[0] for s in cabin if x0 < s[0] < x1]}):
+        s = at(x)
+        out.append((x, s[1], s[2] + grow, s[3] + grow, s[4] + grow))
+    return out
+
+
+def cars():
+    sedan = [(-226, 44, 78, 66), (-220, 34, 92, 80), (-200, 27, 99, 89), (-150, 23, 102, 92), (-60, 21, 99, 93), (60, 21, 97, 93), (130, 23, 92, 92), (180, 27, 85, 89), (212, 32, 76, 82), (226, 42, 66, 68)]
+    cab = [(-176, 92, 98, 74, 72), (-140, 90, 124, 80, 68), (-100, 90, 142, 82, 64), (-50, 90, 148, 83, 63), (0, 90, 146, 83, 63), (36, 90, 136, 82, 64), (72, 88, 116, 80, 68), (104, 86, 92, 76, 74)]
+    bands = [pillar(-176, -108, cab), pillar(-30, -20, cab), pillar(34, 41, cab)]
+    roof = [(-112, 134, 143, 62), (-100, 138, 146, 64), (-50, 142, 151, 64), (0, 141, 149.5, 64), (30, 134, 141, 63), (38, 131, 137, 61)]
+    car('SM_Sedan', sedan, cab, bands, roof, 452, 186, window=(-160, -117, 107))
+    car('SM_Taxi', sedan, cab, bands, roof, 452, 186, sign=True, window=(-160, -117, 107))
+
+    hatch = [(-196, 44, 82, 66), (-190, 34, 98, 80), (-172, 27, 104, 88), (-110, 23, 104, 90), (0, 21, 101, 91), (100, 23, 97, 90), (160, 27, 90, 87), (190, 32, 80, 80), (204, 42, 70, 66)]
+    cab = [(-186, 96, 112, 74, 70), (-172, 94, 136, 78, 66), (-130, 94, 152, 80, 64), (-60, 94, 157, 81, 63), (0, 94, 154, 81, 63), (34, 92, 142, 80, 64), (70, 90, 120, 78, 67), (98, 88, 96, 74, 72)]
+    car('SM_Hatch', hatch, cab, [pillar(-186, -140, cab), pillar(-52, -42, cab), pillar(30, 38, cab)],
+        [(-168, 138, 146, 60), (-130, 146, 155, 64), (-60, 151, 160, 64), (0, 149, 157, 64), (26, 142, 149, 62), (34, 138, 145, 60)], 400, 182, wheels=(128, -122), lamp_z=78, window=(-185, -170, 109))
+
+    suv = [(-222, 50, 96, 70), (-216, 38, 112, 84), (-196, 32, 118, 92), (-120, 30, 120, 95), (0, 28, 118, 95), (110, 30, 114, 95), (180, 34, 108, 92), (212, 40, 98, 86), (224, 50, 84, 72)]
+    cab = [(-212, 112, 128, 80, 76), (-200, 110, 160, 84, 72), (-150, 110, 174, 86, 70), (-50, 110, 178, 87, 70), (10, 110, 175, 87, 70), (48, 108, 160, 86, 71), (84, 106, 130, 84, 75), (104, 104, 110, 80, 78)]
+    car('SM_SUV', suv, cab, [pillar(-212, -196, cab), pillar(-120, -108, cab), pillar(-34, -22, cab), pillar(44, 52, cab)],
+        [(-200, 158, 168, 68), (-150, 168, 178, 70), (-50, 173, 183, 71), (10, 170, 180, 71), (42, 160, 168, 69), (50, 156, 163, 67)], 446, 190, lamp_z=92, window=(-211, -194, 124))
+
+    van = [(-232, 46, 196, 84), (-228, 34, 210, 92), (-200, 30, 216, 96), (40, 28, 216, 96), (70, 28, 206, 96), (84, 28, 124, 96), (150, 30, 112, 94), (196, 34, 100, 88), (212, 44, 84, 74)]
+    cab = [(44, 110, 204, 93, 88), (70, 108, 200, 93, 87), (104, 106, 158, 91, 87), (136, 104, 112, 88, 86)]
+    car('SM_Van', van, cab, [pillar(44, 58, cab, 4), pillar(88, 94, cab, 1.4)], None, 440, 192, lamp_z=84, tail=-232)
+
+
+def wheel():
+    """Tyre and five-spoke rim. Axis along Y, outside towards +Y, radius 35."""
+    m = Model()
+    prof = [(22, -11), (33, -11.5), (34.6, -9.5), (35, -6), (35, 6), (34.6, 9.5), (33, 11.5), (22, 11)]
+    n, verts, tris = 36, [], []
+    for i in range(n):
+        a = 2 * math.pi * i / n
+        verts += [(math.cos(a) * r, y, math.sin(a) * r) for r, y in prof]
+    k = len(prof)
+    for i in range(n):
+        for j in range(k):
+            a, b = i * k + j, i * k + (j + 1) % k
+            c, d = ((i + 1) % n) * k + j, ((i + 1) % n) * k + (j + 1) % k
+            tris += [(a, c, b), (b, c, d)]
+    m.add(lambda p, o: add_buffers(p, verts, tris), (.014, .014, .015), smooth=45)
+    m.cyl(23.5, 3, (0, 8.6, 0), (.03, .03, .033), METAL, rot=(90, 0, 0), steps=30)
+    m.cyl(23.4, 2, (0, -9, 0), (.02, .02, .02), rot=(90, 0, 0), steps=30)
+    for i in range(5):
+        a = 72 * i
+        r = math.radians(a)
+        m.box((19, 4, 5.4), (math.cos(r) * 13, 10, math.sin(r) * 13), (.55, .56, .58), METAL, bevel=1.2, rot=(0, a, 0))
+    m.add(lambda p, o: PRIM.append_torus(p, o, xf((0, 11.6, 0), (90, 0, 0)), G.GeometryScriptRevolveOptions(), 22.6, 1.5, 36, 8, CENTER), (.55, .56, .58), METAL)
+    m.cyl(4.6, 4, (0, 13, 0), (.50, .51, .53), METAL, rot=(90, 0, 0))
+    m.save('SM_Wheel')
+
+
+def people_props():
+    m = Model()                                             # cap: origin = crown of the head, visor towards +X
+    m.add(lambda p, o: PRIM.append_sphere_box(p, o, xf((0, 0, -4), (0, 0, 0), (1.12, 1, .82)), 10.6, 9, 9, 9, CENTER), (1, 1, 1), smooth=80)
+    m.box((11, 15, 1.2), (14, 0, -6), (1, 1, 1), bevel=.5, rot=(0, -10, 0))
+    m.save('SM_Cap', ('M_Solid',))
+
+    m = Model().box((11, 46, 5), (0, 0, 0), (.02, .02, .022), bevel=1.5)                         # police light bar (lamps are separate)
+    m.box((24, 120, 4), (0, 0, -4), (.03, .03, .035), METAL, bevel=1)
+    m.save('SM_LightBar')
+
+    gold, dark = (.95, .52, .06), (.05, .045, .04)
+    m = Model().box((80, 54, 40), (0, 0, 0), (.06, .06, .07), METAL, bevel=3)                    # the Bitcoin vault case
+    for x in (-30, 30): m.box((7, 57, 43), (x, 0, 0), gold, METAL, bevel=1)
+    for x in (-39, 39):
+        for y in (-26, 26): m.box((6, 6, 44), (x, y, 0), gold, METAL, bevel=1.5)
+    m.box((82, 56, 2.4), (0, 0, 8), (1, .55, .08), LAMP).box((16, 4, 12), (0, 28, 6), gold, METAL, bevel=1).box((26, 3, 5), (0, 0, 24), dark, METAL, bevel=1)
+    m.save('SM_Vault')
+
+    m = Model().cyl(26, 4, (0, 0, -2), gold, METAL, steps=40).cyl(21, 5, (0, 0, -2.5), (.30, .13, .015), METAL, steps=40)   # coin with a B
+    for s in (-1, 1):
+        z, ink = 3 * s, (1, .62, .16)
+        m.box((4, 26, 2), (-6, 0, z), ink, LAMP)                                              # an upright B with the two ticks
+        for y in (-11, 0, 11): m.box((13, 3.6, 2), (0, y, z), ink, LAMP)
+        for y in (-5.5, 5.5): m.box((3.8, 8.5, 2), (7, y, z), ink, LAMP)
+        for y in (-14.5, 14.5):
+            for x in (-2.5, 3): m.box((2.4, 4, 2), (x, y, z), ink, LAMP)
+    m.save('SM_Coin')
+
+    m = Model().box((50, 34, 28), (0, 0, 0), (.055, .065, .05), METAL, bevel=2.5).box((51, 7, 29), (0, 0, 0), (.02, .02, .02), METAL, bevel=1)
+    m.box((6, 35.4, 5), (-14, 0, 6), STEEL, METAL).box((6, 35.4, 5), (14, 0, 6), STEEL, METAL)
+    m.save('SM_AmmoCase')
+    m = Model().box((46, 32, 26), (0, 0, 0), (.82, .82, .80), bevel=4)
+    for s in (-1, 1): m.box((18, 1, 6), (0, s * 16.2, 0), (.75, .02, .02)).box((6, 1, 18), (0, s * 16.2, 0), (.75, .02, .02))
+    m.box((18, 6, 1), (0, 0, 13.2), (.75, .02, .02)).box((6, 18, 1), (0, 0, 13.2), (.75, .02, .02)).box((16, 4, 4), (0, 0, 15), DARK, bevel=1)
+    m.save('SM_MedKit')
+
+    m = Model().cyl(2.0, 40, (0, 0, -20), (.10, .06, .035), top=2.9, steps=10).cyl(4.4, 9, (0, 0, 18), gold, METAL, top=5.6, steps=14).ball(4.8, (0, 0, 30), (1, .62, .18), LAMP, scale=(1, 1, 1.5))
+    m.save('SM_Torch')                                      # the Time Torch
+
+    blue = (.10, .75, 1.0)
+    m = Model().box((34, 3, 22), (0, 0, 0), (.06, .07, .09), METAL, bevel=1).box((35, 3.4, 3), (0, 0, 5), blue, LAMP)        # key card
+    m.box((8, 3.6, 7), (-9, 0, -4), gold, METAL, bevel=.6)
+    for k in range(3): m.box((11, 3.5, 1.4), (7, 0, -2 - 3 * k), blue, LAMP)
+    m.save('SM_KeyCard')
+
+    m = Model()                                             # a third of the coin with a broken edge
+    edge = [(0, 0)] + [(26 * math.cos(math.radians(t)), 26 * math.sin(math.radians(t))) for t in range(30, 151, 8)]
+    edge[0] = (1.5, -2)
+    def wedge(p, o, z0=-3, z1=3):
+        n = len(edge)
+        v = [(x, 0 * z0 + z0, y - 13) for x, y in edge] + [(x, z1, y - 13) for x, y in edge]
+        t = []
+        for k in range(1, n - 1): t += [(0, k, k + 1), (n, n + k + 1, n + k)]
+        for k in range(n):
+            j = (k + 1) % n
+            t += [(k, n + k, j), (j, n + k, n + j)]
+        add_buffers(p, v, t)
+    m.add(wedge, gold, METAL, smooth=20)
+    for s in (-1, 1): m.box((20, 1, 3), (0, s * 3.4, 3), (1, .62, .16), LAMP).box((3, 1, 9), (3, s * 3.4, -1), (1, .62, .16), LAMP)
+    m.save('SM_CoinPiece')
+
+
+def machines():
+    """Parts of the guard machines, modelled on the mannequin's reference pose: X to the side, +Y to the front, Z up."""
+    dark, steel, shell = (.03, .033, .04), (.22, .23, .25), (.60, .62, .65)
+    for name, plate, trim, boss in (('SM_Android_Head', shell, steel, False), ('SM_Android_Boss', (.05, .05, .055), gold_trim(), True)):
+        m = Model()                                         # pivot 165 cm up, as the human heads; slot 1 = light
+        for k in range(5): m.cyl(4.6 - .1 * k, 1.5, (0, -2.4, -18 + 2.3 * k), dark if k % 2 else steel, METAL)
+        m.cyl(1.0, 13, (2.9, 2.0, -17), steel, METAL).cyl(1.0, 13, (-2.9, 2.0, -17), steel, METAL)
+        m.ball(1, (0, -1.4, 2.6), dark, METAL, scale=(7.2, 8.9, 8.8), steps=12)                               # skull
+        m.ball(1, (0, -1.7, 4.0), plate, scale=(7.35, 9.0, 8.3), steps=12)                                    # dome
+        m.ball(1, (0, 0.2, -3.2), plate, scale=(5.9, 7.6, 6.2), steps=12)                                     # jaw
+        m.ball(1, (0, .35, 1.3), (.004, .004, .005), METAL, scale=(7.55, 9.1, 2.5), steps=12)                 # black band with the eye slit
+        m.ball(1, (0, .5, 1.45), slot=1, scale=(7.4, 9.35, .62), steps=12)
+        m.box((4.4, 2.0, 3.6), (0, 6.9, -6.0), dark, METAL, bevel=.5)                                         # speaker
+        for k in range(3): m.box((3.6, 2.4, .35), (0, 7.0, -4.9 - 1.1 * k), steel, METAL)
+        for s in (-1, 1):
+            m.cyl(3.1, 1.7, (s * 6.5, -1.6, .4), steel, METAL, rot=(0, s * -90, 0)).cyl(2.2, .5, (s * 8.1, -1.6, .4), slot=1, rot=(0, s * -90, 0)).cyl(1.5, .8, (s * 8.1, -1.6, .4), dark, METAL, rot=(0, s * -90, 0))
+            m.box((.5, 9, .5), (s * 4.0, -2, 10.4), dark, METAL)
+        m.cyl(.28, 8.5, (8.1, -3.0, 1.5), steel, METAL).ball(.55, (8.1, -3.0, 10.2), slot=1)                  # aerial
+        m.box((1.5, 15, 1.4), (0, -2.2, 12.0), trim, METAL, bevel=.4)
+        if boss:
+            for s in (-1, 0, 1): m.box((.8, 11, 5.5), (s * 3.2, -3.4, 13.6 - abs(s) * 1.0), trim, METAL, bevel=.3, rot=(0, 0, 0))
+            m.box((6.5, 1.0, 1.0), (0, 8.6, 4.9), trim, METAL, bevel=.3)
+        m.save(name, ('M_Prop', 'M_Solid'))
+
+        tail = '_Boss' if boss else ''
+        grow = 1.18 if boss else 1
+        m = Model()                                         # shoulder: pivot = the joint, +X outwards
+        m.ball(1, (2.2, 0, 1.2), plate, scale=(8.3 * grow, 8.2 * grow, 7.2 * grow), steps=12).ball(1, (2.4, 0, .2), dark, METAL, scale=(8.7 * grow, 7.4 * grow, 5.4 * grow), steps=12)
+        m.box((9 * grow, 3, 1.2), (4.2, 0, 7.4 * grow), trim, METAL, bevel=.4).cyl(1.5, .9, (5.4, 7.4 * grow, .6), slot=1, rot=(-90, 0, 0))
+        m.save('SM_Android_Shoulder' + tail, ('M_Prop', 'M_Solid'))
+
+        m = Model()                                         # chest and back: pivot = 130 cm up
+        m.cyl(5.6, 2.2, (0, 10.6, 3.5), steel, METAL, rot=(-90, 0, 0), top=4.6, steps=28).cyl(3.6, .5, (0, 12.7, 3.5), slot=1, rot=(-90, 0, 0), steps=28).cyl(1.5, .8, (0, 12.7, 3.5), dark, METAL, rot=(-90, 0, 0))
+        m.box((24, 8, 24), (0, -14.0, 4), plate, bevel=2.5).box((14, 3, 20), (0, -18.0, 4), dark, METAL, bevel=1)
+        for k in range(4): m.box((10, 1, 1.0), (0, -19.7, -2 + 4 * k), slot=1)
+        for s in (-1, 1): m.cyl(2.6, 22, (s * 9.2, -18.0, -7), steel, METAL).cyl(2.9, 2, (s * 9.2, -18.0, 12), trim, METAL)
+        m.save('SM_Android_Chest' + tail, ('M_Prop', 'M_Solid'))
+
+
+def gold_trim():
+    return (.95, .55, .08)
+
+
+def people_heads():
+    for name in heads.HEADS:
+        verts, tris, normals, colors = heads.build(name)
+        m = Model()
+        part = unreal.DynamicMesh()
+        add_buffers(part, [(x, y, z - heads.CENTRE_Z) for x, y, z in verts], tris, normals, colors)   # pivot inside the head
+        G.GeometryScript_Materials.enable_material_i_ds(part)
+        EDIT.append_mesh(m.mesh, part, xf())
+        m.save(f'SM_Head_{name}', ('M_Face',), nanite=True)
+
+
+def build_all():
+    tree('SM_Tree1', 3, 720, 260, 7, 5200)
+    tree('SM_Tree2', 11, 600, 215, 6, 4200)
+    tree('SM_Tree3', 29, 840, 235, 8, 5600)
+    grass_tuft(); hedge(); street(); cars(); wheel(); people_props(); people_heads(); machines()
+    house('SM_House1', (.62, .57, .48), (.24, .07, .045), (1000, 800), 1, True)
+    house('SM_House2', (.50, .20, .13), (.09, .09, .10), (900, 760), 2, False)
+    house('SM_House3', (.68, .68, .66), (.13, .15, .19), (1150, 820), 2, True)

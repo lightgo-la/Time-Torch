@@ -1,0 +1,772 @@
+// Offline tests for Source/TimeTorch/TTCoreLogic.h (no Unreal needed).
+// Build & run: Tests\Offline\run_tests.bat
+#include "../../Source/TimeTorch/TTCoreLogic.h"
+#include "../../Source/TimeTorch/TTMazeLogic.h"
+#include "../../Source/TimeTorch/TTStoryLogic.h"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <string>
+
+using namespace TTLogic;
+
+static int GFailures = 0;
+static int GChecks = 0;
+
+/** Keeps /W4 quiet about checks of compile-time constants. */
+static bool Truth(bool B) { return B; }
+
+#define CHECK(Cond, Msg)                                                                     \
+	do                                                                                       \
+	{                                                                                        \
+		++GChecks;                                                                           \
+		if (!Truth(Cond))                                                                       \
+		{                                                                                    \
+			++GFailures;                                                                     \
+			std::printf("FAIL %s:%d  %s  [%s]\n", __FILE__, __LINE__, Msg, #Cond);            \
+		}                                                                                    \
+	} while (0)
+
+static bool Near(double A, double B, double Tol) { return std::abs(A - B) <= Tol; }
+
+// ---------------------------------------------------------------------------------------
+static void TestGrid()
+{
+	CHECK(Near(NodePos(Node(0, 0)).X, -24000, 1e-6), "grid origin");
+	CHECK(Near(NodePos(Node(4, 4)).X, 0, 1e-6) && Near(NodePos(Node(4, 4)).Y, 0, 1e-6), "centre node at origin");
+	CHECK(NearestNode(Vec2(2900, -3100)) == Node(4, 3), "nearest node rounding");
+	CHECK(NearestNode(Vec2(1e6, -1e6)) == Node(8, 0), "nearest node clamps");
+
+	// Lane is on the right-hand side of travel (Unreal: +Y is right of +X).
+	const Vec2 L = LanePoint(Node(4, 4), Node(5, 4), 0.5);
+	CHECK(Near(L.X, 3000, 1e-6) && Near(L.Y, LaneOffset, 1e-6), "lane +X is at +Y");
+	const Vec2 L2 = LanePoint(Node(5, 4), Node(4, 4), 0.5);
+	CHECK(Near(L2.Y, -LaneOffset, 1e-6), "opposite lane at -Y");
+	const Vec2 L3 = LanePoint(Node(4, 4), Node(4, 5), 0.5);
+	CHECK(Near(L3.X, -LaneOffset, 1e-6), "lane +Y is at -X");
+
+	for (int D = 0; D < 4; ++D)
+	{
+		CHECK(DirBetween(Node(4, 4), Step(Node(4, 4), D)) == D, "dir between neighbours");
+		const Vec2 R = RightOf(DirVec(D));
+		CHECK(Near(R.Dot(DirVec(D)), 0, 1e-9), "right is perpendicular");
+		CHECK(Near(DirVec(D).X * R.Y - DirVec(D).Y * R.X, 1, 1e-9), "right is clockwise in UE frame");
+	}
+	CHECK(DirBetween(Node(0, 0), Node(2, 0)) == -1, "non-neighbours");
+
+	// Every node: exits never include a U-turn and always lead somewhere valid.
+	for (int I = 0; I < GridLines; ++I)
+		for (int J = 0; J < GridLines; ++J)
+			for (int In = 0; In < 4; ++In)
+			{
+				const std::vector<int> Ex = ValidExits(Node(I, J), In);
+				CHECK(!Ex.empty(), "exits exist");
+				for (int D : Ex)
+				{
+					CHECK(IsValid(Step(Node(I, J), D)), "exit stays in grid");
+					if (Ex.size() > 1) CHECK(D != Opposite(In), "no U-turn when avoidable");
+				}
+			}
+
+	// Shortest path length is Manhattan distance + 1 and every hop is adjacent.
+	for (int K = 0; K < 200; ++K)
+	{
+		const Node A((int)(Hash(K, 1, 2) % GridLines), (int)(Hash(K, 3, 4) % GridLines));
+		const Node B((int)(Hash(K, 5, 6) % GridLines), (int)(Hash(K, 7, 8) % GridLines));
+		const std::vector<Node> P = ShortestPath(A, B);
+		const int Manhattan = std::abs(A.I - B.I) + std::abs(A.J - B.J);
+		CHECK((int)P.size() == Manhattan + 1, "path length");
+		CHECK(P.front() == A && P.back() == B, "path endpoints");
+		for (size_t S = 0; S + 1 < P.size(); ++S) CHECK(DirBetween(P[S], P[S + 1]) >= 0, "path hops adjacent");
+		const std::vector<Vec2> W = RouteWaypoints(A, B);
+		CHECK(W.size() == (Manhattan == 0 ? 1u : (size_t)Manhattan * 2), "waypoint count");
+		for (const Vec2& Wp : W) CHECK(IsOnRoad(Wp), "waypoints lie on asphalt");
+	}
+
+	// Entry/exit points are on the right lane and outside the intersection box.
+	const Vec2 E = EntryPoint(Node(3, 4), Node(4, 4));
+	CHECK(Near(E.X, -IntersectionClear, 1e-6) && Near(E.Y, LaneOffset, 1e-6), "entry point");
+	const Vec2 X = ExitPoint(Node(4, 4), 1);
+	CHECK(Near(X.Y, IntersectionClear, 1e-6) && Near(X.X, -LaneOffset, 1e-6), "exit point");
+
+	// Sidewalk loops are on sidewalks (not asphalt) and inside their block.
+	for (int BI = 0; BI < Blocks; ++BI)
+		for (int BJ = 0; BJ < Blocks; ++BJ)
+		{
+			const std::vector<Vec2> Loop = BlockLoop(BI, BJ);
+			CHECK(Loop.size() == 4, "loop corners");
+			for (const Vec2& C : Loop)
+			{
+				CHECK(!IsOnRoad(C), "loop corner off road");
+				int OI = -1, OJ = -1;
+				BlockOf(C, OI, OJ);
+				CHECK(OI == BI && OJ == BJ, "loop corner in its block");
+			}
+		}
+	CHECK(IsOnRoad(Vec2(0, 0)), "node is road");
+	CHECK(IsOnRoad(Vec2(3000, 600)), "road band");
+	CHECK(!IsOnRoad(Vec2(3000, 3000)), "block centre is not road");
+	CHECK(!IsOnRoad(Vec2(30000, 0)), "outside city");
+}
+
+// ---------------------------------------------------------------------------------------
+static void TestWanted()
+{
+	CHECK(ApplyCrime(0, Crime::ShotsFired, false) == 0, "unwitnessed shots ignored");
+	CHECK(ApplyCrime(0, Crime::ShotsFired, true) == 1, "witnessed shots -> 1");
+	CHECK(ApplyCrime(2, Crime::ShotsFired, true) == 2, "shots never lower level");
+	CHECK(ApplyCrime(0, Crime::Murder, true) == 1, "murder -> 1");
+	CHECK(ApplyCrime(1, Crime::Murder, true) == 2, "murder escalates");
+	CHECK(ApplyCrime(3, Crime::Murder, true) == 3, "clamped at max");
+	CHECK(ApplyCrime(0, Crime::CopAssault, false) == 2, "cop assault -> 2 even unwitnessed");
+	CHECK(ApplyCrime(2, Crime::CopKilled, false) == 3, "cop killed escalates");
+	CHECK(ApplyCrime(0, Crime::CarJack, true) == 1, "carjack -> 1");
+	CHECK(ApplyCrime(-5, Crime::Assault, false) == 0, "negative input clamped");
+	CHECK(EvadeSeconds(0) == 0 && EvadeSeconds(1) < EvadeSeconds(2) && EvadeSeconds(2) < EvadeSeconds(3), "evade grows");
+	for (int L = 0; L < MaxWanted; ++L)
+	{
+		CHECK(QuotaFor(L + 1).Officers >= QuotaFor(L).Officers, "officer quota monotonic");
+		CHECK(QuotaFor(L + 1).Cars >= QuotaFor(L).Cars, "car quota monotonic");
+	}
+	CHECK(!PoliceMayShoot(1) && PoliceMayShoot(2), "shoot from level 2");
+}
+
+// ---------------------------------------------------------------------------------------
+// Planar rigid-body car simulation that uses the exact tyre/intent functions of the game.
+struct PlanarCar
+{
+	VehicleSpec S;
+	Vec2 Pos, Vel;
+	double Yaw = 0.0;     // radians, + turns X towards Y (right)
+	double YawRate = 0.0; // rad/s
+	double SteerDeg = 0.0;
+	double Inertia() const { return S.MassKg * (440.0 * 440.0 + 190.0 * 190.0) / 12.0; }
+	Vec2 Fwd() const { return Vec2(std::cos(Yaw), std::sin(Yaw)); }
+
+	void Step(double Dt, double Throttle, double Steer, bool bHandbrake)
+	{
+		const Vec2 F = Fwd(), R = RightOf(F);
+		const double FwdSpeed = Vel.Dot(F);
+		const double Target = Steer * MaxSteerDeg(std::abs(FwdSpeed));
+		SteerDeg += (Target - SteerDeg) * std::min(1.0, Dt * 8.0);
+		double Drive = 0, Brake = 0;
+		LongitudinalIntent(S, Throttle, FwdSpeed, Drive, Brake);
+		Vec2 Force(0, 0);
+		double Torque = 0;
+		const double Lx[4] = {S.HalfWheelBase, S.HalfWheelBase, -S.HalfWheelBase, -S.HalfWheelBase};
+		const double Ly[4] = {-S.HalfTrack, S.HalfTrack, -S.HalfTrack, S.HalfTrack};
+		for (int W = 0; W < 4; ++W)
+		{
+			const bool bFront = W < 2;
+			const Vec2 Off = F * Lx[W] + R * Ly[W];
+			const Vec2 PV = Vel + Vec2(-Off.Y, Off.X) * YawRate;
+			const double A = Yaw + (bFront ? SteerDeg / 57.29577951308232 : 0.0);
+			const Vec2 WF(std::cos(A), std::sin(A));
+			const Vec2 WR = RightOf(WF);
+			TireInput In;
+			In.VLong = PV.Dot(WF);
+			In.VLat = PV.Dot(WR);
+			In.NormalLoad = S.MassKg * 980.0 / 4.0;
+			In.Drive = Drive / 4.0;
+			In.Brake = Brake / 4.0 + ((bHandbrake && !bFront) ? S.HandbrakeAccel * S.MassKg / 2.0 : 0.0);
+			In.Grip = S.Grip * ((bHandbrake && !bFront) ? S.HandbrakeGripScale : 1.0);
+			In.Mu = S.Mu;
+			In.WheelMass = S.MassKg / 4.0;
+			const TireForce T = ComputeTire(In);
+			const Vec2 WFrc = WF * T.Long + WR * T.Lat;
+			Force = Force + WFrc;
+			Torque += Off.X * WFrc.Y - Off.Y * WFrc.X;
+		}
+		Force = Force - Vel * (Vel.Length() * S.DragCoef);
+		Vel = Vel + Force * (Dt / S.MassKg);
+		YawRate += Torque / Inertia() * Dt;
+		YawRate *= 1.0 / (1.0 + 0.6 * Dt); // angular damping as on the UE body
+		Pos = Pos + Vel * Dt;
+		Yaw += YawRate * Dt;
+	}
+	bool Finite() const
+	{
+		return std::isfinite(Pos.X) && std::isfinite(Pos.Y) && std::isfinite(Vel.X) && std::isfinite(Vel.Y) &&
+		       std::isfinite(Yaw) && std::isfinite(YawRate);
+	}
+};
+
+static void TestVehicleAt(double Dt)
+{
+	char Tag[64];
+	std::snprintf(Tag, sizeof(Tag), "dt=1/%d", (int)std::lround(1.0 / Dt));
+	auto Steps = [Dt](double Seconds) { return (int)std::lround(Seconds / Dt); };
+
+	{ // acceleration and top speed
+		PlanarCar C;
+		for (int K = 0; K < Steps(6); ++K) C.Step(Dt, 1.0, 0.0, false);
+		const double V6 = C.Vel.Length();
+		CHECK(C.Finite(), Tag);
+		CHECK(V6 > 2000 && V6 < 4300, (std::string("0-6s speed ") + Tag).c_str());
+		CHECK(std::abs(C.Yaw) < 1e-6, (std::string("straight line keeps heading ") + Tag).c_str());
+		for (int K = 0; K < Steps(40); ++K) C.Step(Dt, 1.0, 0.0, false);
+		const double Top = C.Vel.Length();
+		CHECK(Top > 3500 && Top < 4400, (std::string("top speed ~150 km/h ") + Tag).c_str());
+		std::printf("  [%s] 6 s: %.0f km/h, top: %.0f km/h\n", Tag, V6 * 0.036, Top * 0.036);
+	}
+	{ // braking
+		PlanarCar C;
+		C.Vel = Vec2(2500, 0);
+		double MinFwd = 1e9;
+		int K = 0;
+		for (; K < Steps(10); ++K)
+		{
+			C.Step(Dt, -1.0, 0.0, false);
+			MinFwd = std::min(MinFwd, C.Vel.Dot(C.Fwd()));
+			if (C.Vel.Length() < 60) break;
+		}
+		CHECK(C.Pos.X < 4000, (std::string("stops within 40 m from 90 km/h ") + Tag).c_str());
+		CHECK(MinFwd > -150, (std::string("braking does not shoot backwards ") + Tag).c_str());
+		std::printf("  [%s] brake 90->0 km/h: %.1f m\n", Tag, C.Pos.X / 100.0);
+	}
+	{ // steady right turn
+		PlanarCar C;
+		C.Vel = Vec2(2000, 0);
+		double MaxRate = 0, MaxLat = 0;
+		for (int K = 0; K < Steps(5); ++K)
+		{
+			C.Step(Dt, 0.4, 1.0, false);
+			MaxRate = std::max(MaxRate, std::abs(C.YawRate));
+			MaxLat = std::max(MaxLat, std::abs(C.Vel.Dot(RightOf(C.Fwd()))));
+		}
+		CHECK(C.Finite(), Tag);
+		CHECK(C.Yaw > 1.0, (std::string("positive steer turns right (yaw +) ") + Tag).c_str());
+		CHECK(MaxRate < 3.0, (std::string("yaw rate bounded ") + Tag).c_str());
+		CHECK(MaxLat < 900, (std::string("no runaway slide ") + Tag).c_str());
+		std::printf("  [%s] turn: max yaw rate %.2f rad/s, max slide %.0f cm/s\n", Tag, MaxRate, MaxLat);
+	}
+	{ // handbrake turn stays finite and slows the car down
+		PlanarCar C;
+		C.Vel = Vec2(2200, 0);
+		for (int K = 0; K < Steps(3); ++K) C.Step(Dt, 0.0, -1.0, true);
+		CHECK(C.Finite(), Tag);
+		CHECK(C.Yaw < -0.3, (std::string("handbrake turn rotates left ") + Tag).c_str());
+		CHECK(C.Vel.Length() < 2200, (std::string("handbrake sheds speed ") + Tag).c_str());
+		CHECK(std::abs(C.YawRate) < 6.0, (std::string("handbrake spin bounded ") + Tag).c_str());
+	}
+	{ // parked car with no input stays put
+		PlanarCar C;
+		for (int K = 0; K < Steps(5); ++K) C.Step(Dt, 0.0, 0.0, true);
+		CHECK(C.Vel.Length() < 1.0 && C.Pos.Length() < 1.0, (std::string("parked car stays ") + Tag).c_str());
+	}
+	{ // reverse works from standstill
+		PlanarCar C;
+		for (int K = 0; K < Steps(3); ++K) C.Step(Dt, -1.0, 0.0, false);
+		CHECK(C.Vel.Dot(C.Fwd()) < -300, (std::string("reverse from standstill ") + Tag).c_str());
+	}
+}
+
+static void TestSuspension(double Dt)
+{
+	// Quarter-car: one corner's share of the mass on one spring/damper, explicit force like in the game tick.
+	VehicleSpec S;
+	const double M = S.MassKg / 4.0;
+	double Height = S.RestLength + S.WheelRadius + 20.0; // attach height above ground, starts dropped from 20 cm
+	double V = 0.0, LastComp = 0.0, MaxHeight = 0.0;
+	for (int K = 0; K < (int)(6.0 / Dt); ++K)
+	{
+		const double Comp = std::max(0.0, S.RestLength + S.WheelRadius - Height);
+		const double F = SuspensionForce(Comp, (Comp - LastComp) / Dt, S.SpringK, S.DamperC);
+		LastComp = Comp;
+		V += (F / M - 980.0) * Dt;
+		Height += V * Dt;
+		if (K > (int)(1.0 / Dt)) MaxHeight = std::max(MaxHeight, Height);
+	}
+	const double Expected = S.RestLength + S.WheelRadius - (M * 980.0 / S.SpringK);
+	char Msg[96];
+	std::snprintf(Msg, sizeof(Msg), "suspension settles to %.1f cm (dt=1/%d)", Expected, (int)std::lround(1.0 / Dt));
+	CHECK(Near(Height, Expected, 1.0) && std::isfinite(Height), Msg);
+	CHECK(MaxHeight < Expected + 12.0, "no persistent bouncing");
+	std::printf("  [dt=1/%d] ride height %.1f cm (expected %.1f)\n", (int)std::lround(1.0 / Dt), Height, Expected);
+}
+
+static void TestSteering()
+{
+	CHECK(SteerTowards(Vec2(0, 0), Vec2(1, 0), Vec2(1000, 300)) > 0, "target on the right -> steer right");
+	CHECK(SteerTowards(Vec2(0, 0), Vec2(1, 0), Vec2(1000, -300)) < 0, "target on the left -> steer left");
+	CHECK(Near(SteerTowards(Vec2(0, 0), Vec2(1, 0), Vec2(1000, 0)), 0, 1e-9), "straight ahead");
+	CHECK(SteerTowards(Vec2(0, 0), Vec2(1, 0), Vec2(-1000, 10)) == 1.0, "behind -> full lock");
+	CHECK(MaxSteerDeg(0) > MaxSteerDeg(3000), "less lock at speed");
+	CHECK(ThrottleForSpeed(1000, 0) == 1.0, "accelerate");
+	CHECK(ThrottleForSpeed(0, 40) == 0.0, "never reverse when slowing");
+	CHECK(ThrottleForSpeed(0, 1500) == -1.0, "brake hard");
+	double D = 0, B = 0;
+	LongitudinalIntent(VehicleSpec(), -1.0, 1000, D, B);
+	CHECK(D == 0 && B > 0, "back while moving forward = brake");
+	LongitudinalIntent(VehicleSpec(), -1.0, 0, D, B);
+	CHECK(D < 0 && B == 0, "back while stopped = reverse");
+	TireInput In;
+	In.VLat = 1e6;
+	In.NormalLoad = 1000;
+	const TireForce T = ComputeTire(In);
+	CHECK(std::abs(T.Lat) <= In.Mu * In.NormalLoad + 1e-6, "friction circle clamp");
+	In.NormalLoad = 0;
+	CHECK(ComputeTire(In).Lat == 0.0, "airborne wheel has no grip");
+}
+
+// ---------------------------------------------------------------------------------------
+static void TestMaze()
+{
+	using namespace TTMaze;
+	CHECK(OriginX > CityEdge + 500, "maze is clear of the ring road");
+	CHECK(NorthWorldEdge > OriginX + MaxSize + 1000 && MaxSize * 0.5 < TTLogic::HalfExtent, "world boundary encloses the largest maze");
+	CHECK(CellSize - WallThickness >= 3 * 34.0, "corridors fit a character (capsule radius 34)");
+
+	int TotalLoops = 0;
+	for (uint32_t Seed = 1; Seed <= 60; ++Seed)
+	{
+		const Maze M = Generate(Seed);
+		// Walls are consistent from both sides.
+		for (int I = 0; I < M.W; ++I)
+			for (int J = 0; J < M.H; ++J)
+				for (int D = 0; D < 4; ++D)
+				{
+					const Cell C(I, J), N = Maze::Step(C, D);
+					if (M.InBounds(N)) CHECK(M.IsOpen(C, D) == M.IsOpen(N, TTLogic::Opposite(D)), "wall symmetric");
+					else if (!(C == M.Entrance && D == 2)) CHECK(!M.IsOpen(C, D), "outer wall closed except the entrance");
+				}
+		CHECK(M.IsOpen(M.Entrance, 2), "entrance opens to the outside");
+		// Every cell reachable; the box is the farthest one and deep inside.
+		const std::vector<int> Dist = Distances(M, M.Entrance);
+		int Max = 0;
+		for (int V : Dist)
+		{
+			CHECK(V >= 0, "all cells reachable");
+			Max = std::max(Max, V);
+		}
+		CHECK(Dist[M.Index(M.Box)] == Max, "box is the farthest cell");
+		CHECK(Max >= 30, "box is deep inside the maze");
+		// Braiding adds loops: passages exceed a spanning tree.
+		int Passages = 0;
+		for (int I = 0; I < M.W; ++I)
+			for (int J = 0; J < M.H; ++J)
+				for (int D = 0; D < 2; ++D) Passages += M.CanMove(Cell(I, J), D) ? 1 : 0;
+		TotalLoops += Passages - (M.W * M.H - 1);
+		// Path is a chain of open, adjacent cells.
+		const std::vector<Cell> P = Path(M, M.Entrance, M.Box);
+		CHECK((int)P.size() == Max + 1, "path length equals BFS distance");
+		for (size_t K = 0; K + 1 < P.size(); ++K)
+		{
+			int Dir = -1;
+			for (int D = 0; D < 4; ++D)
+				if (Maze::Step(P[K], D) == P[K + 1]) Dir = D;
+			CHECK(Dir >= 0 && M.CanMove(P[K], Dir), "path steps through open passages");
+		}
+		// Robbers: guard next to the box, nobody near the entrance, spaced out, distinct.
+		const std::vector<Cell> R = PlaceRobbers(M, 10, Seed);
+		CHECK(R.size() == 10, "ten robbers placed");
+		CHECK(Manhattan(R[0], M.Box) == 1 && Dist[M.Index(R[0])] == Max - 1, "guard stands next to the box on the way out");
+		for (size_t A = 1; A < R.size(); ++A)
+		{
+			CHECK(Dist[M.Index(R[A])] >= 5, "no robber camps the entrance");
+			CHECK(R[A] != M.Box, "no robber on the box");
+			for (size_t B = 0; B < A; ++B) CHECK(Manhattan(R[A], R[B]) >= 3 || B == 0, "robbers spaced out");
+		}
+		// The guard's beat: everywhere it can wander stays a short walk from the box.
+		const std::vector<int> FromBox = Distances(M, M.Box);
+		// With loops there can be several shortest ways: on one of them.
+		for (int K = 1; K <= 2; ++K)
+			CHECK(Dist[M.Index(R[K])] + FromBox[M.Index(R[K])] == Max, "two machines stand on the way to the box");
+		CHECK(Dist[M.Index(R[1])] <= 12, "the first one soon after the gate");
+		const std::vector<Cell> Beat = CellsWithin(M, R[0], 2);
+		CHECK(Beat.size() >= 3, "the guard has room to walk");
+		for (const Cell& C : Beat) CHECK(FromBox[M.Index(C)] <= 3, "the guard stays within three steps of the box");
+		// Supplies sit in dead ends.
+		for (const Cell& S : PlaceSupplies(M, 4))
+		{
+			CHECK(M.OpenCount(S) == 1 && S != M.Box && S != M.Entrance, "supply in a dead end");
+		}
+	}
+	CHECK(TotalLoops > 60 * 5, "braiding creates loops");
+	const Maze Perfect = Generate(7, 0.0);
+	int PerfectPassages = 0;
+	for (int I = 0; I < Perfect.W; ++I)
+		for (int J = 0; J < Perfect.H; ++J)
+			for (int D = 0; D < 2; ++D) PerfectPassages += Perfect.CanMove(Cell(I, J), D) ? 1 : 0;
+	CHECK(PerfectPassages == Perfect.W * Perfect.H - 1, "no braiding = perfect maze (tree)");
+
+	// Determinism.
+	CHECK(Generate(42).Open == Generate(42).Open, "same seed, same maze");
+	CHECK(Generate(42).Open != Generate(43).Open, "different seed, different maze");
+
+	// World mapping round trip and wall geometry.
+	for (int L = 0; L < TTStory::LevelCount; ++L)
+	{
+	const Maze M = TTStory::MazeFor(3, L);
+	for (int I = 0; I < M.W; ++I)
+		for (int J = 0; J < M.H; ++J)
+		{
+			Cell Out;
+			CHECK(WorldToCell(M, CellCenter(M, Cell(I, J)), Out) && Out == Cell(I, J), "cell centre maps back");
+			CHECK(IsInside(M, CellCenter(M, Cell(I, J))) && IsInCompound(CellCenter(M, Cell(I, J))), "cell centre is inside");
+		}
+	Cell Outside;
+	CHECK(!WorldToCell(M, EntranceOutside(), Outside) && !IsInside(M, EntranceOutside()), "entrance spot is outside");
+	CHECK(Near(CellCenter(M, M.Entrance).Y, DoorY, 1e-6), "the gate stands at the same place on every level");
+	for (const WallBox& Wb : WallBoxes(M))
+	{
+		CHECK(IsInside(M, Wb.Center, WallThickness), "walls lie on the maze");
+		// No wall box covers a cell centre (corridors are walkable).
+		Cell C;
+		if (WorldToCell(M, Wb.Center, C))
+		{
+			const Vec2 Ctr = CellCenter(M, C);
+			const bool bCovers = std::abs(Wb.Center.X - Ctr.X) < Wb.SizeX * 0.5 && std::abs(Wb.Center.Y - Ctr.Y) < Wb.SizeY * 0.5;
+			CHECK(!bCovers, "wall does not block a cell centre");
+		}
+	}
+	// The entrance gap has no wall box.
+	const Vec2 Door(OriginX, CellCenter(M, M.Entrance).Y);
+	for (const WallBox& Wb : WallBoxes(M))
+	{
+		const bool bBlocks = std::abs(Wb.Center.X - Door.X) < Wb.SizeX * 0.5 && std::abs(Wb.Center.Y - Door.Y) < Wb.SizeY * 0.5;
+		CHECK(!bBlocks, "entrance is open");
+	}
+	}
+}
+
+/** The levels: mazes of different size, with what is placed in them. */
+static void TestLevelMazes()
+{
+	using namespace TTMaze;
+	using namespace TTStory;
+	double Way[LevelCount] = {}, Ends[LevelCount] = {}, Crossings[LevelCount] = {};
+	constexpr int Seeds = 24;
+	for (int L = 0; L < LevelCount; ++L)
+	{
+		CHECK(LevelFor(L).Cells % 2 == 1 && LevelFor(L).Cells <= MaxCells, "odd, and the compound has room");
+		CHECK(std::string(LevelFor(L).Text).find(std::to_string(LevelFor(L).Cells) + " x " + std::to_string(LevelFor(L).Cells)) != std::string::npos, "the text names the size");
+		for (uint32_t Seed = 1; Seed <= Seeds; ++Seed)
+		{
+			const Maze M = MazeFor(Seed * 7919u, L);
+			CHECK(M.W == LevelFor(L).Cells && M.H == M.W, "size of the level");
+			const std::vector<int> Dist = Distances(M, M.Entrance);
+			for (int V : Dist) CHECK(V >= 0, "all cells reachable");
+			Way[L] += Dist[M.Index(M.Box)];
+			Ends[L] += (double)DeadEnds(M).size();
+			for (int I = 0; I < M.W; ++I)
+				for (int J = 0; J < M.H; ++J) Crossings[L] += M.OpenCount(Cell(I, J)) >= 3 ? 1 : 0;
+			for (int V = 1; V <= 9; ++V)
+			{
+				const std::vector<Cell> R = PlaceRobbers(M, ForVault(V, L).Robbers, Seed);
+				CHECK((int)R.size() == ForVault(V, L).Robbers, "room for the whole crew");
+				CHECK(Dist[M.Index(R[1])] <= 12, "a machine soon after the gate on every level");
+				const Job& Todo = JobFor(V);
+				const std::vector<Cell> T = PlaceTokens(M, Todo.Keys + Todo.Pieces);
+				CHECK((int)T.size() == Todo.Keys + Todo.Pieces, "every key card and piece has a place");
+				for (size_t A = 0; A < T.size(); ++A)
+				{
+					CHECK(T[A] != M.Box && T[A] != M.Entrance && Dist[M.Index(T[A])] >= 3, "not at the gate, not on the box");
+					for (size_t B = 0; B < A; ++B) CHECK(T[A] != T[B], "each in its own cell");
+				}
+				const int Tour = TourSteps(M, T, &M.Box);
+				CHECK(Tour >= 2 * Dist[M.Index(M.Box)], "a detour is never shorter");
+				CHECK(ParSeconds(Tour, 5, L) > Tour * CellSize / 680.0, "the good time can be run");
+				// The gate: with the shortest way at a walk-run mix, and still some pressure.
+				const double Gate = GateSeconds(Dist[M.Index(M.Box)], L), Sprint = Dist[M.Index(M.Box)] * CellSize / 680.0;
+				CHECK(Gate > Sprint * 1.4 && Gate < Sprint * 6.0 + 12.0, "the gate can be reached");
+			}
+			const std::vector<Cell> S = PlaceSupplies(M, SuppliesFor(L));
+			CHECK((int)S.size() >= 3, "supplies in every maze");
+		}
+		std::printf("  %-10s %2d x %-2d  way to the box %4.0f cells, dead ends %4.0f, crossings %4.0f, machines %d..%d\n", LevelFor(L).Name, LevelFor(L).Cells, LevelFor(L).Cells,
+			Way[L] / Seeds, Ends[L] / Seeds, Crossings[L] / Seeds, ForVault(1, L).Robbers, ForVault(99, L).Robbers);
+		if (L > 0) CHECK(LevelFor(L).Cells > LevelFor(L - 1).Cells && Ends[L] > Ends[L - 1] && Crossings[L] > Crossings[L - 1], "each level is larger and more tangled");
+		if (L >= StepsPerTier) CHECK(Way[L] > Way[L - StepsPerTier] * 1.1, "each tier has a longer way");
+	}
+}
+
+static void TestJobs()
+{
+	using namespace TTStory;
+	std::set<std::string> Names;
+	for (int V = 1; V <= Chapters; ++V) Names.insert(JobFor(V).Name);
+	CHECK((int)Names.size() == Chapters, "every chapter asks for something else");
+	for (int V = 1; V < 60; ++V)
+	{
+		const Job& A = JobFor(V);
+		CHECK(std::string(A.Name) != JobFor(V + 1).Name, "never the same twice in a row");
+		CHECK(A.Keys == 0 || A.Pieces == 0, "one kind of thing to look for");
+		CHECK(V == 1 || A.Keys + A.Pieces > 0 || A.bGateCloses, "only the first vault is plain");
+	}
+	CHECK(&JobFor(-3) == &JobFor(1), "a damaged save starts with the first job");
+	CHECK(GateSeconds(60, 0) > GateSeconds(60, 1) && GateSeconds(60, 1) > GateSeconds(60, 4), "less time for the gate on harder levels");
+}
+
+// ---------------------------------------------------------------------------------------
+// The whole project speaks English: code, comments, texts of the game, web page and documents.
+static void TestEnglishOnly()
+{
+	namespace fs = std::filesystem;
+	const fs::path Root = fs::path(__FILE__).parent_path() / ".." / "..";
+	const std::set<std::string> Kinds = {".h", ".cpp", ".cs", ".py", ".ps1", ".bat", ".mjs", ".cjs", ".ini", ".yml", ".md", ".html"};
+	int Files = 0;
+	auto Look = [&](const fs::path& File)
+	{
+		if (!Kinds.count(File.extension().string())) return;
+		++Files;
+		std::ifstream In(File, std::ios::binary);
+		std::stringstream Buffer;
+		Buffer << In.rdbuf();
+		const std::string Text = Buffer.str();
+		int Row = 1, Wrong = 0;
+		for (size_t K = 0; K < Text.size(); ++K)
+		{
+			const unsigned char C = Text[K];
+			Row += C == '\n';
+			// UTF-8 letters of Hangul, kana and Chinese start with E3 to ED; arrows, lines and accents do not.
+			if (C >= 0xE3 && C <= 0xED) { Wrong = Row; break; }
+		}
+		if (Wrong) std::printf("  not English: %s line %d\n", File.filename().string().c_str(), Wrong);
+		CHECK(Wrong == 0, "every file is in English");
+	};
+	for (const char* Folder : {"Source", "Scripts", "Tests", "Config", "docs", "Submission", ".github"})
+	{
+		if (!fs::exists(Root / Folder)) continue;
+		for (const fs::directory_entry& E : fs::recursive_directory_iterator(Root / Folder)) if (E.is_regular_file()) Look(E.path());
+	}
+	// Not deeper in Web: Epic's server is downloaded there.
+	for (const char* Folder : {".", "Web"})
+		for (const fs::directory_entry& E : fs::directory_iterator(Root / Folder)) if (E.is_regular_file()) Look(E.path());
+	CHECK(Files > 40, "the project was found");
+
+	// And no text is missing.
+	using namespace TTStory;
+	for (int M = 0; M < (int)Moment::Count; ++M)
+		for (int K = 2; K <= 2 * Chapters + 5; ++K)
+			for (const Line& X : Lines((Moment)M, K / 2, K % 2 == 1)) CHECK(*X.Text && *X.Speaker, "every radio line has words and a speaker");
+	for (int K = 0; K < (int)Lesson::Done; ++K) CHECK(*TextFor((Lesson)K).Title && *TextFor((Lesson)K).Keyboard && *TextFor((Lesson)K).Gamepad, "every lesson is explained for both ways to play");
+	for (int L = 0; L < LevelCount; ++L) CHECK(*LevelFor(L).Name && *LevelFor(L).Text, "every level is described");
+}
+
+static void TestWeapons()
+{
+	using namespace TTWeapons;
+	CHECK(DamagePerSecond(Weapon::SMG) > DamagePerSecond(Weapon::Pistol), "SMG out-damages pistol");
+	CHECK(Spec(Weapon::Shotgun).Damage * Spec(Weapon::Shotgun).Pellets > Spec(Weapon::Rifle).Damage, "shotgun blast is the biggest single hit");
+	CHECK(Spec(Weapon::Rifle).Range > Spec(Weapon::SMG).Range && Spec(Weapon::SMG).Range > Spec(Weapon::Shotgun).Range, "range ordering");
+
+	Ammo P = StartingAmmo(Weapon::Pistol);
+	for (int K = 0; K < 12; ++K) CHECK(TryFire(P, Weapon::Pistol), "pistol fires its magazine");
+	CHECK(!TryFire(P, Weapon::Pistol), "empty magazine does not fire");
+	Reload(P, Weapon::Pistol);
+	CHECK(P.Mag == 12 && P.Reserve == -1, "pistol has unlimited reserve");
+
+	Ammo S = StartingAmmo(Weapon::Shotgun);
+	TryFire(S, Weapon::Shotgun);
+	TryFire(S, Weapon::Shotgun);
+	Reload(S, Weapon::Shotgun);
+	CHECK(S.Mag == 6 && S.Reserve == 16, "reload takes only what is needed");
+	S.Reserve = 1;
+	S.Mag = 0;
+	Reload(S, Weapon::Shotgun);
+	CHECK(S.Mag == 1 && S.Reserve == 0, "reload limited by reserve");
+	CHECK(!CanReload(S, Weapon::Shotgun) || S.Mag == 6, "no reserve, no reload");
+	AddReserve(S, 12);
+	CHECK(S.Reserve == 12, "ammo pickup adds reserve");
+	AddReserve(P, 50);
+	CHECK(P.Reserve == -1, "unlimited stays unlimited");
+	Ammo K = StartingAmmo(Weapon::Knife);
+	CHECK(TryFire(K, Weapon::Knife) && TryFire(K, Weapon::Knife), "knife never runs out");
+
+	for (int T = 0; T < (int)RobberType::Count; ++T)
+	{
+		const RobberType R = (RobberType)T;
+		CHECK(HitChance(R, 0.0) > 0.0 && HitChance(R, 0.0) <= 1.0, "hit chance in range");
+		CHECK(HitChance(R, Robber(R).FireRange + 1.0) == 0.0, "no hits beyond fire range");
+		CHECK(HitChance(R, Robber(R).FireRange * 0.9) <= HitChance(R, 100.0), "hit chance falls with distance");
+		CHECK(Robber(R).SightRange >= Robber(R).FireRange, "robbers see at least as far as they shoot");
+	}
+	CHECK(Robber(RobberType::Rusher).RunSpeed > Robber(RobberType::Thug).RunSpeed, "rushers are fast");
+	CHECK(Robber(RobberType::Boss).Health > 2 * Robber(RobberType::Thug).Health, "the vault guard is tough");
+	const std::vector<RobberType> Roster = MazeRoster();
+	CHECK(Roster.size() == 10 && Roster[0] == RobberType::Boss, "roster: guard first, ten robbers");
+}
+
+static void TestTorch()
+{
+	using namespace TTStory;
+	for (const double Dt : {1.0 / 30.0, 1.0 / 60.0, 1.0 / 240.0})
+	{
+		Torch T;
+		double Lit = 0.0;
+		for (double X = 0; X < 30.0; X += Dt)
+		{
+			T.Update(Dt, true);
+			Lit += T.bLit ? Dt : 0.0;
+			CHECK(T.Fuel >= 0.0 && T.Fuel <= 1.0, "fuel stays in range");
+		}
+		CHECK(Near(Lit, BurnSeconds, 0.1), "a held key burns exactly one tank, it does not flicker on again");
+		T.Update(Dt, false);
+		CHECK(!T.bSpent, "releasing the key arms the torch again");
+		T.Fuel = MinFuelToLight * 0.5;
+		T.Update(Dt, true);
+		CHECK(!T.bLit, "a nearly empty torch cannot be lit");
+		for (double X = 0; X < RefillSeconds + 0.1; X += Dt) T.Update(Dt, false);
+		CHECK(Near(T.Fuel, 1.0, 1e-9), "refills completely");
+	}
+	Torch T;
+	T.Fuel = 0.2;
+	T.Refill(5.0);
+	CHECK(T.Fuel == 1.0, "refill is capped");
+}
+
+static void TestProgress()
+{
+	using namespace TTStory;
+	for (int V = -2; V < 40; ++V)
+	{
+		const Difficulty A = ForVault(V), B = ForVault(V + 1);
+		CHECK(B.Robbers >= A.Robbers && B.Accuracy >= A.Accuracy && B.Reaction <= A.Reaction && B.Damage >= A.Damage, "vaults never get easier");
+		CHECK(A.Robbers >= 6 && A.Robbers <= 10 && A.Reaction > 0.3 && A.Accuracy <= 1.2, "difficulty stays playable");
+		const std::vector<TTWeapons::RobberType> C = Crew(V);
+		CHECK((int)C.size() == A.Robbers && C[0] == TTWeapons::RobberType::Boss, "the guard is always there");
+	}
+	std::vector<TTWeapons::RobberType> Full = Crew(99), All = TTWeapons::MazeRoster();
+	CHECK(Crew(99, LevelCount - 1).size() == 70, "the largest crew");
+	for (int L = 0; L < LevelCount; ++L)
+	{
+		const std::vector<TTWeapons::RobberType> C = Crew(1, L);
+		CHECK((int)std::count(C.begin(), C.end(), TTWeapons::RobberType::Boss) == LevelFor(L).Elites, "vault guards of the level");
+	}
+	std::sort(Full.begin(), Full.end());
+	std::sort(All.begin(), All.end());
+	CHECK(Full == All, "the full crew is the whole roster");
+
+	for (int Steps = 1; Steps < 120; Steps += 7)
+	{
+		const double Par = ParSeconds(Steps, 8);
+		CHECK(Par > ParSeconds(Steps, 5) && Par > 12.0, "par grows with the crew");
+		CHECK(RankFor(Par * 0.9, Par, 0) == Rank::S && RankFor(Par * 1.3, Par, 0) == Rank::A, "ranks S, A");
+		CHECK(RankFor(Par * 2.0, Par, 0) == Rank::B && RankFor(Par * 9.0, Par, 0) == Rank::C, "ranks B, C");
+		CHECK(RankFor(Par * 0.9, Par, 1) < Rank::S, "no S after a rewind");
+		CHECK(RankFor(Par * 0.01, Par, 1) == Rank::A, "no S after a rewind, even on a very fast run");
+		CHECK(ScoreFor(3, Par, Par, 5, 0) > ScoreFor(3, Par * 1.5, Par, 5, 0), "faster scores more");
+		CHECK(ScoreFor(4, Par, Par, 5, 0) > ScoreFor(3, Par, Par, 5, 0), "later vaults score more");
+		CHECK(ScoreFor(1, 1e9, Par, 0, 99) > 0, "a finished run is always worth something");
+	}
+	CHECK(RankFor(0.0, 10.0, 0) == Rank::None, "no time, no rank");
+
+	for (int L = 0; L < LevelCount; ++L)
+	{
+		CHECK(std::string(LevelFor(L).Name).size() > 3 && std::string(LevelFor(L).Text).size() > 20, "levels are named and explained");
+		for (int V = 1; V < 12; ++V)
+		{
+			const Difficulty A = ForVault(V, L);
+			CHECK(A.Robbers >= 3 && A.Robbers <= LevelFor(L).MaxRobbers && A.Reaction > 0.25 && (int)Crew(V, L).size() == A.Robbers, "every level is playable");
+			if (L == 0) continue;
+			const Difficulty B = ForVault(V, L - 1);
+			CHECK(A.Robbers >= B.Robbers && A.Accuracy > B.Accuracy && A.Reaction < B.Reaction && A.Damage > B.Damage, "each level is harder than the one before");
+			CHECK(A.Health > B.Health && A.Speed > B.Speed && A.Cadence < B.Cadence && A.Sight > B.Sight && A.Radio > B.Radio && A.Tactics >= B.Tactics && A.Size > B.Size && A.Shooters >= B.Shooters, "and its machines are better and larger");
+			CHECK(ParSeconds(30, 6, L) < ParSeconds(30, 6, L - 1), "and leaves less time");
+			CHECK(ScoreFor(V, 60, 90, 4, 0, L) > ScoreFor(V, 60, 90, 4, 0, L - 1), "but is worth more");
+			CHECK(LevelFor(L).Refill > LevelFor(L - 1).Refill && LevelFor(L).Regen < LevelFor(L - 1).Regen, "torch and recovery follow");
+		}
+	}
+	CHECK(&LevelFor(-5) == &LevelFor(0) && &LevelFor(99) == &LevelFor(LevelCount - 1), "a damaged save cannot break the level");
+	CHECK(LevelCount >= 21 && std::string(LevelFor(0).Name) == "BEGINNER 1" && std::string(LevelFor(NormalLevel).Name) == "NORMAL 1" && std::string(LevelFor(LevelCount - 1).Name) == "MASTER 5", "five tiers of five steps");
+	CHECK(ForVault(1).Robbers == 6 && ForVault(2).Robbers > 6 && ForVault(1, LevelCount - 1).Robbers == 54 && ForVault(1, 0).Robbers == 3, "crew sizes of the first vault");
+	// The largest machine, a vault guard of the last level, fits through every corridor and below the walls.
+	const double Largest = LevelFor(LevelCount - 1).Size * 1.12;
+	CHECK(2 * 34.0 * Largest * 1.5 < TTMaze::CellSize - TTMaze::WallThickness && 180.0 * Largest < TTMaze::WallHeight, "room for giants");
+	CHECK(FromOldLevel(0) == 0 && FromOldLevel(1) == NormalLevel && FromOldLevel(4) == 20 && FromOldLevel(5) == NormalLevel && FromOldLevel(200) == NormalLevel, "old saves keep their tier");
+}
+
+static void TestStory()
+{
+	using namespace TTStory;
+	std::vector<std::string> Ids;
+	for (int M = 0; M < (int)Moment::Count; ++M)
+	{
+		for (int K = 2; K <= 2 * Chapters + 5; ++K)
+		{
+			const std::vector<Line> L = Lines((Moment)M, K / 2, K % 2 == 1);
+			CHECK(!L.empty(), "every moment has a line");
+			for (const Line& X : L)
+			{
+				CHECK(std::string(X.Text).size() > 10 && std::string(X.Text).size() < 170, "line fits the subtitle box");
+				for (const char* C = X.Text; *C; ++C) CHECK(*C >= 32 && *C < 127, "plain ASCII: the engine font shows it");
+				const std::string Key = std::string(X.Id) + "|" + X.Text;
+				bool bClash = false;
+				for (const std::string& O : Ids) bClash |= O != Key && O.substr(0, O.find('|')) == X.Id;
+				CHECK(!bClash, "one id, one text");
+				Ids.push_back(Key);
+			}
+		}
+	}
+
+	// The tutorial can be finished in order, and nothing is done before the player did something.
+	Deeds None;
+	for (int S = 0; S < (int)Lesson::Done; ++S)
+	{
+		CHECK(!IsLessonDone((Lesson)S, None), "no step completes by itself");
+		CHECK(std::string(TextFor((Lesson)S).Keyboard).size() > 3 && std::string(TextFor((Lesson)S).Gamepad).size() > 3, "both input devices are explained");
+	}
+	Deeds D;
+	D.Turned = 90; D.Walked = 400; D.Sprinted = 500; D.TorchSeconds = 1; D.bInCar = true; D.Driven = 4000;
+	for (const Lesson S : {Lesson::Look, Lesson::Move, Lesson::Sprint, Lesson::Torch, Lesson::EnterCar, Lesson::Drive}) CHECK(IsLessonDone(S, D), "city part");
+	CHECK(!IsLessonDone(Lesson::LeaveCar, D), "still in the car");
+	D.bInCar = false; D.bNearMaze = true; D.Aimed = 1; D.bInMaze = true; D.bHasBox = true; D.bSecured = true;
+	for (const Lesson S : {Lesson::LeaveCar, Lesson::Aim, Lesson::EnterMaze, Lesson::TakeBox, Lesson::Escape}) CHECK(IsLessonDone(S, D), "maze part");
+	CHECK(!IsLessonDone(Lesson::Done, D), "done is the end");
+}
+
+static void TestAge()
+{
+	using namespace TTStory;
+	for (const Region& R : Regions())
+	{
+		CHECK(R.MinAge >= 12 && R.MinAge <= 18, "plausible age");
+		for (int Year = 2026; Year < 2040; ++Year)
+		{
+			for (int Birth = Year; Birth >= Year - 120; --Birth)
+			{
+				const Audience A = AudienceFor(Birth, Year, R);
+				// Even someone born on 31 December must really be old enough.
+				CHECK((A == Audience::OldEnough) == (Year - Birth - 1 >= R.MinAge), "age limit");
+			}
+			CHECK(AudienceFor(Year + 1, Year, R) == Audience::Unknown && AudienceFor(Year, Year, R) == Audience::Unknown && AudienceFor(1800, Year, R) == Audience::Unknown, "impossible years are rejected");
+		}
+	}
+	CHECK(std::string(RegionFor("KR").Code) == "KR" && std::string(RegionFor("FR").Code) == "EU" && std::string(RegionFor("CA").Code) == "US", "regions");
+	for (const Region& R : Regions())
+	{
+		for (const char* Mark : {"PEGI", "ESRB", "USK", "CERO", "GRAC", "IARC", "ClassInd", "Mature"})
+			CHECK(std::string(R.Name).find(Mark) == std::string::npos, "no names of rating boards: the game has no rating");
+	}
+	CHECK(std::string(RegionFor("DE").Code) == "DE" && std::string(RegionFor("").Code) == "*" && std::string(RegionFor("ZZ").Code) == "*", "fallback region");
+	CHECK(UseExplorerMode(Audience::Unknown, false) && UseExplorerMode(Audience::Younger, false), "explorer mode until the age is known");
+	CHECK(!UseExplorerMode(Audience::OldEnough, false) && UseExplorerMode(Audience::OldEnough, true), "adults may choose it");
+}
+
+int main()
+{
+	std::printf("Time Torch offline logic tests\n");
+	TestGrid();
+	TestWanted();
+	TestSteering();
+	TestMaze();
+	TestLevelMazes();
+	TestJobs();
+	TestWeapons();
+	TestTorch();
+	TestProgress();
+	TestStory();
+	TestAge();
+	TestEnglishOnly();
+	for (double Dt : {1.0 / 30.0, 1.0 / 60.0, 1.0 / 144.0})
+	{
+		TestVehicleAt(Dt);
+		TestSuspension(Dt);
+	}
+	std::printf("%d checks, %d failures\n", GChecks, GFailures);
+	return GFailures == 0 ? 0 : 1;
+}

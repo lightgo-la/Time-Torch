@@ -1,0 +1,24 @@
+using UnrealBuildTool;
+
+public class TimeTorch : ModuleRules
+{
+	public TimeTorch(ReadOnlyTargetRules Target) : base(Target)
+	{
+		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+
+		// Sources live flat in the module folder (plus Tests/), so expose it as an include root.
+		PrivateIncludePaths.Add(ModuleDirectory);
+
+		PublicDependencyModuleNames.AddRange(new string[]
+		{
+			"Core",
+			"CoreUObject",
+			"Engine",
+			"InputCore",
+			"EnhancedInput",
+			"AIModule",
+			"Slate",
+			"SlateCore",
+		});
+	}
+}

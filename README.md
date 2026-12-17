@@ -1,0 +1,124 @@
+# Time Torch
+
+**Burn a little time. Bring the coin home.**
+
+A third-person city heist in Unreal Engine 5 (C++). The Hourglass Crew slips in from some other year, steals a
+Bitcoin and locks it in a maze that never stays the same, guarded by machines. You carry the Time Torch: while it burns, the world slows
+to a third and you hardly do. Get in, get the coin, get out, and beat the clock on 25 difficulty levels.
+
+**[Website](https://lightgo-la.github.io/Time-Torch/)** | **[Download for Windows](https://github.com/lightgo-la/Time-Torch/releases/latest)**
+
+![Gameplay](docs/img/gameplay.jpg)
+
+## What makes it worth one more run
+
+- **The torch works on the clock as well.** The vault clock counts *world* time, so every second spent in torch light
+  is worth about two. It burns for 5 seconds and then has to refill: when to light it is the whole game.
+- **The maze is new every time**, and so are the posts of its guard machines. Vault after vault there are more of them.
+  A beam of light and a marker show where the box is; the way through the walls is yours to find.
+- **Every vault asks for something else**: find the coin, find two key cards first, get out before the gate closes, put a coin
+  together from three pieces, and at last a key card and a closing gate together.
+- **A rank for every vault** (C to S). Going down rewinds you to the gate of the same maze, but costs the S.
+- **25 levels**: five tiers (Beginner, Normal, Hard, Very Hard, Master) of five steps. Every step has a larger maze, from 13 x 13
+  to 61 x 61 cells, and more machines that are also bigger, tougher and faster. From Hard on they share what they see and cut off your way;
+  from Very Hard on they close in while they shoot. There a machine you have switched off stays off when the torch rewinds you.
+
+| Tier | Maze | Machines, first vault to ninth | Size of the machines | Vault guards |
+|---|---|---|---|---|
+| Beginner 1-5 | 13 x 13 to 21 x 21 | 3-6 to 5-9 | 92 to 98% of a person | 1 |
+| Normal 1-5 | 23 x 23 to 31 x 31 | 6-10 to 12-18 | 100 to 111% | 1 |
+| Hard 1-5 | 33 x 33 to 41 x 41 | 13-20 to 22-31 | 114 to 125% | 1 |
+| Very Hard 1-5 | 43 x 43 to 51 x 51 | 24-34 to 36-47 | 128 to 139% | 2 |
+| Master 1-5 | 53 x 53 to 61 x 61 | 39-50 to 54-70 | 142 to 155% | 3 to 5 |
+
+- **A map that remembers**: it shows your character from above, where you look and the corridors you have walked. The rest of the maze stays dark.
+- **A living city around it**: traffic that stops at red lights, pedestrians, cars to take and to dent, suburbs, and police with
+  three wanted levels.
+- **Explorer mode** without weapons, guard machines or police. Younger players always get it ([age rating](docs/AGE_RATING.md)).
+
+> **Flashing lights:** muzzle flashes and police lights can trigger seizures in people with photosensitive epilepsy.
+> *Settings > Calm effects* switches both off.
+
+## Controls
+
+| | Keyboard and mouse | Gamepad |
+|---|---|---|
+| Walk, look | W A S D, mouse | Left stick, right stick |
+| Run, jump | Shift, Space | Click left stick, A |
+| **Time Torch** | **hold Q** | **hold B** |
+| Get in / out of a car | F | Y |
+| Drive | W S A D, Space: handbrake | RT, LT, left stick, A |
+| Aim, fire | Right, left mouse button | LT, RT |
+| Reload, weapon | R, 1-4 or mouse wheel | X, LB / RB |
+| Menu | Esc or P | Start |
+
+The first vault is a tutorial that teaches one thing at a time. It can be skipped and replayed in the pause menu.
+
+## Run it
+
+**Download:** unpack the Windows build from the [Releases page](https://github.com/lightgo-la/Time-Torch/releases/latest) and start `TimeTorch.exe`. It needs Windows 10/11 and a
+graphics card with DirectX 12. The full lighting needs Shader Model 6;
+older cards fall back to a simpler picture. Tested on an RTX 4060 Ti only. No account, no payment, no internet connection.
+The program is not signed, so Windows may show "Windows protected your PC" at the first start: choose *More info*, then *Run anyway*.
+
+**Build it yourself:** you need Windows, Unreal Engine 5.9 from the Epic Games Launcher (with the option *Templates and
+Feature Packs*) and Visual Studio with the workload *Game development with C++*.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File Scripts\build_editor.ps1 -Open    # compile, generate the assets, open the editor
+powershell -ExecutionPolicy Bypass -File Scripts\package_windows.ps1 -Release   # a zip to give away, in Release\
+powershell -ExecutionPolicy Bypass -File Web\start_web.ps1                 # play in the browser (Pixel Streaming)
+```
+
+There is no Content folder in this repository. The build generates it, see below.
+
+## How AI was used
+
+| Tool | Model | What it did |
+|---|---|---|
+| Claude Code | Claude Opus 5.5 (Anthropic) | Wrote the C++ code, the shaders, the Python that models every mesh and synthesises every sound, the story, the texts, the tests and these documents, following the author's directions. It ran the game without a window, looked at the screenshots and fixed what it saw. |
+
+No image, sound, voice or 3D generator was used. Nothing was trained on or copied from another game.
+
+**The asset pipeline is code.** `Scripts/art` holds about 1,900 lines of Python that build everything the game shows or plays:
+
+- `heads.py` sculpts the faces as distance fields: skull, jaw, lids, lips, ears, eight heads. No photo or scan was used.
+- `meshes.py` models cars, houses, trees, street furniture, props and the armour of the machines with Geometry Script.
+- `materials.py` writes the shaders. Windows have rooms behind them, shops have shelves, roads have puddles. There are no texture files.
+- `audio.py` synthesises 27 sounds and the music, including the voices on the radio, which hum rather than speak.
+
+`Scripts/voices.py` can let ElevenLabs speak the radio lines if you have a key. This version does not use it.
+
+**Inside the game** the characters are driven by written rules, not by a language model: the machines patrol, see, hear,
+call for help by radio and hunt through the maze; traffic follows lanes and lights; police search, chase and arrest.
+So the game needs no key, no server and no internet. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Tests
+
+```powershell
+Tests\Offline\run_tests.bat                                                # the rules, without the engine
+powershell -ExecutionPolicy Bypass -File Scripts\play_test.ps1             # plays the real game with key presses
+powershell -ExecutionPolicy Bypass -File Scripts\soak_test.ps1             # one hour of city life
+powershell -ExecutionPolicy Bypass -File Scripts\balance_test.ps1          # an automatic player tries every vault on every level
+node --test Web/gate.test.mjs                                              # access code and waiting line of the browser version
+```
+
+## Assets and licences
+
+- Code, scripts, texts and everything they generate: [Apache License 2.0](LICENSE).
+- The **Windows download** contains parts with other owners. Its `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt` name them; only the part made here is under the Apache licence.
+- The body, its animations and the weapons come from the templates of Unreal Engine. The build copies them from *your*
+  engine installation. They are covered by the [Unreal Engine EULA](https://www.unrealengine.com/eula/unreal) and are not part of this repository.
+- The complete list with sources: [docs/ASSETS.md](docs/ASSETS.md).
+
+Time Torch uses Unreal® Engine. Unreal® is a trademark or registered trademark of Epic Games, Inc. in the United States of America
+and elsewhere. Unreal® Engine, Copyright 1998 – 2026, Epic Games, Inc. All rights reserved. Epic Games did not make or sponsor this game.
+
+## Known limits
+
+- Single player, Windows only.
+- The radio hums; the words are subtitles. People blink and move their mouths, but not in time with words.
+- Cars get dents, scratches and smoke, but do not lose parts.
+- Tested with a virtual gamepad only, not with a real one.
+- The browser version needs one graphics card per player: one plays, the others wait in line. The access code travels
+  unencrypted unless you put HTTPS in front.

@@ -1,0 +1,325 @@
+#include "TTTrafficManager.h"
+
+#include "Engine/World.h"
+#include "TimeTorch.h"
+#include "TTGameMode.h"
+#include "TTPedestrian.h"
+#include "TTPoliceOfficer.h"
+#include "TTShared.h"
+#include "TTWantedSystem.h"
+
+ATTTrafficManager::ATTTrafficManager()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickInterval = 0.f;
+}
+
+void ATTTrafficManager::BeginPlay()
+{
+	Super::BeginPlay();
+	Rng.Initialize(4242);
+	SpawnParkedCarsNearStart();
+	int32 SpawnedCars = 0;
+	for (int32 K = 0; K < TrafficCars; ++K)
+	{
+		SpawnedCars += SpawnCarOnLane(false, ETTDriveMode::Traffic, 2000.f, 1e9f) ? 1 : 0;
+	}
+	int32 SpawnedPeds = 0;
+	for (int32 K = 0; K < Pedestrians; ++K)
+	{
+		SpawnedPeds += SpawnPedestrian(ATTPedestrian::StaticClass(), 400.f, 1e9f) ? 1 : 0;
+	}
+	UE_LOG(LogTimeTorch, Log, TEXT("Traffic: %d cars, %d pedestrians spawned"), SpawnedCars, SpawnedPeds);
+}
+
+FVector ATTTrafficManager::PlayerLocation() const
+{
+	if (const ATTGameMode* GM = ATTGameMode::Get(this))
+	{
+		if (const APawn* P = GM->GetPlayerPawn())
+		{
+			return P->GetActorLocation();
+		}
+	}
+	return FVector::ZeroVector;
+}
+
+bool ATTTrafficManager::IsNearPlayerView(const FVector& Location, float Radius) const
+{
+	return FVector::Dist2D(Location, PlayerLocation()) < Radius;
+}
+
+bool ATTTrafficManager::CanPlayerSee(const FVector& Location) const
+{
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (!PC)
+	{
+		return false;
+	}
+	FVector Eye;
+	FRotator Look;
+	PC->GetPlayerViewPoint(Eye, Look);
+	const FVector To = Location + FVector(0.f, 0.f, 80.f) - Eye;
+	// 90 degree camera plus room for the length of the car.
+	if (To.Size2D() > 600.f && FVector::DotProduct(To.GetSafeNormal2D(), Look.Vector().GetSafeNormal2D()) < 0.5f)
+	{
+		return false;
+	}
+	FHitResult Hit;
+	return !GetWorld()->LineTraceSingleByObjectType(Hit, Eye, Location + FVector(0.f, 0.f, 80.f), TT::StaticObjects(), FCollisionQueryParams(SCENE_QUERY_STAT(TTCarSeen), false));
+}
+
+FLinearColor ATTTrafficManager::RandomPaint()
+{
+	static const FLinearColor Palette[] = {
+		FLinearColor(0.55f, 0.04f, 0.04f), FLinearColor(0.05f, 0.12f, 0.45f), FLinearColor(0.02f, 0.02f, 0.02f),
+		FLinearColor(0.75f, 0.75f, 0.75f), FLinearColor(0.85f, 0.55f, 0.05f), FLinearColor(0.07f, 0.30f, 0.12f),
+		FLinearColor(0.35f, 0.35f, 0.37f), FLinearColor(0.90f, 0.90f, 0.88f), FLinearColor(0.30f, 0.05f, 0.35f),
+	};
+	return Palette[Rng.RandRange(0, static_cast<int32>(UE_ARRAY_COUNT(Palette)) - 1)];
+}
+
+void ATTTrafficManager::RandomizeLook(ATTPedestrian* Ped)
+{
+	if (!Ped || Ped->IsA<ATTPoliceOfficer>())
+	{
+		return;
+	}
+	const FLinearColor Shirt = FLinearColor::MakeFromHSV8(static_cast<uint8>(Rng.RandRange(0, 255)), static_cast<uint8>(Rng.RandRange(60, 200)), static_cast<uint8>(Rng.RandRange(90, 230)));
+	const FLinearColor Pants = FLinearColor::MakeFromHSV8(static_cast<uint8>(Rng.RandRange(0, 255)), static_cast<uint8>(Rng.RandRange(20, 120)), static_cast<uint8>(Rng.RandRange(30, 120)));
+	const float SkinT = Rng.FRand();
+	const FLinearColor Skin = FMath::Lerp(FLinearColor(0.68f, 0.46f, 0.34f), FLinearColor(0.17f, 0.09f, 0.05f), SkinT);
+	Ped->SetOpenJacket(Rng.FRand() < 0.3f);
+	Ped->SetBodyColors(Shirt, Pants, Skin);
+}
+
+ATTVehicle* ATTTrafficManager::SpawnCarAt(const FVector& Location, float Yaw, bool bPolice)
+{
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
+	ATTVehicle* V = GetWorld()->SpawnActor<ATTVehicle>(ATTVehicle::StaticClass(), Location, FRotator(0.f, Yaw, 0.f), Params);
+	if (V)
+	{
+		V->SetupLook(bPolice, RandomPaint());
+		Cars.Add(V);
+	}
+	return V;
+}
+
+void ATTTrafficManager::SpawnParkedCarsNearStart()
+{
+	// Kerbside cars next to the player's start corner so there is always something to drive.
+	const TTLogic::Node Centre(4, 4);
+	const TTLogic::Node West(3, 4);
+	const TTLogic::Node South(4, 3);
+	const float Ts[] = {0.3f, 0.52f, 0.74f};
+	for (const float T : Ts)
+	{
+		SpawnCarAt(TT::ToVector(TTLogic::LanePoint(Centre, West, T, TTLogic::ParkOffset), 75.0), static_cast<float>(TTLogic::DirYaw(2)), false);
+	}
+	SpawnCarAt(TT::ToVector(TTLogic::LanePoint(Centre, South, 0.4, TTLogic::ParkOffset), 75.0), static_cast<float>(TTLogic::DirYaw(3)), false);
+}
+
+ATTVehicle* ATTTrafficManager::SpawnCarOnLane(bool bPolice, ETTDriveMode Mode, float MinDist, float MaxDist)
+{
+	const FVector P = PlayerLocation();
+	for (int32 Attempt = 0; Attempt < 40; ++Attempt)
+	{
+		const TTLogic::Node A(Rng.RandRange(0, TTLogic::GridLines - 1), Rng.RandRange(0, TTLogic::GridLines - 1));
+		const int32 D = Rng.RandRange(0, 3);
+		const TTLogic::Node B = TTLogic::Step(A, D);
+		if (!TTLogic::IsValid(B))
+		{
+			continue;
+		}
+		const FVector Loc = TT::ToVector(TTLogic::LanePoint(A, B, Rng.FRandRange(0.25f, 0.75f)), 75.0);
+		const float Dist = FVector::Dist2D(Loc, P);
+		if (Dist < MinDist || Dist > MaxDist)
+		{
+			continue;
+		}
+		if (ATTVehicle* V = SpawnCarAt(Loc, static_cast<float>(TTLogic::DirYaw(D)), bPolice))
+		{
+			V->StartLaneDriving(Mode, A, B);
+			return V;
+		}
+	}
+	return nullptr;
+}
+
+ATTPedestrian* ATTTrafficManager::SpawnPedestrian(TSubclassOf<ATTPedestrian> Class, float MinDist, float MaxDist)
+{
+	if (!*Class)
+	{
+		return nullptr;
+	}
+	const FVector P = PlayerLocation();
+	for (int32 Attempt = 0; Attempt < 40; ++Attempt)
+	{
+		const int32 BI = Rng.RandRange(0, TTLogic::Blocks - 1);
+		const int32 BJ = Rng.RandRange(0, TTLogic::Blocks - 1);
+		const int32 C = Rng.RandRange(0, 3);
+		const std::vector<TTLogic::Vec2> Loop = TTLogic::BlockLoop(BI, BJ);
+		const TTLogic::Vec2 Spot = Loop[C] + (Loop[(C + 1) % 4] - Loop[C]) * Rng.FRandRange(0.1f, 0.9f);
+		const FVector Loc = TT::ToVector(Spot, TTLogic::SidewalkHeight + 96.0);
+		const float Dist = FVector::Dist2D(Loc, P);
+		if (Dist < MinDist || Dist > MaxDist)
+		{
+			continue;
+		}
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
+		ATTPedestrian* Ped = GetWorld()->SpawnActor<ATTPedestrian>(Class, Loc, FRotator(0.f, Rng.FRandRange(0.f, 360.f), 0.f), Params);
+		if (!Ped)
+		{
+			continue;
+		}
+		Ped->InitWalk(BI, BJ, (C + 1) % 4, Rng.FRand() < 0.5f);
+		RandomizeLook(Ped);
+		if (!Ped->IsA<ATTPoliceOfficer>())
+		{
+			Peds.Add(Ped);
+		}
+		return Ped;
+	}
+	return nullptr;
+}
+
+ATTPedestrian* ATTTrafficManager::SpawnEjectedDriver(ATTVehicle* Vehicle, const FVector& ThreatLocation)
+{
+	if (!Vehicle)
+	{
+		return nullptr;
+	}
+	const bool bPolice = Vehicle->IsPolice();
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	UClass* Class = bPolice ? ATTPoliceOfficer::StaticClass() : ATTPedestrian::StaticClass();
+	// Driver side is the left; the player usually stands there, so use the passenger side.
+	const FVector Loc = Vehicle->GetExitLocation(false) + FVector(0.f, 0.f, 60.f);
+	ATTPedestrian* Ped = GetWorld()->SpawnActor<ATTPedestrian>(Class, Loc, Vehicle->GetActorRotation(), Params);
+	if (!Ped)
+	{
+		return nullptr;
+	}
+	int32 BI = 0, BJ = 0;
+	TTLogic::BlockOf(TT::ToVec2(Loc), BI, BJ);
+	Ped->InitWalk(BI, BJ, 0, Rng.FRand() < 0.5f);
+	if (ATTPoliceOfficer* Officer = Cast<ATTPoliceOfficer>(Ped))
+	{
+		if (ATTGameMode* GM = ATTGameMode::Get(this))
+		{
+			if (GM->Wanted)
+			{
+				GM->Wanted->AdoptOfficer(Officer);
+			}
+		}
+	}
+	else
+	{
+		RandomizeLook(Ped);
+		Peds.Add(Ped);
+		Ped->Panic(ThreatLocation, 10.f);
+	}
+	return Ped;
+}
+
+void ATTTrafficManager::PanicAround(const FVector& Location, float Radius)
+{
+	const float R2 = Radius * Radius;
+	for (const TWeakObjectPtr<ATTPedestrian>& Weak : Peds)
+	{
+		ATTPedestrian* Ped = Weak.Get();
+		if (Ped && !Ped->IsDead() && FVector::DistSquared2D(Ped->GetActorLocation(), Location) < R2)
+		{
+			Ped->Panic(Location, 8.f);
+		}
+	}
+}
+
+int32 ATTTrafficManager::CountWitnesses(const FVector& Location, float Radius) const
+{
+	int32 Count = 0;
+	const float R2 = Radius * Radius;
+	for (const TWeakObjectPtr<ATTPedestrian>& Weak : Peds)
+	{
+		const ATTPedestrian* Ped = Weak.Get();
+		if (Ped && !Ped->IsDead() && FVector::DistSquared2D(Ped->GetActorLocation(), Location) < R2)
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+void ATTTrafficManager::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	MaintainTimer -= DeltaSeconds;
+	if (MaintainTimer <= 0.f)
+	{
+		MaintainTimer = 1.f;
+		Maintain();
+	}
+}
+
+void ATTTrafficManager::Maintain()
+{
+	const FVector P = PlayerLocation();
+
+	// Pedestrians: forget the dead (their bodies disappear on their own), keep the population up.
+	Peds.RemoveAll([](const TWeakObjectPtr<ATTPedestrian>& W) { return !W.IsValid() || W->IsDead(); });
+
+	int32 Driving = 0;
+	int32 Parked = 0;
+	for (int32 K = Cars.Num() - 1; K >= 0; --K)
+	{
+		ATTVehicle* V = Cars[K].Get();
+		if (!V)
+		{
+			Cars.RemoveAtSwap(K);
+			continue;
+		}
+		if (V->HasPlayerDriver())
+		{
+			continue;
+		}
+		const bool bFar = FVector::Dist2D(V->GetActorLocation(), P) > 6000.f;
+		const bool bLost = V->GetActorLocation().Z < -2000.f;
+		const bool bBroken = V->FlippedTime > 4.f || V->GetStuckTime() > 25.f;
+		const bool bAbandoned = !V->HasAIDriver();
+		bool bRemove = bLost;
+		if (!V->IsPolice() && bFar)
+		{
+			// Recycle wrecks and stuck cars out of sight, and cap the number of parked/abandoned cars.
+			bRemove |= bBroken;
+			bRemove |= bAbandoned && Parked >= MaxParkedCars;
+		}
+		// A car that cannot get out of a jam disappears as soon as the player looks away, also close by.
+		bRemove |= !bAbandoned && V->GetJamTime() > 30.f && V->GetDriveMode() != ETTDriveMode::Pursuit
+			&& FVector::Dist2D(V->GetActorLocation(), P) > 1200.f && !CanPlayerSee(V->GetActorLocation());
+		if (bRemove)
+		{
+			V->Destroy();
+			Cars.RemoveAtSwap(K);
+			continue;
+		}
+		if (bAbandoned)
+		{
+			++Parked;
+		}
+		else if (!V->IsPolice())
+		{
+			++Driving;
+		}
+	}
+
+	for (int32 K = 0; K < 2 && Driving < TrafficCars; ++K)
+	{
+		Driving += SpawnCarOnLane(false, ETTDriveMode::Traffic, 5000.f, 1e9f) ? 1 : 0;
+	}
+	for (int32 K = 0; K < 3 && Peds.Num() < Pedestrians; ++K)
+	{
+		SpawnPedestrian(ATTPedestrian::StaticClass(), 3500.f, 1e9f);
+	}
+}
