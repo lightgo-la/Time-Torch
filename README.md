@@ -6,6 +6,9 @@ A third-person city heist in Unreal Engine 5 (C++). The Hourglass Crew slips in 
 Bitcoin and locks it in a maze that never stays the same, guarded by machines. You carry the Time Torch: while it burns, the world slows
 to a third and you hardly do. Get in, get the coin, get out, and beat the clock on 25 difficulty levels.
 
+![JetBrains Rider](https://img.shields.io/badge/JetBrains_Rider-000000.svg?style=for-the-badge&logo=rider&logoColor=white)
+![JetBrains Air](https://img.shields.io/badge/JetBrains_Air-000000.svg?style=for-the-badge&logo=jetbrains&logoColor=white)
+
 **[Play in the browser](https://lightgo-la.github.io/Time-Torch/play/)** | **[Website](https://lightgo-la.github.io/Time-Torch/)** | **[Download for Windows](https://github.com/lightgo-la/Time-Torch/releases/latest)**
 
 ![Gameplay](docs/img/gameplay.jpg)
