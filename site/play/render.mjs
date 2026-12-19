@@ -81,6 +81,7 @@ export class Renderer {
     this.sparks = [];
     this.tracers = [];
     this.flashes = [];
+    this.marks = []; // of bullets on the walls
     this.puffs = [];
     this.world = null;
     this.maze = null;
@@ -392,13 +393,15 @@ export class Renderer {
   // ---- effects ---------------------------------------------------------------------------------
 
   event(e) {
-    if (e.type === 'impact') this.spray(e, e.machine ? 10 : 6, e.n, e.machine ? [8, 4.5, 1.4] : [4, 2.6, 1.2]);
-    else if (e.type === 'tracer') this.tracers.push({...e, life: 0.07});
-    else if (e.type === 'shot' && !this.calm) this.flashes.push({x: e.x, y: e.y, z: e.z, life: 0.05, size: e.weapon === 2 ? 1.5 : 1});
+    if (e.type === 'impact') {
+      this.spray(e, e.machine ? 14 : 9, e.n, e.machine ? [8, 4.5, 1.4] : [5, 3.2, 1.4]);
+      if (!e.machine) { this.marks.push({x: e.x, y: e.y, z: e.z, n: e.n, hot: 0.7, turn: Math.random()}); if (this.marks.length > 70) this.marks.shift(); }
+    } else if (e.type === 'tracer') this.tracers.push({...e, life: 0.11});
+    else if (e.type === 'shot' && !this.calm) this.flashes.push({x: e.x, y: e.y, z: e.z, life: 0.085, size: (e.weapon === 2 ? 1.6 : 1.15) * (0.85 + 0.3 * Math.random())});
     else if (e.type === 'down') this.spray({x: e.x, y: e.y, z: 1.1 * e.size}, 26, [0, 0, 1], [8, 4, 1]);
     else if (e.type === 'crash') this.spray(e, Math.round(16 * e.hard), [0, 0, 1], [6, 3, 1]);
     else if (e.type === 'sentHome') for (let k = 0; k < 30; ++k) this.spray({x: e.x + (Math.random() - 0.5) * 1.5, y: e.y + (Math.random() - 0.5) * 1.2, z: 0.2}, 1, [0, 0, 1.6], [5, 2.8, 0.7], 1.1);
-    else if (e.type === 'maze' || e.type === 'rewind') { this.sparks.length = 0; this.tracers.length = 0; }
+    else if (e.type === 'maze' || e.type === 'rewind') { this.sparks.length = 0; this.tracers.length = 0; this.marks.length = 0; }
     if (this.tracers.length > 80) this.tracers.splice(0, this.tracers.length - 80);
   }
   spray(at, n, way, color, life = 0.5) {
@@ -415,6 +418,7 @@ export class Renderer {
       if (s.z < 0.02) { s.z = 0.02; s.v[2] *= -0.4; s.v[0] *= 0.6; s.v[1] *= 0.6; }
     }
     for (const list of [this.tracers, this.flashes]) for (const t of list) t.life -= dt;
+    for (const m of this.marks) m.hot -= dt;
     for (const p of this.puffs) { p.life -= dt; p.z += p.rise * dt; p.size += 1.5 * dt; }
     for (const k of ['sparks', 'tracers', 'flashes', 'puffs']) this[k] = this[k].filter(t => t.life > 0);
     // Tyres that slide and broken engines smoke.
@@ -716,7 +720,7 @@ export class Renderer {
 
     if (!p.car && (look ? !look.empty : game.cam.distance > 0.75)) {
       const down = p.dead ? Math.min(1, (game.real - p.deadAt) * 2.2) : 0;
-      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {speed: p.speed, walked: p.walked, aim: p.combat, pitch: p.pitch, gun: game.explorer ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: game.glow, time: game.real, calm: this.calm, down});
+      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {speed: p.speed, walked: p.walked, aim: p.combat || p.ready, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: game.glow, time: game.real, calm: this.calm, down});
     }
     if (game.glow > 0.01) lamps.push({x: p.x + Math.cos(p.face) * 0.9, y: p.y + Math.sin(p.face) * 0.9, z: 1.9 + p.z, reach: 10, color: [1.1 * game.glow, 0.55 * game.glow, 0.14 * game.glow]});
     for (const q of this.flashes) {
@@ -762,7 +766,12 @@ export class Renderer {
     }
     if (!look && (game.state === 'goToMaze' || game.state === 'escaping')) this.beams.push({x: 0, y: 0, wide: 2.6, tall: eye[0] < -30 ? 90 : 22, color: game.state === 'escaping' ? [0.3, 1.7, 0.6] : [1.2, 0.66, 0.16], strength: 0.55});
 
-    for (const t of this.tracers) s.line(t.from, t.to, 0.011, gold, t.own ? [9, 5.5, 2] : [9, 2.2, 0.8]);
+    for (const t of this.tracers) s.line(t.from, t.to, t.own ? 0.02 : 0.017, gold, t.own ? [11, 6.5, 2.2] : [11, 2.2, 0.8]);
+    for (const m of this.marks) {
+      if (Math.abs(m.x - eye[0]) + Math.abs(m.y - eye[1]) > 45) continue;
+      const wide = 0.075 + 0.03 * m.turn, h = Math.max(0, m.hot) * 5, [a, b, c] = m.n.map(v => Math.abs(v) > 0.5 ? 0.012 : wide);
+      s.put('ball', frame(m.x, m.y, m.z), 0, 0, 0, a, b, c, [0.05, 0.045, 0.04], 0.9, [h, h * 0.45, h * 0.1]);
+    }
     for (const q of this.sparks) {
       if (Math.abs(q.x - eye[0]) + Math.abs(q.y - eye[1]) + Math.abs(q.z - eye[2]) < 2.2) continue; // too near, it would be a large square
       const size = 0.028 * Math.min(1, q.life * 4);

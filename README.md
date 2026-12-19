@@ -126,7 +126,7 @@ and elsewhere. Unreal® Engine, Copyright 1998 – 2026, Epic Games, Inc. All ri
 
 ## Known limits
 
-- Single player. The browser edition has a simpler picture than the Windows version.
+- Single player. The browser edition has a simpler picture than the Windows version. There some guard machines stand in front of the gate; in the Windows version all of them are inside.
 - The radio hums; the words are subtitles. People blink and move their mouths, but not in time with words.
 - Cars get dents, scratches and smoke, but do not lose parts.
 - Tested with a virtual gamepad only, not with a real one.

@@ -306,7 +306,7 @@ const inFrame = (f, x, y, z) => [f[0] * x + f[3] * y + f[6] * z + f[9], f[1] * x
 
 /**
  * The frames of all bones in the frame of the figure, and where the weapon is.
- * o: speed, walked (metres), aim, pitch, gun (-1 none), kick (1 to 0 after a shot), torch, time, still (seconds of standing), panic
+ * o: speed, walked (metres), aim, out (how far the weapon is held to the right), pitch, gun (-1 none), kick (1 to 0 after a shot), torch, time, still (seconds of standing), panic
  */
 export function pose(o) {
   const run = smooth(2.6, 6.2, o.speed), go = smooth(0.05, 1.5, o.speed), phase = o.walked * 2 * Math.PI / (1.5 + run * 1.15), breath = Math.sin((o.time || 0) * 1.7) * (1 - go), aim = o.aim ? 1 : 0;
@@ -335,7 +335,7 @@ export function pose(o) {
     const p = aim ? (o.pitch || 0) + kick * 0.05 : -0.62 - 0.1 * run, c = Math.cos(p), q = Math.sin(p), long = o.gun > 0, yaw = aim ? 0 : long ? -0.5 : 0;
     const ahead = (aim ? (long ? 0.27 : 0.46) : long ? 0.17 : 0) - kick * 0.05;
     if (aim || long) {
-      const grip = [c * ahead + neck[0] * 0.5, aim ? (long ? 0.10 : 0.07) : 0.17, (aim ? 1.405 : 1.04) + bob + q * ahead], along = [c * Math.cos(yaw), c * Math.sin(yaw), q], fore = FRONT_HAND[o.gun];
+      const grip = [c * ahead + neck[0] * 0.5, aim ? (long ? 0.10 : 0.07) + (o.out || 0) : 0.17, (aim ? 1.405 : 1.04) + bob + q * ahead], along = [c * Math.cos(yaw), c * Math.sin(yaw), q], fore = FRONT_HAND[o.gun];
       const left = [grip[0] + along[0] * fore[0] - q * fore[1], grip[1] + along[1] * fore[0] - 0.02, grip[2] + along[2] * fore[0] + c * fore[1]];
       const reach = v => [v[0] - along[0] * 0.07, v[1] - along[1] * 0.07, v[2] - along[2] * 0.07 - 0.01], r = reach(grip), l = reach(left);
       tips[1] = [tips[1][0], joint(tips[1][0], r, 0.28, 0.258, [-0.25, 0.55, -0.9]), r];

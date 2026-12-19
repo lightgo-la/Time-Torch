@@ -105,10 +105,11 @@ function title(at = 0) {
   const run = state.run, best = state.best[state.level], again = k => title(typeof k === 'number' ? k : 0), city = run && run.place === 'gate' ? 'gate' : 'city';
   show('TIME TORCH', `<p class="sub">Burn a little time. Bring the coin home.</p>
     <p id="turn" class="gold">Turn the phone sideways to play.</p>
-    <p class="${isExplorer() ? 'gold' : 'dim'}">${isExplorer() ? `EXPLORER MODE: no weapons, no guard machines, no chases.${state.audience === 'oldEnough' ? ' Switch to the full game in SETTINGS.' : ''}` : `FULL GAME: armed guard machines, weapons, cars and police.${state.cleared ? `<br>Vaults ${state.cleared}${best ? `, best rank on this level ${RANKS[best.rank]}, best score ${best.score}` : ''}` : ''}`}</p>`,
+    <p class="${isExplorer() ? 'gold' : 'dim'}">${isExplorer() ? `EXPLORER MODE: no weapons, no guard machines, no chases.${state.audience === 'oldEnough' ? '' : ' It follows from the year of birth. SETTINGS, DELETE SAVED DATA asks for it again.'}` : `FULL GAME: armed guard machines, weapons, cars and police.${state.cleared ? `<br>Vaults ${state.cleared}${best ? `, best rank on this level ${RANKS[best.rank]}, best score ${best.score}` : ''}` : ''}`}</p>`,
   [...(run ? [{label: `CONTINUE: VAULT ${run.vault}`, act: () => start(run, city)}] : []),
-    {label: 'START IN THE CITY', act: () => start(null, 'city'), more: () => '<p>Take a car, drive north and find the vault maze. The streets have traffic, people and police.</p>'},
-    {label: 'START AT THE VAULT GATE', act: () => start(null, 'gate'), more: () => `<p>Straight to the maze${isExplorer() ? '' : ' and its guard machines'}. The city lies behind you.</p>`},
+    {label: 'START AT THE VAULT GATE', act: () => start(null, 'gate'), more: () => `<p>Straight to the maze.${isExplorer() ? '' : ' Guard machines stand in front of you.'} The city lies behind you.</p>`},
+    {label: 'START IN THE CITY', act: () => start(null, 'city'), more: () => `<p>Take a car, drive north and find the vault maze. The streets have traffic, people and police.${isExplorer() ? '' : ' The guard machines wait at the maze, 270 m away.'}</p>`},
+    ...(isExplorer() && state.audience === 'oldEnough' ? [{label: 'SWITCH TO THE FULL GAME', act: () => { state.explorer = false; save(); title(); }, more: () => '<p>With weapons, guard machines and police.</p>'}] : []),
     levelLink(again),
     {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)}], {big: true, at});
 }
@@ -227,6 +228,7 @@ function start(run, place = 'city') {
   resume();
   say(game.vault === 1 ? linesFor('intro', 1, explorer) : linesFor('vaultOpen', game.vault, explorer), true);
   if (game.vault === 1) say(linesFor('vaultOpen', 1, explorer));
+  if (!explorer) game.say(place === 'city' ? 'THE GUARD MACHINES ARE AT THE VAULT MAZE - FOLLOW THE GOLD MARKER' : touch.used ? 'GUARDS AHEAD - PRESS FIRE' : usingPad ? 'GUARD MACHINES AHEAD - [LT] AIMS, [RT] FIRES' : 'GUARD MACHINES AHEAD - RIGHT BUTTON AIMS, LEFT BUTTON FIRES', touch.used ? 3.5 : 5);
 }
 const remember = () => { state.run = {level: game.level, vault: game.vault, seed: game.seed, explorer: game.explorer, total: game.total, place: game.place}; save(); };
 
@@ -238,11 +240,11 @@ function setStage() {
   city.walls = gate.walls;
   Object.assign(p, {x: -5.6, y: -0.6, face: Math.PI + 0.55, pitch: 0, shotAt: -9, combat: true, weapon: 3});
   const pose = (m, x, y, yaw) => Object.assign(m, {x, y, yaw, aiming: false, hunting: true, speed: 0});
-  const boss = gate.machines.find(m => m.type === 4), others = gate.machines.filter(m => m !== boss);
+  const boss = gate.machines.find(m => m.type === 4), others = gate.machines.filter(m => m !== boss).sort((a, b) => !!b.post - !!a.post);
   pose(boss, -0.9, 0.05, Math.PI);
   pose(others[0], -1.3, -3.6, Math.PI - 0.3);
   pose(others[1], -1.5, 3.4, Math.PI + 0.3);
-  stage = {gate, city, at: 0};
+  stage = {gate, city, at: 0, crew: gate.machines};
   game = gate;
 }
 const eyeAt = (eye, yaw, pitch, fov, more) => { const c = Math.cos(yaw), s = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch); return {eye, forward: [c * cp, s * cp, sp], right: [-s, c, 0], up: [-c * sp, -s * sp, cp], fov, ...more}; };
@@ -260,6 +262,10 @@ function stageLook(dt) {
     return eyeAt([x, -4 + 8 * s, 24 - 11 * s], (wide > 1.2 ? -0.16 : 0) + 0.1 * s, -0.10 - 0.05 * s, 56, {empty: true});
   }
   game = stage.gate;
+  // Explorer mode shows neither weapons nor machines, also not here.
+  game.explorer = isExplorer();
+  game.machines = game.explorer ? [] : stage.crew;
+  game.player.combat = !game.explorer;
   const a = Math.sin(t * 0.13) * 0.05;
   return eyeAt([-9.3, -0.6 + Math.sin(t * 0.1) * 0.12, 1.42], (wide > 1.2 ? -0.38 : 0) + a * 0.4, 0.07, 52);
 }
@@ -567,7 +573,7 @@ function drawHud() {
   const p = game.player, L = LESSONS[game.lesson], w = WEAPONS[p.weapon], a = p.ammo[p.weapon], T = game.traffic, far = drawGoals();
   write('jobName', `VAULT ${game.vault}${game.vault <= CHAPTERS ? ` OF ${CHAPTERS}` : ''}  -  ${game.job.name}`);
   write('objective', game.objective());
-  const text = `<span class="${game.glow > 0.5 ? 'lit' : game.runSeconds > game.par ? 'late' : 'now'}">time ${time(game.runSeconds)}</span><span>good time ${time(game.par)}</span>${game.explorer ? '' : `<span>machines ${game.alive}</span>`}${far >= 0 ? `<span>signal ${far} m</span>` : ''}`;
+  const text = `<span class="${game.glow > 0.5 ? 'lit' : game.runSeconds > game.par ? 'late' : 'now'}">time ${time(game.runSeconds)}</span><span>good time ${time(game.par)}</span>${game.explorer ? '' : `<span>machines ${game.alive}${p.x < -40 ? ' at the maze' : ''}</span>`}${far >= 0 ? `<span>signal ${far} m</span>` : ''}`;
   if (text !== numbers) $('numbers').innerHTML = numbers = text;
   $('health').firstElementChild.style.transform = `scaleX(${p.health / p.maxHealth})`;
   $('torch').firstElementChild.style.transform = `scaleX(${game.torch.fuel})`;

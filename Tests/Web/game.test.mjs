@@ -79,6 +79,29 @@ test('nobody is seen outside the gate', () => {
   assert.ok(!game.events.some(e => e.type === 'hurt' || e.type === 'alert'));
 });
 
+test('guards stand in sight of the start, wait until the player comes or shoots, and stay at the gate', () => {
+  for (let level = 0; level < LEVELS.length; ++level) {
+    const game = new Game({level, seed: 20 + level}), p = game.player, guards = game.machines.filter(m => m.post);
+    assert.equal(guards.length, game.crewSize > 4 ? 2 : 1, LEVELS[level].name);
+    assert.equal(game.alive, game.crewSize, 'they belong to the crew');
+    for (const m of guards) assert.ok(m.type !== 4 && game.walls.sees(game.cam.x, game.cam.y, game.cam.z, m.x, m.y, 1.2), 'seen from the first moment');
+  }
+  const game = new Game({level: 5, seed: 9}), [a] = game.machines.filter(m => m.post), run = (seconds, more) => { const out = []; for (let k = 0; k < seconds * 40; ++k) { game.update(1 / 40, {...STILL, ...more}); out.push(...game.events.splice(0)); } return out; };
+  run(5);
+  assert.ok(game.player.ready && !a.hunting, 'the weapon is up before the fight');
+  const shot = run(0.1, {fire: true});
+  assert.ok(shot.some(e => e.type === 'shot' && e.own) && a.hunting && game.traffic.level === 0, 'a shot wakes them; the police do not mind');
+  game.player.maxHealth = game.player.health = 1e6;
+  run(20);
+  assert.ok(Math.hypot(a.x - game.player.x, a.y) < 25 && a.x < 0, 'they come out to the player');
+  Object.assign(game.player, {x: -200, y: 0});
+  run(40);
+  assert.ok(!a.hunting && Math.hypot(a.x - a.post[0], a.y - a.post[1]) < 1, 'and go back to the gate');
+  game.rewind(false);
+  run(3);
+  assert.ok(!game.machines.some(m => m.post), 'after a rewind nobody stands in front of the player');
+});
+
 test('from VERY HARD 1 on a machine that was sent home stays away after a rewind', () => {
   for (const [level, away] of [[14, 0], [15, 1]]) {
     const game = new Game({level, seed: 5});

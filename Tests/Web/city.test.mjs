@@ -129,7 +129,7 @@ test('ten minutes of traffic: it keeps moving, nobody stands in a wall, it costs
 
 test('police: shots are reported, they come, a standing player is arrested and wakes up at the station', () => {
   const game = new Game({level: 5, seed: 3, place: 'city'}), T = game.traffic, p = game.player, all = [];
-  while (T.people.every(o => Math.hypot(o.x - p.x, o.y - p.y) > 25)) game.update(0.25, STILL);
+  Object.assign(T.people.find(o => !o.cop), {x: p.x + 6, y: p.y}); // a witness; waiting for one to come by could take for ever
   game.update(1 / 60, {...STILL, pitch: 0.4, fire: true});
   assert.equal(T.level, 1);
   assert.ok(T.people.some(o => o.state === 'flee'));

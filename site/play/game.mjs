@@ -12,6 +12,8 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const turn = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * Math.min(1, share);
 const PLAYER_HEALTH = 150, PLAYER_RADIUS = 0.34;
 const PIVOT = 1.55; // height of the point the camera turns around
+const GUARD_SEES = 8.5; // the machines in front of the gate notice the player late, so that there is time to look and to aim
+const DOORSTEP = [-1.6, 0];
 
 class Machine {
   constructor(maze, number, type, cell, skill) {
@@ -33,7 +35,7 @@ class Machine {
 
 export class Game {
   constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, lesson = 0, place = 'gate'} = {}) {
-    const [x, y] = place === 'city' ? START : [-11, 0];
+    const [x, y] = place === 'city' ? START : [-14, 0];
     Object.assign(this, {level, vault, explorer, lesson, seed: seed >>> 0 || 1});
     this.time = 0;      // of the world: slow in torch light
     this.real = 0;
@@ -44,8 +46,8 @@ export class Game {
     this.total = 0;
     this.player = {
       x, y, z: groundAt(x, y), car: null, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, speed: 0, walked: 0, turned: 0, steps: 0, own: 0,
-      health: PLAYER_HEALTH, maxHealth: PLAYER_HEALTH, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, held: false,
-      weapon: 0, owned: [true, false, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
+      health: PLAYER_HEALTH, maxHealth: PLAYER_HEALTH, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, ready: false, held: false,
+      weapon: 0, owned: [true, true, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
       arm: 3.8, side: 0.55, zoom: 1};
     this.open();
     this.traffic = new Traffic(this);
@@ -82,6 +84,7 @@ export class Game {
     this.machines = [];
     spots.forEach((c, k) => { if (!this.sentHome.has(k)) this.machines.push(new Machine(m, k, crew[k], c, skill)); });
     this.alive = this.machines.length;
+    this.postGuards();
     this.par = R.parSeconds(R.tourSteps(m, job.pieces ? [...tokens, m.box] : tokens, m.box), this.crewSize, this.level, this.tokensTotal);
     if (!this.explorer) R.placeSupplies(m, R.suppliesFor(this.level)).forEach((c, k) => {
       if (tokens.includes(c)) return;
@@ -92,6 +95,13 @@ export class Game {
     this.runStart = 0;
     this.shooters = new Map();
     this.respawn = 0;
+  }
+  /** Who comes from far sees the first machines in front of the gate. Not after a rewind: there the player stands at the gate. */
+  postGuards() {
+    if (this.rewinds || this.player.x > DOORSTEP[0] - GUARD_SEES - 1) return;
+    const way = this.maze.distances(this.maze.entrance), spare = m => m.number > 2 ? 0 : 1e6; // 1 and 2 keep to the way to the box
+    const line = this.machines.filter(m => m.type !== 4).sort((a, b) => spare(a) + way[a.home] - spare(b) - way[b.home]).slice(0, this.machines.length > 4 ? 2 : 1);
+    line.forEach((m, k) => { m.post = [DOORSTEP[0], k ? 2.7 : -2.7]; [m.x, m.y] = m.post; m.yaw = Math.PI; });
   }
   get sent() { return this.crewSize - this.alive; }
   get runSeconds() {
@@ -189,11 +199,13 @@ export class Game {
     const p = this.player;
     this.look(dt, input);
     p.aiming = !!input.aim && !this.explorer;
-    p.combat = !this.explorer && (p.aiming || p.own - p.lastShot < 0.8);
+    p.combat = !this.explorer && (p.aiming || !!input.fire || p.own - p.lastShot < 0.8);
     let f = input.forward || 0, r = input.right || 0;
     const l = Math.hypot(f, r);
     if (l > 1) { f /= l; r /= l; }
     p.sprinting = !!input.sprint && l > 0.3 && !p.combat;
+    // Where machines are, the weapon is up and can be seen; it costs no speed.
+    p.ready = !this.explorer && !p.sprinting && (p.combat || this.inMaze() || this.machines.some(m => !m.dead && (m.hunting || m.post) && Math.hypot(m.x - p.x, m.y - p.y) < 26));
     const speed = p.combat ? 2.34 : p.sprinting ? 6.8 : 3.6, c = Math.cos(p.yaw), s = Math.sin(p.yaw), k = Math.min(1, 12 * dt);
     p.vx += ((f * c - r * s) * speed - p.vx) * k;
     p.vy += ((f * s + r * c) * speed - p.vy) * k;
@@ -210,7 +222,7 @@ export class Game {
     const steps = Math.floor(p.walked / (p.sprinting ? 1.25 : 0.8));
     if (steps !== p.steps && l > 0.1) this.tell('step', {loud: p.sprinting ? 1 : 0.55});
     p.steps = steps;
-    if (p.combat) p.face = turn(p.face, p.yaw, 18 * dt); else if (moved > 0.2 * dt) p.face = turn(p.face, Math.atan2(p.vy, p.vx), 11 * dt);
+    if (p.ready) p.face = turn(p.face, p.yaw, 18 * dt); else if (moved > 0.2 * dt) p.face = turn(p.face, Math.atan2(p.vy, p.vx), 11 * dt);
     const floor = groundAt(p.x, p.y);
     if (input.brake && !p.jumped && !p.rise) p.rise = 4.2;
     p.jumped = !!input.brake;
@@ -287,7 +299,7 @@ export class Game {
     p.lastShot = p.own;
     p.shotAt = this.real;
     p.face = p.yaw;
-    const mx = p.x + c * 0.75 - s * 0.16, my = p.y + s * 0.75 + c * 0.16, mz = 1.36 + p.z + Math.sin(p.pitch) * 0.5;
+    const out = p.weapon ? 0.25 : 0.22, mx = p.x + c * 0.78 - s * out, my = p.y + s * 0.78 + c * out, mz = 1.36 + p.z + Math.sin(p.pitch) * 0.5;
     this.tell('shot', {weapon: p.weapon, x: mx, y: my, z: mz, own: true});
     // The ray starts beside the player, so that nothing behind is hit.
     const skip = Math.max(0, (p.x - cam.x) * f[0] + (p.y - cam.y) * f[1] + (PIVOT + p.z - cam.z) * f[2]);
@@ -310,7 +322,8 @@ export class Game {
     }
     for (const [m, damage] of hurt) if (m instanceof Machine) this.hurtMachine(m, damage); else this.traffic.hurt(m, damage, p.x, p.y, true, false);
     if (this.inMaze(p, 15)) this.alertNear(p.x, p.y, 26, null, true);
-    if (!this.inMaze(p, 3)) { this.traffic.report('shots', p.x, p.y); this.traffic.panicAround(p.x, p.y, 35); }
+    if (!this.inMaze(p, 17)) { this.traffic.report('shots', p.x, p.y); // the ground in front of the gate belongs to the maze
+      this.traffic.panicAround(p.x, p.y, 35); }
   }
   /** First thing on the way of a bullet: {t, n} for a wall, or {t} with machine, car, person or player. */
   trace(x, y, z, dx, dy, dz, range, atPlayer = false, except = null) {
@@ -362,7 +375,7 @@ export class Game {
     }
     const dx = p.x - m.x, dy = p.y - m.y, d = m.distance = Math.hypot(dx, dy);
     m.visible = d <= m.spec.sight * m.skill.sight
-      && (m.hunting || d <= 4 || (dx * Math.cos(m.yaw) + dy * Math.sin(m.yaw)) / d >= Math.cos(75 * Math.PI / 180))
+      && (m.hunting || !m.post || d <= GUARD_SEES) && (m.hunting || d <= 4 || (dx * Math.cos(m.yaw) + dy * Math.sin(m.yaw)) / d >= Math.cos(75 * Math.PI / 180))
       && this.walls.sees(m.x, m.y, 1.5 * m.size, p.x, p.y, 1.2);
     if (!m.visible) return;
     const first = !m.hunting;
@@ -398,11 +411,11 @@ export class Game {
     const maze = this.maze, from = maze.at(m.x, m.y);
     let to = maze.at(x, y);
     const inside = to >= 0;
-    if (from < 0) { m.path = [[x, y]]; return; }
-    if (!inside) to = maze.entrance; // they hold the gate and do not follow outside
+    if (from < 0 && !inside) { m.path = [[Math.max(x, -15), y]]; return; } // the guards stay on the ground in front of the gate
+    if (!inside) to = maze.entrance; // the others hold the gate and do not follow outside
     // Many machines want to go to the same cell.
     if (this.flowTo !== to || this.flowMaze !== maze) { this.flowTo = to; this.flowMaze = maze; this.flow = maze.distances(to); }
-    m.path = maze.path(from, to, this.flow).slice(1).map(c => [maze.x(c), maze.y(c)]);
+    m.path = from < 0 ? [DOORSTEP, ...maze.path(maze.entrance, to, this.flow).map(c => [maze.x(c), maze.y(c)])] : maze.path(from, to, this.flow).slice(1).map(c => [maze.x(c), maze.y(c)]);
     if (inside) m.path.push([x, y]);
   }
   /** True on arrival. */
@@ -432,9 +445,15 @@ export class Game {
   }
   patrol(m, dt) {
     m.aiming = false;
+    if (m.post && Math.hypot(m.post[0] - m.x, m.post[1] - m.y) < 0.8) { m.yaw = turn(m.yaw, Math.PI, 5 * dt); m.path = []; return; }
     if (m.wait > 0) { m.wait -= dt; return; }
-    if (m.path.length) { if (this.follow(m, dt, 1.7)) m.wait = rand(1, 3.5); return; }
+    if (m.path.length) { if (this.follow(m, dt, m.hurry ? 3.6 : 1.7)) { m.wait = rand(1, 3.5); m.hurry = false; } return; }
     const maze = this.maze;
+    if (m.post) { // back to the gate
+      const at = maze.at(m.x, m.y);
+      if (at < 0) m.path = [m.post]; else if (at === maze.entrance) m.path = [DOORSTEP, m.post]; else this.pathTo(m, ...DOORSTEP);
+      return;
+    }
     let goal;
     if (m.type === 4 || m.number === 1 || m.number === 2) {
       // The guard stays close to the box and two keep to the way there.
@@ -509,7 +528,7 @@ export class Game {
       const d = Math.random() < chance ? aim : cone(...aim, 7), hit = this.trace(x, y, z, ...d, g.range, true, m);
       const to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
       this.tell('tracer', {from: [x, y, z], to});
-      if (hit.player) hurt += damage; else if (hit.n) this.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});
+      if (hit.player) hurt += damage; else if (hit.car) { if (hit.car.player) hurt += damage * 0.6; this.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); } else if (hit.n) this.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});
     }
     if (hurt) this.hurtPlayer(hurt, m);
   }
@@ -571,8 +590,8 @@ export class Game {
     this.state = 'searching';
     this.runStart = this.time;
     // The machine that is nearest to the gate heard it open and comes to look.
-    const way = this.maze.distances(this.maze.entrance), far = m => way[this.maze.at(m.x, m.y)], scout = this.machines.filter(m => !m.dead && !m.hunting && m.type !== 4).sort((a, b) => far(a) - far(b))[0];
-    if (scout) { scout.wait = 0; this.pathTo(scout, this.maze.x(this.maze.entrance), this.maze.y(this.maze.entrance)); }
+    const way = this.maze.distances(this.maze.entrance), far = m => way[this.maze.at(m.x, m.y)], scout = this.machines.filter(m => !m.dead && !m.hunting && !m.post && m.type !== 4).sort((a, b) => far(a) - far(b))[0];
+    if (scout) { scout.wait = 0; scout.hurry = true; this.pathTo(scout, this.maze.x(this.maze.entrance), this.maze.y(this.maze.entrance)); }
   }
 
   collect() {

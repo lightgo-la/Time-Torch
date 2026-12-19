@@ -363,6 +363,11 @@ export class Traffic {
         if (o.down || Math.abs(o.x - c.x) > 3 || Math.abs(o.y - c.y) > 3 || !c.covers(o.x, o.y, 0.3)) continue;
         if (v > 2.5 && !g.explorer) { this.hurt(o, v > 9 ? 999 : v * 8, c.x, c.y, c.player, true); if (!o.down) g.walls.move(o, c.vx * 0.12, c.vy * 0.12, 0.3); } else this.shove(c, o, 0.3);
       }
+      for (const m of g.machines) { // the guards in front of the gate
+        if (m.dead || Math.abs(m.x - c.x) > 3.5 || Math.abs(m.y - c.y) > 3.5 || !c.covers(m.x, m.y, m.radius)) continue;
+        if (v > 4 && c.player && !(this.time - m.hitAt < 0.4)) { g.hurtMachine(m, v * 14); this.crash(c, v * 0.5, m.x, m.y); }
+        if (!m.dead) this.shove(c, m, m.radius);
+      }
       if (p.car || p.dead || g.respawn > 0 || Math.abs(p.x - c.x) > 3 || Math.abs(p.y - c.y) > 3 || !c.covers(p.x, p.y, 0.34)) continue;
       this.shove(c, p, 0.34);
       if (v > 4 && !g.explorer && this.time - (p.bumpAt ?? -9) > 0.6) { p.bumpAt = this.time; p.vx += c.vx * 0.8; p.vy += c.vy * 0.8; g.hurtPlayer(v * 4, c); }
