@@ -13,6 +13,8 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 
 ![Gameplay](docs/img/gameplay.jpg)
 
+▶️ Watch the Demo Video: https://youtu.be/NA3lnPFsWT4
+
 ## What makes it worth one more run
 
 - **The torch works on the clock as well.** The vault clock counts *world* time, so every second spent in torch light
