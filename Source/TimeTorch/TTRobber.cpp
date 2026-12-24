@@ -11,6 +11,7 @@
 #include "TimerManager.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
+#include "TTStoryDirector.h"
 #include "TTMazeMission.h"
 #include "TTPickup.h"
 #include "TTPlayerCharacter.h"
@@ -180,7 +181,11 @@ void ATTRobber::UpdatePerception()
 			NextShotTime = FMath::Max(NextShotTime, Now() + static_cast<float>(TTWeapons::Robber(Type).ReactionSeconds * Skill.Reaction));
 			Alert(LastKnown, true);
 		}
-		else if (Skill.Tactics > 0 && Mission.IsValid() && Now() - LastReport > 1.f)
+		if (Type == TTWeapons::RobberType::Boss && GM->Story)
+		{
+			GM->Story->OnGuard(false);
+		}
+		if (!bFirstSight && Skill.Tactics > 0 && Mission.IsValid() && Now() - LastReport > 1.f)
 		{
 			LastReport = Now();
 			Mission->ShareSighting(LastKnown, static_cast<float>(Skill.Radio), this);
@@ -514,6 +519,10 @@ void ATTRobber::Die(AController* Killer)
 		{
 			ATTPickup::SpawnPickup(GetWorld(), Drop + FVector(90.f, 0.f, 0.f), ETTPickupKind::Health, W, 60, 120.f);
 		}
+	}
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story && Type == TTWeapons::RobberType::Boss)
+	{
+		GM->Story->OnGuard(true);
 	}
 	if (ATTMazeMission* M = Mission.Get())
 	{

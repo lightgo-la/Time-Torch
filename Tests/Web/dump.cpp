@@ -81,7 +81,7 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "];\nexport const REGIONS = [\n");
 	for (const Region& R : Regions()) std::fprintf(F, "  {code: %s, name: %s, age: %d},\n", Q(R.Code).c_str(), Q(R.Name).c_str(), R.MinAge);
 	std::fprintf(F, "];\n// [moment][explorer ? 1 : 0][vault 1 to 6, the last one stands for all later ones]: speaker, text, recording in voice/\nexport const LINES = {\n");
-	static const char* Moments[] = {"intro", "vaultOpen", "enter", "key", "unlocked", "piece", "boxTaken", "gateCloses", "secured", "rewind", "gateShut", "wanted", "arrested", "ending"};
+	static const char* Moments[] = {"intro", "vaultOpen", "enter", "key", "unlocked", "piece", "boxTaken", "gateCloses", "secured", "rewind", "gateShut", "wanted", "arrested", "guard", "guardDown", "ending"};
 	for (int M = 0; M < (int)Moment::Count; ++M)
 	{
 		std::fprintf(F, "  %s: [", Moments[M]);
@@ -100,6 +100,18 @@ int main(int Argc, char** Argv)
 				std::fprintf(F, "]");
 			}
 			std::fprintf(F, "]");
+		}
+		std::fprintf(F, "],\n");
+	}
+	std::fprintf(F, "};\n// What happens often: the words for the second and the third time\nexport const MORE_LINES = {\n");
+	for (int M = 0; M < (int)Moment::Count; ++M)
+	{
+		if (std::string(Lines((Moment)M, 1).front().Id) == Lines((Moment)M, 1, false, 1).front().Id) continue;
+		std::fprintf(F, "  %s: [", Moments[M]);
+		for (int T = 1; T < Turns; ++T)
+		{
+			const Line X = Lines((Moment)M, 1, false, T).front();
+			std::fprintf(F, "%s[[%s, %s, %s]]", T > 1 ? ", " : "", Q(X.Speaker).c_str(), Q(X.Text).c_str(), Q(X.Id).c_str());
 		}
 		std::fprintf(F, "],\n");
 	}

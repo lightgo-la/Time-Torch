@@ -2,8 +2,13 @@
 // Until a recording is loaded, and without it, the sound is calculated while the game runs.
 
 const FILES = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Reload', 'S_Pickup', 'S_SendHome', 'S_Skid', 'S_Crash', 'S_Step', 'S_Lesson', 'S_Win', 'S_TorchOn', 'S_TorchOff',
-  'S_Rewind', 'S_Token', 'S_Unlock', 'S_BotAlert', 'S_BotDown', 'S_Engine', 'S_Siren', 'A_City', 'M_City', 'M_Vault',
+  'S_Rewind', 'S_Token', 'S_Unlock', 'S_BotAlert', 'S_BotDown', 'S_Engine', 'S_Siren', 'A_City', 'M_City', 'M_Vault', 'M_Chase', 'M_Escape',
   'B_Seen1', 'B_Seen2', 'B_Seen3', 'B_Seen4', 'B_Lost1', 'B_Lost2', 'B_Down1', 'B_Down2', 'P_Halt1', 'P_Halt2', 'P_Halt3', 'C_Fear1', 'C_Fear2', 'C_Fear3', 'C_Fear4'];
+/** More takes of what is heard most often. */
+const TAKES = {S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3};
+for (const [name, count] of Object.entries(TAKES)) for (let k = 2; k <= count; ++k) FILES.push(name + k);
+/** The three pieces of the vault have one tempo and one length and play together: a change is only a change of volume. Name: loudness. */
+const TOGETHER = {vault: ['M_Vault', 0.34], chase: ['M_Chase', 0.52], escape: ['M_Escape', 0.52]};
 const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle'];
 /** Event: recording, loudness, distance at which it has half of it (0: always at the ear). */
 const RECORDED = {down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
@@ -13,7 +18,7 @@ const RECORDED = {down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9]
 const CALLS = {B_Seen: [4, 6], B_Lost: [2, 12], B_Down: [2, 15], P_Halt: [3, 9], C_Fear: [4, 7]};
 
 export class Sound {
-  constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); this.files = new Map(); this.loops = new Map(); this.nextCall = 0; this.nextOf = {}; this.glow = 0; }
+  constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); this.files = new Map(); this.loops = new Map(); this.lastTake = {}; this.nextCall = 0; this.nextOf = {}; this.glow = 0; }
   /** Browsers allow sound only after a click or a key. */
   start() {
     if (!this.context) {
@@ -51,9 +56,16 @@ export class Sound {
       } catch { /* the calculated sound stays */ }
     }
   }
+  /** One of the takes of a sound, never the same twice in a row. */
+  take(name) {
+    const count = TAKES[name];
+    if (!count) return this.files.get(name);
+    const k = this.lastTake[name] = ((this.lastTake[name] || 0) + 1 + Math.floor(Math.random() * (count - 1))) % count;
+    return this.files.get(k ? name + (k + 1) : name) || this.files.get(name);
+  }
   /** Plays a recording once; false when there is none. */
   play(name, to, rate = 1) {
-    const buffer = this.files.get(name);
+    const buffer = this.take(name);
     if (!buffer) return false;
     if (!to) return true; // too far away
     const s = this.context.createBufferSource();
@@ -64,7 +76,7 @@ export class Sound {
     return true;
   }
   /** A recording that goes on: its volume and speed, or null when there is none. */
-  loop(name, to) {
+  loop(name, to, when = 0) {
     let l = this.loops.get(name);
     if (!l && this.files.has(name)) {
       const c = this.context, s = c.createBufferSource(), g = c.createGain();
@@ -72,7 +84,7 @@ export class Sound {
       s.loop = true;
       g.gain.value = 0;
       s.connect(g).connect(to);
-      s.start();
+      s.start(when);
       this.loops.set(name, l = {gain: g.gain, rate: s.playbackRate});
     }
     return l || null;
@@ -242,17 +254,18 @@ export class Sound {
     to(e.s.frequency, 980 + 380 * Math.sin(t * 2 * Math.PI / (d < 30 ? 0.36 : 2.6)), 0.03);
   }
 
-  /** The clock in the walls: a tick, and a bass that comes when machines hunt. heat 0 to 1, glow of the torch 0 to 1. vault 0 to 1: which music plays. */
-  update(heat, glow, hurry, vault = 0) {
+  /** The clock in the walls: a tick, and a bass that comes when machines hunt. heat 0 to 1, glow of the torch 0 to 1. track: city, vault, chase or escape. */
+  update(heat, glow, hurry, track = 'city') {
     const c = this.context;
     if (!c || c.state !== 'running') return;
     this.soft.frequency.setTargetAtTime(18000 - 16600 * glow, c.currentTime, 0.06);
     this.glow = glow;
-    const calm = this.loop('M_City', this.music), tense = this.loop('M_Vault', this.music);
-    if (calm && tense) {
-      const set = (l, v) => { l.gain.setTargetAtTime(v, c.currentTime, 0.5); l.rate.setTargetAtTime((hurry ? 1.08 : 1) * (1 - 0.38 * glow), c.currentTime, 0.1); };
-      set(calm, 0.32 * (1 - vault));
-      set(tense, (0.24 + 0.2 * heat) * vault);
+    const calm = this.loop('M_City', this.music), pieces = Object.values(TOGETHER);
+    if (calm && pieces.every(([name]) => this.files.has(name))) {
+      const start = c.currentTime + 0.05, quick = track === 'chase' || track === 'escape';
+      const set = (l, v) => { l.gain.setTargetAtTime(v, c.currentTime, quick ? 0.25 : 0.8); l.rate.setTargetAtTime((hurry ? 1.08 : 1) * (1 - 0.38 * glow), c.currentTime, 0.1); };
+      set(calm, track === 'city' ? 0.32 : 0);
+      for (const [key, [name, loud]] of Object.entries(TOGETHER)) set(this.loop(name, this.music, start), track === key ? loud : 0);
       this.next = c.currentTime;
       return;
     }

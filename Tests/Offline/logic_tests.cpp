@@ -693,9 +693,10 @@ static void TestStory()
 	std::vector<std::string> Ids;
 	for (int M = 0; M < (int)Moment::Count; ++M)
 	{
-		for (int K = 2; K <= 2 * Chapters + 5; ++K)
+		for (int N = 2 * Turns; N < (2 * Chapters + 6) * Turns; ++N)
 		{
-			const std::vector<Line> L = Lines((Moment)M, K / 2, K % 2 == 1);
+			const int K = N / Turns;
+			const std::vector<Line> L = Lines((Moment)M, K / 2, K % 2 == 1, N % Turns);
 			CHECK(!L.empty(), "every moment has a line");
 			for (const Line& X : L)
 			{
@@ -709,6 +710,26 @@ static void TestStory()
 			}
 		}
 	}
+
+	// What happens often does not sound the same twice in a row, and starts again after the last words.
+	for (Moment M : {Moment::Rewind, Moment::Wanted, Moment::Arrested, Moment::GuardDown})
+		for (int T = 0; T < 7; ++T)
+		{
+			CHECK(std::string(Lines(M, 2, false, T)[0].Id) != Lines(M, 2, false, T + 1)[0].Id, "other words the next time");
+			CHECK(std::string(Lines(M, 2, false, T)[0].Id) == Lines(M, 2, false, T + Turns)[0].Id, "the words come round again");
+		}
+	for (int V = 1; V <= Chapters + 1; ++V) CHECK(std::string(Lines(Moment::Guard, V)[0].Speaker) == "ELDER", "the guard speaks in every vault");
+
+	// Music: the coin before the chase, the chase before the vault, and it calms down slowly.
+	Music Song;
+	CHECK(Song.Update(0.1, false, false, false) == Track::City, "it begins calmly");
+	CHECK(Song.Update(0.1, true, false, false) == Track::Vault, "music of the vault");
+	CHECK(Song.Update(0.1, true, true, false) == Track::Chase, "seen: the chase begins at once");
+	CHECK(Song.Update(Music::Calm - 0.5, true, false, false) == Track::Chase, "still tense");
+	CHECK(Song.Update(1.0, true, false, false) == Track::Vault, "calm again");
+	CHECK(Song.Update(0.1, true, true, true) == Track::Escape && Song.Update(0.1, true, false, true) == Track::Escape, "the way out has its own music");
+	CHECK(Song.Update(Music::Calm, false, false, true) == Track::City, "outside the escape is over");
+	CHECK(Song.Update(0.1, false, true, false) == Track::Chase, "the police bring the chase into the city");
 
 	// The tutorial can be finished in order, and nothing is done before the player did something.
 	Deeds None;

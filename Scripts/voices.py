@@ -27,6 +27,10 @@ EMBER = 'EXAVITQu4vr4xnSDxMaL'   # Sarah: calm, confident
 # A narrow band and some compression, like a radio link, and the same loudness for every line.
 RADIO = 'highpass=f=260,lowpass=f=4800,acompressor=threshold=-20dB:ratio=3:attack=5:release=120,loudnorm=I=-17:TP=-2:LRA=7'
 
+# The vault guard is Ember, forty years older and inside a machine: her own voice, told to be old, deeper and slower, through metal.
+AGE = '[elderly woman, frail, tired, slow] '
+ELDER = f'asetrate={RATE}*0.9,aresample={RATE},highpass=f=150,lowpass=f=6500,aecho=0.8:0.6:17|37:0.3|0.18,acompressor=threshold=-20dB:ratio=3,loudnorm=I=-17:TP=-2:LRA=7'
+
 
 def api_key():
     key = os.environ.get('ELEVENLABS_API_KEY')
@@ -40,7 +44,7 @@ def api_key():
 
 def lines():
     with open(os.path.join(ROOT, 'Source', 'TimeTorch', 'TTStoryLogic.h'), encoding='utf-8') as f:
-        found = re.findall(r'\{"(\w+)",\s*"(WICK|EMBER)",\s*"((?:[^"\\]|\\.)*)"\}', f.read())
+        found = re.findall(r'\{"(\w+)",\s*"(WICK|EMBER|ELDER)",\s*"((?:[^"\\]|\\.)*)"\}', f.read())
     return {name: (speaker, text.replace('\\"', '"')) for name, speaker, text in found}
 
 
@@ -53,9 +57,9 @@ def speak(key, voice, model, text):
         return answer.read()
 
 
-def convert(raw, target, *options):
+def convert(raw, target, sound, *options):
     part = target + '.part'
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(RATE), '-ac', '1', '-i', raw, '-af', RADIO, '-ar', str(RATE),
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(RATE), '-ac', '1', '-i', raw, '-af', sound, '-ar', str(RATE),
                     '-map_metadata', '-1', *options, part], check=True)
     os.replace(part, target)   # a broken file never looks finished
 
@@ -92,15 +96,15 @@ def main():
         raw = os.path.join(temp, 'line.pcm')
         for name, (speaker, text) in missing.items():
             try:
-                sound = speak(key, args.wick if speaker == 'WICK' else args.ember, args.model, text)
+                sound = speak(key, args.wick if speaker == 'WICK' else args.ember, args.model, (AGE if speaker == 'ELDER' else '') + text)
             except urllib.error.HTTPError as error:
                 sys.exit(f'{name}: ElevenLabs answered {error.code}: {error.read(300).decode(errors="replace")}')
             except urllib.error.URLError as error:
                 sys.exit(f'{name}: no connection: {error.reason}')
             with open(raw, 'wb') as f:
                 f.write(sound)
-            convert(raw, files[name][0], '-c:a', 'pcm_s16le', '-f', 'wav')
-            convert(raw, files[name][1], '-c:a', 'libmp3lame', '-b:a', '56k', '-f', 'mp3')
+            convert(raw, files[name][0], ELDER if speaker == 'ELDER' else RADIO, '-c:a', 'pcm_s16le', '-f', 'wav')
+            convert(raw, files[name][1], ELDER if speaker == 'ELDER' else RADIO, '-c:a', 'libmp3lame', '-b:a', '56k', '-f', 'mp3')
             print('made', name)
 
 

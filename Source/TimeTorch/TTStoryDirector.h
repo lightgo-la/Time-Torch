@@ -65,6 +65,9 @@ public:
 	/** Line on the radio right now; null when silent. */
 	const FTTRadioLine* GetLine() const { return LineLeft > 0.f ? &Line : nullptr; }
 
+	/** The piece of music that plays. */
+	TTStory::Track GetTrack() const { return Music.Now; }
+
 	// ---- torch ----
 	const TTStory::Torch& GetTorch() const { return Torch; }
 	/** 0 = normal time, 1 = the torch burns. */
@@ -86,6 +89,8 @@ public:
 	void OnRewind(bool bGateShut = false);
 	void OnArrested();
 	void OnWanted();
+	/** The vault guard sees the player, or is switched off. Each speaks once per vault. */
+	void OnGuard(bool bDown);
 	void ClearRewinds() { Rewinds = 0; }
 	int32 GetRewinds() const { return Rewinds; }
 	/** Result card while it is on the screen. */
@@ -110,10 +115,8 @@ private:
 	TObjectPtr<ACameraActor> TitleCamera;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UAudioComponent> CityMusic;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UAudioComponent> VaultMusic;
+	TObjectPtr<UAudioComponent> Tracks[4];
+	static_assert(static_cast<int32>(TTStory::Track::Count) == 4);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> Ambience;
@@ -145,6 +148,12 @@ private:
 	int32 Rewinds = 0;
 	FTTResult Result;
 	float ResultLeft = 0.f;
+	bool IsHunted() const;
+	TTStory::Music Music;
+	float Mix[static_cast<int32>(TTStory::Track::Count)] = {1.f};
 	float VaultMix = 0.f;
+	int32 Said[static_cast<int32>(TTStory::Moment::Count)] = {};
+	bool bGuardSpoke = false;
+	bool bGuardFell = false;
 	double Clock = 0.0;
 };

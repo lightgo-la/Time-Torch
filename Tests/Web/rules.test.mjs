@@ -55,3 +55,19 @@ test('ages', () => {
   assert.equal(R.audienceFor(2026, 2026, korea), 'unknown');
   assert.equal(R.audienceFor(NaN, 2026, korea), 'unknown');
 });
+
+test('music and words change with what happens', () => {
+  const m = new R.Music();
+  assert.equal(m.update(0.1, false, false, false), 'city');
+  assert.equal(m.update(0.1, true, false, false), 'vault');
+  assert.equal(m.update(0.1, true, true, false), 'chase');
+  assert.equal(m.update(R.CALM - 0.5, true, false, false), 'chase');
+  assert.equal(m.update(1, true, false, false), 'vault');
+  assert.equal(m.update(0.1, true, true, true), 'escape');
+  assert.equal(m.update(R.CALM, false, false, true), 'city');
+  for (const moment of ['rewind', 'wanted', 'arrested', 'guardDown']) {
+    assert.equal(new Set([0, 1, 2].map(k => R.linesFor(moment, 2, false, k)[0][2])).size, 3);
+    assert.equal(R.linesFor(moment, 2, false, 3)[0][2], R.linesFor(moment, 2, false, 0)[0][2]);
+  }
+  assert.equal(R.linesFor('guard', 9, false, 4)[0][2], 'GuardEndless');
+});

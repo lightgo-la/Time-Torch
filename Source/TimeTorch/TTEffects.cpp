@@ -223,9 +223,28 @@ USoundBase* ATTEffects::Sound(const TCHAR* Name)
 	return FPackageName::DoesPackageExist(Package) ? LoadObject<USoundBase>(nullptr, *Path) : nullptr;
 }
 
+USoundBase* ATTEffects::Take(const TCHAR* Name)
+{
+	FIntPoint* Known = Takes.Find(Name); // number of takes, the last one played
+	if (!Known)
+	{
+		int32 Count = 1;
+		while (Count < 9 && Sound(*FString::Printf(TEXT("%s%d"), Name, Count + 1)))
+		{
+			++Count;
+		}
+		Known = &Takes.Add(Name, FIntPoint(Count, 0));
+	}
+	if (Known->X > 1)
+	{
+		Known->Y = (Known->Y + FMath::RandRange(1, Known->X - 1)) % Known->X;
+	}
+	return Known->Y ? Sound(*FString::Printf(TEXT("%s%d"), Name, Known->Y + 1)) : Sound(Name);
+}
+
 void ATTEffects::Play(const TCHAR* Name, const FVector& Where, float Volume, float Pitch)
 {
-	if (USoundBase* S = Sound(Name))
+	if (USoundBase* S = Take(Name))
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, S, Where, Volume, Pitch * FMath::FRandRange(0.96f, 1.04f), 0.f, Attenuation);
 	}
@@ -253,7 +272,7 @@ void ATTEffects::Call(const TCHAR* Group, int32 Count, const FVector& Where, flo
 
 void ATTEffects::Play2D(const TCHAR* Name, float Volume, float Pitch)
 {
-	if (USoundBase* S = Sound(Name))
+	if (USoundBase* S = Take(Name))
 	{
 		UGameplayStatics::PlaySound2D(this, S, Volume, Pitch);
 	}

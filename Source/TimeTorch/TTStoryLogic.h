@@ -382,13 +382,19 @@ namespace TTStory
 		GateShut,     // too late
 		Wanted,
 		Arrested,
+		Guard,        // the vault guard sees the player (per chapter)
+		GuardDown,    // the vault guard is switched off
 		Ending,       // after the last chapter
 		Count
 	};
 
-	/** Explorer mode has no robbers, so two moments get other words. */
-	inline std::vector<Line> Lines(Moment M, int Vault, bool bExplorer = false)
+	/** What happens often has other words the next time: Turn counts how often it happened before. */
+	constexpr int Turns = 3;
+
+	/** Explorer mode has no robbers, so two moments get other words. ELDER is the vault guard: Ember, forty years older. */
+	inline std::vector<Line> Lines(Moment M, int Vault, bool bExplorer = false, int Turn = 0)
 	{
+		const int T = std::max(0, Turn) % Turns;
 		const int C = std::max(1, std::min(Chapters, Vault)) - 1;
 		const bool bEndless = Vault > Chapters;
 		switch (M)
@@ -439,15 +445,81 @@ namespace TTStory
 			if (bEndless) return {{"DoneEndless", "WICK", "Safe and sound. Want to beat that time?"}};
 			return {L[C]};
 		}
-		case Moment::Rewind: return {{"Rewind", "WICK", "The torch pulled you back to the gate. Same maze. You know the way now."}};
-		case Moment::Wanted: return {{"Wanted", "WICK", "Police on you. They don't know about the clock. Break line of sight and lie low."}};
-		case Moment::Arrested: return {{"Arrested", "WICK", "I talked them into letting you go. Again. The vault is still open."}};
+		case Moment::Rewind:
+		{
+			static const Line L[Turns] = {
+				{"Rewind", "WICK", "The torch pulled you back to the gate. Same maze. You know the way now."},
+				{"Rewind2", "WICK", "Back at the gate, and in one piece. They stand where they stood before. Use that."},
+				{"Rewind3", "EMBER", "I remember this corridor. This time I light the torch first."}};
+			return {L[T]};
+		}
+		case Moment::Wanted:
+		{
+			static const Line L[Turns] = {
+				{"Wanted", "WICK", "Police on you. They don't know about the clock. Break line of sight and lie low."},
+				{"Wanted2", "WICK", "Sirens again? Turn a few corners and stay out of sight until they give up."},
+				{"Wanted3", "EMBER", "They are behind me. Keep the vault warm, Wick, I'm taking the long way."}};
+			return {L[T]};
+		}
+		case Moment::Arrested:
+		{
+			static const Line L[Turns] = {
+				{"Arrested", "WICK", "I talked them into letting you go. Again. The vault is still open."},
+				{"Arrested2", "WICK", "The sergeant wears a watch that runs again. That was my best argument. Off you go."},
+				{"Arrested3", "WICK", "Out already. They lose the paperwork, I lose the time. Walk, this time."}};
+			return {L[T]};
+		}
+		case Moment::Guard:
+		{
+			static const Line L[Chapters] = {
+				{"Guard1", "ELDER", "Those footsteps. I know those footsteps."},
+				{"Guard2", "ELDER", "You hold the torch too tight, little flame. You always did."},
+				{"Guard3", "ELDER", "Take the coin, then. You will only spend the hour. I did."},
+				{"Guard4", "ELDER", "Hello, Ember. You sound so young on that radio."},
+				{"Guard5", "ELDER", "You drew this maze the night the clock first stopped. I have walked it for forty years."}};
+			if (bEndless) return {{"GuardEndless", "ELDER", "You again. Good. Show me how fast we were."}};
+			return {L[C]};
+		}
+		case Moment::GuardDown:
+		{
+			static const Line L[Turns] = {
+				{"GuardDown", "ELDER", "Well aimed. My hands used to do that."},
+				{"GuardDown2", "ELDER", "Go on. Save the minutes. I ran out of mine."},
+				{"GuardDown3", "ELDER", "It does not hurt. It only gets late."}};
+			return {L[T]};
+		}
 		case Moment::Ending:
-			return {{"End1", "EMBER", "The last machine opened its visor. It was me, Wick. Forty years of me, copied into an AI, trying to steal back the time I burned."},
-			        {"End2", "WICK", "Then burn it slower this time. The vaults will keep opening. The light is yours."}};
+			return {{"End0", "ELDER", "Look at me, Ember. Forty years of you, copied into a machine. I only wanted back the time you burned."},
+			        {"End1", "EMBER", "The last guard opened its visor. It was me, Wick. That voice was mine, all along."},
+			        {"End2", "WICK", "Then burn it slower this time. The vaults will keep opening. The light is yours."},
+			        {"End3", "ELDER", "I will keep the clock company. Go home, little flame."}};
 		default: return {};
 		}
 	}
+
+	// ------------------------------------------------------------------------------------
+	// Music. The three pieces of the vault have the same tempo and the same length and play at the same time: a change is
+	// only a change of volume, always on the beat.
+	// ------------------------------------------------------------------------------------
+	enum class Track : uint8_t { City, Vault, Chase, Escape, Count };
+
+	struct Music
+	{
+		static constexpr double Calm = 5.0; // the chase goes on for so many seconds after the last machine gave up
+		double Quiet = Calm;
+		Track Now = Track::City;
+
+		/** bHunted: machines or the police are after the player. */
+		Track Update(double Seconds, bool bInVault, bool bHunted, bool bHasCoin)
+		{
+			Quiet = bHunted ? 0.0 : std::min(Calm, Quiet + Seconds);
+			Now = bInVault && bHasCoin ? Track::Escape : Quiet < Calm ? Track::Chase : bInVault ? Track::Vault : Track::City;
+			return Now;
+		}
+	};
+
+	/** The recordings are not equally loud. */
+	constexpr double LoudnessOf(Track T) { return T == Track::City ? 0.8 : T == Track::Vault ? 1.0 : T == Track::Chase ? 1.35 : 1.4; }
 
 	// ------------------------------------------------------------------------------------
 	// Tutorial: one step at a time; a step ends when the player has really done it.

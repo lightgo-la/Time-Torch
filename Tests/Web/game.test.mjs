@@ -160,3 +160,15 @@ test('the largest level runs much faster than real time', () => {
   console.log(`  ${game.crewSize} machines: ${(share * 100).toFixed(1)}% of one core`);
   assert.ok(game.crewSize === 70 && share < 0.4);
 });
+
+test('the vault guard speaks once per vault, before it is switched off and after', () => {
+  let heard = 0;
+  for (const seed of [306, 21, 5]) {
+    const game = new Game({level: 5, vault: 4, seed, place: 'gate', lesson: LESSONS.length});
+    const said = play(game, 240, all => all.some(e => e.type === 'secured')).filter(e => e.type === 'radio').flatMap(e => e.lines).filter(l => l[0] === 'ELDER').map(l => l[2]);
+    assert.equal(new Set(said).size, said.length, 'nothing twice in one vault');
+    assert.ok(said.length <= 2 && (said.length < 2 || said[0] === 'Guard4' && said[1] === 'GuardDown'), said.join());
+    heard += said.length;
+  }
+  assert.ok(heard > 0, 'somebody met the guard');
+});

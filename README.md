@@ -86,9 +86,9 @@ There is no Content folder in this repository. The build generates it, see below
 | Tool | Model | What it did |
 |---|---|---|
 | Claude Code | Claude Opus 5.5 and 5.6 (Anthropic) | Wrote the C++ code, the shaders, the Python that models every mesh and synthesises sounds, the story, the texts, the tests and these documents, following the author's directions. It ran the game without a window, looked at the screenshots and fixed what it saw. |
-| ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill and Sarah | Spoke the 34 radio lines of Wick and Ember, once, before the build. The game plays the recordings and never calls ElevenLabs. |
+| ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill and Sarah | Spoke the 51 lines of the story, once, before the build: Wick, Ember and the vault guard, who is Ember forty years older and has her voice. The game plays the recordings and never calls ElevenLabs. |
 | ElevenLabs | Eleven v4, voices Sarah, Adam, Jessica and Eric | 15 short calls of the guard machines, the police and passers-by. The machines have the voice of Ember, who built them. |
-| ElevenLabs | Music v2 (`music_v2`) and the sound effects model | The music of the city and of the vaults, 23 sound effects. |
+| ElevenLabs | Music v2 (`music_v2`) and the sound effects model | Four pieces of music: the city, and three for the vaults (calm, chase, escape) that play in step, so the music changes with what happens. 36 sound effects; steps and shots have several takes. |
 
 No image or 3D generator was used for the game. (The demo video is narrated by a synthetic Microsoft voice, en-US-BrianNeural.) Nothing was trained on or copied from another game.
 

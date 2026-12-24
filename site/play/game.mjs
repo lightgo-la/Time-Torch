@@ -43,6 +43,7 @@ export class Game {
     this.torch = new R.Torch();
     this.glow = 0;
     this.deeds = {};
+    this.said = {};
     this.total = 0;
     this.player = {
       x, y, z: groundAt(x, y), car: null, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, speed: 0, walked: 0, turned: 0, steps: 0, own: 0,
@@ -55,7 +56,17 @@ export class Game {
   }
   tell(type, more) { this.events.push({type, ...more}); }
   say(text, seconds = 2.5, tone = 'gold') { this.tell('message', {text, seconds, tone}); }
-  radio(moment, interrupt) { this.tell('radio', {lines: R.linesFor(moment, this.vault, this.explorer), interrupt}); }
+  radio(moment, interrupt) {
+    const turn = this.said[moment] = (this.said[moment] ?? -1) + 1;
+    this.tell('radio', {lines: R.linesFor(moment, this.vault, this.explorer, turn), interrupt});
+  }
+  /** The vault guard sees the player, or is switched off: speaks once per vault. */
+  guard(down) {
+    if (down ? this.guardFell : this.guardSpoke) return;
+    this.guardSpoke = true;
+    if (down) this.guardFell = true;
+    this.radio(down ? 'guardDown' : 'guard');
+  }
 
   // ---- vaults ----------------------------------------------------------------------------------
 
@@ -66,6 +77,7 @@ export class Game {
     this.seen = new Uint8Array(this.maze.open.length);
     this.sentHome = new Set();
     this.rewinds = 0;
+    this.guardSpoke = this.guardFell = false;
     this.populate();
     this.tell('maze');
   }
@@ -355,6 +367,7 @@ export class Game {
     if (g === 4) this.things.push({kind: 'health', weapon: 0, amount: 40, x: m.x, y: m.y, until});
     else this.things.push({kind: 'ammo', weapon: g, amount: WEAPONS[g].mag * (boss ? 3 : 1), x: m.x, y: m.y, until});
     if (boss) this.things.push({kind: 'health', weapon: 0, amount: 60, x: m.x + 0.5, y: m.y, until});
+    if (boss) this.guard(true);
     if (!this.alive) this.say('ALL GUARD MACHINES ARE DOWN', 2.5, 'good');
   }
 
@@ -378,6 +391,7 @@ export class Game {
       && (m.hunting || !m.post || d <= GUARD_SEES) && (m.hunting || d <= 4 || (dx * Math.cos(m.yaw) + dy * Math.sin(m.yaw)) / d >= Math.cos(75 * Math.PI / 180))
       && this.walls.sees(m.x, m.y, 1.5 * m.size, p.x, p.y, 1.2);
     if (!m.visible) return;
+    if (m.type === 4) this.guard(false);
     const first = !m.hunting;
     m.known = {x: p.x, y: p.y};
     m.lastSeen = this.time;

@@ -7,6 +7,7 @@
 #include "Components/AudioComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/WorldSettings.h"
 #include "Kismet/GameplayStatics.h"
 #include "TTEffects.h"
@@ -16,6 +17,8 @@
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
+#include "TTRobber.h"
+#include "TTWantedSystem.h"
 #include "TTVehicle.h"
 
 ATTStoryDirector::ATTStoryDirector()
@@ -46,10 +49,18 @@ void ATTStoryDirector::BeginPlay()
 	auto Loop = [this](const TCHAR* Name) -> UAudioComponent*
 	{
 		USoundBase* Sound = ATTEffects::Sound(Name);
+		if (Sound)
+		{
+			// The pieces of the vault stay together only when the silent ones go on.
+			Sound->VirtualizationMode = EVirtualizationMode::PlayWhenSilent;
+		}
 		return Sound ? UGameplayStatics::SpawnSound2D(this, Sound, 0.001f, 1.f, 0.f, nullptr, false, false) : nullptr;
 	};
-	CityMusic = Loop(TEXT("M_City"));
-	VaultMusic = Loop(TEXT("M_Vault"));
+	static const TCHAR* Names[] = {TEXT("M_City"), TEXT("M_Vault"), TEXT("M_Chase"), TEXT("M_Escape")};
+	for (int32 I = 0; I < static_cast<int32>(TTStory::Track::Count); ++I)
+	{
+		Tracks[I] = Loop(Names[I]);
+	}
 	Ambience = Loop(TEXT("A_City"));
 	ApplySettings();
 }
@@ -150,7 +161,7 @@ void ATTStoryDirector::Say(TTStory::Moment Moment, bool bInterrupt)
 		Queue.Reset();
 		LineLeft = FMath::Min(LineLeft, 0.1f);
 	}
-	for (const TTStory::Line& L : TTStory::Lines(Moment, GetVault(), IsExplorer()))
+	for (const TTStory::Line& L : TTStory::Lines(Moment, GetVault(), IsExplorer(), Said[static_cast<int32>(Moment)]++))
 	{
 		Queue.Add({UTF8_TO_TCHAR(L.Id), UTF8_TO_TCHAR(L.Speaker), UTF8_TO_TCHAR(L.Text)});
 	}
@@ -188,7 +199,7 @@ void ATTStoryDirector::UpdateRadio(float RealSeconds)
 		LineLeft = Spoken->GetDuration() + 0.6f;
 		Voice = UGameplayStatics::SpawnSound2D(this, Spoken, 1.f);
 	}
-	else if (USoundBase* Murmur = ATTEffects::Sound(Line.Speaker == TEXT("EMBER") ? TEXT("V_Ember") : TEXT("V_Wick")))
+	else if (USoundBase* Murmur = ATTEffects::Sound(Line.Speaker == TEXT("WICK") ? TEXT("V_Wick") : TEXT("V_Ember")))
 	{
 		// A long recording, started somewhere in the middle and stopped with the line.
 		Voice = UGameplayStatics::SpawnSound2D(this, Murmur, 0.5f, 1.f, FMath::FRandRange(0.f, 6.f));
@@ -305,6 +316,7 @@ void ATTStoryDirector::UpdateLesson(float RealSeconds)
 void ATTStoryDirector::OnVaultOpened()
 {
 	Rewinds = 0;
+	bGuardSpoke = bGuardFell = false;
 	if (bStarted && !Profile->bSkipIntro)
 	{
 		Say(TTStory::Moment::VaultOpen);
@@ -401,7 +413,36 @@ void ATTStoryDirector::OnWanted()
 	}
 }
 
+void ATTStoryDirector::OnGuard(bool bDown)
+{
+	bool& bDone = bDown ? bGuardFell : bGuardSpoke;
+	if (!bDone)
+	{
+		bDone = true;
+		bGuardSpoke = true;
+		// Not over the news that the coin is taken: then the words wait for their turn.
+		Say(bDown ? TTStory::Moment::GuardDown : TTStory::Moment::Guard, bDown && GetLine() && Line.Speaker == TEXT("ELDER"));
+	}
+}
+
 // ---- music -------------------------------------------------------------------------------------
+
+bool ATTStoryDirector::IsHunted() const
+{
+	const ATTGameMode* GM = GameMode();
+	if (GM && GM->Wanted && GM->Wanted->GetWantedLevel() > 0)
+	{
+		return true;
+	}
+	for (TActorIterator<ATTRobber> It(GetWorld()); It; ++It)
+	{
+		if (It->IsHunting())
+		{
+			return true;
+		}
+	}
+	return false;
+}
 
 void ATTStoryDirector::UpdateMusic(float RealSeconds)
 {
@@ -409,6 +450,7 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 	const APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
 	const bool bVault = bStarted && Pawn && GM->Mission && GM->Mission->IsInMaze(Pawn->GetActorLocation(), 400.f);
 	VaultMix = FMath::FInterpConstantTo(VaultMix, bVault ? 1.f : 0.f, RealSeconds, 0.6f);
+	const TTStory::Track Now = Music.Update(RealSeconds, bVault, bStarted && IsHunted(), bVault && GM->Mission->IsCarryingBox());
 	// The radio comes first.
 	const float Duck = GetLine() ? 0.55f : 1.f;
 	auto Set = [this](UAudioComponent* C, float Volume)
@@ -424,8 +466,14 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 			C->Play();
 		}
 	};
-	Set(CityMusic, Profile->MusicVolume * (1.f - VaultMix) * Duck * 0.8f);
-	Set(VaultMusic, Profile->MusicVolume * VaultMix * Duck);
+	for (int32 I = 0; I < static_cast<int32>(TTStory::Track::Count); ++I)
+	{
+		// Danger comes quickly and leaves slowly. Without a recording of the chase the music of the vault stays.
+		const TTStory::Track T = static_cast<TTStory::Track>(I);
+		const bool bOn = Tracks[static_cast<int32>(Now)] ? T == Now : T == (bVault ? TTStory::Track::Vault : TTStory::Track::City);
+		Mix[I] = FMath::FInterpConstantTo(Mix[I], bOn ? 1.f : 0.f, RealSeconds, Now == TTStory::Track::Chase || Now == TTStory::Track::Escape ? 1.6f : 0.6f);
+		Set(Tracks[I], Profile->MusicVolume * Mix[I] * Duck * static_cast<float>(TTStory::LoudnessOf(T)));
+	}
 	Set(Ambience, 0.45f * (1.f - VaultMix * 0.6f));
 }
 

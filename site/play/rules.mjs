@@ -1,7 +1,7 @@
 // The rules of Time Torch in JavaScript: a port of Source/TimeTorch/TTMazeLogic.h and TTStoryLogic.h.
 // Tests/Web/rules.test.mjs compares it with the C++ version. Tables and texts come from data.mjs.
 // Lengths are metres; x points north, y points east, the gate is at (0, 0).
-import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES} from './data.mjs';
+import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES} from './data.mjs';
 
 export const CELL = 4.2, WALL = 0.4, WALL_HEIGHT = 4.2;
 export const CHAPTERS = JOBS.length, NORMAL = 5;
@@ -240,7 +240,20 @@ export function scoreFor(vault, seconds, par, sent, rewinds, level) {
   return Math.trunc(LEVELS[level].score * Math.max(Math.trunc(base / 2), base + time + 60 * sent - 300 * Math.max(0, rewinds)));
 }
 
-export const linesFor = (moment, vault, explorer) => LINES[moment][explorer ? 1 : 0][clamp(vault, 1, CHAPTERS + 1) - 1];
+/** turn: how often it happened before. What happens often has other words the next time. */
+export const linesFor = (moment, vault, explorer, turn = 0) => {
+  const more = MORE_LINES[moment], k = more ? turn % (more.length + 1) : 0;
+  return k ? more[k - 1] : LINES[moment][explorer ? 1 : 0][clamp(vault, 1, CHAPTERS + 1) - 1];
+};
+/** TTStory::Music: which piece plays. The chase goes on for some seconds after the last machine gave up. */
+export const CALM = 5;
+export class Music {
+  quiet = CALM; now = 'city';
+  update(seconds, inVault, hunted, hasCoin) {
+    this.quiet = hunted ? 0 : Math.min(CALM, this.quiet + seconds);
+    return this.now = inVault && hasCoin ? 'escape' : this.quiet < CALM ? 'chase' : inVault ? 'vault' : 'city';
+  }
+}
 export const nextSeed = seed => (Math.imul(seed, 747796405) + 2891336453) >>> 0;
 
 // ---- the Time Torch ----------------------------------------------------------------------------

@@ -678,9 +678,10 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 	FString Missing;
 	for (int32 M = 0; M < static_cast<int32>(TTStory::Moment::Count); ++M)
 	{
-		for (int32 K = 2; K < 2 * TTStory::Chapters + 4; ++K)
+		for (int32 N = 2 * TTStory::Turns; N < (2 * TTStory::Chapters + 4) * TTStory::Turns; ++N)
 		{
-			for (const TTStory::Line& L : TTStory::Lines(static_cast<TTStory::Moment>(M), K / 2, K % 2 == 1))
+			const int32 K = N / TTStory::Turns;
+			for (const TTStory::Line& L : TTStory::Lines(static_cast<TTStory::Moment>(M), K / 2, K % 2 == 1, N % TTStory::Turns))
 			{
 				const FString Id = UTF8_TO_TCHAR(L.Id);
 				if (Ids.Contains(Id)) continue;
@@ -704,18 +705,40 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 		}
 	}
 	S->Check(TEXT("machines, police and passers-by have their calls"), NoCall.IsEmpty(), FString::Printf(TEXT("%d calls, missing: %s"), Calls, NoCall.IsEmpty() ? TEXT("none") : *NoCall));
-	const USoundBase* Music = ATTEffects::Sound(TEXT("M_Vault"));
-	S->Check(TEXT("the music goes on without an end"), Music && Music->IsLooping() && ATTEffects::Sound(TEXT("M_City")) && ATTEffects::Sound(TEXT("M_City"))->IsLooping(), TEXT(""));
+	bool bLoops = true, bTogether = true;
+	const USoundBase* Vault = ATTEffects::Sound(TEXT("M_Vault"));
+	for (const TCHAR* Name : {TEXT("M_City"), TEXT("M_Vault"), TEXT("M_Chase"), TEXT("M_Escape")})
+	{
+		const USoundWave* Music = Cast<USoundWave>(ATTEffects::Sound(Name));
+		bLoops &= Music && Music->bLooping;
+		bTogether &= Music && Vault && (Name == FString(TEXT("M_City")) || FMath::Abs(Music->Duration - Cast<USoundWave>(Vault)->Duration) < 0.0005f);
+	}
+	S->Check(TEXT("the music goes on without an end"), bLoops, TEXT(""));
+	S->Check(TEXT("the pieces of the vault are equally long"), bTogether, TEXT(""));
+	FString NoTake;
+	for (const TPair<const TCHAR*, int32>& Group : {TPair<const TCHAR*, int32>(TEXT("S_Step"), 4), {TEXT("S_Pistol"), 3}, {TEXT("S_SMG"), 3}, {TEXT("S_Shotgun"), 3}, {TEXT("S_Rifle"), 3}})
+	{
+		TSet<USoundBase*> Heard;
+		USoundBase* Last = nullptr;
+		for (int32 K = 0; K < 60; ++K)
+		{
+			USoundBase* Take = S->GM->Effects->Take(Group.Key);
+			if (!Take || Take == Last) NoTake += FString(Group.Key) + TEXT(" ");
+			Heard.Add(Last = Take);
+		}
+		if (Heard.Num() != Group.Value) NoTake += FString::Printf(TEXT("%s: %d takes "), Group.Key, Heard.Num());
+	}
+	S->Check(TEXT("steps and shots change"), NoTake.IsEmpty(), NoTake);
 
 	S->Steps.Add({TEXT("record the radio"), [S]()
 	{
 		FAudioDevice* Audio = S->World->GetAudioDeviceRaw();
 		S->Check(TEXT("the game has sound"), Audio != nullptr, TEXT(""));
 		if (!Audio) return;
-		Audio->StartRecording(nullptr, 60.f);
+		Audio->StartRecording(nullptr, 75.f);
 		S->GM->Story->Say(TTStory::Moment::Intro, true);
 		S->GM->Story->Say(TTStory::Moment::Ending);
-	}, 46.f, [S]()
+	}, 60.f, [S]()
 	{
 		FAudioDevice* Audio = S->World->GetAudioDeviceRaw();
 		if (!Audio) return;
@@ -737,6 +760,45 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 			SerializeWaveFile(File, Pcm.GetData(), Pcm.Num(), static_cast<int32>(Channels), static_cast<int32>(Rate));
 			S->Check(TEXT("the recording was saved"), FFileHelper::SaveArrayToFile(File, *Path), Path);
 		}
+		S->Check(TEXT("the city has its music"), S->GM->Story->GetTrack() == TTStory::Track::City, TEXT(""));
+	}});
+
+	// The guard of the vault sees the player, speaks, is switched off and speaks again. Then the coin.
+	TSharedRef<TArray<FString>> Heard = MakeShared<TArray<FString>>();
+	auto Listen = [S, Heard]()
+	{
+		const FTTRadioLine* Line = S->GM->Story->GetLine();
+		if (Line && (Heard->IsEmpty() || Heard->Last() != Line->Id)) Heard->Add(Line->Id);
+	};
+	S->Steps.Add({TEXT("meet the guard"), [S]()
+	{
+		S->Player()->SetCanBeDamaged(false);
+		S->Teleport(S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Entrance));
+	}, 1.f, [S]()
+	{
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It)
+		{
+			if (It->GetRobberType() == TTWeapons::RobberType::Boss) S->Teleport(It->GetActorLocation() + It->GetActorForwardVector() * 160.f + FVector(0.f, 0.f, 20.f));
+		}
+	}});
+	for (int32 K = 0; K < 56; ++K) S->Steps.Add({TEXT("listen"), nullptr, 0.25f, Listen});
+	S->Steps.Add({TEXT("switch the guard off"), nullptr, 0.f, [S, Heard]()
+	{
+		S->Check(TEXT("the guard speaks to the player"), Heard->Contains(TEXT("Guard1")), FString::Join(*Heard, TEXT(" ")));
+		S->Check(TEXT("being hunted brings the chase"), S->GM->Story->GetTrack() == TTStory::Track::Chase, TEXT(""));
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It)
+		{
+			if (It->GetRobberType() == TTWeapons::RobberType::Boss) It->TakeDamage(10000.f, FDamageEvent(), S->World->GetFirstPlayerController(), S->Player());
+		}
+	}});
+	for (int32 K = 0; K < 12; ++K) S->Steps.Add({TEXT("listen"), nullptr, 0.25f, Listen});
+	S->Steps.Add({TEXT("take the coin"), [S, Heard]()
+	{
+		S->Check(TEXT("and once more when it is switched off"), Heard->Contains(TEXT("GuardDown")), FString::Join(*Heard, TEXT(" ")));
+		S->Teleport(S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Box));
+	}, 1.5f, [S]()
+	{
+		S->Check(TEXT("the way out has its own music"), S->GM->Mission->IsCarryingBox() && S->GM->Story->GetTrack() == TTStory::Track::Escape, S->GM->Mission->GetObjectiveText());
 	}});
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;

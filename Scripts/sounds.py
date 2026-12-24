@@ -48,6 +48,11 @@ EFFECTS = {
     'S_BotDown': (1.5, 1.3, .6, False, 'Large robot shuts down: electric motor winds down in pitch with a few sparks and a dull metal thud'),
     'A_City': (20.0, 0, .5, True, 'Calm city ambience by day: distant traffic, light wind, a few birds, no voices, no horns, no music'),
 }
+# More takes of what is heard most often: S_Step2, S_Step3... The game chooses one and never the same twice in a row.
+TAKES = {'S_Step': 4, 'S_Pistol': 3, 'S_SMG': 3, 'S_Shotgun': 3, 'S_Rifle': 3}
+EFFECTS.update({f'{name}{k}': EFFECTS[name] for name, count in TAKES.items() for k in range(2, count + 1)})
+for k in (2, 3):
+    EFFECTS[f'S_SMG{k}'] = (.8, .4, .89, False, 'Single gunshot of a small calibre gun, close and loud, sharp punchy crack with a very short tail, one shot only, starts at once')
 # Name: (milliseconds, peak, description)
 MUSIC = {
     'M_City': (90000, .62, 'Instrumental background music for a heist game in a sunny modern city. 92 bpm, A minor. Warm electric piano chords, '
@@ -56,7 +61,16 @@ MUSIC = {
     'M_Vault': (90000, .66, 'Instrumental tense music for a stealth heist inside a concrete maze guarded by robots. 116 bpm, A minor. A ticking clock '
                 'in front, pulsing low synth bass, tight dark percussion, short low bells, cold pads. Urgent and focused, no melody on top. Even level '
                 'from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Chase': (90000, .72, 'Instrumental chase music for a heist inside a concrete maze: robots have seen the thief. 116 bpm, A minor. Driving distorted '
+                'synth bass in eighth notes, hard punchy drums with toms, a fast ticking clock, short brass stabs. Dangerous and energetic, no melody on '
+                'top. Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Escape': (90000, .72, 'Instrumental escape music for the end of a heist: the thief has the coin and runs for the gate against the clock. 116 bpm, '
+                 'A minor. Racing string ostinato in sixteenth notes, a loud ticking clock, pulsing synth bass, driving drums, bright bells of a clock '
+                 'tower. Urgent but hopeful. Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
 }
+# These play at the same time and only their volumes change, so they get the same tempo and the same length, bar on bar.
+# Name: beats per minute of the raw recording (measured; measure again after making it again).
+TOGETHER, TEMPO, BARS = {'M_Vault': 115, 'M_Chase': 116, 'M_Escape': 115}, 115, 32
 # Calls in the world. The machines speak with the voice of Ember, lower and through a small metal speaker: she built them.
 MACHINE = 'asetrate=44100*0.82,aresample=44100,atempo=1.12,highpass=f=170,lowpass=f=5200,aecho=0.8:0.7:11|23:0.45|0.3,acompressor=threshold=-20dB:ratio=4'
 PERSON = 'highpass=f=110,acompressor=threshold=-18dB:ratio=3'
@@ -124,6 +138,17 @@ def steady(x, per_second, join):
     return x[start * hop:best * hop + int(join * per_second)]
 
 
+def in_step(name, rate, channels, join):
+    """The piece in exactly TEMPO, BARS long. The music model starts with the first beat of a bar and keeps the tempo; the first bar is left out."""
+    x = array.array('f', subprocess.run(['ffmpeg', '-v', 'error', '-i', raw(name), '-af', f'atempo={TEMPO / TOGETHER[name]:.6f}', '-f', 'f32le', '-ar', str(rate),
+                                         '-ac', str(channels), '-'], check=True, capture_output=True).stdout)
+    bar = 240 / TEMPO * rate
+    start, end = round(bar), round(bar + BARS * bar) + int(join * rate)
+    if len(x) < end * channels:
+        sys.exit(f'{name} is too short.')
+    return x[start * channels:end * channels]
+
+
 def cut(name):
     """Starts at the first sound, keeps the useful length, joins the ends of loops and sets the level."""
     music, speech = name in MUSIC, name in SPEECH
@@ -136,10 +161,10 @@ def cut(name):
     first, last = loud[0], loud[-1] + channels
     if loop:
         # Music may fade out: the join uses the part before it. The end is blended into the start.
-        x = x[first:last]
-        if music:
+        x = in_step(name, rate, channels, 1.0) if name in TOGETHER else x[first:last]
+        if name in MUSIC and name not in TOGETHER:
             x = steady(x, rate * channels, 2.0)
-        n = int(rate * (2.0 if music else .5 if len(x) > 8 * rate else .25)) * channels
+        n = int(rate * (1.0 if name in TOGETHER else 2.0 if music else .5 if len(x) > 8 * rate else .25)) * channels
         body = len(x) - n
         for k in range(n):
             t = (k // channels) / (n // channels)

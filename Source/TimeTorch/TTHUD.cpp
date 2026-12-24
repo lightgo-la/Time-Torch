@@ -652,7 +652,7 @@ void ATTHUD::DrawRadio(const ATTGameMode* GM)
 	const float H = 40.f * UIScale * T + RowH * Rows.Num();
 	const float X = Canvas->ClipX * 0.5f - W * 0.5f, Y = Canvas->ClipY - 46.f * UIScale - H;
 	Panel(X, Y, W, H, 1.1f);
-	Label(Line->Speaker, Canvas->ClipX * 0.5f, Y + 8.f * UIScale * T, 18.f * T, Line->Speaker == TEXT("EMBER") ? FLinearColor(1.f, 0.42f, 0.2f) : Gold, true, 0.5f);
+	Label(Line->Speaker, Canvas->ClipX * 0.5f, Y + 8.f * UIScale * T, 18.f * T, Line->Speaker == TEXT("EMBER") ? FLinearColor(1.f, 0.42f, 0.2f) : Line->Speaker == TEXT("ELDER") ? FLinearColor(0.62f, 0.5f, 1.f) : Gold, true, 0.5f);
 	for (int32 K = 0; K < Rows.Num(); ++K)
 	{
 		Label(Rows[K], Canvas->ClipX * 0.5f, Y + 32.f * UIScale * T + K * RowH, 23.f * T, Pale, false, 0.5f);

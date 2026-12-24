@@ -1,6 +1,6 @@
 // The browser edition of Time Torch: menus, input, display and the loop. The rules are in game.mjs, the picture in render.mjs.
 import {REGIONS} from './data.mjs';
-import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, audienceFor, jobFor, linesFor} from './rules.mjs';
+import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, jobFor, linesFor} from './rules.mjs';
 import {Game, LESSONS} from './game.mjs';
 import * as C from './city.mjs';
 import {Renderer} from './render.mjs';
@@ -627,7 +627,7 @@ function drawHud() {
   if (game.real > radio.until && (!radio.queue.length || sound.voiceReady(radio.queue[0][2]) || game.real > radio.until + VOICE_WAIT)) {
     const next = radio.queue.shift();
     $('radio').classList.toggle('show', !!next && state.subtitles);
-    if (next) { $('radio').classList.remove('WICK', 'EMBER'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0]); write($('radio').lastElementChild, next[1]); const spoken = sound.speak(next[2]); radio.until = game.real + (spoken ? spoken + 0.5 : 1.6 + next[1].length * 0.052); }
+    if (next) { $('radio').classList.remove('WICK', 'EMBER', 'ELDER'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0]); write($('radio').lastElementChild, next[1]); const spoken = sound.speak(next[2]); radio.until = game.real + (spoken ? spoken + 0.5 : 1.6 + next[1].length * 0.052); }
   }
   drawMap();
 }
@@ -635,6 +635,7 @@ function drawHud() {
 // ---- the loop ----------------------------------------------------------------------------------
 
 let last = 0, heat = 0, manual = false;
+const music = new Music();
 function tick(now) {
   if (dead) return;
   requestAnimationFrame(tick);
@@ -648,12 +649,12 @@ function advance(passed) {
     if (mode === 'play') {
       game.update(dt, readInput(dt));
       for (const e of game.events.splice(0)) handle(e);
-      const T = game.traffic, hunted = game.machines.some(m => m.hunting && !m.dead) || game.state === 'escaping' || T.level > 0, ear = {x: game.cam.x, y: game.cam.y, yaw: look.yaw};
+      const T = game.traffic, chased = game.machines.some(m => m.hunting && !m.dead) || T.level > 0, hunted = chased || game.state === 'escaping', ear = {x: game.cam.x, y: game.cam.y, yaw: look.yaw};
       let siren = null, least = 160;
       for (const c of T.cars) if (c.siren) { const d = Math.hypot(c.x - ear.x, c.y - ear.y); if (d < least) { least = d; siren = c; } }
       sound.streets(game.player.car, siren, clamp((-game.player.x - 4) / 30, 0, 1), ear);
       heat += ((hunted ? 1 : game.inMaze() ? 0.12 : 0) - heat) * Math.min(1, dt * 1.5);
-      sound.update(heat, game.glow, game.gateLeft >= 0, game.inMaze() ? 1 : 0);
+      sound.update(heat, game.glow, game.gateLeft >= 0, music.update(dt, game.inMaze(), chased, game.state === 'escaping'));
       renderer.adapt(passed);
       renderer.draw(game, dt);
       drawHud();
