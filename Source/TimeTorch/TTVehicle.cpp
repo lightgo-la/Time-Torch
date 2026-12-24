@@ -12,6 +12,7 @@
 #include "EnhancedInputComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "PhysicsEngine/PhysicsSettings.h"
 #include "Misc/App.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -320,23 +321,6 @@ void ATTVehicle::UpdatePhysics(float DeltaSeconds)
 		return;
 	}
 	UWorld* World = GetWorld();
-	const FTransform T = Body->GetComponentTransform();
-	const FVector Up = T.GetUnitAxis(EAxis::Z);
-	const FVector Fwd = T.GetUnitAxis(EAxis::X);
-	const FVector Vel = Body->GetPhysicsLinearVelocity();
-	const float FwdSpeed = FVector::DotProduct(Vel, Fwd);
-
-	const float TargetSteer = SteerInput * static_cast<float>(TTLogic::MaxSteerDeg(FMath::Abs(FwdSpeed)));
-	SteerAngle = FMath::FInterpTo(SteerAngle, TargetSteer, DeltaSeconds, 8.f);
-
-	double Drive = 0.0, Brake = 0.0;
-	TTLogic::LongitudinalIntent(Spec, ThrottleInput, FwdSpeed, Drive, Brake);
-	if (bHandbrake && FMath::Abs(ThrottleInput) < 0.05f)
-	{
-		// Parked or handbrake only: hold the car.
-		Brake = FMath::Max(Brake, Spec.BrakeAccel * Spec.MassKg * 0.5);
-	}
-
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTWheel), false, this);
 	if (ATTPlayerCharacter* Driver = PlayerDriver.Get())
 	{
@@ -345,71 +329,130 @@ void ATTVehicle::UpdatePhysics(float DeltaSeconds)
 	const FCollisionObjectQueryParams Ground = TT::GroundObjects();
 	const float RayLength = static_cast<float>(Spec.RestLength + Spec.WheelRadius);
 
-	FHitResult Hits[4];
-	bool bHit[4];
-	int32 Grounded = 0;
+	// The engine divides a long frame into several steps (DefaultEngine.ini), but takes forces only once per frame. The springs are
+	// too stiff for that, so the same steps are calculated here in advance and the mean force is handed over. From 30 frames per
+	// second on it is one step.
+	const UPhysicsSettings* Physics = UPhysicsSettings::Get();
+	const float Simulated = FMath::Min(DeltaSeconds, Physics->MaxSubsteps * Physics->MaxSubstepDeltaTime);
+	const int32 Steps = FMath::Clamp(FMath::CeilToInt32(Simulated / Physics->MaxSubstepDeltaTime), 1, Physics->MaxSubsteps);
+	const float Step = Steps > 1 ? Simulated / Steps : DeltaSeconds;
+
+	const double Mass = FMath::Max(1.f, Body->GetMass());
+	const FVector Inertia = Body->GetInertiaTensor().ComponentMax(FVector(1.0));
+	const FVector Gravity(0.0, 0.0, World->GetGravityZ());
+	const FVector CenterLocal = Body->GetComponentTransform().InverseTransformPositionNoScale(Body->GetCenterOfMass());
+	FVector Center = Body->GetCenterOfMass();
+	FQuat Rotation = Body->GetComponentQuat();
+	FVector Vel = Body->GetPhysicsLinearVelocity();
+	FVector Spin = Body->GetPhysicsAngularVelocityInRadians();
+	FVector ForceSum = FVector::ZeroVector, TorqueSum = FVector::ZeroVector;
+	float WheelDrop[4];
 	RearSlip = 0.f;
-	for (int32 I = 0; I < 4; ++I)
-	{
-		const FVector Attach = T.TransformPosition(WheelLocal[I]);
-		bHit[I] = World->LineTraceSingleByObjectType(Hits[I], Attach, Attach - Up * RayLength, Ground, Params);
-		Grounded += bHit[I] ? 1 : 0;
-	}
 
-	for (int32 I = 0; I < 4; ++I)
+	for (int32 K = 0; K < Steps; ++K)
 	{
-		const bool bFront = I < 2;
-		const FVector Attach = T.TransformPosition(WheelLocal[I]);
-		float Compression = 0.f;
-		float WheelDrop = static_cast<float>(Spec.RestLength);
-		if (bHit[I])
+		const FTransform T(Rotation, Center - Rotation.RotateVector(CenterLocal));
+		const FVector Up = T.GetUnitAxis(EAxis::Z);
+		const FVector Fwd = T.GetUnitAxis(EAxis::X);
+		const float FwdSpeed = FVector::DotProduct(Vel, Fwd);
+
+		const float TargetSteer = SteerInput * static_cast<float>(TTLogic::MaxSteerDeg(FMath::Abs(FwdSpeed)));
+		SteerAngle = FMath::FInterpTo(SteerAngle, TargetSteer, Step, 8.f);
+
+		double Drive = 0.0, Brake = 0.0;
+		TTLogic::LongitudinalIntent(Spec, ThrottleInput, FwdSpeed, Drive, Brake);
+		if (bHandbrake && FMath::Abs(ThrottleInput) < 0.05f)
 		{
-			Compression = RayLength - Hits[I].Distance;
-			WheelDrop = Hits[I].Distance - static_cast<float>(Spec.WheelRadius);
-			const float CompressionVel = (Compression - LastCompression[I]) / DeltaSeconds;
-			const float Spring = static_cast<float>(TTLogic::SuspensionForce(Compression, CompressionVel, Spec.SpringK, Spec.DamperC));
-			const FVector Normal = Hits[I].ImpactNormal;
-
-			FVector WheelFwd = bFront ? Fwd.RotateAngleAxis(SteerAngle, Up) : Fwd;
-			WheelFwd = FVector::VectorPlaneProject(WheelFwd, Normal).GetSafeNormal();
-			const FVector WheelRight = FVector::CrossProduct(Normal, WheelFwd);
-			const FVector PointVel = Body->GetPhysicsLinearVelocityAtPoint(Hits[I].ImpactPoint);
-
-			if (!bFront)
-			{
-				RearSlip = FMath::Max(RearSlip, static_cast<float>(FMath::Abs(FVector::DotProduct(PointVel, WheelRight))));
-			}
-			const bool bRearHandbrake = bHandbrake && !bFront && FMath::Abs(FwdSpeed) > 100.f;
-			TTLogic::TireInput In;
-			In.VLong = FVector::DotProduct(PointVel, WheelFwd);
-			In.VLat = FVector::DotProduct(PointVel, WheelRight);
-			In.NormalLoad = Spring;
-			In.Drive = Drive / Grounded;
-			In.Brake = Brake / Grounded + (bRearHandbrake ? Spec.HandbrakeAccel * Spec.MassKg * 0.5 : 0.0);
-			In.Grip = Spec.Grip * (bRearHandbrake ? Spec.HandbrakeGripScale : 1.0);
-			In.Mu = Spec.Mu;
-			In.WheelMass = Spec.MassKg / 4.0;
-			const TTLogic::TireForce Tire = TTLogic::ComputeTire(In);
-
-			Body->AddForceAtLocation(Normal * Spring, Attach);
-			Body->AddForceAtLocation(WheelFwd * static_cast<float>(Tire.Long) + WheelRight * static_cast<float>(Tire.Lat), Attach);
+			// Parked or handbrake only: hold the car.
+			Brake = FMath::Max(Brake, Spec.BrakeAccel * Spec.MassKg * 0.5);
 		}
-		LastCompression[I] = Compression;
 
+		FHitResult Hits[4];
+		bool bHit[4];
+		int32 Grounded = 0;
+		for (int32 I = 0; I < 4; ++I)
+		{
+			const FVector Attach = T.TransformPosition(WheelLocal[I]);
+			bHit[I] = World->LineTraceSingleByObjectType(Hits[I], Attach, Attach - Up * RayLength, Ground, Params);
+			Grounded += bHit[I] ? 1 : 0;
+		}
+
+		// Aerodynamic drag.
+		FVector Force = -Vel * Vel.Size() * static_cast<float>(Spec.DragCoef);
+		FVector Torque = FVector::ZeroVector;
+		for (int32 I = 0; I < 4; ++I)
+		{
+			const bool bFront = I < 2;
+			const FVector Attach = T.TransformPosition(WheelLocal[I]);
+			float Compression = 0.f;
+			WheelDrop[I] = static_cast<float>(Spec.RestLength);
+			if (bHit[I])
+			{
+				Compression = RayLength - Hits[I].Distance;
+				WheelDrop[I] = Hits[I].Distance - static_cast<float>(Spec.WheelRadius);
+				const float CompressionVel = (Compression - LastCompression[I]) / Step;
+				const float Spring = static_cast<float>(TTLogic::SuspensionForce(Compression, CompressionVel, Spec.SpringK, Spec.DamperC));
+				const FVector Normal = Hits[I].ImpactNormal;
+
+				FVector WheelFwd = bFront ? Fwd.RotateAngleAxis(SteerAngle, Up) : Fwd;
+				WheelFwd = FVector::VectorPlaneProject(WheelFwd, Normal).GetSafeNormal();
+				const FVector WheelRight = FVector::CrossProduct(Normal, WheelFwd);
+				const FVector PointVel = Vel + FVector::CrossProduct(Spin, Hits[I].ImpactPoint - Center);
+
+				if (!bFront)
+				{
+					RearSlip = FMath::Max(RearSlip, static_cast<float>(FMath::Abs(FVector::DotProduct(PointVel, WheelRight))));
+				}
+				const bool bRearHandbrake = bHandbrake && !bFront && FMath::Abs(FwdSpeed) > 100.f;
+				TTLogic::TireInput In;
+				In.VLong = FVector::DotProduct(PointVel, WheelFwd);
+				In.VLat = FVector::DotProduct(PointVel, WheelRight);
+				In.NormalLoad = Spring;
+				In.Drive = Drive / Grounded;
+				In.Brake = Brake / Grounded + (bRearHandbrake ? Spec.HandbrakeAccel * Spec.MassKg * 0.5 : 0.0);
+				In.Grip = Spec.Grip * (bRearHandbrake ? Spec.HandbrakeGripScale : 1.0);
+				In.Mu = Spec.Mu;
+				In.WheelMass = Spec.MassKg / 4.0;
+				const TTLogic::TireForce Tire = TTLogic::ComputeTire(In);
+
+				const FVector WheelForce = Normal * Spring + WheelFwd * static_cast<float>(Tire.Long) + WheelRight * static_cast<float>(Tire.Lat);
+				Force += WheelForce;
+				Torque += FVector::CrossProduct(Attach - Center, WheelForce);
+			}
+			LastCompression[I] = Compression;
+			WheelSpin[I] = FMath::Fmod(WheelSpin[I] + (bHandbrake && !bFront ? 0.f : FMath::RadiansToDegrees(FwdSpeed * Step / static_cast<float>(Spec.WheelRadius))), 360.f);
+		}
+		ForceSum += Force;
+		TorqueSum += Torque;
+
+		if (K + 1 < Steps)
+		{
+			// Where the body will be at the next step.
+			Vel = (Vel + (Force / Mass + Gravity) * Step) * (1.0 - Body->GetLinearDamping() * Step);
+			Spin = (Spin + Rotation.RotateVector(Rotation.UnrotateVector(Torque) / Inertia) * Step) * (1.0 - Body->GetAngularDamping() * Step);
+			Center += Vel * Step;
+			const double Turned = Spin.Size() * Step;
+			if (Turned > UE_SMALL_NUMBER)
+			{
+				Rotation = (FQuat(Spin.GetSafeNormal(), Turned) * Rotation).GetNormalized();
+			}
+		}
+	}
+	Body->AddForce(ForceSum / Steps);
+	Body->AddTorqueInRadians(TorqueSum / Steps);
+
+	for (int32 I = 0; I < 4; ++I)
+	{
 		if (Wheels.IsValidIndex(I) && Wheels[I])
 		{
+			const bool bFront = I < 2;
 			const bool bLeft = I % 2 == 0;
-			const bool bLocked = bHandbrake && !bFront;
-			WheelSpin[I] = FMath::Fmod(WheelSpin[I] + (bLocked ? 0.f : FMath::RadiansToDegrees(FwdSpeed * DeltaSeconds / static_cast<float>(Spec.WheelRadius))), 360.f);
 			// The rim faces outside: wheels on the left are turned around and then roll the other way.
 			const FQuat Roll = FRotator(bLeft ? WheelSpin[I] : -WheelSpin[I], 0.f, 0.f).Quaternion();
 			const FQuat Turn = FRotator(0.f, (bFront ? SteerAngle : 0.f) + (bLeft ? 180.f : 0.f), 0.f).Quaternion();
-			Wheels[I]->SetRelativeLocationAndRotation(FVector(WheelX[bFront ? 0 : 1], bLeft ? -80.f : 80.f, WheelLocal[I].Z - WheelDrop), Turn * Roll);
+			Wheels[I]->SetRelativeLocationAndRotation(FVector(WheelX[bFront ? 0 : 1], bLeft ? -80.f : 80.f, WheelLocal[I].Z - WheelDrop[I]), Turn * Roll);
 		}
 	}
-
-	// Aerodynamic drag.
-	Body->AddForce(-Vel * Vel.Size() * static_cast<float>(Spec.DragCoef));
 }
 
 void ATTVehicle::AutoRight(float DeltaSeconds)

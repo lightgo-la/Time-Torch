@@ -172,8 +172,8 @@ function ratings(from) {
 }
 function credits(from) {
   show('CREDITS', `<p>Idea and direction: the author of Time Torch.</p>
-    <p>Code, shaders, figures, sounds, music, story and tests: written with Claude Code (Claude Opus 5.5, Anthropic). No image, voice, music or 3D generator was used.</p>
-    <p>This browser edition is a separate program in JavaScript and WebGL, without Unreal Engine and without any content of Epic Games. It uses the same levels, jobs, city plan and scores as the <a href="../">Windows version</a>; both are tested to build exactly the same mazes and streets. Nothing but text is loaded: surfaces, figures and sounds are calculated.</p>
+    <p>Code, shaders, figures, sounds, music, story and tests: written with Claude Code (Claude Opus 5.5, Anthropic). The radio voices were made with ElevenLabs. No image, music or 3D generator was used.</p>
+    <p>This browser edition is a separate program in JavaScript and WebGL, without Unreal Engine and without any content of Epic Games. It uses the same levels, jobs, city plan and scores as the <a href="../">Windows version</a>; both are tested to build exactly the same mazes and streets. Only text and the radio voices are loaded: surfaces, figures and all other sounds are calculated.</p>
     <p>No account, no cookies, no tracking. Settings and results stay in this browser.</p>
     <p class="dim">Copyright 2026 The Time Torch authors. <a href="https://github.com/lightgo-la/Time-Torch">Source code</a> under the Apache License 2.0. All people, shops and places are invented. The Bitcoin in the story is only a prop.</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
@@ -223,6 +223,7 @@ function start(run, place = 'city') {
   look.yaw = game.player.yaw; look.pitch = -0.08;
   radio.queue = [];
   radio.until = 0;
+  sound.hush();
   messageUntil = resultUntil = 0;
   $('result').classList.remove('show');
   resume();
@@ -443,8 +444,9 @@ function readInput(dt) {
 // ---- display -----------------------------------------------------------------------------------
 
 const radio = {queue: [], until: 0};
+const VOICE_WAIT = 1.5; // seconds a line waits for its recording
 let messageUntil = 0, resultUntil = 0, hitUntil = 0, hurtUntil = 0, hurtFrom = 0;
-function say(lines, interrupt) { if (interrupt) { radio.queue = []; radio.until = 0; } radio.queue.push(...lines); }
+function say(lines, interrupt) { if (interrupt) { radio.queue = []; radio.until = game.real; sound.hush(); } for (const line of lines) sound.loadVoice(line[2]); radio.queue.push(...lines); }
 const write = (id, text) => { const e = typeof id === 'string' ? $(id) : id; if (e.textContent !== text) e.textContent = text; };
 
 function handle(e) {
@@ -622,10 +624,10 @@ function drawHud() {
     write(head, `${L.title}   ${game.lesson + 1} / ${LESSONS.length}`);
     write(body, (game.explorer && L.plain) || (touch.used && L.touch) || (usingPad && L.pad) || L.keys);
   }
-  if (game.real > radio.until) {
+  if (game.real > radio.until && (!radio.queue.length || sound.voiceReady(radio.queue[0][2]) || game.real > radio.until + VOICE_WAIT)) {
     const next = radio.queue.shift();
     $('radio').classList.toggle('show', !!next && state.subtitles);
-    if (next) { $('radio').classList.remove('WICK', 'EMBER'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0]); write($('radio').lastElementChild, next[1]); radio.until = game.real + 1.6 + next[1].length * 0.052; }
+    if (next) { $('radio').classList.remove('WICK', 'EMBER'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0]); write($('radio').lastElementChild, next[1]); const spoken = sound.speak(next[2]); radio.until = game.real + (spoken ? spoken + 0.5 : 1.6 + next[1].length * 0.052); }
   }
   drawMap();
 }

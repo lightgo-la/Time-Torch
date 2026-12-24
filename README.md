@@ -63,7 +63,7 @@ The first vault is a tutorial that teaches one thing at a time. It can be skippe
 
 **In the browser:** <https://lightgo-la.github.io/Time-Torch/play/>. The browser edition (`site/play`) has the same game: the open city with cars, people and police,
 all 25 levels, the five kinds of jobs, armed guard machines and the torch. It is a separate program in plain JavaScript and WebGL 2 with no library, no
-picture or sound files and nothing from Unreal Engine, so its picture is simpler than the one of the Windows version. It needs a current browser with a graphics card; keyboard and mouse, gamepad and touch work.
+picture files, no sound files except the radio voices and nothing from Unreal Engine, so its picture is simpler than the one of the Windows version. It needs a current browser with a graphics card; keyboard and mouse, gamepad and touch work.
 
 **Download:** unpack the Windows build from the [Releases page](https://github.com/lightgo-la/Time-Torch/releases/latest) and start `TimeTorch.exe`. It needs Windows 10/11 and a
 graphics card with DirectX 12. The full lighting needs Shader Model 6;
@@ -86,17 +86,19 @@ There is no Content folder in this repository. The build generates it, see below
 | Tool | Model | What it did |
 |---|---|---|
 | Claude Code | Claude Opus 5.5 (Anthropic) | Wrote the C++ code, the shaders, the Python that models every mesh and synthesises every sound, the story, the texts, the tests and these documents, following the author's directions. It ran the game without a window, looked at the screenshots and fixed what it saw. |
+| ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill and Sarah | Spoke the 34 radio lines of Wick and Ember, once, before the build. The game plays the recordings and never calls ElevenLabs. |
 
-No image, sound, voice or 3D generator was used for the game. (The demo video is narrated by a synthetic Microsoft voice, en-US-BrianNeural.) Nothing was trained on or copied from another game.
+No image, music, sound effect or 3D generator was used for the game; only the radio voices are generated speech. (The demo video is narrated by a synthetic Microsoft voice, en-US-BrianNeural.) Nothing was trained on or copied from another game.
 
 **The asset pipeline is code.** `Scripts/art` holds about 1,900 lines of Python that build everything the game shows or plays:
 
 - `heads.py` sculpts the faces as distance fields: skull, jaw, lids, lips, ears, eight heads. No photo or scan was used.
 - `meshes.py` models cars, houses, trees, street furniture, props and the armour of the machines with Geometry Script.
 - `materials.py` writes the shaders. Windows have rooms behind them, shops have shelves, roads have puddles. There are no texture files.
-- `audio.py` synthesises 27 sounds and the music, including the voices on the radio, which hum rather than speak.
+- `audio.py` synthesises 27 sounds and the music, and a hum for the radio that is heard only where a recording is missing.
 
-`Scripts/voices.py` can let ElevenLabs speak the radio lines if you have a key. This version does not use it.
+`Scripts/voices.py` lets ElevenLabs speak the radio lines, gives them the sound of a radio link and saves them in `Voices/` (Windows) and `site/play/voice/` (browser).
+The recordings are part of this repository, so building and playing need no key.
 
 **Inside the game** the characters are driven by written rules, not by a language model: the machines patrol, see, hear,
 call for help by radio and hunt through the maze; traffic follows lanes and lights; police search, chase and arrest.
@@ -116,6 +118,7 @@ node --test Web/gate.test.mjs                                              # acc
 ## Assets and licences
 
 - Code, scripts, texts and everything they generate: [Apache License 2.0](LICENSE).
+- The radio voices (`Voices/`, `site/play/voice/`) were made with ElevenLabs. They are not under the Apache licence; the [terms of ElevenLabs](https://elevenlabs.io/terms-of-use) apply.
 - The **Windows download** contains parts with other owners. Its `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt` name them; only the part made here is under the Apache licence.
 - The body, its animations and the weapons come from the templates of Unreal Engine. The build copies them from *your*
   engine installation. They are covered by the [Unreal Engine EULA](https://www.unrealengine.com/eula/unreal) and are not part of this repository.
@@ -127,7 +130,7 @@ and elsewhere. Unreal® Engine, Copyright 1998 – 2026, Epic Games, Inc. All ri
 ## Known limits
 
 - Single player. The browser edition has a simpler picture than the Windows version. There some guard machines stand in front of the gate; in the Windows version all of them are inside.
-- The radio hums; the words are subtitles. People blink and move their mouths, but not in time with words.
+- People blink and move their mouths, but not in time with words.
 - Cars get dents, scratches and smoke, but do not lose parts.
 - Tested with a virtual gamepad only, not with a real one.
 - The streamed game (`Web/`) needs one graphics card per player: one plays, the others wait in line. The access code travels

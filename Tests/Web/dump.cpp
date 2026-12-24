@@ -80,7 +80,7 @@ int main(int Argc, char** Argv)
 	}
 	std::fprintf(F, "];\nexport const REGIONS = [\n");
 	for (const Region& R : Regions()) std::fprintf(F, "  {code: %s, name: %s, age: %d},\n", Q(R.Code).c_str(), Q(R.Name).c_str(), R.MinAge);
-	std::fprintf(F, "];\n// [moment][explorer ? 1 : 0][vault 1 to 6, the last one stands for all later ones]\nexport const LINES = {\n");
+	std::fprintf(F, "];\n// [moment][explorer ? 1 : 0][vault 1 to 6, the last one stands for all later ones]: speaker, text, recording in voice/\nexport const LINES = {\n");
 	static const char* Moments[] = {"intro", "vaultOpen", "enter", "key", "unlocked", "piece", "boxTaken", "gateCloses", "secured", "rewind", "gateShut", "wanted", "arrested", "ending"};
 	for (int M = 0; M < (int)Moment::Count; ++M)
 	{
@@ -94,7 +94,7 @@ int main(int Argc, char** Argv)
 				bool bFirst = true;
 				for (const Line& X : Lines((Moment)M, V, E == 1))
 				{
-					std::fprintf(F, "%s[%s, %s]", bFirst ? "" : ", ", Q(X.Speaker).c_str(), Q(X.Text).c_str());
+					std::fprintf(F, "%s[%s, %s, %s]", bFirst ? "" : ", ", Q(X.Speaker).c_str(), Q(X.Text).c_str(), Q(X.Id).c_str());
 					bFirst = false;
 				}
 				std::fprintf(F, "]");

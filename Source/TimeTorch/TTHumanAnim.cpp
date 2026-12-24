@@ -9,11 +9,11 @@
 
 namespace
 {
-	const TCHAR* Root = TEXT("/Game/Characters/Mannequins/Anims/");
+	const TCHAR* AnimRoot = TEXT("/Game/Characters/Mannequins/Anims/");
 
 	UAnimSequence* LoadSequence(const FString& Path)
 	{
-		const FString Package = FString(Root) + Path;
+		const FString Package = FString(AnimRoot) + Path;
 		return FPackageName::DoesPackageExist(Package)
 			? LoadObject<UAnimSequence>(nullptr, *FString::Printf(TEXT("%s.%s"), *Package, *FPackageName::GetShortName(Package))) : nullptr;
 	}

@@ -22,7 +22,13 @@ They are included in compiled form as a part of this game only, under the Unreal
 Epic Games did not make, sponsor or check this game and gives no warranty for it.
 
 
-3. Libraries and fonts of others
+3. Radio voices: NOT under the Apache licence
+
+The voices on the radio were made with ElevenLabs (https://elevenlabs.io). Its terms apply to them. They are included as a
+part of this game only.
+
+
+4. Libraries and fonts of others
 
 Their notices are in THIRD_PARTY_NOTICES.txt.
 

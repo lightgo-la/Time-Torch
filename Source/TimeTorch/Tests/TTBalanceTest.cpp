@@ -34,6 +34,7 @@ namespace
 		int32 Level = TTStory::NormalLevel;
 		int32 Runs = 2;
 		int32 MaxTries = 8;
+		int32 Only = 0;        // one vault (1 to 5) instead of all
 
 		int32 Vault = 0;
 		int32 Run = 0;
@@ -42,7 +43,7 @@ namespace
 		double NextTrace = 0.0;
 		double RunTime = 0.0;  // over all tries
 		bool bWaiting = false;
-		int32 Cleared = 0, Played = 0, SumTries = 0, FirstTry = 0;
+		int32 Cleared = 0, Played = 0, SumTries = 0, FirstTry = 0, GateShut = 0;
 		double SumShare = 0.0;
 
 		TSet<FKey> Down;
@@ -223,6 +224,7 @@ namespace
 			Clock = RunTime = NextTrace = 0.0;
 			LastEnemy = NextClick = NextPath = NextAim = MoveUntil = -1.0;
 			Tries = 1;
+			GateShut = 0;
 			bGoal = false;
 			UTTProfile* Profile = GM->Story->GetProfile();
 			Profile->Level = static_cast<uint8>(Level);
@@ -240,13 +242,13 @@ namespace
 			FirstTry += bCleared && Tries == 1 ? 1 : 0;
 			SumTries += Tries;
 			SumShare += bCleared && R && R->Par > 0.f ? R->Seconds / R->Par : 0.0;
-			UE_LOG(LogTemp, Display, TEXT("BALANCE run %s vault %d: %s, %d tries, %.0f s of play, last run %.0f s of %.0f s, rank %s, machines down %d of %d"), UTF8_TO_TCHAR(TTStory::LevelFor(Level).Name), Vault + 1,
+			UE_LOG(LogTemp, Display, TEXT("BALANCE run %s vault %d: %s, %d tries, %.0f s of play, last run %.0f s of %.0f s, rank %s, machines down %d of %d, gate shut %d times"), UTF8_TO_TCHAR(TTStory::LevelFor(Level).Name), Vault + 1,
 				bCleared ? TEXT("cleared") : TEXT("given up"), Tries, RunTime, bCleared && R ? R->Seconds : 0.f, GM->Mission->GetParSeconds(), bCleared && R ? UTF8_TO_TCHAR(TTStory::RankName(R->Rank)) : TEXT("-"),
-				GM->Mission->GetRobbersTotal() - GM->Mission->GetRobbersAlive(), GM->Mission->GetRobbersTotal());
+				GM->Mission->GetRobbersTotal() - GM->Mission->GetRobbersAlive(), GM->Mission->GetRobbersTotal(), GateShut);
 			if (++Run >= Runs)
 			{
 				Run = 0;
-				++Vault;
+				Vault = Only > 0 ? TTStory::Chapters : Vault + 1;
 			}
 		}
 
@@ -270,6 +272,7 @@ namespace
 				if (!bWaiting)
 				{
 					bWaiting = true;
+					GateShut += Player()->GetHealth() > 0.f ? 1 : 0; // not shot: the gate was faster
 					Release();
 					if (++Tries > MaxTries)
 					{
@@ -297,7 +300,7 @@ namespace
 					Release();
 					UE_LOG(LogTemp, Display, TEXT("BALANCE result %s: cleared %d of %d, first try %d, %.1f tries on average, %.2f of the good time"), UTF8_TO_TCHAR(TTStory::LevelFor(Level).Name), Cleared, Played, FirstTry,
 						static_cast<double>(SumTries) / Played, SumShare / FMath::Max(1, Cleared));
-					Test->TestTrue(TEXT("the level can be played"), Played == TTStory::Chapters * Runs);
+					Test->TestTrue(TEXT("the level can be played"), Played == (Only > 0 ? 1 : TTStory::Chapters) * Runs);
 					return true;
 				}
 				return false;
@@ -335,6 +338,9 @@ bool FTTBalanceTest::RunTest(const FString& Parameters)
 	FParse::Value(FCommandLine::Get(), TEXT("BalanceLevel="), B->Level);
 	FParse::Value(FCommandLine::Get(), TEXT("BalanceRuns="), B->Runs);
 	FParse::Value(FCommandLine::Get(), TEXT("BalanceTries="), B->MaxTries);
+	FParse::Value(FCommandLine::Get(), TEXT("BalanceVault="), B->Only);
+	B->Only = FMath::Clamp(B->Only, 0, TTStory::Chapters);
+	B->Vault = FMath::Max(0, B->Only - 1);
 	FMath::RandInit(4242);
 	ADD_LATENT_AUTOMATION_COMMAND(FTTBalanceCommand(B));
 	return true;

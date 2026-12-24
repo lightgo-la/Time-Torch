@@ -1,6 +1,6 @@
 {
 	"FileVersion": 3,
-	"EngineAssociation": "",
+	"EngineAssociation": "5.9",
 	"Category": "",
 	"Description": "Time Torch - open-world city sandbox prototype (code only; art is generated at build time)",
 	"Modules": [

@@ -1,23 +1,41 @@
-"""Optional: lets ElevenLabs speak the English radio lines. The game is complete without it (the radio hums then).
+"""Lets ElevenLabs speak the English radio lines. Without the recordings the game is complete too (the radio hums then).
 
-    python Scripts/voices.py                                        # lists the lines and the number of characters, calls nothing
-    set ELEVENLABS_API_KEY=...                                      # only ever as an environment variable, never in a file here
-    python Scripts/voices.py --go --wick VOICE_ID --ember VOICE_ID  # makes the recordings that are missing
+    python Scripts/voices.py          # lists the missing lines and the number of characters, calls nothing
+    python Scripts/voices.py --go     # makes the recordings that are missing; delete a file to have it made again
 
-The recordings are written to Voices/ and become part of the game with the next build. Choose voices that your plan lets you
-use in a published game, and add ElevenLabs to the AI table in README.md and docs/ASSETS.md.
+The key comes from the environment variable ELEVENLABS_API_KEY or from the file .env (which git ignores). It is only needed
+here: the game plays finished recordings and never calls ElevenLabs. Needs ffmpeg for the sound of the radio link.
+
+Voices/VO_*.wav become part of the Windows game with the next build, site/play/voice/*.mp3 belong to the browser edition.
+Choose voices that your plan lets you use in a published game, and keep README.md and docs/ASSETS.md up to date.
 """
 import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
-import wave
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 RATE = 22050
+WICK = 'pqHfZKP75CvOlQylNhV4'    # Bill: old, wise
+EMBER = 'EXAVITQu4vr4xnSDxMaL'   # Sarah: calm, confident
+# A narrow band and some compression, like a radio link, and the same loudness for every line.
+RADIO = 'highpass=f=260,lowpass=f=4800,acompressor=threshold=-20dB:ratio=3:attack=5:release=120,loudnorm=I=-17:TP=-2:LRA=7'
+
+
+def api_key():
+    key = os.environ.get('ELEVENLABS_API_KEY')
+    env = os.path.join(ROOT, '.env')
+    if not key and os.path.exists(env):
+        with open(env, encoding='utf-8') as f:
+            found = re.search(r'^ELEVENLABS_API_KEY=(\S+)', f.read(), re.M)
+        key = found and found.group(1)
+    return key
 
 
 def lines():
@@ -29,51 +47,61 @@ def lines():
 def speak(key, voice, model, text):
     request = urllib.request.Request(
         f'https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=pcm_{RATE}',
-        data=json.dumps({'text': text, 'model_id': model}).encode(),
+        data=json.dumps({'text': text, 'model_id': model, 'seed': 2026}).encode(),
         headers={'xi-api-key': key, 'Content-Type': 'application/json'})
     with urllib.request.urlopen(request, timeout=60) as answer:
         return answer.read()
 
 
+def convert(raw, target, *options):
+    part = target + '.part'
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(RATE), '-ac', '1', '-i', raw, '-af', RADIO, '-ar', str(RATE),
+                    '-map_metadata', '-1', *options, part], check=True)
+    os.replace(part, target)   # a broken file never looks finished
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--go', action='store_true', help='call ElevenLabs (uses up credits)')
-    parser.add_argument('--wick', metavar='VOICE_ID')
-    parser.add_argument('--ember', metavar='VOICE_ID')
-    parser.add_argument('--model', default='eleven_multilingual_v2')
+    parser.add_argument('--wick', metavar='VOICE_ID', default=WICK)
+    parser.add_argument('--ember', metavar='VOICE_ID', default=EMBER)
+    parser.add_argument('--model', default='eleven_v4')
     args = parser.parse_args()
 
-    folder = os.path.join(ROOT, 'Voices')
+    folder, web = os.path.join(ROOT, 'Voices'), os.path.join(ROOT, 'site', 'play', 'voice')
     script = lines()
     if not script:
         sys.exit('No radio lines found in TTStoryLogic.h.')
-    missing = {n: l for n, l in script.items() if not os.path.exists(os.path.join(folder, f'VO_{n}.wav'))}
+    files = {n: (os.path.join(folder, f'VO_{n}.wav'), os.path.join(web, f'{n}.mp3')) for n in script}
+    missing = {n: l for n, l in script.items() if not all(map(os.path.exists, files[n]))}
     for name, (speaker, text) in missing.items():
         print(f'{name:16} {speaker:6} {text}')
     print(f'{len(missing)} of {len(script)} lines are missing, {sum(len(t) for _, t in missing.values())} characters.')
     if not args.go:
         return
-    key = os.environ.get('ELEVENLABS_API_KEY')
-    if not key or not args.wick or not args.ember:
-        sys.exit('Needs the environment variable ELEVENLABS_API_KEY and both --wick and --ember.')
+    key = api_key()
+    if not key:
+        sys.exit('Needs ELEVENLABS_API_KEY, as an environment variable or in the file .env.')
+    if not shutil.which('ffmpeg'):
+        sys.exit('ffmpeg was not found.')
     if not all(re.fullmatch(r'\w{8,64}', v) for v in (args.wick, args.ember)):
         sys.exit('That does not look like a voice id.')
     os.makedirs(folder, exist_ok=True)
-    for name, (speaker, text) in missing.items():
-        try:
-            sound = speak(key, args.wick if speaker == 'WICK' else args.ember, args.model, text)
-        except urllib.error.HTTPError as error:
-            sys.exit(f'{name}: ElevenLabs answered {error.code}: {error.read(300).decode(errors="replace")}')
-        except urllib.error.URLError as error:
-            sys.exit(f'{name}: no connection: {error.reason}')
-        path = os.path.join(folder, f'VO_{name}.wav')
-        with wave.open(path + '.part', 'wb') as f:
-            f.setnchannels(1)
-            f.setsampwidth(2)
-            f.setframerate(RATE)
-            f.writeframes(sound[:len(sound) // 2 * 2])
-        os.replace(path + '.part', path)   # a broken download never looks finished
-        print('made', name)
+    os.makedirs(web, exist_ok=True)
+    with tempfile.TemporaryDirectory() as temp:
+        raw = os.path.join(temp, 'line.pcm')
+        for name, (speaker, text) in missing.items():
+            try:
+                sound = speak(key, args.wick if speaker == 'WICK' else args.ember, args.model, text)
+            except urllib.error.HTTPError as error:
+                sys.exit(f'{name}: ElevenLabs answered {error.code}: {error.read(300).decode(errors="replace")}')
+            except urllib.error.URLError as error:
+                sys.exit(f'{name}: no connection: {error.reason}')
+            with open(raw, 'wb') as f:
+                f.write(sound)
+            convert(raw, files[name][0], '-c:a', 'pcm_s16le', '-f', 'wav')
+            convert(raw, files[name][1], '-c:a', 'libmp3lame', '-b:a', '56k', '-f', 'mp3')
+            print('made', name)
 
 
 if __name__ == '__main__':

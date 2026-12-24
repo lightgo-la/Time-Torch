@@ -131,7 +131,7 @@ void ATTMazeMission::BuildWalls()
 	};
 	AddBox(FloorLayer, FVector(OriginX + Maze.SizeX() * 0.5, DoorY, 0.0), FVector(Maze.SizeX() + 200.0, Maze.SizeY() + 200.0, 2.0 * FloorTop));
 	// Concrete apron from the ring road to the entrance (parking area).
-	AddBox(ApronLayer, FVector((CityEdge + OriginX) * 0.5, DoorY, 0.0), FVector(OriginX - CityEdge, 3600.0, 2.0 * FloorTop));
+	AddBox(ApronLayer, FVector((TTMaze::CityEdge + OriginX) * 0.5, DoorY, 0.0), FVector(OriginX - TTMaze::CityEdge, 3600.0, 2.0 * FloorTop));
 	// Gate: two pillars and a beam under the sign.
 	const double PillarH = WallHeight + 140.0;
 	AddBox(WallLayer, FVector(OriginX, DoorY - CellSize * 0.5 - 40.0, FloorTop + PillarH * 0.5), FVector(80.0, 80.0, PillarH));

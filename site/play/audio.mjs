@@ -1,7 +1,7 @@
-// Every sound is calculated while the game runs. There are no sound files.
+// Every sound is calculated while the game runs. Only the radio voices are recordings (voice/*.mp3, made by Scripts/voices.py).
 
 export class Sound {
-  constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; }
+  constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); }
   /** Browsers allow sound only after a click or a key. */
   start() {
     if (!this.context) {
@@ -26,8 +26,40 @@ export class Sound {
     if (this.context.state === 'suspended') this.context.resume().catch(() => {});
   }
   pause() { if (this.context && this.context.state === 'running') this.context.suspend().catch(() => {}); }
-  setMusic(v) { this.musicVolume = v; if (this.music) this.music.gain.value = v; }
+  setMusic(v) { this.musicVolume = v; if (this.music) { this.music.gain.cancelScheduledValues(0); this.music.gain.value = v; } }
   setVolume(v) { this.volume = v; if (this.out) this.out.gain.value = v * v; }
+
+  /** Loads a radio line ahead of time. Without the file the line is only a subtitle. */
+  loadVoice(id) {
+    if (!this.context || this.voices.has(id)) return;
+    const v = {buffer: null, done: false};
+    this.voices.set(id, v);
+    fetch(new URL(`voice/${id}.mp3`, import.meta.url)).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))
+      .then(b => this.context.decodeAudioData(b)).then(b => { v.buffer = b; }).catch(() => {}).finally(() => { v.done = true; });
+  }
+  voiceReady(id) { const v = this.voices.get(id); return !v || v.done; }
+  /** Speaks a radio line and returns its length in seconds, 0 without a recording. */
+  speak(id) {
+    this.hush();
+    const v = this.voices.get(id);
+    if (!v || !v.buffer) return 0;
+    const s = this.voice = this.context.createBufferSource();
+    s.buffer = v.buffer;
+    s.connect(this.out); // not dulled by the torch: the radio is in the ear
+    s.onended = () => { if (this.voice === s) this.hush(); };
+    this.music.gain.setTargetAtTime(this.musicVolume * 0.45, this.context.currentTime, 0.1);
+    s.start();
+    return v.buffer.duration;
+  }
+  hush() {
+    if (!this.voice) return;
+    const s = this.voice;
+    this.voice = null;
+    s.onended = null;
+    s.stop();
+    s.disconnect();
+    this.music.gain.setTargetAtTime(this.musicVolume, this.context.currentTime, 0.3);
+  }
 
   /** Where a sound comes from: volume by distance, left or right by the view. */
   place(at, ear, gain, reach) {

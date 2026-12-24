@@ -2,6 +2,8 @@
 // Needs a running game, so it is run with Scripts/play_test.ps1 (UnrealEditor -game), not in the editor.
 #include "Misc/AutomationTest.h"
 
+#include "Audio.h"
+#include "AudioDevice.h"
 #include "Engine/DamageEvents.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PointLightComponent.h"
@@ -9,6 +11,10 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "InputKeyEventArgs.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Sound/SoundBase.h"
 #include "TTBitcoinBox.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
@@ -655,6 +661,72 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 
 // ---------------------------------------------------------------------------------------------
 // Menus, age question, tutorial and explorer mode, driven with key presses like a new player.
+// Needs sound (no -nosound) and -SkipIntro. Records what the game really sends to the speakers: -RadioWav=FILE.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTVoiceTest, "TimeTorch.Voice.Radio",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTVoiceTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	FPlay* S = P.Get();
+
+	TSet<FString> Ids;
+	FString Missing;
+	for (int32 M = 0; M < static_cast<int32>(TTStory::Moment::Count); ++M)
+	{
+		for (int32 K = 2; K < 2 * TTStory::Chapters + 4; ++K)
+		{
+			for (const TTStory::Line& L : TTStory::Lines(static_cast<TTStory::Moment>(M), K / 2, K % 2 == 1))
+			{
+				const FString Id = UTF8_TO_TCHAR(L.Id);
+				if (Ids.Contains(Id)) continue;
+				Ids.Add(Id);
+				const USoundBase* Sound = ATTEffects::Sound(*(TEXT("VO_") + Id));
+				if (!Sound || Sound->GetDuration() < 1.f || Sound->GetDuration() > 15.f) Missing += Id + TEXT(" ");
+			}
+		}
+	}
+	S->Check(TEXT("every radio line has a recording"), Missing.IsEmpty() && Ids.Num() > 30, FString::Printf(TEXT("%d lines, missing: %s"), Ids.Num(), Missing.IsEmpty() ? TEXT("none") : *Missing));
+
+	S->Steps.Add({TEXT("record the radio"), [S]()
+	{
+		FAudioDevice* Audio = S->World->GetAudioDeviceRaw();
+		S->Check(TEXT("the game has sound"), Audio != nullptr, TEXT(""));
+		if (!Audio) return;
+		Audio->StartRecording(nullptr, 60.f);
+		S->GM->Story->Say(TTStory::Moment::Intro, true);
+		S->GM->Story->Say(TTStory::Moment::Ending);
+	}, 46.f, [S]()
+	{
+		FAudioDevice* Audio = S->World->GetAudioDeviceRaw();
+		if (!Audio) return;
+		S->Check(TEXT("all lines were spoken in time"), S->GM->Story->GetLine() == nullptr, TEXT(""));
+		float Channels = 0.f, Rate = 0.f;
+		const Audio::FAlignedFloatBuffer& Samples = Audio->StopRecording(nullptr, Channels, Rate);
+		TArray<uint8> Pcm, File;
+		float Peak = 0.f;
+		for (const float V : Samples)
+		{
+			Peak = FMath::Max(Peak, FMath::Abs(V));
+			const int16 I = static_cast<int16>(FMath::Clamp(V, -1.f, 1.f) * 32767.f);
+			Pcm.Append(reinterpret_cast<const uint8*>(&I), sizeof(I));
+		}
+		S->Check(TEXT("something was heard"), Peak > 0.05f, FString::Printf(TEXT("peak %.2f, %d samples, %.0f channels, %.0f Hz"), Peak, Samples.Num(), Channels, Rate));
+		FString Path;
+		if (FParse::Value(FCommandLine::Get(), TEXT("RadioWav="), Path) && Channels > 0.f)
+		{
+			SerializeWaveFile(File, Pcm.GetData(), Pcm.Num(), static_cast<int32>(Channels), static_cast<int32>(Rate));
+			S->Check(TEXT("the recording was saved"), FFileHelper::SaveArrayToFile(File, *Path), Path);
+		}
+	}});
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
 // Needs -NewProfile. With -Shots=FOLDER it also saves a picture of every screen.
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTMenuTest, "TimeTorch.Menu.Flow",
