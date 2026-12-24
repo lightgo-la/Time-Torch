@@ -43,7 +43,11 @@ namespace
 		double NextTrace = 0.0;
 		double RunTime = 0.0;  // over all tries
 		bool bWaiting = false;
-		int32 Cleared = 0, Played = 0, SumTries = 0, FirstTry = 0, GateShut = 0;
+		int32 Cleared = 0, Played = 0, SumTries = 0, FirstTry = 0;
+		int32 DownBefore = 0, DownAfter = 0, GateShut = 0; // why tries failed: shot before or with the coin, or too late at the gate
+		int32 AllBefore = 0, AllAfter = 0, AllShut = 0;
+		bool bCarried = false;
+		double GateLeft = -1.0; // seconds to spare at the gate
 		double SumShare = 0.0;
 
 		TSet<FKey> Down;
@@ -224,7 +228,9 @@ namespace
 			Clock = RunTime = NextTrace = 0.0;
 			LastEnemy = NextClick = NextPath = NextAim = MoveUntil = -1.0;
 			Tries = 1;
-			GateShut = 0;
+			DownBefore = DownAfter = GateShut = 0;
+			bCarried = false;
+			GateLeft = -1.0;
 			bGoal = false;
 			UTTProfile* Profile = GM->Story->GetProfile();
 			Profile->Level = static_cast<uint8>(Level);
@@ -242,9 +248,12 @@ namespace
 			FirstTry += bCleared && Tries == 1 ? 1 : 0;
 			SumTries += Tries;
 			SumShare += bCleared && R && R->Par > 0.f ? R->Seconds / R->Par : 0.0;
-			UE_LOG(LogTemp, Display, TEXT("BALANCE run %s vault %d: %s, %d tries, %.0f s of play, last run %.0f s of %.0f s, rank %s, machines down %d of %d, gate shut %d times"), UTF8_TO_TCHAR(TTStory::LevelFor(Level).Name), Vault + 1,
+			UE_LOG(LogTemp, Display, TEXT("BALANCE run %s vault %d: %s, %d tries, %.0f s of play, last run %.0f s of %.0f s, rank %s, machines down %d of %d, failed: %d before the coin, %d with it, %d gate shut; %.0f s left at the gate"), UTF8_TO_TCHAR(TTStory::LevelFor(Level).Name), Vault + 1,
 				bCleared ? TEXT("cleared") : TEXT("given up"), Tries, RunTime, bCleared && R ? R->Seconds : 0.f, GM->Mission->GetParSeconds(), bCleared && R ? UTF8_TO_TCHAR(TTStory::RankName(R->Rank)) : TEXT("-"),
-				GM->Mission->GetRobbersTotal() - GM->Mission->GetRobbersAlive(), GM->Mission->GetRobbersTotal(), GateShut);
+				GM->Mission->GetRobbersTotal() - GM->Mission->GetRobbersAlive(), GM->Mission->GetRobbersTotal(), DownBefore, DownAfter, GateShut, bCleared ? GateLeft : -1.0);
+			AllBefore += DownBefore;
+			AllAfter += DownAfter;
+			AllShut += GateShut;
 			if (++Run >= Runs)
 			{
 				Run = 0;
@@ -272,7 +281,7 @@ namespace
 				if (!bWaiting)
 				{
 					bWaiting = true;
-					GateShut += Player()->GetHealth() > 0.f ? 1 : 0; // not shot: the gate was faster
+					(Player()->GetHealth() > 0.f ? GateShut : bCarried ? DownAfter : DownBefore) += 1; // not shot: the gate was faster
 					Release();
 					if (++Tries > MaxTries)
 					{
@@ -284,6 +293,8 @@ namespace
 				return false;
 			}
 			bWaiting = false;
+			bCarried = GM->Mission->IsCarryingBox();
+			if (GM->Mission->GetGateLeft() >= 0.f) GateLeft = GM->Mission->GetGateLeft();
 			const bool bDone = GM->Mission->GetState() == ETTMissionState::Complete;
 			const bool bStuck = Tries > 0 && RunTime > 9000.0;
 			if (bDone || bStuck || Tries < 0)
@@ -298,8 +309,8 @@ namespace
 				if (Vault >= TTStory::Chapters)
 				{
 					Release();
-					UE_LOG(LogTemp, Display, TEXT("BALANCE result %s: cleared %d of %d, first try %d, %.1f tries on average, %.2f of the good time"), UTF8_TO_TCHAR(TTStory::LevelFor(Level).Name), Cleared, Played, FirstTry,
-						static_cast<double>(SumTries) / Played, SumShare / FMath::Max(1, Cleared));
+					UE_LOG(LogTemp, Display, TEXT("BALANCE result %s: cleared %d of %d, first try %d, %.1f tries on average, %.2f of the good time; failed: %d before the coin, %d with it, %d gate shut"), UTF8_TO_TCHAR(TTStory::LevelFor(Level).Name), Cleared, Played, FirstTry,
+						static_cast<double>(SumTries) / Played, SumShare / FMath::Max(1, Cleared), AllBefore, AllAfter, AllShut);
 					Test->TestTrue(TEXT("the level can be played"), Played == (Only > 0 ? 1 : TTStory::Chapters) * Runs);
 					return true;
 				}

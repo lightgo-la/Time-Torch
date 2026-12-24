@@ -317,6 +317,14 @@ namespace TTStory
 		return 10.0 + StepsToGate * TTMaze::CellSize / 400.0 * 1.2 * Scale;
 	}
 
+	/** How far the alarm of the taken coin reaches, in cm. With a closing gate there is no time to hide and recover, so from HARD on
+	 *  only the machines around hear it, more of them on every tier. Everywhere else the whole maze does. */
+	inline double CoinAlarm(const Job& J, int LevelIndex = NormalLevel)
+	{
+		const int Tier = LevelIndex / StepsPerTier;
+		return J.bGateCloses && Tier >= 2 ? 0.75 * Tier * LevelFor(LevelIndex).Radio : 1e7;
+	}
+
 	// ------------------------------------------------------------------------------------
 	// Result of a run
 	// ------------------------------------------------------------------------------------

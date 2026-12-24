@@ -651,7 +651,7 @@ export class Game {
     this.torch.refill(1);
     this.radio(this.job.gateCloses ? 'gateCloses' : 'boxTaken', true);
     this.tell('coin');
-    this.alertNear(p.x, p.y, 1e6, null, false); // every guard hears about it
+    this.alertNear(p.x, p.y, R.coinAlarm(this.vault, this.level), null, false);
   }
   mission() {
     if (this.respawn > 0 || this.player.dead) return;

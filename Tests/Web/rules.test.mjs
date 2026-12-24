@@ -28,6 +28,7 @@ test('100 mazes with crews, supplies, key cards and results equal the C++ versio
     const par = R.parSeconds(steps, spots.length, g.level, tokens.length), k = golden.indexOf(g) % 4, d = R.forVault(g.vault, g.level), seconds = par * (0.5 + 0.4 * k);
     near(par, g.par, `${at}: par`);
     near(R.gateSeconds(Math.trunc(steps / 2), g.level), g.gate, `${at}: gate`);
+    near(R.coinAlarm(g.vault, g.level) * 100, g.alarm, `${at}: alarm of the coin`);
     for (const key of ['accuracy', 'reaction', 'damage']) near(d[key], g[key], `${at}: ${key}`);
     assert.equal(R.rankFor(seconds, par, k % 3), g.rank, `${at}: rank`);
     assert.ok(Math.abs(R.scoreFor(g.vault, seconds, par, k, k % 3, g.level) - g.score) <= 1, `${at}: score`);

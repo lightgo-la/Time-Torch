@@ -130,9 +130,9 @@ int main(int Argc, char** Argv)
 			const double Par = ParSeconds(Steps, (int)Spots.size(), L, J.Keys + J.Pieces);
 			const Difficulty D = ForVault(Vault, L);
 			const double Seconds = Par * (0.5 + 0.4 * K);
-			std::fprintf(F, "%s{\"seed\": %u, \"level\": %d, \"vault\": %d, \"walls\": %u, \"box\": [%d, %d], \"crew\": %u, \"things\": %u, \"steps\": %d, \"par\": %s, \"gate\": %s, "
+			std::fprintf(F, "%s{\"seed\": %u, \"level\": %d, \"vault\": %d, \"walls\": %u, \"box\": [%d, %d], \"crew\": %u, \"things\": %u, \"steps\": %d, \"par\": %s, \"gate\": %s, \"alarm\": %s, "
 				"\"accuracy\": %s, \"reaction\": %s, \"damage\": %s, \"rank\": %d, \"score\": %d, \"hit\": %s}", L + K ? ",\n" : "", Seed, L, Vault, Walls.H, M.Box.I, M.Box.J, Crews.H, Things.H, Steps,
-				N(Par).c_str(), N(GateSeconds(Steps / 2, L)).c_str(), N(D.Accuracy).c_str(), N(D.Reaction).c_str(), N(D.Damage).c_str(), (int)RankFor(Seconds, Par, K % 3), ScoreFor(Vault, Seconds, Par, K, K % 3, L),
+				N(Par).c_str(), N(GateSeconds(Steps / 2, L)).c_str(), N(CoinAlarm(J, L)).c_str(), N(D.Accuracy).c_str(), N(D.Reaction).c_str(), N(D.Damage).c_str(), (int)RankFor(Seconds, Par, K % 3), ScoreFor(Vault, Seconds, Par, K, K % 3, L),
 				N(TTWeapons::HitChance((TTWeapons::RobberType)(K % 4), 300.0 * (K + 1)) * EvadeScale(150.0 * K)).c_str());
 		}
 	std::fprintf(F, "\n]\n");

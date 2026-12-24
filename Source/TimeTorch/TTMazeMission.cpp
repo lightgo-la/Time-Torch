@@ -674,8 +674,7 @@ void ATTMazeMission::TakeCoin()
 			GM->Story->OnBoxTaken();
 		}
 	}
-	// Every guard hears about it.
-	AlertRobbers(Pawn ? Pawn->GetActorLocation() : CellWorld(Maze.Box), 1e7f, nullptr, false);
+	AlertRobbers(Pawn ? Pawn->GetActorLocation() : CellWorld(Maze.Box), static_cast<float>(TTStory::CoinAlarm(Job, Level)), nullptr, false);
 }
 
 void ATTMazeMission::OnRobberKilled(ATTRobber* Robber)

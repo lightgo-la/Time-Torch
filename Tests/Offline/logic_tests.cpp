@@ -498,6 +498,13 @@ static void TestJobs()
 		CHECK(V == 1 || A.Keys + A.Pieces > 0 || A.bGateCloses, "only the first vault is plain");
 	}
 	CHECK(&JobFor(-3) == &JobFor(1), "a damaged save starts with the first job");
+	for (int L = 0; L < LevelCount; ++L)
+	{
+		const double Side = LevelFor(L).Cells * TTMaze::CellSize, Near = CoinAlarm(JobFor(3), L);
+		CHECK(CoinAlarm(JobFor(1), L) > 2.0 * Side && CoinAlarm(JobFor(4), L) > 2.0 * Side, "the whole maze hears that the coin is gone");
+		CHECK(L < 2 * StepsPerTier ? Near > 2.0 * Side : Near >= LevelFor(L).Radio && Near < Side, "with a closing gate only the machines around, from HARD on");
+		CHECK(CoinAlarm(JobFor(5), L) == Near, "the same in every vault with a closing gate");
+	}
 	CHECK(GateSeconds(60, 0) > GateSeconds(60, 1) && GateSeconds(60, 1) > GateSeconds(60, 4), "less time for the gate on harder levels");
 }
 
