@@ -28,3 +28,6 @@ __pycache__/
 
 # Hackathon hand-in files (video, PDF, form texts)
 Submission/
+
+# Answers of ElevenLabs before they are cut (Scripts/sounds.py)
+Sounds/raw/

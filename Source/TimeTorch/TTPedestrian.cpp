@@ -3,6 +3,7 @@
 #include "AIController.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "TTEffects.h"
 #include "TTGameMode.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
@@ -103,6 +104,10 @@ void ATTPedestrian::Panic(const FVector& Source, float Seconds)
 	if (bDead)
 	{
 		return;
+	}
+	if (ATTEffects* FX = State != ETTPedState::Flee ? ATTEffects::Get(this) : nullptr)
+	{
+		FX->Call(TEXT("C_Fear"), 4, GetActorLocation(), 7.f);
 	}
 	FleeFrom = Source;
 	State = ETTPedState::Flee;

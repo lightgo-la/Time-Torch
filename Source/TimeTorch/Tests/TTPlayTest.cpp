@@ -692,6 +692,21 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 	}
 	S->Check(TEXT("every radio line has a recording"), Missing.IsEmpty() && Ids.Num() > 30, FString::Printf(TEXT("%d lines, missing: %s"), Ids.Num(), Missing.IsEmpty() ? TEXT("none") : *Missing));
 
+	FString NoCall;
+	int32 Calls = 0;
+	for (const TPair<const TCHAR*, int32>& Group : {TPair<const TCHAR*, int32>(TEXT("B_Seen"), 4), {TEXT("B_Lost"), 2}, {TEXT("B_Down"), 2}, {TEXT("P_Halt"), 3}, {TEXT("C_Fear"), 4}})
+	{
+		for (int32 K = 1; K <= Group.Value; ++K, ++Calls)
+		{
+			const FString Name = FString::Printf(TEXT("%s%d"), Group.Key, K);
+			const USoundBase* Sound = ATTEffects::Sound(*Name);
+			if (!Sound || Sound->GetDuration() < 0.4f || Sound->GetDuration() > 3.f) NoCall += Name + TEXT(" ");
+		}
+	}
+	S->Check(TEXT("machines, police and passers-by have their calls"), NoCall.IsEmpty(), FString::Printf(TEXT("%d calls, missing: %s"), Calls, NoCall.IsEmpty() ? TEXT("none") : *NoCall));
+	const USoundBase* Music = ATTEffects::Sound(TEXT("M_Vault"));
+	S->Check(TEXT("the music goes on without an end"), Music && Music->IsLooping() && ATTEffects::Sound(TEXT("M_City")) && ATTEffects::Sound(TEXT("M_City"))->IsLooping(), TEXT(""));
+
 	S->Steps.Add({TEXT("record the radio"), [S]()
 	{
 		FAudioDevice* Audio = S->World->GetAudioDeviceRaw();

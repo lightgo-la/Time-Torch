@@ -1,7 +1,19 @@
-// Every sound is calculated while the game runs. Only the radio voices are recordings (voice/*.mp3, made by Scripts/voices.py).
+// Recordings: the radio voices (voice/*.mp3, Scripts/voices.py), sounds, calls and music (sound/*.mp3, Scripts/sounds.py).
+// Until a recording is loaded, and without it, the sound is calculated while the game runs.
+
+const FILES = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Reload', 'S_Pickup', 'S_SendHome', 'S_Skid', 'S_Crash', 'S_Step', 'S_Lesson', 'S_Win', 'S_TorchOn', 'S_TorchOff',
+  'S_Rewind', 'S_Token', 'S_Unlock', 'S_BotAlert', 'S_BotDown', 'S_Engine', 'S_Siren', 'A_City', 'M_City', 'M_Vault',
+  'B_Seen1', 'B_Seen2', 'B_Seen3', 'B_Seen4', 'B_Lost1', 'B_Lost2', 'B_Down1', 'B_Down2', 'P_Halt1', 'P_Halt2', 'P_Halt3', 'C_Fear1', 'C_Fear2', 'C_Fear3', 'C_Fear4'];
+const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle'];
+/** Event: recording, loudness, distance at which it has half of it (0: always at the ear). */
+const RECORDED = {down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
+  pickup: ['S_Pickup', 0.5, 0], lesson: ['S_Lesson', 0.4, 0], token: ['S_Token', 0.5, 0], unlocked: ['S_Unlock', 0.6, 0], coin: ['S_Unlock', 0.7, 0], secured: ['S_Win', 0.7, 0],
+  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0]};
+/** Calls in the world: number of lines, seconds until the next one of the group. */
+const CALLS = {B_Seen: [4, 6], B_Lost: [2, 12], B_Down: [2, 15], P_Halt: [3, 9], C_Fear: [4, 7]};
 
 export class Sound {
-  constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); }
+  constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); this.files = new Map(); this.loops = new Map(); this.nextCall = 0; this.nextOf = {}; this.glow = 0; }
   /** Browsers allow sound only after a click or a key. */
   start() {
     if (!this.context) {
@@ -22,12 +34,59 @@ export class Sound {
       for (let k = 0; k < d.length; ++k) d[k] = Math.random() * 2 - 1;
       this.setVolume(this.volume);
       this.next = c.currentTime + 0.2;
+      this.load();
     }
     if (this.context.state === 'suspended') this.context.resume().catch(() => {});
   }
   pause() { if (this.context && this.context.state === 'running') this.context.suspend().catch(() => {}); }
   setMusic(v) { this.musicVolume = v; if (this.music) { this.music.gain.cancelScheduledValues(0); this.music.gain.value = v; } }
   setVolume(v) { this.volume = v; if (this.out) this.out.gain.value = v * v; }
+
+  /** The short sounds first, the music last. */
+  async load() {
+    for (const name of FILES) {
+      try {
+        const r = await fetch(new URL(`sound/${name}.mp3`, import.meta.url));
+        if (r.ok) this.files.set(name, await this.context.decodeAudioData(await r.arrayBuffer()));
+      } catch { /* the calculated sound stays */ }
+    }
+  }
+  /** Plays a recording once; false when there is none. */
+  play(name, to, rate = 1) {
+    const buffer = this.files.get(name);
+    if (!buffer) return false;
+    if (!to) return true; // too far away
+    const s = this.context.createBufferSource();
+    s.buffer = buffer;
+    s.playbackRate.value = rate * (0.96 + Math.random() * 0.08);
+    s.connect(to);
+    s.start();
+    return true;
+  }
+  /** A recording that goes on: its volume and speed, or null when there is none. */
+  loop(name, to) {
+    let l = this.loops.get(name);
+    if (!l && this.files.has(name)) {
+      const c = this.context, s = c.createBufferSource(), g = c.createGain();
+      s.buffer = this.files.get(name);
+      s.loop = true;
+      g.gain.value = 0;
+      s.connect(g).connect(to);
+      s.start();
+      this.loops.set(name, l = {gain: g.gain, rate: s.playbackRate});
+    }
+    return l || null;
+  }
+  /** Somebody calls out. Never two at once, never over the radio, slower in torch light. */
+  call(group, at, ear) {
+    const now = this.context.currentTime, [count, gap] = CALLS[group];
+    if (this.voice || now < this.nextCall || now < (this.nextOf[group] || 0) || Math.hypot(at.x - ear.x, at.y - ear.y) > 30) return;
+    this.lastCall = ((this.lastCall || 0) + 1 + Math.floor(Math.random() * Math.max(1, count - 1))) % count;
+    const name = group + (this.lastCall + 1), rate = 1 - 0.3 * this.glow;
+    if (!this.play(name, this.place(at, ear, 0.9, 12), rate)) return;
+    this.nextCall = now + this.files.get(name).duration / rate + 0.5;
+    this.nextOf[group] = now + gap;
+  }
 
   /** Loads a radio line ahead of time. Without the file the line is only a subtitle. */
   loadVoice(id) {
@@ -107,6 +166,12 @@ export class Sound {
     const c = this.context;
     if (!c || c.state !== 'running') return;
     const t = c.currentTime + 0.002, own = (gain = 1) => this.place(null, null, gain, 1);
+    if (e.type === 'alert') this.call('B_Seen', e, ear);
+    if (e.type === 'down') this.call('B_Down', e, ear);
+    if (e.type === 'call') { this.call(e.group, e, ear); return; }
+    if (e.type === 'shot' && this.play(SHOTS[e.weapon], this.place(e.own ? null : e, ear, e.weapon === 2 ? 0.75 : 0.55, 9))) return;
+    const r = RECORDED[e.type];
+    if (r && this.play(r[0], this.place(r[2] ? e : null, ear, r[1] * (e.loud || e.hard || 1), r[2] || 1))) return;
     switch (e.type) {
       case 'shot': {
         const [low, length, crack, gain] = [[150, 0.16, 3200, 0.5], [190, 0.10, 4200, 0.34], [90, 0.34, 2100, 0.8], [120, 0.22, 3000, 0.6]][e.weapon] || [150, 0.1, 3000, 0.4], to = this.place(e.own ? null : e, ear, gain, 9);
@@ -157,25 +222,40 @@ export class Sound {
       const gain = (to = this.soft) => { const g = c.createGain(); g.gain.value = 0; g.connect(to); return g; }, osc = (type, to) => { const o = c.createOscillator(); o.type = type; o.connect(to); o.start(); return o; };
       const loud = gain(), muffle = c.createBiquadFilter(), wail = gain(), way = c.createStereoPanner ? c.createStereoPanner() : c.createGain(), hum = gain(), low = c.createBiquadFilter(), air = c.createBufferSource();
       muffle.type = low.type = 'lowpass'; muffle.Q.value = 2; low.frequency.value = 260;
+      const level = gain(way);
       muffle.connect(loud); way.connect(wail);
       air.buffer = this.noise; air.loop = true; air.connect(low).connect(hum); air.start();
-      this.engine = {loud, muffle, a: osc('sawtooth', muffle), b: osc('square', muffle), wail, way, s: osc('triangle', way), hum};
+      this.engine = {loud, muffle, a: osc('sawtooth', muffle), b: osc('square', muffle), wail, way, level, s: osc('triangle', level), hum};
     }
+    const motor = this.loop('S_Engine', this.soft), horn = this.loop('S_Siren', this.engine.way), town = this.loop('A_City', this.soft);
     const t = c.currentTime, e = this.engine, kmh = car ? car.fast * 3.6 : 0, pitch = 0.7 + Math.min(kmh, 159) / 40 % 1 * 0.65 + Math.min(kmh / 400, 0.4), to = (p, v, s = 0.05) => p.setTargetAtTime(v, t, s);
-    to(e.loud.gain, car ? 0.11 + 0.09 * Math.abs(car.throttle) : 0, 0.08);
+    const push = car ? 0.11 + 0.09 * Math.abs(car.throttle) : 0;
+    to(e.loud.gain, motor ? 0 : push, 0.08);
+    if (motor) { to(motor.gain, push * 2.2, 0.08); to(motor.rate, pitch); }
+    if (town) to(town.gain, city * 0.5, 0.5);
+    if (horn) { to(horn.gain, siren ? 2.6 : 0, 0.1); to(e.level.gain, 0); } else to(e.level.gain, 1);
     to(e.a.frequency, 52 * pitch); to(e.b.frequency, 26.4 * pitch); to(e.muffle.frequency, 240 + 420 * pitch * (0.5 + Math.abs(car ? car.throttle : 0)));
-    to(e.hum.gain, city * 0.10, 0.5);
+    to(e.hum.gain, town ? 0 : city * 0.10, 0.5);
     const dx = siren ? siren.x - ear.x : 0, dy = siren ? siren.y - ear.y : 0, d = Math.hypot(dx, dy);
     to(e.wail.gain, siren ? 0.10 / (1 + (d / 28) ** 2) : 0, 0.1);
     if (siren && e.way.pan) to(e.way.pan, d > 1 ? Math.max(-0.8, Math.min(0.8, (-dx * Math.sin(ear.yaw) + dy * Math.cos(ear.yaw)) / d)) : 0);
     to(e.s.frequency, 980 + 380 * Math.sin(t * 2 * Math.PI / (d < 30 ? 0.36 : 2.6)), 0.03);
   }
 
-  /** The clock in the walls: a tick, and a bass that comes when machines hunt. heat 0 to 1, glow of the torch 0 to 1. */
-  update(heat, glow, hurry) {
+  /** The clock in the walls: a tick, and a bass that comes when machines hunt. heat 0 to 1, glow of the torch 0 to 1. vault 0 to 1: which music plays. */
+  update(heat, glow, hurry, vault = 0) {
     const c = this.context;
     if (!c || c.state !== 'running') return;
     this.soft.frequency.setTargetAtTime(18000 - 16600 * glow, c.currentTime, 0.06);
+    this.glow = glow;
+    const calm = this.loop('M_City', this.music), tense = this.loop('M_Vault', this.music);
+    if (calm && tense) {
+      const set = (l, v) => { l.gain.setTargetAtTime(v, c.currentTime, 0.5); l.rate.setTargetAtTime((hurry ? 1.08 : 1) * (1 - 0.38 * glow), c.currentTime, 0.1); };
+      set(calm, 0.32 * (1 - vault));
+      set(tense, (0.24 + 0.2 * heat) * vault);
+      this.next = c.currentTime;
+      return;
+    }
     if (this.next < c.currentTime - 1) this.next = c.currentTime;
     while (this.next < c.currentTime + 0.15) {
       const t = this.next, beat = this.beat++, step = beat % 16, tempo = (hurry ? 138 : 96 + 28 * heat) * (1 - 0.45 * glow), to = this.music;

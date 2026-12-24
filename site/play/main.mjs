@@ -653,7 +653,7 @@ function advance(passed) {
       for (const c of T.cars) if (c.siren) { const d = Math.hypot(c.x - ear.x, c.y - ear.y); if (d < least) { least = d; siren = c; } }
       sound.streets(game.player.car, siren, clamp((-game.player.x - 4) / 30, 0, 1), ear);
       heat += ((hunted ? 1 : game.inMaze() ? 0.12 : 0) - heat) * Math.min(1, dt * 1.5);
-      sound.update(heat, game.glow, game.gateLeft >= 0);
+      sound.update(heat, game.glow, game.gateLeft >= 0, game.inMaze() ? 1 : 0);
       renderer.adapt(passed);
       renderer.draw(game, dt);
       drawHud();

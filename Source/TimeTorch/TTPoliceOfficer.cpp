@@ -106,6 +106,10 @@ void ATTPoliceOfficer::TickChase(float DeltaSeconds)
 	const bool bMayShoot = TTLogic::PoliceMayShoot(Level);
 	const bool bSees = CanSee(Target, ShootRange);
 	bWantsAimPose = bMayShoot && bSees;
+	if (ATTEffects* FX = bSees ? ATTEffects::Get(this) : nullptr)
+	{
+		FX->Call(TEXT("P_Halt"), 3, GetActorLocation(), 9.f);
+	}
 	AimPitch = static_cast<float>((Target->GetActorLocation() - GetActorLocation()).Rotation().Pitch);
 
 	if (bMayShoot && bSees && Dist < ShootRange)

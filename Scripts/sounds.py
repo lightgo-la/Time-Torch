@@ -1,0 +1,186 @@
+"""Lets ElevenLabs make the sound effects, the music and the short calls of machines, police and passers-by. A sound without a recording is synthesised by Scripts/art/audio.py.
+
+    python Scripts/sounds.py            # lists what is missing, calls nothing
+    python Scripts/sounds.py --go       # makes what is missing; delete a file in Sounds/raw to have it made again
+    python Scripts/sounds.py --cut      # only cuts the raw recordings again (free)
+
+Key: like Scripts/voices.py. Needs ffmpeg. Sounds/raw holds the answers of ElevenLabs (ignored by git), Sounds/*.wav goes into
+the Windows game, site/play/sound/*.mp3 into the browser edition. The game never calls ElevenLabs.
+"""
+import argparse
+import array
+import concurrent.futures
+import json
+import math
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+from voices import EMBER, ROOT, api_key
+
+RAW, OUT, WEB = (os.path.join(ROOT, *p) for p in (('Sounds', 'raw'), ('Sounds',), ('site', 'play', 'sound')))
+
+# Name: (seconds to order, seconds to keep, peak, loop, description). Peaks are those of the synthesised sounds.
+EFFECTS = {
+    'S_Pistol': (1.0, .6, .89, False, 'Single semi-automatic pistol gunshot, close, punchy and dry, short tail in a concrete corridor, starts at once'),
+    'S_SMG': (1.0, .4, .89, False, 'One single 9 mm gunshot in a dry studio, short crisp crack, silence afterwards, not automatic fire'),
+    'S_Shotgun': (1.5, 1.0, .89, False, 'One single 12 gauge gunshot, one deep heavy boom that fades quickly, silence afterwards, no pump, no second shot'),
+    'S_Rifle': (1.0, .8, .89, False, 'One single assault rifle gunshot, close, hard crack and low thump, short tail, starts at once'),
+    'S_Reload': (1.5, 1.0, .6, False, 'Loud clear pistol magazine change: click, metal slide and firm clack, three distinct mechanical sounds right after each other, close microphone'),
+    'S_Pickup': (.7, .5, .6, False, 'Picking up a small gear pouch: soft cloth and metal click with a short bright confirming note, game item pickup'),
+    'S_SendHome': (1.6, 1.5, .7, False, 'Magical shimmer: a person dissolves into rising golden sparks, soft bells and airy whoosh, gentle'),
+    'S_Engine': (4.0, 0, .7, True, 'Steady car engine at constant low revs, interior-exterior mix, no gear change, no acceleration, seamless constant hum'),
+    'S_Siren': (10.0, 0, .5, True, 'Slow police siren in wail mode: the pitch rises for two seconds and falls for two seconds, again and again, clean, no traffic, no voices'),
+    'S_Skid': (1.0, .8, .55, False, 'Short car tyre screech on dry asphalt, close, starts at once'),
+    'S_Crash': (1.5, 1.3, .89, False, 'Car crash: heavy metal impact with crumpling and a few falling glass pieces, close, starts at once'),
+    'S_Step': (.8, .16, .45, False, 'One footstep, a single dull tap of a rubber sole on concrete, then silence'),
+    'S_Lesson': (.8, .7, .6, False, 'Friendly three note ascending chime, small glass bells, game tutorial step done'),
+    'S_Win': (2.5, 2.3, .7, False, 'Triumphant short ascending bell and brass flourish, warm clock tower chimes, game victory'),
+    'S_TorchOn': (1.2, 1.0, .75, False, 'A magical torch ignites and time slows down: flame whoosh sinking in pitch into a deep warm hum'),
+    'S_TorchOff': (1.2, 1.0, .7, False, 'A magical flame goes out and time speeds up again: quick rising whoosh with a soft final puff'),
+    'S_Rewind': (1.7, 1.5, .75, False, 'Time rewinds: reversed clock ticks and bells speeding up with a tape rewind swoosh, ends abruptly'),
+    'S_Radio': (.5, .35, .4, False, 'Walkie-talkie push to talk: short static click and small beep'),
+    'S_Token': (1.5, 1.0, .6, False, 'Two short bright bell notes, the second one higher, fading out softly, game collect sound'),
+    'S_Unlock': (1.3, 1.2, .7, False, 'Heavy electronic vault lock opens: solid mechanical clunk and an ascending bright chime'),
+    'S_BotAlert': (.8, .7, .55, False, 'Combat robot alarm: three quick rising harsh digital chirps, menacing, starts at once'),
+    'S_BotDown': (1.5, 1.3, .6, False, 'Large robot shuts down: electric motor winds down in pitch with a few sparks and a dull metal thud'),
+    'A_City': (20.0, 0, .5, True, 'Calm city ambience by day: distant traffic, light wind, a few birds, no voices, no horns, no music'),
+}
+# Name: (milliseconds, peak, description)
+MUSIC = {
+    'M_City': (90000, .62, 'Instrumental background music for a heist game in a sunny modern city. 92 bpm, A minor. Warm electric piano chords, '
+               'muted plucked guitar, soft upright bass, light brushed drums and a quiet ticking clock as percussion. Relaxed, clever, slightly '
+               'mysterious. Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Vault': (90000, .66, 'Instrumental tense music for a stealth heist inside a concrete maze guarded by robots. 116 bpm, A minor. A ticking clock '
+                'in front, pulsing low synth bass, tight dark percussion, short low bells, cold pads. Urgent and focused, no melody on top. Even level '
+                'from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+}
+# Calls in the world. The machines speak with the voice of Ember, lower and through a small metal speaker: she built them.
+MACHINE = 'asetrate=44100*0.82,aresample=44100,atempo=1.12,highpass=f=170,lowpass=f=5200,aecho=0.8:0.7:11|23:0.45|0.3,acompressor=threshold=-20dB:ratio=4'
+PERSON = 'highpass=f=110,acompressor=threshold=-18dB:ratio=3'
+ADAM, JESSICA, ERIC = 'pNInz6obpgDQGcFmaJgB', 'cgSgspJ2msm6clMCkdW9', 'cjVigY5qzO86Huf0OWal'
+SPEECH = {
+    'B_Seen1': (EMBER, MACHINE, '[flat, cold] Intruder.'), 'B_Seen2': (EMBER, MACHINE, '[flat, cold] Target found.'),
+    'B_Seen3': (EMBER, MACHINE, '[flat, cold] All units, converge.'), 'B_Seen4': (EMBER, MACHINE, '[flat, cold] You are out of time.'),
+    'B_Lost1': (EMBER, MACHINE, '[flat, cold] Target lost.'), 'B_Lost2': (EMBER, MACHINE, '[flat, cold] Returning to patrol.'),
+    'B_Down1': (EMBER, MACHINE, '[flat, slowing down] Shutting down.'), 'B_Down2': (EMBER, MACHINE, '[flat, cold] System failure.'),
+    'P_Halt1': (ADAM, PERSON, '[shouting] Police! Stop right there!'), 'P_Halt2': (ADAM, PERSON, '[shouting] Hands where I can see them!'),
+    'P_Halt3': (ADAM, PERSON, "[shouting] Don't move!"),
+    'C_Fear1': (JESSICA, PERSON, '[scared, shouting] Look out!'), 'C_Fear2': (ERIC, PERSON, '[scared, shouting] Somebody call the police!'),
+    'C_Fear3': (JESSICA, PERSON, '[scared, shouting] Run!'), 'C_Fear4': (ERIC, PERSON, '[scared, shouting] Hey! Watch out!'),
+}
+
+
+def order(name):
+    if name in SPEECH:
+        voice, _, text = SPEECH[name]
+        path, body = f'text-to-speech/{voice}?output_format=mp3_44100_128', {'text': text, 'model_id': 'eleven_v4', 'seed': 2026}
+    elif name in MUSIC:
+        length, _, text = MUSIC[name]
+        path, body = 'music?output_format=mp3_44100_192', {'prompt': text, 'music_length_ms': length, 'model_id': 'music_v2', 'force_instrumental': True}
+    else:
+        seconds, _, _, loop, text = EFFECTS[name]
+        path, body = 'sound-generation?output_format=mp3_44100_192', {'text': text, 'duration_seconds': seconds, 'loop': loop, 'prompt_influence': .5}
+    request = urllib.request.Request('https://api.elevenlabs.io/v1/' + path, data=json.dumps(body).encode(),
+                                     headers={'xi-api-key': api_key(), 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(request, timeout=300) as answer:
+            sound = answer.read()
+    except urllib.error.HTTPError as error:
+        return f'{name}: ElevenLabs answered {error.code}: {error.read(300).decode(errors="replace")}'
+    except (urllib.error.URLError, TimeoutError) as error:
+        return f'{name}: no connection: {error}'
+    part = raw(name) + '.part'
+    with open(part, 'wb') as f:
+        f.write(sound)
+    os.replace(part, raw(name))
+    return f'made {name}'
+
+
+def raw(name):
+    return os.path.join(RAW, name + '.mp3')
+
+
+def steady(x, per_second, join):
+    """Leaves out a quiet beginning and end, and ends where the music sounds like the beginning, so that the beat goes on in the loop."""
+    hop = per_second // 100 // 2 * 2
+    level = [math.sqrt(sum(v * v for v in x[k:k + hop:8]) / (hop / 8)) for k in range(0, len(x) - hop, hop)]
+    second = [sum(level[k:k + 100]) / 100 for k in range(0, len(level) - 99, 100)]
+    enough = sorted(second)[len(second) // 2] * .85
+    loud = [k for k, v in enumerate(second) if v >= enough]
+    start, end, window = loud[0] * 100, (loud[-1] + 1) * 100, 400
+
+    def onsets(at):
+        d = [max(0.0, level[k + 1] - level[k]) for k in range(at, at + window)]
+        mean = sum(d) / window
+        d = [v - mean for v in d]
+        size = math.sqrt(sum(v * v for v in d)) or 1
+        return [v / size for v in d]
+    ends = [(k, onsets(k)) for k in range(end - window - 1500, end - window - 1)]
+    like, start, best = max((sum(a * b for a, b in zip(begin, o)), s, k) for s in range(start, start + 300, 10) for begin in [onsets(s)] for k, o in ends)
+    print(f'  loop from {start / 100:.1f} s to {best / 100:.1f} s, likeness of the beat {like:.2f}')
+    return x[start * hop:best * hop + int(join * per_second)]
+
+
+def cut(name):
+    """Starts at the first sound, keeps the useful length, joins the ends of loops and sets the level."""
+    music, speech = name in MUSIC, name in SPEECH
+    rate, channels = (44100, 2) if music else (32000, 1)
+    _, keep, peak, loop, _ = (0, 0, MUSIC[name][1], True, '') if music else (0, 4, .8, False, '') if speech else EFFECTS[name]
+    pcm = subprocess.run(['ffmpeg', '-v', 'error', '-i', raw(name), *(['-af', SPEECH[name][1]] if speech else []), '-f', 'f32le', '-ar', str(rate), '-ac', str(channels), '-'], check=True, capture_output=True).stdout
+    x = array.array('f', pcm)
+    top = max(map(abs, x))
+    loud = [k for k in range(0, len(x), channels) if abs(x[k]) > top * .03]
+    first, last = loud[0], loud[-1] + channels
+    if loop:
+        # Music may fade out: the join uses the part before it. The end is blended into the start.
+        x = x[first:last]
+        if music:
+            x = steady(x, rate * channels, 2.0)
+        n = int(rate * (2.0 if music else .5 if len(x) > 8 * rate else .25)) * channels
+        body = len(x) - n
+        for k in range(n):
+            t = (k // channels) / (n // channels)
+            x[k] = x[k] * t ** .5 + x[body + k] * (1 - t) ** .5
+        x = x[:body]
+    else:
+        x = x[max(0, first - int(.002 * rate)):][:int(min(keep, (last - first) / rate + .05) * rate) if speech else int(keep * rate)]
+        fade = min(len(x), int(.03 if speech else min(.12, keep * .3) * rate))
+        for k in range(fade):
+            x[-1 - k] *= k / fade
+    gain = peak / max(map(abs, x))
+    data = array.array('f', (v * gain for v in x)).tobytes()
+    source = ['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(rate), '-ac', str(channels), '-i', '-', '-map_metadata', '-1']
+    subprocess.run([*source, '-c:a', 'pcm_s16le', os.path.join(OUT, name + '.wav')], input=data, check=True)
+    subprocess.run([*source, '-c:a', 'libmp3lame', '-b:a', '112k' if music else '64k', os.path.join(WEB, name + '.mp3')], input=data, check=True)
+    return f'{name:11} {len(x) / channels / rate:6.2f} s'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--go', action='store_true', help='call ElevenLabs (uses up credits)')
+    parser.add_argument('--cut', action='store_true', help='cut the raw recordings again')
+    parser.add_argument('--only', nargs='*', help='names; default: all')
+    args = parser.parse_args()
+    names = args.only or [*EFFECTS, *SPEECH, *MUSIC]
+    missing = [n for n in names if not os.path.exists(raw(n))]
+    print(f'{len(missing)} of {len(names)} recordings are missing: {" ".join(missing)}')
+    if not args.go and not args.cut:
+        return
+    for folder in (RAW, OUT, WEB):
+        os.makedirs(folder, exist_ok=True)
+    if args.go and missing:
+        if not api_key():
+            sys.exit('Needs ELEVENLABS_API_KEY, as an environment variable or in the file .env.')
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            for line in pool.map(order, missing):
+                print(line, flush=True)
+    for name in names:
+        if os.path.exists(raw(name)):
+            print(cut(name), flush=True)
+
+
+if __name__ == '__main__':
+    main()

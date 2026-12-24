@@ -482,7 +482,7 @@ export class Game {
       if (m.skill.tactics > 0 && m.number % 2 === 1 && m.type !== 3) goal = this.ambush(m.known, 4 + m.number % 5) || goal;
       this.pathTo(m, goal.x, goal.y);
     }
-    if (this.follow(m, dt, run) && this.time - m.lastSeen > 10) { this.calm(m); m.wait = 1; }
+    if (this.follow(m, dt, run) && this.time - m.lastSeen > 10) { this.calm(m); m.wait = 1; this.tell('call', {group: 'B_Lost', x: m.x, y: m.y}); }
   }
   /** Only a few shoot at the same time; a turn lasts a moment. */
   mayShoot(m) {

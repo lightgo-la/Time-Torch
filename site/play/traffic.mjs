@@ -432,6 +432,7 @@ export class Traffic {
   }
   panic(o, x, y, seconds) {
     if (o.cop) { if (this.level) o.engaged = true; return; }
+    if (o.state !== 'flee') this.game.tell('call', {group: 'C_Fear', x: o.x, y: o.y});
     Object.assign(o, {fromX: x, fromY: y, state: 'flee', clock: Math.max(0, 8 - seconds), phone: false, run: 4.8 * rand(0.85, 1.1)});
   }
   panicAround(x, y, radius) { for (const o of this.people) if (!o.down && !o.cop && Math.hypot(o.x - x, o.y - y) < radius) this.panic(o, x, y, 8); }
@@ -519,6 +520,7 @@ export class Traffic {
     if (!this.level || g.respawn > 0) { o.engaged = o.aiming = false; this.settle(o); return; }
     const d = Math.hypot(p.x - o.x, p.y - o.y), free = g.walls.sees(o.x, o.y, 1.55, p.x, p.y, 1.2), armed = this.level >= 2, sees = free && d < 22;
     o.aiming = armed && sees;
+    if (sees && this.time >= (o.callAt || 0)) { o.callAt = this.time + 3; g.tell('call', {group: 'P_Halt', x: o.x, y: o.y}); }
     o.pitch = Math.atan2(-0.25, d);
     if (o.aiming) {
       if (d > 9) this.step(o, p.x, p.y, dt, 5.4);

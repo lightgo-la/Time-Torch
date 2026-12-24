@@ -231,6 +231,26 @@ void ATTEffects::Play(const TCHAR* Name, const FVector& Where, float Volume, flo
 	}
 }
 
+void ATTEffects::Call(const TCHAR* Group, int32 Count, const FVector& Where, float Gap)
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
+	const double Time = GetWorld()->GetRealTimeSeconds();
+	double& Next = NextOfGroup.FindOrAdd(Group, 0.0);
+	if (!Pawn || Time < NextCall || Time < Next || FVector::DistSquared(Pawn->GetActorLocation(), Where) > FMath::Square(3000.f) || (GM->Story && GM->Story->GetLine()))
+	{
+		return;
+	}
+	LastCall = (LastCall + FMath::RandRange(1, FMath::Max(1, Count - 1))) % Count;
+	if (USoundBase* S = Sound(*FString::Printf(TEXT("%s%d"), Group, LastCall + 1)))
+	{
+		const float Pitch = FMath::Lerp(1.f, 0.7f, GM->Story ? GM->Story->GetTorchGlow() : 0.f);
+		UGameplayStatics::PlaySoundAtLocation(this, S, Where, 1.f, Pitch * FMath::FRandRange(0.96f, 1.04f), 0.f, Attenuation);
+		NextCall = Time + S->GetDuration() / Pitch + 0.5;
+		Next = Time + Gap;
+	}
+}
+
 void ATTEffects::Play2D(const TCHAR* Name, float Volume, float Pitch)
 {
 	if (USoundBase* S = Sound(Name))

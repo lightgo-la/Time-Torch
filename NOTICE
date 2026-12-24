@@ -7,5 +7,5 @@ The licence does not cover Unreal Engine or its content. The build scripts copy 
 animations and the weapons from a local engine installation; they are under the Unreal Engine End User License Agreement
 and are not part of this repository (see docs/ASSETS.md).
 
-The radio voices in Voices/ and site/play/voice/ were made with ElevenLabs. The terms of ElevenLabs apply to them, not the
+The voices, sound effects and music in Voices/, Sounds/, site/play/voice/ and site/play/sound/ were made with ElevenLabs. The terms of ElevenLabs apply to them, not the
 Apache License.

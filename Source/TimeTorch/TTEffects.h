@@ -39,6 +39,8 @@ public:
 	/** Plays /Game/TT/Audio/<Name>; silent when the sound has not been generated. */
 	void Play(const TCHAR* Name, const FVector& Where, float Volume = 1.f, float Pitch = 1.f);
 	void Play2D(const TCHAR* Name, float Volume = 1.f, float Pitch = 1.f);
+	/** Somebody near the player calls out one of the lines <Group>1..<Count>. Never two at once, never over the radio, slower in torch light. */
+	void Call(const TCHAR* Group, int32 Count, const FVector& Where, float Gap);
 	static USoundBase* Sound(const TCHAR* Name);
 	USoundAttenuation* GetAttenuation() const { return Attenuation; }
 
@@ -83,4 +85,8 @@ private:
 	TArray<FParticle> Sparks;
 	TArray<FParticle> Puffs;
 	float FlashTime = 0.f;
+	/** Real time from which the next call may be heard: of anybody, and of each group. */
+	double NextCall = 0.0;
+	TMap<FString, double> NextOfGroup;
+	int32 LastCall = 0;
 };

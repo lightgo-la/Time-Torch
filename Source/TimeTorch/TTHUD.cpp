@@ -786,7 +786,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		break;
 	case ETTScreen::Credits:
 		Text(TEXT("Idea and direction: the author of Time Torch."), Pale);
-		Text(TEXT("Code, shaders, models, faces, sounds, music, story and tests: written with Claude Code (Claude Opus 5.5, Anthropic). Radio voices: ElevenLabs. No image, music or 3D generator was used."), Pale);
+		Text(TEXT("Code, shaders, models, faces, story and tests: written with Claude Code (Claude Opus 5.5 and 5.6, Anthropic). Voices, sound effects and music: ElevenLabs. No image or 3D generator was used."), Pale);
 		Text(TEXT("Time Torch uses Unreal\u00AE Engine. Unreal\u00AE is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere."), Pale);
 		Text(TEXT("Unreal\u00AE Engine, Copyright 1998 \u2013 2026, Epic Games, Inc. All rights reserved."), Pale);
 		Text(TEXT("The body of the characters, its animations and the weapons are content of Epic Games from the templates of Unreal Engine."), Pale);

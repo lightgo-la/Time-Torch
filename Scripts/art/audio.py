@@ -1,4 +1,5 @@
 """Original sounds and music of Time Torch, synthesised in plain Python: no samples, no recordings.
+A recording in Sounds/ (Scripts/sounds.py) takes the place of the synthesised sound with the same name.
 
 Runs inside the editor (make_assets.py) and also alone to listen to the files:
     python Scripts/art/audio.py OUTPUT_FOLDER
@@ -432,14 +433,15 @@ def import_waves(paths):
 
 
 def build_all(folder):
-    paths = write(folder)
-    # Recordings made with Scripts/voices.py, if there are any.
-    voices = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'Voices')
-    if os.path.isdir(voices):
-        for f in sorted(os.listdir(voices)):
-            if f.startswith('VO_') and f.endswith('.wav'):
-                paths[f[:-4]] = os.path.abspath(os.path.join(voices, f))
-    import_waves(paths)
+    # Recordings made with Scripts/voices.py and Scripts/sounds.py, if there are any.
+    recorded = {}
+    for name in ('Voices', 'Sounds'):
+        source = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', name))
+        for f in sorted(os.listdir(source)) if os.path.isdir(source) else ():
+            if f.endswith('.wav'):
+                recorded[f[:-4]] = os.path.join(source, f)
+    missing = set(SOUNDS) - set(recorded)
+    import_waves({**(write(folder, missing) if missing else {}), **recorded})
 
 
 if __name__ == '__main__' and 'unreal' not in sys.modules:

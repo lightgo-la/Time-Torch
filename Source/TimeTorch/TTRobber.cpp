@@ -224,7 +224,8 @@ void ATTRobber::Alert(const FVector& Where, bool bRadioOthers)
 		UpdateLights();
 		if (ATTEffects* FX = bRadioOthers ? ATTEffects::Get(this) : nullptr)
 		{
-			FX->Play(TEXT("S_BotAlert"), GetActorLocation(), 0.8f, FMath::FRandRange(0.9f, 1.1f));
+			FX->Play(TEXT("S_BotAlert"), GetActorLocation(), 0.6f, FMath::FRandRange(0.9f, 1.1f));
+			FX->Call(TEXT("B_Seen"), 4, GetActorLocation(), 6.f);
 		}
 	}
 	LastKnown = Where;
@@ -374,6 +375,10 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 	if (bArrived && Now() - LastSeenTime > 10.f)
 	{
 		// Lost them: go back to patrolling around home.
+		if (ATTEffects* FX = ATTEffects::Get(this))
+		{
+			FX->Call(TEXT("B_Lost"), 2, GetActorLocation(), 12.f);
+		}
 		StopHunting();
 		PatrolWait = 1.f;
 	}
@@ -479,6 +484,7 @@ void ATTRobber::Die(AController* Killer)
 	if (ATTEffects* FX = ATTEffects::Get(this))
 	{
 		FX->Play(TEXT("S_BotDown"), GetActorLocation(), 0.8f, FMath::FRandRange(0.9f, 1.1f));
+		FX->Call(TEXT("B_Down"), 2, GetActorLocation(), 15.f);
 		FX->Impact(GetActorLocation() + FVector(0.f, 0.f, 30.f), GetActorForwardVector(), false);
 	}
 	// Nothing is left lying around: the torch sends the machine back to its own time.
