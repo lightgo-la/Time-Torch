@@ -172,8 +172,8 @@ function ratings(from) {
 }
 function credits(from) {
   show('CREDITS', `<p>Idea and direction: the author of Time Torch.</p>
-    <p>Code, shaders, figures, sounds, music, story and tests: written with Claude Code (Claude Opus 5.5, Anthropic). The radio voices were made with ElevenLabs. No image, music or 3D generator was used.</p>
-    <p>This browser edition is a separate program in JavaScript and WebGL, without Unreal Engine and without any content of Epic Games. It uses the same levels, jobs, city plan and scores as the <a href="../">Windows version</a>; both are tested to build exactly the same mazes and streets. Only text and the radio voices are loaded: surfaces, figures and all other sounds are calculated.</p>
+    <p>Code, shaders, figures, story and tests: written with Claude Code (Claude Opus 5.5 and 5.6, Anthropic). Voices, sound effects and music: made with ElevenLabs. No image or 3D generator was used.</p>
+    <p>This browser edition is a separate program in JavaScript and WebGL, without Unreal Engine and without any content of Epic Games. It uses the same levels, jobs, city plan and scores as the <a href="../">Windows version</a>; both are tested to build exactly the same mazes and streets. Only text and sound recordings are loaded: surfaces and figures are calculated.</p>
     <p>No account, no cookies, no tracking. Settings and results stay in this browser.</p>
     <p class="dim">Copyright 2026 The Time Torch authors. <a href="https://github.com/lightgo-la/Time-Torch">Source code</a> under the Apache License 2.0. All people, shops and places are invented. The Bitcoin in the story is only a prop.</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
