@@ -11,6 +11,8 @@
 #include "TimerManager.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
+#include "TTHeistQuest.h"
+#include "TTPoliceOfficer.h"
 #include "TTStoryDirector.h"
 #include "TTMazeMission.h"
 #include "TTPickup.h"
@@ -104,6 +106,11 @@ void ATTRobber::Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, 
 void ATTRobber::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (!bDead && Heist.IsValid())
+	{
+		TickCity(DeltaSeconds);
+		return;
+	}
 	if (bDead || !Mission.IsValid())
 	{
 		return;
@@ -123,6 +130,97 @@ void ATTRobber::Tick(float DeltaSeconds)
 		TickPatrol(DeltaSeconds);
 	}
 }
+
+// ---- in the city -------------------------------------------------------------------------------
+
+void ATTRobber::SetupInCity(TTWeapons::RobberType InType, ATTHeistQuest* InHeist, const TTStory::Difficulty& InSkill, int32 InNumber)
+{
+	Setup(InType, TTMaze::Cell(), nullptr, InSkill, InNumber);
+	Heist = InHeist;
+	Post = GetActorLocation();
+}
+
+void ATTRobber::OpenFire()
+{
+	if (bDead)
+	{
+		return;
+	}
+	Alert(Post, Number == 0);
+	NextShotTime = Now() + static_cast<float>(TTWeapons::Robber(Type).ReactionSeconds * Skill.Reaction) * FMath::FRandRange(0.8f, 1.6f);
+}
+
+APawn* ATTRobber::FindPrey(float& OutDistance) const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	APawn* Best = nullptr;
+	float Least = 1e9f;
+	auto Try = [&](APawn* Who, float Weight)
+	{
+		float Distance = 0.f;
+		if (Who && CanSeeTarget(Who, Distance) && Distance * Weight < Least)
+		{
+			Least = Distance * Weight;
+			OutDistance = Distance;
+			Best = Who;
+		}
+	};
+	const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	if (Player && !Player->IsDead() && Heist->IsFiring() && !GM->IsPlayerRespawning())
+	{
+		Try(GM->GetPlayerPawn(), static_cast<float>(TTQuest::PlayerWeight));
+	}
+	for (const TWeakObjectPtr<ATTPoliceOfficer>& O : Heist->GetOfficers())
+	{
+		if (O.IsValid() && !O->IsDead() && !O->IsDown())
+		{
+			Try(O.Get(), 1.f);
+		}
+	}
+	return Best;
+}
+
+void ATTRobber::TickCity(float DeltaSeconds)
+{
+	const TTWeapons::RobberSpec& Spec = TTWeapons::Robber(Type);
+	SightTimer -= DeltaSeconds;
+	if (SightTimer <= 0.f)
+	{
+		SightTimer = 0.2f;
+		Prey = FindPrey(TargetDistance);
+	}
+	APawn* Target = Prey.Get();
+	bWantsAimPose = Target && Spec.Gun != TTWeapons::Weapon::Knife;
+	if (!Target)
+	{
+		if (FVector::Dist2D(GetActorLocation(), Post) > 100.f)
+		{
+			MoveTowards(Post, DeltaSeconds);
+		}
+		return;
+	}
+	TargetDistance = static_cast<float>(FVector::Dist(GetActorLocation(), Target->GetActorLocation()));
+	AimPitch = static_cast<float>((Target->GetActorLocation() - GetActorLocation()).Rotation().Pitch);
+	FaceTowards(Target->GetActorLocation(), DeltaSeconds);
+	if (!Heist->IsFiring())
+	{
+		return;
+	}
+	const bool bCloser = Type == TTWeapons::RobberType::Rusher || (Type == TTWeapons::RobberType::Shotgunner && TargetDistance > 600.f);
+	if (bCloser && FVector::Dist2D(Target->GetActorLocation(), Post) < 2600.f)
+	{
+		MoveTowards(Target->GetActorLocation(), DeltaSeconds);
+	}
+	// As in the maze, only some shoot at a time.
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	if (Now() >= NextShotTime && TargetDistance <= FMath::Max(Spec.FireRange, 200.0)
+		&& (Spec.Gun == TTWeapons::Weapon::Knife || !GM || !GM->Mission || GM->Mission->ClaimShot(this, Skill.Shooters)))
+	{
+		Attack(Target, TargetDistance);
+	}
+}
+
+// ---- senses ------------------------------------------------------------------------------------
 
 bool ATTRobber::CanSeeTarget(const APawn* Target, float& OutDistance) const
 {

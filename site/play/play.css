@@ -52,6 +52,17 @@ h2{font-size:1em;font-weight:700}
 .goal{position:absolute;transform:translate(-50%,-50%);text-align:center;font-size:calc(18*var(--u));color:var(--gold);white-space:nowrap;will-change:left,top}
 .goal i{display:block;width:.9em;height:.9em;margin:0 auto .3em;transform:rotate(45deg);border:2px solid currentColor;background:#12151c90}
 .goal.gate{color:var(--good)}
+.goal.heist{color:#ff8a6a}
+#heist{left:var(--pad);top:calc(140*var(--u));padding:calc(8*var(--u)) calc(22*var(--u)) calc(9*var(--u)) calc(18*var(--u));border-left:calc(4*var(--u)) solid #ff5a3c}
+#heist h2,#offer h2{font-size:calc(17*var(--u));color:#ff8a6a}
+#heist p{font-size:calc(21*var(--u));font-weight:700}
+#offer{left:50%;top:31%;transform:translateX(-50%);padding:calc(12*var(--u)) calc(34*var(--u)) calc(14*var(--u));text-align:center;white-space:nowrap}
+#offer i{position:absolute;left:0;bottom:0;height:calc(4*var(--u));background:#ff5a3c}
+#offer p{font-size:calc(27*var(--u));font-weight:700}
+#offer div{display:flex;gap:calc(26*var(--u));justify-content:center;margin-top:calc(6*var(--u))}
+#offer button{font-size:calc(20*var(--u));font-weight:600;background:none;border:0;padding:0;color:var(--gold);text-shadow:inherit;width:auto}
+.touch #offer button{pointer-events:auto;font-size:18px;min-width:96px;min-height:48px;border:2px solid #ffffff66;border-radius:8px;text-align:center;touch-action:none}
+.touch #heist{left:10px;top:92px}
 
 #message{position:absolute;left:0;right:0;top:25%;text-align:center;font-size:calc(40*var(--u));line-height:1.15;font-weight:700;opacity:0;transition:opacity .25s;color:var(--gold);padding:0 1em;text-shadow:0 0 3px #000,0 0 12px #000,0 2px 4px #000}
 #message.pale{color:var(--pale)}#message.bad{color:var(--bad)}#message.good{color:var(--good)}#message.police{color:var(--police)}

@@ -727,12 +727,12 @@ export class Renderer {
       s.put('ball', frame(q.x, q.y, q.z), 0, 0, 0, 0.16 * q.size, 0.16 * q.size, 0.16 * q.size, gold, 0.5, [22, 13, 5]);
       lamps.push({x: q.x, y: q.y, z: q.z, reach: 6, color: [1.7, 1, 0.38]});
     }
-    for (const m of game.machines) {
+    for (const m of game.everyMachine) {
       const d = Math.hypot(m.x - eye[0], m.y - eye[1]);
       if (d > 110) continue;
       if (d > 11 && !seen(m.x, m.y, 1.4) && !seen(m.x, m.y, m.height)) continue;
       if (d > 11 && (m.x - eye[0]) * f[0] + (m.y - eye[1]) * f[1] < 0) continue;
-      drawMachine(s, crowd, props, frame(m.x, m.y, 0, m.yaw, m.size), {type: m.type, gun: m.spec.gun, speed: m.speed / m.size, walked: m.walked / m.size, aim: m.aiming || (m.type === 3 && m.hunting), pitch: m.pitch, hunting: m.hunting, time, far: d > 18,
+      drawMachine(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {type: m.type, gun: m.spec.gun, speed: m.speed / m.size, walked: m.walked / m.size, aim: m.aiming || (m.type === 3 && m.hunting), pitch: m.pitch, hunting: m.hunting, time, far: d > 18,
         kick: Math.max(0, 1 - (time - m.shotAt) * (m.type === 3 ? 3 : 8)), off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0, flash: !this.calm && time - m.hitAt < 0.07});
       if (!m.dead && d < 22) near.push({d, x: m.x + Math.cos(m.yaw) * 0.4, y: m.y + Math.sin(m.yaw) * 0.4, z: 1.2 * m.size, reach: 4.5, color: (m.hunting ? [1, 0.12, 0.06] : GLOWS[m.type]).map(v => v * 0.6)});
     }

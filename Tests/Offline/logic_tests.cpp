@@ -2,6 +2,7 @@
 // Build & run: Tests\Offline\run_tests.bat
 #include "../../Source/TimeTorch/TTCoreLogic.h"
 #include "../../Source/TimeTorch/TTMazeLogic.h"
+#include "../../Source/TimeTorch/TTQuestLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 
 #include <cstdio>
@@ -775,11 +776,71 @@ static void TestAge()
 	CHECK(!UseExplorerMode(Audience::OldEnough, false) && UseExplorerMode(Audience::OldEnough, true), "adults may choose it");
 }
 
+/** Passers-by and police are spread evenly, also when some places are not allowed. */
+static void TestSpread()
+{
+	uint32_t Pick = 7;
+	auto Next = [&Pick]() { return Pick = Pick * 1664525u + 1013904223u; };
+	std::vector<int> Folk(Blocks * Blocks, 0);
+	for (int K = 0; K < TTLogic::People; ++K) ++Folk[EmptiestArea(Folk, Next() >> 8)];
+	CHECK(*std::min_element(Folk.begin(), Folk.end()) == 1 && *std::max_element(Folk.begin(), Folk.end()) == 1, "one passer-by in every block");
+	for (int K = 0; K < 30; ++K) ++Folk[EmptiestArea(Folk, Next() >> 8)];
+	CHECK(*std::max_element(Folk.begin(), Folk.end()) == 2 && CrowdedArea(Folk, 2) == -1, "never two more than elsewhere");
+	Folk[5] += 3;
+	CHECK(CrowdedArea(Folk, 3) == 5, "the crowded block is found");
+	std::set<int> Chosen;
+	const std::vector<int> Even(4, 1);
+	for (int K = 0; K < 60; ++K) Chosen.insert(EmptiestArea(Even, Next() >> 8));
+	CHECK(Chosen.size() == 4, "chance decides among equal areas");
+	CHECK(EmptiestArea({}, 3) == -1 && CrowdedArea({}, 1) == -1, "no areas");
+	int Size[Quarters] = {};
+	for (int I = 0; I < Blocks; ++I)
+		for (int J = 0; J < Blocks; ++J) ++Size[QuarterOf(I, J)];
+	for (int Q : Size) CHECK(Q == Blocks * Blocks / 4, "quarters are equally large");
+	CHECK(Patrol == Quarters, "an officer for every quarter");
+}
+
+static void TestHeist()
+{
+	using namespace TTQuest;
+	const auto Crew1 = CrewFor(1);
+	CHECK(Crew1.size() == 3 && CrewFor(0).size() == 3 && CrewFor(5).size() == 5 && CrewFor(99).size() == 5, "size of the crew");
+	for (int V = 1; V < 12; ++V)
+		for (TTWeapons::RobberType T : CrewFor(V)) CHECK(T != TTWeapons::RobberType::Boss, "the vault guard stays in the vault");
+	for (int X = -260; X <= 260; X += 13)
+		for (int Y = -260; Y <= 260; Y += 13)
+		{
+			const Vec2 P(X * 100.0, Y * 100.0);
+			for (uint32_t K = 0; K < 9; ++K)
+			{
+				Spot S;
+				CHECK(FindSpot(P, K * 977u, S), "there is a shop to rob from everywhere in the city");
+				const double Away = (S.At - P).Length();
+				CHECK(Away >= Nearest && Away <= Farthest && !IsOnRoad(S.At), "on a sidewalk, neither near nor far");
+				CHECK(std::abs(S.Along.Length() - 1.0) < 1e-9 && !IsOnRoad(S.At + S.Along * 1500.0) && !IsOnRoad(S.At - S.Along * 1500.0), "room on both sides");
+			}
+		}
+	Heist H;
+	CHECK(H.Update(1000.0, false, 0) == Event::None && H.Now == Phase::Quiet, "nothing happens while the player is not free");
+	CHECK(H.Answer(true) == Event::None && H.Now == Phase::Quiet, "no answer without a question");
+	CHECK(H.Update(FirstWait + 0.1, true, 0) == Event::Offered && H.Now == Phase::Offered, "the first robbery");
+	CHECK(H.Update(1.0, true, 3) == Event::None && H.Answer(false) == Event::Refused && H.Now == Phase::Quiet && H.Left == Gap, "no is a no");
+	CHECK(H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Update(OfferSeconds + 0.1, true, 3) == Event::Refused, "no answer is a no");
+	CHECK(H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Update(0.1, false, 3) == Event::Refused, "the question goes away when the player walks into the vault");
+	CHECK(H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Answer(true) == Event::None && H.Now == Phase::Active && H.Left == LimitSeconds, "yes");
+	CHECK(H.Update(5.0, false, 1) == Event::None && H.Update(0.1, false, 0) == Event::Won && H.Stopped == 1, "all machines down");
+	CHECK(H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Answer(true) == Event::None && H.Update(LimitSeconds + 0.1, true, 1) == Event::Lost && H.Stopped == 1, "too late");
+	CHECK(H.Leave() == Event::None && H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Leave() == Event::Refused, "leaving before the answer");
+	CHECK(H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Answer(true) == Event::None && H.Leave() == Event::Lost, "going down loses it");
+}
+
 int main()
 {
 	std::printf("Time Torch offline logic tests\n");
 	TestGrid();
 	TestWanted();
+	TestSpread();
+	TestHeist();
 	TestSteering();
 	TestMaze();
 	TestLevelMazes();

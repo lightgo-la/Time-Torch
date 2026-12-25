@@ -5,6 +5,7 @@
 #include "TTStoryLogic.h"
 #include "TTRobber.generated.h"
 
+class ATTHeistQuest;
 class ATTMazeMission;
 class UStaticMeshComponent;
 
@@ -30,6 +31,11 @@ public:
 
 	void Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, ATTMazeMission* InMission, const TTStory::Difficulty& InSkill, int32 InNumber = 0);
 
+	/** A machine that robs a shop in the city: it has no maze, stays near its place and also fights the police. */
+	void SetupInCity(TTWeapons::RobberType InType, ATTHeistQuest* InHeist, const TTStory::Difficulty& InSkill, int32 InNumber);
+	/** The fight in the city begins. */
+	void OpenFire();
+
 	virtual void Tick(float DeltaSeconds) override;
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 	virtual void Die(AController* Killer) override;
@@ -50,6 +56,9 @@ protected:
 
 	void TickPatrol(float DeltaSeconds);
 	void TickHunt(float DeltaSeconds);
+	void TickCity(float DeltaSeconds);
+	/** Who the machine in the city fights: the nearest one it sees, the player or an officer. */
+	APawn* FindPrey(float& OutDistance) const;
 	void UpdatePerception();
 	bool CanSeeTarget(const APawn* Target, float& OutDistance) const;
 	void SetPathTo(const FVector& Goal);
@@ -67,6 +76,9 @@ protected:
 	FTimerHandle SendHomeTimer;
 	float AimPitch = 0.f;
 	TWeakObjectPtr<ATTMazeMission> Mission;
+	TWeakObjectPtr<ATTHeistQuest> Heist;
+	TWeakObjectPtr<APawn> Prey;
+	FVector Post = FVector::ZeroVector;
 	TTStory::Difficulty Skill;
 	TTWeapons::RobberType Type = TTWeapons::RobberType::Thug;
 	TTMaze::Cell Home;

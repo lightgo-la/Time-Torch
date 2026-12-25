@@ -1,0 +1,177 @@
+// Side quest of the city: machines rob a shop, the player is asked whether to help the police. The rules are those of
+// TTQuestLogic.h; Tests/Web compares them. Below: the machines and the two officers at the shop.
+import * as C from './city.mjs';
+import {HEIST, WEAPONS} from './data.mjs';
+import {cone} from './walls.mjs';
+
+/** Machines of a robbery: indexes of ROBBERS. */
+export const crewFor = vault => [0, 0, 1, 3, 2].slice(0, Math.min(5, 3 + Math.floor((Math.max(1, vault) - 1) / 2)));
+
+/** The middle of the sidewalk on one side of a block, not too near and not too far; pick is any whole number. */
+export function findSpot(x, y, pick) {
+  const all = [];
+  for (let i = 0; i < C.BLOCKS; ++i) for (let j = 0; j < C.BLOCKS; ++j) {
+    const loop = C.blockLoop(i, j);
+    for (let s = 0; s < 4; ++s) {
+      const A = loop[s], B = loop[(s + 1) % 4], wx = B[0] - A[0], wy = B[1] - A[1], l = Math.hypot(wx, wy), at = [A[0] + wx / 2, A[1] + wy / 2], away = Math.hypot(at[0] - x, at[1] - y);
+      if (away >= HEIST.near && away <= HEIST.far) all.push({x: at[0], y: at[1], ax: wx / l, ay: wy / l});
+    }
+  }
+  return all.length ? all[pick % all.length] : null;
+}
+
+/** TTQuest::Heist: quiet, then a question (offered), then the fight (active). */
+export class Quest {
+  now = 'quiet'; left = HEIST.first; stopped = 0;
+  end(event) { this.now = 'quiet'; this.left = HEIST.gap; return event; }
+  update(seconds, free, machines) {
+    if (this.now === 'quiet') {
+      if (free) this.left -= seconds;
+      if (this.left > 0) return '';
+      this.now = 'offered';
+      this.left = HEIST.offer;
+      return 'offered';
+    }
+    this.left -= seconds;
+    if (this.now === 'offered') return this.left <= 0 || !free ? this.end('refused') : '';
+    if (machines <= 0) { ++this.stopped; return this.end('won'); }
+    return this.left <= 0 ? this.end('lost') : '';
+  }
+  answer(yes) {
+    if (this.now !== 'offered') return '';
+    if (!yes) return this.end('refused');
+    this.now = 'active';
+    this.left = HEIST.limit;
+    return '';
+  }
+  leave() { return this.now === 'quiet' ? '' : this.end(this.now === 'active' ? 'lost' : 'refused'); }
+}
+
+const turn = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * Math.min(1, share);
+const rand = (a, b) => a + Math.random() * (b - a);
+
+export class Heist {
+  constructor(game, makeMachine) {
+    Object.assign(this, {game, makeMachine, quest: new Quest(), crew: [], cops: [], spot: null, fire: false});
+  }
+  get standing() { return this.crew.reduce((n, m) => n + !m.dead, 0); }
+  get offered() { return this.quest.now === 'offered'; }
+  get active() { return this.quest.now === 'active'; }
+  /** Who helps may shoot around the shop. */
+  excuses(crime, x, y) { return this.quest.now !== 'quiet' && ['shots', 'assault', 'copAssault'].includes(crime) && Math.hypot(x - this.spot.x, y - this.spot.y) < HEIST.excuse; }
+
+  /** In the city, not hunted, and the way of driving is known. */
+  free() {
+    const g = this.game, p = g.player;
+    return !g.explorer && !p.dead && g.respawn <= 0 && p.x < -40 && !g.traffic.level && g.lesson >= 6 && !g.talking && ['goToMaze', 'complete'].includes(g.state);
+  }
+  answer(yes) {
+    if (!this.offered) return;
+    this.finish(this.quest.answer(yes));
+    if (this.active) this.game.say('HELP THE POLICE - STOP THE MACHINES', 3, 'police');
+  }
+  update(dt) {
+    const g = this.game, p = g.player;
+    if (g.explorer || p.dead || g.respawn > 0 || p.x > -14) this.finish(this.quest.leave());
+    // While the question is on the screen Wick talks about it.
+    const event = this.quest.update(dt, this.free() || (this.offered && !g.explorer && !g.traffic.level && p.x < -40), this.standing);
+    if (event === 'offered') this.begin(); else this.finish(event);
+    this.crew = this.crew.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); return false; });
+    if (this.quest.now === 'quiet') return;
+    if (this.offered && this.crew.some(m => m.health < m.maxHealth)) this.answer(true); // who shoots at them has answered
+    if (this.active && !this.fire && (Math.hypot(p.x - this.spot.x, p.y - this.spot.y) < HEIST.fight || this.crew.some(m => m.health < m.maxHealth))) {
+      this.fire = true;
+      g.traffic.panicAround(this.spot.x, this.spot.y, 30);
+      for (const m of this.crew) { m.hunting = true; m.nextShot = g.time + m.spec.reaction * m.skill.reaction * rand(0.8, 1.6); }
+      g.tell('alert', {x: this.spot.x, y: this.spot.y});
+    }
+    for (const m of this.crew) if (!m.dead) this.think(m, dt);
+  }
+
+  begin() {
+    const g = this.game, s = this.spot = findSpot(g.player.x, g.player.y, Math.floor(Math.random() * 1e6));
+    if (!s) { this.quest.leave(); return; }
+    const kinds = crewFor(g.vault), at = d => [s.x + s.ax * d, s.y + s.ay * d];
+    this.fire = false;
+    this.crew = kinds.map((type, k) => {
+      const [x, y] = at((k - (kinds.length - 1) / 2) * 2.2), m = this.makeMachine(x, y, k, type);
+      Object.assign(m, {street: true, stand: [x, y], z: C.groundAt(x, y), yaw: Math.atan2(s.ay, s.ax) + (k % 2 ? Math.PI : 0)});
+      g.tell('sentHome', {x, y, size: 1}); // they come as they go: through time
+      return m;
+    });
+    this.cops = Array.from({length: HEIST.officers}, (_, k) => {
+      const [x, y] = at(k ? -14 : 14), o = g.traffic.addOfficer(x, y);
+      o.heist = this;
+      o.yaw = Math.atan2(-s.ay, -s.ax) + (k ? Math.PI : 0);
+      return o;
+    });
+    g.radio('heist');
+    g.tell('heist', {x: s.x, y: s.y});
+  }
+  finish(event) {
+    if (!event) return;
+    const g = this.game, p = g.player;
+    for (const m of this.crew) if (!m.dead) g.tell('sentHome', {x: m.x, y: m.y, size: m.size});
+    this.crew = this.crew.filter(m => m.dead);
+    for (const o of this.cops) { o.heist = null; o.aiming = false; if (!o.down) g.traffic.settle(o); }
+    this.cops = [];
+    if (event === 'won') {
+      p.health = p.maxHealth;
+      g.torch.refill(1);
+      p.owned.forEach((has, k) => { if (has && p.ammo[k].reserve >= 0) p.ammo[k].reserve += WEAPONS[k].mag; });
+      g.say('ROBBERY STOPPED - HEALTH, TORCH AND AMMO REFILLED', 3.5, 'good');
+      g.radio('heistWon');
+      g.tell('heistWon', {stopped: this.quest.stopped});
+    } else if (event === 'lost') {
+      if (!p.dead && g.respawn <= 0) g.say('THE ROBBERS ESCAPED', 3, 'bad');
+      g.radio('heistLost');
+    }
+  }
+
+  /** A machine at the shop: stays near its place and shoots at who is nearest, the player or an officer. */
+  think(m, dt) {
+    const g = this.game, p = g.player;
+    m.speed = 0;
+    m.z += (C.groundAt(m.x, m.y) - m.z) * Math.min(1, 12 * dt);
+    if ((m.sightIn -= dt) <= 0) {
+      m.sightIn = 0.2;
+      m.prey = null;
+      let least = Infinity;
+      for (const o of [p, ...this.cops]) {
+        const away = Math.hypot(o.x - m.x, o.y - m.y), d = away * (o === p ? HEIST.weight : 1);
+        if (o.dead || o.down > 0 || d >= least || away > m.spec.sight * m.skill.sight || (o === p && !this.fire) || !g.walls.sees(m.x, m.y, 1.5 * m.size, o.x, o.y, 1.2)) continue;
+        least = d;
+        m.prey = o;
+      }
+    }
+    const o = m.prey;
+    m.aiming = !!o && m.type !== 3;
+    if (!o) { if (Math.hypot(m.stand[0] - m.x, m.stand[1] - m.y) > 0.8) g.walk(m, ...m.stand, dt, 2.5, true); return; }
+    const d = Math.hypot(o.x - m.x, o.y - m.y), run = Math.min(7.6, m.spec.speed * m.skill.speed), home = Math.hypot(o.x - m.stand[0], o.y - m.stand[1]);
+    m.pitch = Math.atan2(1.2 - 1.4 * m.size, d);
+    m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt);
+    if (!this.fire) return;
+    if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6)) { if (home < 26) g.walk(m, o.x, o.y, dt, run, false); }
+    if (g.time >= m.nextShot && g.respawn <= 0 && d <= Math.max(m.spec.range, 2) && (m.type === 3 || g.mayShoot(m))) g.attack(m, d, o); // as in the maze, only some shoot at a time
+  }
+  /** An officer at the shop. */
+  guard(o, dt) {
+    const g = this.game;
+    let best = null, least = Infinity;
+    for (const m of this.crew) { const d = Math.hypot(m.x - o.x, m.y - o.y); if (!m.dead && d < least) { least = d; best = m; } }
+    o.speed = 0;
+    o.aiming = !!best;
+    if (!best) return;
+    o.yaw = turn(o.yaw, Math.atan2(best.y - o.y, best.x - o.x), 10 * dt);
+    o.pitch = Math.atan2(-0.25, least);
+    if (!this.fire || g.time < o.nextShot) return;
+    o.nextShot = g.time + rand(0.8, 1.4);
+    const c = Math.cos(o.yaw), s = Math.sin(o.yaw), x = o.x + c * 0.6 - s * 0.12, y = o.y + s * 0.6 + c * 0.12, z = 1.42, ex = best.x - x, ey = best.y - y, ez = 1.2 * best.size - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l];
+    const d = Math.random() < HEIST.accuracy ? aim : cone(...aim, 6), hit = g.trace(x, y, z, ...d, 25, false, o), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
+    o.shotAt = g.time;
+    g.tell('shot', {weapon: 0, x, y, z});
+    g.tell('tracer', {from: [x, y, z], to, police: true});
+    if (hit.machine) { g.tell('impact', {x: to[0], y: to[1], z: to[2], n: d.map(v => -v), machine: true}); g.hurtMachine(hit.machine, 7, false); }
+    else if (hit.n) g.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});
+  }
+}

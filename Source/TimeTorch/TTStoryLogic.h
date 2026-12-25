@@ -385,6 +385,9 @@ namespace TTStory
 		Guard,        // the vault guard sees the player (per chapter)
 		GuardDown,    // the vault guard is switched off
 		Ending,       // after the last chapter
+		Heist,        // side quest: machines rob a shop in the city, will the player help?
+		HeistWon,
+		HeistLost,
 		Count
 	};
 
@@ -493,6 +496,24 @@ namespace TTStory
 			        {"End1", "EMBER", "The last guard opened its visor. It was me, Wick. That voice was mine, all along."},
 			        {"End2", "WICK", "Then burn it slower this time. The vaults will keep opening. The light is yours."},
 			        {"End3", "ELDER", "I will keep the clock company. Go home, little flame."}};
+		case Moment::Heist:
+		{
+			static const Line L[Turns] = {
+				{"Heist1", "WICK", "Robbery in the city, Ember. Hourglass machines, and two officers who cannot hold them. Will you help?"},
+				{"Heist2", "WICK", "They are robbing another shop, and the police are pinned down. Your call, Ember."},
+				{"Heist3", "WICK", "An alarm in the city again. You can walk on, or you can help."}};
+			return {L[T]};
+		}
+		case Moment::HeistWon:
+		{
+			static const Line L[Turns] = {
+				{"HeistWon1", "WICK", "The street is quiet. The police owe you one. They will never say it."},
+				{"HeistWon2", "WICK", "One more shop that opens tomorrow. Well done."},
+				{"HeistWon3", "WICK", "Good work, Ember. And the vault is still waiting."}};
+			return {L[T]};
+		}
+		case Moment::HeistLost:
+			return {{"HeistLost", "WICK", "They got away. It happens. There is always a next hour."}};
 		default: return {};
 		}
 	}

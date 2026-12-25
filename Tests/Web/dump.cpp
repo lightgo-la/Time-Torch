@@ -5,6 +5,7 @@
 // Usage: dump <data.mjs> <golden.json> <city.json>   (Tests\Web\run_dump.bat does it)
 #define _CRT_SECURE_NO_WARNINGS
 #include "../../Source/TimeTorch/TTCoreLogic.h"
+#include "../../Source/TimeTorch/TTQuestLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 
 #include <cmath>
@@ -81,7 +82,8 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "];\nexport const REGIONS = [\n");
 	for (const Region& R : Regions()) std::fprintf(F, "  {code: %s, name: %s, age: %d},\n", Q(R.Code).c_str(), Q(R.Name).c_str(), R.MinAge);
 	std::fprintf(F, "];\n// [moment][explorer ? 1 : 0][vault 1 to 6, the last one stands for all later ones]: speaker, text, recording in voice/\nexport const LINES = {\n");
-	static const char* Moments[] = {"intro", "vaultOpen", "enter", "key", "unlocked", "piece", "boxTaken", "gateCloses", "secured", "rewind", "gateShut", "wanted", "arrested", "guard", "guardDown", "ending"};
+	static const char* Moments[] = {"intro", "vaultOpen", "enter", "key", "unlocked", "piece", "boxTaken", "gateCloses", "secured", "rewind", "gateShut", "wanted", "arrested", "guard", "guardDown", "ending", "heist", "heistWon", "heistLost"};
+	static_assert(sizeof Moments / sizeof *Moments == (size_t)Moment::Count);
 	for (int M = 0; M < (int)Moment::Count; ++M)
 	{
 		std::fprintf(F, "  %s: [", Moments[M]);
@@ -115,7 +117,9 @@ int main(int Argc, char** Argv)
 		}
 		std::fprintf(F, "],\n");
 	}
-	std::fprintf(F, "};\n");
+	std::fprintf(F, "};\n// People on foot in the city: passers-by, officers on patrol\nexport const CROWD = {people: %d, patrol: %d};\n", TTLogic::People, TTLogic::Patrol);
+	std::fprintf(F, "// The side quest (TTQuestLogic.h): seconds and metres\nexport const HEIST = {first: %s, gap: %s, offer: %s, limit: %s, near: %s, far: %s, fight: %s, excuse: %s, accuracy: %s, weight: %s, officers: %d};\n", N(TTQuest::FirstWait).c_str(), N(TTQuest::Gap).c_str(),
+		N(TTQuest::OfferSeconds).c_str(), N(TTQuest::LimitSeconds).c_str(), N(TTQuest::Nearest / 100).c_str(), N(TTQuest::Farthest / 100).c_str(), N(TTQuest::FightRange / 100).c_str(), N(TTQuest::ExcuseRange / 100).c_str(), N(TTQuest::OfficerAccuracy).c_str(), N(TTQuest::PlayerWeight).c_str(), TTQuest::Officers);
 	std::fclose(F);
 
 	F = std::fopen(Argv[2], "wb");
@@ -186,9 +190,31 @@ int main(int Argc, char** Argv)
 		Crimes.Add((uint32_t)City::QuotaFor(Level).Officers);
 		Crimes.Add((uint32_t)City::QuotaFor(Level).Cars);
 	}
+	Hash Spread, Heists;
+	std::vector<int> Counts(City::Blocks * City::Blocks, 0);
+	for (uint32_t K = 0; K < 150; ++K)
+	{
+		const int Area = City::EmptiestArea(Counts, K * 7919u);
+		++Counts[Area];
+		if (K % 5 == 0) Counts[K % 64] += 2;
+		Spread.Add((uint32_t)Area);
+		Spread.Add((uint32_t)(City::CrowdedArea(Counts, 3) + 1));
+	}
+	for (int I = 0; I < City::Blocks; ++I)
+		for (int J = 0; J < City::Blocks; ++J) Spread.Add((uint32_t)City::QuarterOf(I, J));
+	for (int V = 0; V < 9; ++V)
+		for (TTWeapons::RobberType T : TTQuest::CrewFor(V)) Heists.Add((uint32_t)T);
+	for (int X = -240; X <= 240; X += 31)
+		for (int Y = -240; Y <= 240; Y += 37)
+		{
+			TTQuest::Spot S;
+			if (!TTQuest::FindSpot(City::Vec2(X * 100.0, Y * 100.0), (uint32_t)(X * 13 + Y * 7 + 9000), S)) continue;
+			Heists.Add(S.At);
+			Heists.Add(S.Along * 100.0);
+		}
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
-	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H);
+	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H);
 	std::fclose(F);
 	return 0;
 }

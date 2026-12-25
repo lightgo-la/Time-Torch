@@ -1,5 +1,5 @@
 // The browser edition of Time Torch: menus, input, display and the loop. The rules are in game.mjs, the picture in render.mjs.
-import {REGIONS} from './data.mjs';
+import {HEIST, REGIONS} from './data.mjs';
 import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, jobFor, linesFor} from './rules.mjs';
 import {Game, LESSONS} from './game.mjs';
 import * as C from './city.mjs';
@@ -157,7 +157,7 @@ function settings(from, at = 0) {
 
 function controls(from) {
   const rows = [['Walk, look', 'W A S D, mouse or arrow keys', 'Left stick, right stick'], ['Run, jump', 'Shift, Space', 'Click left stick, A'], ['Time Torch', 'hold Q', 'hold B', 1], ['Get in / out', 'F', 'Y'], ['Drive', 'W S A D, Space handbrake', 'RT, LT, left stick, A'],
-    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-4 or mouse wheel', 'X, LB / RB']]), ['Menu', 'Esc or P', 'Start']];
+    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-4 or mouse wheel', 'X, LB / RB'], ['Robbery: help, walk on', 'Y, N', 'D-pad up, down']]), ['Menu', 'Esc or P', 'Start']];
   show('HOW TO PLAY', `<table><tr><th></th><th>KEYBOARD AND MOUSE</th><th>GAMEPAD</th></tr>${rows.map(r => `<tr${r[3] ? ' class="mark"' : ''}><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>
     <p>Touch screen: drag on the left to walk or drive, on the right to look. CAR gets in and out${isExplorer() ? '' : ', FIRE aims by itself'}.</p>
     <p>The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank.</p>
@@ -303,6 +303,7 @@ addEventListener('keydown', e => {
   keys.add(e.code);
   if (/^Digit[1-4]$/.test(e.code)) wantWeapon = Number(e.code[5]) - 1;
   if (e.code === 'KeyR') wantReload = true;
+  if (e.code === 'KeyY' || e.code === 'KeyN') game.heist.answer(e.code === 'KeyY');
   if (e.code === 'Escape' || e.code === 'KeyP') pause();
 });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -372,6 +373,8 @@ for (const [id, name] of [['tTorch', 'torch'], ['tFire', 'fire'], ['tGun', 'gun'
   for (const type of ['touchend', 'touchcancel']) b.addEventListener(type, e => { e.preventDefault(); if (name !== 'gun' && name !== 'car') touch[name] = false; b.classList.remove('on'); }, {passive: false});
 }
 
+for (const [id, yes] of [['offerYes', true], ['offerNo', false]]) $(id).addEventListener('touchstart', e => { e.preventDefault(); game.heist.answer(yes); }, {passive: false});
+
 /** Moves through the buttons of a page. */
 function step(by) {
   const all = [...page.querySelectorAll('button,input,select,a')], k = all.indexOf(document.activeElement);
@@ -396,6 +399,7 @@ function readPad(dt) {
     if (hit(2)) wantReload = true;
     if (hit(4)) mouse.wheel = -1;
     if (hit(5)) mouse.wheel = 1;
+    if (hit(12) || hit(13)) game.heist.answer(!!hit(12));
     if (hit(9)) pause();
   } else if (!menu.hidden) {
     if (hit(13)) step(1);
@@ -412,7 +416,7 @@ function readPad(dt) {
 /** Turns a little towards a machine near the middle of the picture; only for thumbs. */
 function assist(dt, strength) {
   let best = null, least = 0.34;
-  for (const m of game.machines) {
+  for (const m of game.everyMachine) {
     if (m.dead) continue;
     const dx = m.x - game.cam.x, dy = m.y - game.cam.y, d = Math.hypot(dx, dy), off = Math.atan2(Math.sin(Math.atan2(dy, dx) - look.yaw), Math.cos(Math.atan2(dy, dx) - look.yaw));
     if (d > 32 || Math.abs(off) > least || !game.walls.sees(game.player.x, game.player.y, 1.5, m.x, m.y, 1.1 * m.size)) continue;
@@ -520,6 +524,7 @@ function drawMap() {
   const hospital = mark(...C.HOSPITAL_DOOR, '#fff', 10, false), station = mark(...C.STATION_DOOR, '#3a78e0', 10, false);
   if (hospital) { g.fillStyle = '#d8301f'; g.fillRect(hospital[0] - 8, hospital[1] - 2.5, 16, 5); g.fillRect(hospital[0] - 2.5, hospital[1] - 8, 5, 16); }
   if (station) { g.fillStyle = '#fff'; g.font = '700 16px Roboto, sans-serif'; g.textAlign = 'center'; g.fillText('P', station[0], station[1] + 6); }
+  if (game.heist.offered || game.heist.active) mark(game.heist.spot.x, game.heist.spot.y, '#ff5a3c', 9, true, '#fff8e0');
   mark(0, 0, '#ffc35c', game.state === 'escaping' && Math.floor(game.real * 3) % 2 ? 14 : 10);
   if (game.state !== 'escaping' && game.state !== 'complete' && !city) for (const t of game.goals()) mark(t.x, t.y, '#ffc35c', 8, true, '#fff8e0');
   const T = game.traffic, red = Math.floor(game.real * 4) % 2;
@@ -527,7 +532,7 @@ function drawMap() {
     for (const c of T.cars) if (!c.player && c.police) mark(c.x, c.y, T.level && c.siren ? red ? '#ff4030' : '#4b86ff' : '#4b86ff', 6, false); else if (!c.player && c.mode === 'parked') mark(c.x, c.y, '#d8d8dc', 4, false);
     for (const o of T.people) if (o.cop) mark(o.x, o.y, T.level && o.engaged && red ? '#ff4030' : '#4b86ff', 4, false);
   }
-  for (const r of game.machines) if (!r.dead && Math.hypot(r.x - p.x, r.y - p.y) < half && (r.hunting || r.skill.tactics === 0)) mark(r.x, r.y, r.hunting ? '#ff3a22' : '#b5574a', r.type === 4 ? 8 : 6, false);
+  for (const r of game.everyMachine) if (!r.dead && Math.hypot(r.x - p.x, r.y - p.y) < half && (r.hunting || r.street || r.skill.tactics === 0)) mark(r.x, r.y, r.hunting ? '#ff3a22' : '#b5574a', r.type === 4 ? 8 : 6, false);
   // The player from above: what they see, then shoulders, head and hair.
   g.save();
   g.translate(W / 2, W / 2);
@@ -555,6 +560,8 @@ function drawGoals() {
   if (game.state === 'escaping') list.push({x: 0, y: 0, z: 2.6, gate: true});
   else if (game.state === 'goToMaze') list.push({x: 0, y: 0, z: p.x < -30 ? 6 : 2.6});
   else if (game.state === 'searching') for (const g of game.goals()) list.push({x: g.x, y: g.y, z: 2.3});
+  const h = game.heist, far = list.length ? Math.round(Math.min(...list.map(g => Math.hypot(g.x - p.x, g.y - p.y)))) : -1;
+  if (h.offered || h.active) list.push({x: h.spot.x, y: h.spot.y, z: 3.2, heist: true});
   while (goalMarks.length < list.length) { const e = document.createElement('div'); e.className = 'goal'; e.innerHTML = '<i></i><span></span>'; $('goals').append(e); goalMarks.push(e); }
   goalMarks.forEach((e, k) => {
     const g = list[k];
@@ -563,12 +570,12 @@ function drawGoals() {
     const s = renderer.project(g.x, g.y, g.z);
     let x = s.x, y = s.y;
     if (s.behind) { x = s.side > 0 ? 0.96 : 0.04; y = 0.55; }
-    e.className = g.gate ? 'goal gate' : 'goal';
+    e.className = g.heist ? 'goal heist' : g.gate ? 'goal gate' : 'goal';
     e.style.left = clamp(x, 0.04, 0.96) * 100 + '%';
     e.style.top = clamp(y, 0.12, 0.8) * 100 + '%';
-    write(e.lastChild, `${Math.round(Math.hypot(g.x - p.x, g.y - p.y))} m`);
+    write(e.lastChild, `${g.heist ? 'ROBBERY ' : ''}${Math.round(Math.hypot(g.x - p.x, g.y - p.y))} m`);
   });
-  return list.length ? Math.round(Math.min(...list.map(g => Math.hypot(g.x - p.x, g.y - p.y)))) : -1;
+  return far;
 }
 let numbers = '';
 function drawHud() {
@@ -604,6 +611,18 @@ function drawHud() {
   write('tFire', p.car ? 'BRAKE' : 'FIRE');
   $('tGun').hidden = !armed;
 
+  const h = game.heist;
+  $('heist').hidden = !h.active;
+  if (h.active) write($('heist').lastElementChild, `Stop the robbers: ${h.standing} left   ${time(h.quest.left)}`);
+  $('offer').hidden = !h.offered;
+  if (h.offered) {
+    const [line, head] = $('offer').children;
+    line.style.width = h.quest.left / HEIST.offer * 100 + '%';
+    write(head, `ROBBERY  ${Math.round(Math.hypot(h.spot.x - p.x, h.spot.y - p.y))} m AWAY`);
+    write('offerYes', touch.used ? 'YES' : usingPad ? '[D-pad up]  Yes' : '[Y]  Yes');
+    write('offerNo', touch.used ? 'NO' : usingPad ? '[D-pad down]  No' : '[N]  No');
+  }
+
   $('wanted').hidden = !T.level;
   if (T.level) {
     const [line, warn] = $('wanted').children, blink = !T.evading || Math.floor(game.real * 3) % 2 || state.calm;
@@ -612,7 +631,7 @@ function drawHud() {
     write(warn, T.arrest > 0.15 ? 'BEING ARRESTED - RUN!' : '');
   }
 
-  $('message').classList.toggle('show', game.real < messageUntil);
+  $('message').classList.toggle('show', game.real < messageUntil && !h.offered);
   $('hitMark').style.opacity = game.real < hitUntil ? 1 : 0;
   $('hurtFrom').style.opacity = clamp(hurtUntil - game.real, 0, 1);
   if (game.real < hurtUntil) $('hurtFrom').style.transform = `rotate(${hurtFrom - look.yaw}rad)`;
@@ -647,9 +666,10 @@ function advance(passed) {
   try {
     renderer.calm = state.calm;
     if (mode === 'play') {
+      game.talking = game.real < radio.until || radio.queue.length > 0;
       game.update(dt, readInput(dt));
       for (const e of game.events.splice(0)) handle(e);
-      const T = game.traffic, chased = game.machines.some(m => m.hunting && !m.dead) || T.level > 0, hunted = chased || game.state === 'escaping', ear = {x: game.cam.x, y: game.cam.y, yaw: look.yaw};
+      const T = game.traffic, chased = game.everyMachine.some(m => m.hunting && !m.dead) || T.level > 0, hunted = chased || game.state === 'escaping', ear = {x: game.cam.x, y: game.cam.y, yaw: look.yaw};
       let siren = null, least = 160;
       for (const c of T.cars) if (c.siren) { const d = Math.hypot(c.x - ear.x, c.y - ear.y); if (d < least) { least = d; siren = c; } }
       sound.streets(game.player.car, siren, clamp((-game.player.x - 4) / 30, 0, 1), ear);

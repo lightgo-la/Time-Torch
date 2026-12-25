@@ -337,6 +337,36 @@ namespace TTLogic
 		}
 	}
 
+	// ------------------------------------------------------------------------------------
+	// People are spread evenly over the map: passers-by over the blocks, the patrol over the quarters.
+	// ------------------------------------------------------------------------------------
+	constexpr int People = Blocks * Blocks; // one passer-by for every block
+	constexpr int Quarters = 4;
+	constexpr int Patrol = Quarters;        // one officer on foot for every quarter
+
+	inline int BlockIndex(int BI, int BJ) { return BI * Blocks + BJ; }
+	/** 0 south-west, 1 south-east, 2 north-west, 3 north-east. */
+	inline int QuarterOf(int BI, int BJ) { return (BI >= Blocks / 2 ? 2 : 0) + (BJ >= Blocks / 2 ? 1 : 0); }
+
+	/** Where the next one goes: an area with the fewest people. Pick is any number and chooses among equal ones. */
+	inline int EmptiestArea(const std::vector<int>& Counts, uint32_t Pick)
+	{
+		if (Counts.empty()) return -1;
+		const int Least = *std::min_element(Counts.begin(), Counts.end());
+		int N = (int)(Pick % (uint32_t)std::count(Counts.begin(), Counts.end(), Least));
+		for (size_t K = 0; K < Counts.size(); ++K)
+			if (Counts[K] == Least && N-- == 0) return (int)K;
+		return -1;
+	}
+
+	/** An area that has at least Gap people more than the emptiest one: somebody there may leave. -1 = well spread. */
+	inline int CrowdedArea(const std::vector<int>& Counts, int Gap)
+	{
+		if (Counts.empty()) return -1;
+		const auto Most = std::max_element(Counts.begin(), Counts.end());
+		return *Most - *std::min_element(Counts.begin(), Counts.end()) >= Gap ? (int)(Most - Counts.begin()) : -1;
+	}
+
 	/** Officers only open fire from wanted level 2; at level 1 they try to arrest. */
 	inline bool PoliceMayShoot(int Level) { return Level >= 2; }
 

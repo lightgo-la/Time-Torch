@@ -38,7 +38,9 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 
 - **A map that remembers**: it shows your character from above, where you look and the corridors you have walked. The rest of the maze stays dark.
 - **A living city around it**: traffic that stops at red lights, pedestrians, cars to take and to dent, suburbs, and police with
-  three wanted levels.
+  three wanted levels. People and patrols are spread evenly over the map.
+- **A side quest**: machines rob a shop in the city. You are asked whether to help; say yes and you have two minutes to stop them
+  together with the police. It refills health, torch and ammo.
 - **Explorer mode** without weapons, guard machines or police. Younger players always get it ([age rating](docs/AGE_RATING.md)).
 
 > **Flashing lights:** muzzle flashes and police lights can trigger seizures in people with photosensitive epilepsy.
@@ -55,6 +57,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 | Drive | W S A D, Space: handbrake | RT, LT, left stick, A |
 | Aim, fire | Right, left mouse button | LT, RT |
 | Reload, weapon | R, 1-4 or mouse wheel | X, LB / RB |
+| Robbery: help, walk on | Y, N | D-pad up, down |
 | Menu | Esc or P | Start |
 
 The first vault is a tutorial that teaches one thing at a time. It can be skipped and replayed in the pause menu.
@@ -86,7 +89,7 @@ There is no Content folder in this repository. The build generates it, see below
 | Tool | Model | What it did |
 |---|---|---|
 | Claude Code | Claude Opus 5.5 and 5.6 (Anthropic) | Wrote the C++ code, the shaders, the Python that models every mesh and synthesises sounds, the story, the texts, the tests and these documents, following the author's directions. It ran the game without a window, looked at the screenshots and fixed what it saw. |
-| ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill and Sarah | Spoke the 51 lines of the story, once, before the build: Wick, Ember and the vault guard, who is Ember forty years older and has her voice. The game plays the recordings and never calls ElevenLabs. |
+| ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill and Sarah | Spoke the 58 lines of the story, once, before the build: Wick, Ember and the vault guard, who is Ember forty years older and has her voice. The game plays the recordings and never calls ElevenLabs. |
 | ElevenLabs | Eleven v4, voices Sarah, Adam, Jessica and Eric | 15 short calls of the guard machines, the police and passers-by. The machines have the voice of Ember, who built them. |
 | ElevenLabs | Music v2 (`music_v2`) and the sound effects model | Four pieces of music: the city, and three for the vaults (calm, chase, escape) that play in step, so the music changes with what happens. 36 sound effects; steps and shots have several takes. |
 

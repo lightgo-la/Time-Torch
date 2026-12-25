@@ -1,0 +1,56 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "TTQuestLogic.h"
+#include "TTHeistQuest.generated.h"
+
+class ATTPoliceOfficer;
+class ATTRobber;
+
+/**
+ * Side quest of the city: machines of the Hourglass Crew rob a shop and two officers hold them. The player is asked whether
+ * to help; who says yes has some time to switch the machines off. The rules are in TTQuestLogic.h.
+ */
+UCLASS()
+class TIMETORCH_API ATTHeistQuest : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ATTHeistQuest();
+
+	virtual void Tick(float DeltaSeconds) override;
+
+	/** The answer of the player to the question on the screen. */
+	void Answer(bool bYes);
+	/** The next robbery happens at once; also for the tests. */
+	void StartNow() { Quest.Left = 0.0; }
+	/** The tests switch it off, so that nothing gets in their way. */
+	bool bEnabled = true;
+
+	bool IsOffered() const { return Quest.Now == TTQuest::Phase::Offered; }
+	bool IsActive() const { return Quest.Now == TTQuest::Phase::Active; }
+	/** The fight has begun: machines and officers shoot. */
+	bool IsFiring() const { return bFiring; }
+	float GetSecondsLeft() const { return static_cast<float>(Quest.Left); }
+	FVector GetSpot() const { return Spot; }
+	int32 GetMachinesLeft() const;
+	int32 GetStopped() const { return Quest.Stopped; }
+	const TArray<TWeakObjectPtr<ATTRobber>>& GetMachines() const { return Machines; }
+	const TArray<TWeakObjectPtr<ATTPoliceOfficer>>& GetOfficers() const { return Officers; }
+
+	/** Who helps the police may shoot around the shop. */
+	bool Excuses(TTLogic::Crime Crime, const FVector& Where) const;
+
+private:
+	bool IsFree() const;
+	void Begin();
+	void Finish(TTQuest::Event Event);
+
+	TTQuest::Heist Quest;
+	FVector Spot = FVector::ZeroVector;
+	bool bFiring = false;
+	TArray<TWeakObjectPtr<ATTRobber>> Machines;
+	TArray<TWeakObjectPtr<ATTPoliceOfficer>> Officers;
+};

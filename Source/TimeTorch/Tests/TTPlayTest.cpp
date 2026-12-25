@@ -19,6 +19,7 @@
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
+#include "TTHeistQuest.h"
 #include "TTMazeMission.h"
 #include "TTPedestrian.h"
 #include "TTPickup.h"
@@ -29,6 +30,7 @@
 #include "TTRobber.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include "TTTrafficManager.h"
 #include "TTVehicle.h"
 #include "TTWantedSystem.h"
 #include "UnrealClient.h"
@@ -167,6 +169,7 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 	FPlay* S = P.Get();
 	// Nothing may interrupt the scripted part; the combat step turns damage on.
 	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = false;
 
 	// ---- taking control ----------------------------------------------------------------------
 	S->Steps.Add({TEXT("first click"), [S]() { S->Key(EKeys::LeftMouseButton, IE_Pressed); }, 0.5f, [S]()
@@ -633,6 +636,92 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 		S->GM->Story->ApplyMode();
 	}});
 
+	// ---- people are spread over the map --------------------------------------------------------
+	S->Steps.Add({TEXT("spread"), [S]()
+	{
+		S->Teleport(S->GM->City->GetPlayerStart().GetLocation());
+		S->GM->Wanted->Clear(false);
+	}, 6.f, [S]()
+	{
+		const std::vector<int> People = S->GM->Traffic->CountByBlock(), Police = S->GM->Wanted->CountByQuarter();
+		int32 Empty = 0, Most = 0, All = 0;
+		FString Quarters;
+		for (const int N : People) { Empty += N == 0 ? 1 : 0; Most = FMath::Max(Most, N); All += N; }
+		bool bEven = true;
+		for (const int N : Police) { bEven &= N == 1; Quarters += FString::FromInt(N) + TEXT(" "); }
+		S->Check(TEXT("passers-by are spread over the blocks"), All >= 60 && Empty <= 16 && Most <= 5, FString::Printf(TEXT("%d people, %d of 64 blocks empty, at most %d in one"), All, Empty, Most));
+		S->Check(TEXT("an officer walks in every quarter"), bEven, Quarters);
+	}});
+
+	// ---- side quest ----------------------------------------------------------------------------
+	auto Ask = [S]()
+	{
+		S->GM->Heist->bEnabled = true;
+		S->GM->Heist->StartNow();
+	};
+	S->Steps.Add({TEXT("silence"), nullptr, 12.f, nullptr}); // the radio has to be quiet
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	auto Shot = [S, Folder](const TCHAR* Name)
+	{
+		if (Folder.IsEmpty()) return;
+		S->Steps.Add({Name, nullptr, 0.3f, [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name + TEXT(".png"), true, false); }});
+		S->Steps.Add({Name, nullptr, 0.3f, nullptr});
+	};
+	S->Steps.Add({TEXT("robbery"), Ask, 1.f, [S]()
+	{
+		const ATTHeistQuest* H = S->GM->Heist;
+		const float Away = FVector::Dist2D(H->GetSpot(), S->Player()->GetActorLocation());
+		S->Check(TEXT("a robbery: the player is asked"), H->IsOffered() && H->GetMachinesLeft() >= 3 && H->GetOfficers().Num() == 2 && Away > 5900.f && Away < 13100.f, FString::Printf(TEXT("%d machines, %.0f cm away"), H->GetMachinesLeft(), Away));
+		S->Key(EKeys::N, IE_Pressed);
+		S->Key(EKeys::N, IE_Released);
+		S->Check(TEXT("N: they leave"), !H->IsOffered() && !H->IsActive() && H->GetMachines().Num() == 0, FString());
+	}});
+	S->Steps.Add({TEXT("silence"), nullptr, 12.f, nullptr});
+	S->Steps.Add({TEXT("robbery again"), Ask, 1.f, nullptr});
+	Shot(TEXT("robbery_question"));
+	S->Steps.Add({TEXT("the answer"), nullptr, 0.1f, [S]()
+	{
+		S->Key(EKeys::Gamepad_DPad_Up, IE_Pressed);
+		S->Key(EKeys::Gamepad_DPad_Up, IE_Released);
+		S->Check(TEXT("gamepad: up accepts"), S->GM->Heist->IsActive(), FString());
+	}});
+	S->Steps.Add({TEXT("they wait"), nullptr, 2.f, [S]()
+	{
+		const ATTHeistQuest* H = S->GM->Heist;
+		S->Check(TEXT("nobody shoots before the player is there"), H->IsActive() && !H->IsFiring(), FString());
+		// Across the street, in sight of the machines.
+		const FVector Spot = H->GetSpot(), Along = (H->GetOfficers()[0]->GetActorLocation() - Spot).GetSafeNormal2D(), Out(-Along.Y, Along.X, 0.0);
+		const bool bRoad = TTLogic::IsOnRoad(TTLogic::Vec2(Spot.X + Out.X * 600.0, Spot.Y + Out.Y * 600.0));
+		S->Teleport(Spot + Out * (bRoad ? 1100.0 : -1100.0) + FVector(0.f, 0.f, 20.f), static_cast<float>((bRoad ? -Out : Out).Rotation().Yaw));
+		S->Player()->SetCanBeDamaged(true);
+		S->HealthMark = S->Player()->GetHealth();
+		S->Key(EKeys::LeftMouseButton, IE_Pressed);
+	}});
+	S->Steps.Add({TEXT("the fight"), nullptr, 0.2f, [S]() { S->Key(EKeys::LeftMouseButton, IE_Released); }});
+	Shot(TEXT("robbery_fight"));
+	S->Steps.Add({TEXT("the fight goes on"), nullptr, 3.5f, [S]()
+	{
+		const ATTHeistQuest* H = S->GM->Heist;
+		float Lost = 0.f;
+		for (const TWeakObjectPtr<ATTPoliceOfficer>& O : H->GetOfficers()) Lost += O.IsValid() ? O->GetMaxHealth() - O->GetHealth() : 0.f;
+		const float Hurt = S->HealthMark - S->Player()->GetHealth();
+		S->Check(TEXT("machines, police and player fight"), H->IsFiring() && Lost + Hurt > 0.f, FString::Printf(TEXT("officers lost %.0f, the player %.0f, %d machines left"), Lost, Hurt, H->GetMachinesLeft()));
+		S->Check(TEXT("shots for the police are no crime"), S->GM->Wanted->GetWantedLevel() == 0, FString::FromInt(S->GM->Wanted->GetWantedLevel()));
+		for (const TWeakObjectPtr<ATTRobber>& M : H->GetMachines())
+		{
+			if (M.IsValid() && !M->IsDead()) M->Die(nullptr);
+		}
+	}});
+	S->Steps.Add({TEXT("robbery stopped"), nullptr, 0.5f, [S]()
+	{
+		const ATTHeistQuest* H = S->GM->Heist;
+		S->Check(TEXT("the robbery is stopped, the player gets the reward"), H->GetStopped() == 1 && !H->IsActive() && S->Player()->GetHealth() >= S->Player()->GetMaxHealth() - 1.f && S->GM->Story->GetTorch().Fuel > 0.95,
+			FString::Printf(TEXT("%d stopped, health %.0f"), H->GetStopped(), S->Player()->GetHealth()));
+		S->GM->Heist->bEnabled = false;
+		S->Player()->SetCanBeDamaged(false);
+	}});
+
 	// ---- police ------------------------------------------------------------------------------
 	S->Steps.Add({TEXT("wanted"), [S]()
 	{
@@ -673,6 +762,7 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
 	P->GM = ATTGameMode::Get(P->World);
 	FPlay* S = P.Get();
+	S->GM->Heist->bEnabled = false;
 
 	TSet<FString> Ids;
 	FString Missing;
@@ -818,6 +908,7 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
 	P->GM = ATTGameMode::Get(P->World);
 	FPlay* S = P.Get();
+	S->GM->Heist->bEnabled = false;
 	ATTPlayerController* PC = Cast<ATTPlayerController>(P->World->GetFirstPlayerController());
 	if (!TestNotNull(TEXT("player controller"), PC)) return false;
 	S->Player()->SetCanBeDamaged(false);

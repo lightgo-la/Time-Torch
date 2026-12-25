@@ -1,4 +1,6 @@
 #include "TTPlayerController.h"
+#include "TTGameMode.h"
+#include "TTHeistQuest.h"
 
 #include "EnhancedInputSubsystems.h"
 #include "InputKeyEventArgs.h"
@@ -174,6 +176,15 @@ bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Params)
 	{
 		Menu.Open(ETTScreen::Pause);
 		return true;
+	}
+	if (ATTGameMode* GM = Params.Event == IE_Pressed ? ATTGameMode::Get(this) : nullptr; GM && GM->Heist && GM->Heist->IsOffered())
+	{
+		const bool bYes = Params.Key == EKeys::Y || Params.Key == EKeys::Gamepad_DPad_Up;
+		if (bYes || Params.Key == EKeys::N || Params.Key == EKeys::Gamepad_DPad_Down)
+		{
+			GM->Heist->Answer(bYes);
+			return true;
+		}
 	}
 	if (bIdle && Params.Key == EKeys::LeftMouseButton && Params.Event == IE_Pressed)
 	{

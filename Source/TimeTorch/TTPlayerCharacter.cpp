@@ -315,6 +315,21 @@ bool ATTPlayerCharacter::GiveAmmo(TTWeapons::Weapon W, int32 Rounds)
 	return true;
 }
 
+void ATTPlayerCharacter::Resupply()
+{
+	if (!bDead)
+	{
+		Health = MaxHealth;
+	}
+	for (int32 K = 0; K < TTWeapons::PlayerWeaponCount; ++K)
+	{
+		if (bOwned[K])
+		{
+			TTWeapons::AddReserve(AmmoState[K], TTWeapons::Spec(static_cast<TTWeapons::Weapon>(K)).MagSize);
+		}
+	}
+}
+
 bool ATTPlayerCharacter::Heal(float Amount)
 {
 	if (bDead || Health >= MaxHealth)

@@ -9,6 +9,8 @@
 #include "GameFramework/PlayerController.h"
 #include "TTCityGenerator.h"
 #include "TTGameMode.h"
+#include "TTHeistQuest.h"
+#include "TTRobber.h"
 #include "TTMazeMission.h"
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
@@ -23,6 +25,7 @@ namespace
 {
 	const FLinearColor Ink(0.012f, 0.014f, 0.02f, 0.72f);
 	const FLinearColor Gold(1.f, 0.62f, 0.16f, 1.f);
+	const FLinearColor Alarm(1.f, 0.25f, 0.13f, 1.f);
 	const FLinearColor Pale(0.93f, 0.92f, 0.88f, 1.f);
 	const FLinearColor Dim(0.55f, 0.56f, 0.58f, 1.f);
 
@@ -142,6 +145,10 @@ void ATTHUD::DrawHUD()
 		const float MapSize = 236.f * UIScale;
 		const float MapY = Canvas->ClipY - Margin - MapSize;
 		DrawMarker(GM, Pawn);
+		if (Pawn && GM->Heist && (GM->Heist->IsOffered() || GM->Heist->IsActive()))
+		{
+			DrawPointer(Pawn, GM->Heist->GetSpot() + FVector(0.f, 0.f, 230.f), FString::Printf(TEXT("ROBBERY   %d m"), FMath::RoundToInt32(FVector::Dist2D(Pawn->GetActorLocation(), GM->Heist->GetSpot()) / 100.0)), Alarm);
+		}
 		DrawWanted(GM);
 		DrawMinimap(GM, Pawn, Margin, MapY, MapSize);
 		if (Player)
@@ -153,6 +160,7 @@ void ATTHUD::DrawHUD()
 		}
 		DrawVehicleInfo(Pawn);
 		DrawObjective(GM, Pawn);
+		DrawHeist(GM, Pawn);
 		DrawLesson(GM);
 		DrawRadio(GM);
 		if (const FTTResult* Result = GM->Story->GetResult())
@@ -201,12 +209,17 @@ void ATTHUD::DrawMarker(const ATTGameMode* GM, const APawn* Pawn)
 	{
 		return;
 	}
-	FVector At = Project(Gate);
+	DrawPointer(Pawn, Gate, Name + FString::Printf(TEXT("%d m"), FMath::RoundToInt(Distance / 100.f)), Gold);
+}
+
+void ATTHUD::DrawPointer(const APawn* Pawn, const FVector& Where, const FString& Text, const FLinearColor& Color)
+{
+	FVector At = Project(Where);
 	const float Edge = 70.f * UIScale;
 	if (At.Z <= 0.0)
 	{
 		// Behind the camera: point to the side to turn to.
-		const FVector To = Gate - Pawn->GetActorLocation();
+		const FVector To = Where - Pawn->GetActorLocation();
 		const FVector Right = FRotationMatrix(PlayerOwner->GetControlRotation()).GetUnitAxis(EAxis::Y);
 		At.X = FVector::DotProduct(To, Right) > 0.0 ? Canvas->ClipX - Edge : Edge;
 		At.Y = Canvas->ClipY * 0.4;
@@ -219,9 +232,8 @@ void ATTHUD::DrawMarker(const ATTGameMode* GM, const APawn* Pawn)
 		// A filled diamond out of nine rows.
 		const float T = K / 8.f * 2.f - 1.f;
 		const float Half = R * (1.f - FMath::Abs(T));
-		DrawRect(Gold, X - Half, Y + T * R, Half * 2.f + 1.f, R / 4.f + 1.f);
+		DrawRect(Color, X - Half, Y + T * R, Half * 2.f + 1.f, R / 4.f + 1.f);
 	}
-	const FString Text = Name + FString::Printf(TEXT("%d m"), FMath::RoundToInt(Distance / 100.f));
 	const float Half = static_cast<float>(Measure(Text, 18.f, true).X) * 0.5f + 12.f * UIScale;
 	Label(Text, FMath::Clamp(X, Half, Canvas->ClipX - Half), Y + R + 5.f * UIScale, 18.f, Pale, true, 0.5f);
 }
@@ -407,6 +419,27 @@ void ATTHUD::DrawMinimap(const ATTGameMode* GM, const APawn* Pawn, float X, floa
 			ToScreen(C, SX, SY);
 			const float R = 4.f * UIScale;
 			ClippedRect(SX - R, SY - R, SX + R, SY + R, FLinearColor(1.f, 0.18f, 0.08f, 1.f));
+		}
+	}
+
+	if (GM->Heist && (GM->Heist->IsOffered() || GM->Heist->IsActive()))
+	{
+		float HX, HY;
+		const float H = 7.f * UIScale;
+		ToScreen(GM->Heist->GetSpot(), HX, HY);
+		HX = FMath::Clamp(HX, X + H, X + Size - H);
+		HY = FMath::Clamp(HY, Y + H, Y + Size - H);
+		DrawRect(Pale, HX - H, HY - H, H * 2.f, H * 2.f);
+		DrawRect(Alarm, HX - H * 0.75f, HY - H * 0.75f, H * 1.5f, H * 1.5f);
+		for (const TWeakObjectPtr<ATTRobber>& M : GM->Heist->GetMachines())
+		{
+			if (M.IsValid() && !M->IsDead())
+			{
+				float SX, SY;
+				ToScreen(M->GetActorLocation(), SX, SY);
+				const float R = 4.f * UIScale;
+				ClippedRect(SX - R, SY - R, SX + R, SY + R, FLinearColor(1.f, 0.18f, 0.08f, 1.f));
+			}
 		}
 	}
 
@@ -609,6 +642,40 @@ void ATTHUD::DrawObjective(const ATTGameMode* GM, const APawn* Pawn)
 	}
 }
 
+void ATTHUD::DrawHeist(const ATTGameMode* GM, const APawn* Pawn)
+{
+	const ATTHeistQuest* Heist = GM->Heist;
+	if (!Heist || !Pawn || GM->IsPlayerRespawning())
+	{
+		return;
+	}
+	const float T = TextScale;
+	if (Heist->IsActive())
+	{
+		const FString Head = TEXT("SIDE QUEST  -  ROBBERY");
+		const FString Text = FString::Printf(TEXT("Stop the robbers: %d left   %s"), Heist->GetMachinesLeft(), *ClockText(Heist->GetSecondsLeft()));
+		const float W = FMath::Max(Measure(Head, 17.f * T, true).X, Measure(Text, 21.f * T, true).X) + 40.f * UIScale;
+		const float X = 32.f * UIScale, Y = 28.f * UIScale + 104.f * UIScale * T;
+		Panel(X, Y, W, 64.f * UIScale * T, 1.f);
+		DrawRect(Alarm, X, Y, 4.f * UIScale, 64.f * UIScale * T);
+		Label(Head, X + 20.f * UIScale, Y + 8.f * UIScale * T, 17.f * T, Alarm, true);
+		Label(Text, X + 20.f * UIScale, Y + 29.f * UIScale * T, 21.f * T, Pale, true);
+	}
+	if (Heist->IsOffered())
+	{
+		const FString Head = FString::Printf(TEXT("ROBBERY  %d m AWAY"), FMath::RoundToInt32(FVector::Dist2D(Pawn->GetActorLocation(), Heist->GetSpot()) / 100.0));
+		const FString Text = TEXT("Help the police?");
+		const FString Keys = bGamepad ? TEXT("[D-pad up]  Yes        [D-pad down]  No") : TEXT("[Y]  Yes        [N]  No");
+		const float W = FMath::Max3(Measure(Head, 17.f * T, true).X, Measure(Text, 27.f * T, true).X, Measure(Keys, 20.f * T, true).X) + 80.f * UIScale;
+		const float H = 110.f * UIScale * T, C = Canvas->ClipX * 0.5f, X = C - W * 0.5f, Y = Canvas->ClipY * 0.31f;
+		Panel(X, Y, W, H, 1.15f);
+		DrawRect(Alarm, X, Y + H - 4.f * UIScale, W * FMath::Clamp(Heist->GetSecondsLeft() / static_cast<float>(TTQuest::OfferSeconds), 0.f, 1.f), 4.f * UIScale);
+		Label(Head, C, Y + 10.f * UIScale * T, 17.f * T, Alarm, true, 0.5f);
+		Label(Text, C, Y + 32.f * UIScale * T, 27.f * T, Pale, true, 0.5f);
+		Label(Keys, C, Y + 70.f * UIScale * T, 20.f * T, Gold, true, 0.5f);
+	}
+}
+
 void ATTHUD::DrawLesson(const ATTGameMode* GM)
 {
 	if (!GM->Story->IsTeaching() || GM->IsPlayerRespawning())
@@ -766,6 +833,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		{
 			Row(TEXT("Aim, fire"), TEXT("Right, left mouse button"), TEXT("LT, RT"));
 			Row(TEXT("Reload, weapon"), TEXT("R, 1-4 or mouse wheel"), TEXT("X, LB / RB"));
+			Row(TEXT("Robbery: help, walk on"), TEXT("Y, N"), TEXT("D-pad up, down"));
 		}
 		Row(TEXT("Menu"), TEXT("Esc or P"), TEXT("Start"));
 		Y += 14.f * UIScale;

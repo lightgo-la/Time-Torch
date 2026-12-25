@@ -4,6 +4,7 @@
 import * as R from './rules.mjs';
 import {Walls, rayBody, cone} from './walls.mjs';
 import {Traffic} from './traffic.mjs';
+import {Heist} from './heist.mjs';
 import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt} from './city.mjs';
 
 const {WEAPONS, ROBBERS} = R;
@@ -51,6 +52,8 @@ export class Game {
       weapon: 0, owned: [true, true, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
       arm: 3.8, side: 0.55, zoom: 1};
     this.open();
+    // The machines of a robbery in the city stand outside the maze and have no cell.
+    this.heist = new Heist(this, (px, py, k, type) => new Machine({x: () => px, y: () => py}, k, type, 0, R.forVault(this.vault, this.level)));
     this.traffic = new Traffic(this);
     this.camera(1);
   }
@@ -115,6 +118,8 @@ export class Game {
     const line = this.machines.filter(m => m.type !== 4).sort((a, b) => spare(a) + way[a.home] - spare(b) - way[b.home]).slice(0, this.machines.length > 4 ? 2 : 1);
     line.forEach((m, k) => { m.post = [DOORSTEP[0], k ? 2.7 : -2.7]; [m.x, m.y] = m.post; m.yaw = Math.PI; });
   }
+  /** Those of the maze and those of a robbery in the city. */
+  get everyMachine() { return this.heist.crew.length ? [...this.machines, ...this.heist.crew] : this.machines; }
   get sent() { return this.crewSize - this.alive; }
   get runSeconds() {
     if (this.state === 'complete') return this.doneAt - this.runStart;
@@ -171,6 +176,7 @@ export class Game {
     p.using = !!input.use;
     if (playing && p.car) this.drive(own, input); else if (playing) this.movePlayer(own, input); else p.speed = 0;
     this.traffic.update(world);
+    this.heist.update(world);
     if (p.car) Object.assign(p, {x: p.car.x, y: p.car.y, z: p.car.z, face: p.car.yaw, speed: p.car.fast});
     this.camera(own);
     if (playing && !p.car) this.weapons(input);
@@ -217,13 +223,13 @@ export class Game {
     if (l > 1) { f /= l; r /= l; }
     p.sprinting = !!input.sprint && l > 0.3 && !p.combat;
     // Where machines are, the weapon is up and can be seen; it costs no speed.
-    p.ready = !this.explorer && !p.sprinting && (p.combat || this.inMaze() || this.machines.some(m => !m.dead && (m.hunting || m.post) && Math.hypot(m.x - p.x, m.y - p.y) < 26));
+    p.ready = !this.explorer && !p.sprinting && (p.combat || this.inMaze() || this.everyMachine.some(m => !m.dead && (m.hunting || m.post || m.street) && Math.hypot(m.x - p.x, m.y - p.y) < 26));
     const speed = p.combat ? 2.34 : p.sprinting ? 6.8 : 3.6, c = Math.cos(p.yaw), s = Math.sin(p.yaw), k = Math.min(1, 12 * dt);
     p.vx += ((f * c - r * s) * speed - p.vx) * k;
     p.vy += ((f * s + r * c) * speed - p.vy) * k;
     const x = p.x, y = p.y;
     this.walls.move(p, p.vx * dt, p.vy * dt, PLAYER_RADIUS);
-    for (const m of this.machines) {
+    for (const m of this.everyMachine) {
       if (m.dead) continue;
       const dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy), need = PLAYER_RADIUS + m.radius;
       if (d < need && d > 1e-4) this.walls.move(p, dx / d * (need - d), dy / d * (need - d), PLAYER_RADIUS);
@@ -340,7 +346,7 @@ export class Game {
   /** First thing on the way of a bullet: {t, n} for a wall, or {t} with machine, car, person or player. */
   trace(x, y, z, dx, dy, dz, range, atPlayer = false, except = null) {
     let best = this.walls.ray(x, y, z, dx, dy, dz, range);
-    for (const m of this.machines) {
+    for (const m of this.everyMachine) {
       if (m.dead || m === except) continue;
       const t = rayBody(x, y, z, dx, dy, dz, m, m.radius + 0.04, m.height);
       if (t < best.t) best = {t, machine: m};
@@ -352,23 +358,24 @@ export class Game {
     }
     return best;
   }
-  hurtMachine(m, damage) {
+  hurtMachine(m, damage, byPlayer = true) {
     m.health -= damage;
     m.hitAt = this.time;
-    this.tell('hit', {killed: m.health <= 0});
+    if (byPlayer) this.tell('hit', {killed: m.health <= 0});
+    if (m.health > 0 && m.street) return;
     if (m.health > 0) { this.alert(m, this.player.x, this.player.y, true); return; }
     m.dead = true;
     m.deadAt = this.time;
     m.aiming = false;
-    --this.alive;
-    if (R.LEVELS[this.level].staysHome) this.sentHome.add(m.number);
+    if (!m.street) --this.alive;
+    if (R.LEVELS[this.level].staysHome && !m.street) this.sentHome.add(m.number);
     this.tell('down', {x: m.x, y: m.y, size: m.size});
     const g = m.spec.gun, boss = m.type === 4, until = this.time + 120;
     if (g === 4) this.things.push({kind: 'health', weapon: 0, amount: 40, x: m.x, y: m.y, until});
     else this.things.push({kind: 'ammo', weapon: g, amount: WEAPONS[g].mag * (boss ? 3 : 1), x: m.x, y: m.y, until});
     if (boss) this.things.push({kind: 'health', weapon: 0, amount: 60, x: m.x + 0.5, y: m.y, until});
     if (boss) this.guard(true);
-    if (!this.alive) this.say('ALL GUARD MACHINES ARE DOWN', 2.5, 'good');
+    if (!this.alive && !m.street) this.say('ALL GUARD MACHINES ARE DOWN', 2.5, 'good');
   }
 
   // ---- machines --------------------------------------------------------------------------------
@@ -447,7 +454,7 @@ export class Game {
     if (face) m.yaw = turn(m.yaw, Math.atan2(dy, dx), 10 * dt);
     // Keeps a little distance to the others.
     let sx = 0, sy = 0;
-    for (const o of this.machines) {
+    for (const o of m.street ? this.heist.crew : this.machines) {
       if (o === m || o.dead) continue;
       const ex = m.x - o.x, ey = m.y - o.y, e = Math.hypot(ex, ey), need = m.radius + o.radius + 0.1;
       if (e < need && e > 1e-4) { sx += ex / e * (need - e); sy += ey / e * (need - e); }
@@ -519,21 +526,22 @@ export class Game {
     while (k + 1 < way.length && m.openCount(way[k]) < 3) ++k;
     return {x: m.x(way[k]), y: m.y(way[k])};
   }
-  attack(m, distance) {
-    const g = m.gun, damage = g.damage * m.spec.damage * m.skill.damage, p = this.player;
+  /** At the player, or at an officer (target) in the city. */
+  attack(m, distance, target = this.player) {
+    const g = m.gun, damage = g.damage * m.spec.damage * m.skill.damage, p = target;
     if (!g.mag) {
       if (distance > g.range) return;
       m.nextShot = this.time + g.interval * m.skill.cadence;
       m.shotAt = this.time;
       this.tell('slash', {x: m.x, y: m.y});
-      this.hurtPlayer(damage, m);
+      if (p === this.player) this.hurtPlayer(damage, m); else this.traffic.hurt(p, damage, m.x, m.y, false, false);
       return;
     }
     if (m.mag <= 0) { m.mag = g.mag; m.nextShot = this.time + g.reload * Math.max(0.6, m.skill.cadence); return; }
     --m.mag;
     m.nextShot = this.time + g.interval * m.skill.cadence * 2.5 * rand(0.8, 1.3);
     m.shotAt = this.time;
-    const x = m.x + Math.cos(m.yaw) * 0.6 * m.size, y = m.y + Math.sin(m.yaw) * 0.6 * m.size, z = 1.35 * m.size;
+    const x = m.x + Math.cos(m.yaw) * 0.6 * m.size, y = m.y + Math.sin(m.yaw) * 0.6 * m.size, z = 1.35 * m.size + (m.z || 0);
     this.tell('shot', {weapon: m.spec.gun, x, y, z});
     const ex = p.x - x, ey = p.y - y, ez = 1.15 - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l];
     const chance = Math.min(0.95, R.hitChance(m.type, distance) * m.skill.accuracy * R.evadeScale(p.speed));
@@ -542,7 +550,7 @@ export class Game {
       const d = Math.random() < chance ? aim : cone(...aim, 7), hit = this.trace(x, y, z, ...d, g.range, true, m);
       const to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
       this.tell('tracer', {from: [x, y, z], to});
-      if (hit.player) hurt += damage; else if (hit.car) { if (hit.car.player) hurt += damage * 0.6; this.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); } else if (hit.n) this.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});
+      if (hit.player) hurt += damage; else if (hit.person && m.street) this.traffic.hurt(hit.person, damage, m.x, m.y, false, false); else if (hit.car) { if (hit.car.player) hurt += damage * 0.6; this.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); } else if (hit.n) this.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});
     }
     if (hurt) this.hurtPlayer(hurt, m);
   }

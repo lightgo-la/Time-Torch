@@ -8,6 +8,7 @@ class APlayerStart;
 class ATTCityGenerator;
 class ATTEffects;
 class ATTEnvironment;
+class ATTHeistQuest;
 class ATTMazeMission;
 class ATTPlayerCharacter;
 class ATTStoryDirector;
@@ -53,6 +54,10 @@ public:
 
 	UPROPERTY(Transient)
 	TObjectPtr<ATTStoryDirector> Story;
+
+	/** Side quest: a robbery in the city. */
+	UPROPERTY(Transient)
+	TObjectPtr<ATTHeistQuest> Heist;
 
 	/** The player's character (also while it sits in a vehicle). */
 	ATTPlayerCharacter* GetPlayerCharacter() const;

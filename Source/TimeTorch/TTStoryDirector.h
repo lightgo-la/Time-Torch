@@ -91,6 +91,8 @@ public:
 	void OnWanted();
 	/** The vault guard sees the player, or is switched off. Each speaks once per vault. */
 	void OnGuard(bool bDown);
+	/** The robbery in the city is stopped. */
+	void OnHeistWon();
 	void ClearRewinds() { Rewinds = 0; }
 	int32 GetRewinds() const { return Rewinds; }
 	/** Result card while it is on the screen. */

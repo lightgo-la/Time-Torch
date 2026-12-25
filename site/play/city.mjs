@@ -102,6 +102,19 @@ export function applyCrime(level, crime, witnessed) {
 }
 export const evadeSeconds = level => [0, 12, 20, 30][clamp(level, 0, MAX_WANTED)];
 export const quota = level => [{officers: 0, cars: 2}, {officers: 2, cars: 2}, {officers: 3, cars: 3}, {officers: 5, cars: 5}][clamp(level, 0, MAX_WANTED)];
+// People are spread evenly over the map: passers-by over the blocks, the patrol over the quarters of the city.
+export const QUARTERS = 4;
+export const quarterOf = (i, j) => (i >= BLOCKS / 2 ? 2 : 0) + (j >= BLOCKS / 2 ? 1 : 0);
+/** An area with the fewest people; pick is any whole number and chooses among equal ones. */
+export function emptiest(counts, pick) {
+  const least = Math.min(...counts), all = counts.flatMap((n, k) => n === least ? [k] : []);
+  return all.length ? all[pick % all.length] : -1;
+}
+/** An area with at least gap people more than the emptiest one, or -1. */
+export function crowded(counts, gap) {
+  const most = Math.max(...counts);
+  return counts.length && most - Math.min(...counts) >= gap ? counts.indexOf(most) : -1;
+}
 export const ARREST_SECONDS = 2.5, ARREST_RADIUS = 2.3;
 
 // ---- what stands in the city -------------------------------------------------------------------

@@ -1,7 +1,7 @@
 // The rules of Time Torch in JavaScript: a port of Source/TimeTorch/TTMazeLogic.h and TTStoryLogic.h.
 // Tests/Web/rules.test.mjs compares it with the C++ version. Tables and texts come from data.mjs.
 // Lengths are metres; x points north, y points east, the gate is at (0, 0).
-import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES} from './data.mjs';
+import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES, CROWD, HEIST} from './data.mjs';
 
 export const CELL = 4.2, WALL = 0.4, WALL_HEIGHT = 4.2;
 export const CHAPTERS = JOBS.length, NORMAL = 5;
@@ -282,4 +282,4 @@ export function audienceFor(birthYear, year, region) {
   return Math.max(0, year - birthYear - 1) >= region.age ? 'oldEnough' : 'younger';
 }
 
-export {LEVELS, JOBS, WEAPONS, ROBBERS};
+export {LEVELS, JOBS, WEAPONS, ROBBERS, CROWD, HEIST};

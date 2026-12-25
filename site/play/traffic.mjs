@@ -2,6 +2,7 @@
 // TTWantedSystem (Source/TimeTorch) without a physics engine: a car is four tyres and a box on flat ground.
 // Nobody dies here: who is hit too hard lies down for some seconds and gets up again.
 import * as C from './city.mjs';
+import {CROWD} from './data.mjs';
 import {rayBody, cone} from './walls.mjs';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -10,7 +11,7 @@ const pick = list => list[Math.floor(Math.random() * list.length)];
 const angle = a => Math.atan2(Math.sin(a), Math.cos(a));
 const turn = (from, to, share) => from + angle(to - from) * Math.min(1, share);
 
-export const LIMITS = {cars: 22, people: 48, parked: 10, patrol: 3};
+export const LIMITS = {cars: 22, people: CROWD.people, parked: 10, patrol: CROWD.patrol};
 /** 0 sedan, 1 hatchback, 2 SUV, 3 van, 4 taxi: middle of the front and the rear wheels. */
 export const MODELS = [{front: 1.38, rear: -1.38, high: 1.5}, {front: 1.28, rear: -1.22, high: 1.6}, {front: 1.38, rear: -1.38, high: 1.83}, {front: 1.38, rear: -1.38, high: 2.16}, {front: 1.38, rear: -1.38, high: 1.65}];
 const PAINTS = [[0.55, 0.04, 0.04], [0.05, 0.12, 0.45], [0.02, 0.02, 0.02], [0.75, 0.75, 0.75], [0.85, 0.55, 0.05], [0.07, 0.30, 0.12], [0.35, 0.35, 0.37], [0.90, 0.90, 0.88], [0.30, 0.05, 0.35]];
@@ -121,8 +122,20 @@ export class Traffic {
     this.spawnParked();
     for (let k = 0; k < LIMITS.cars; ++k) this.spawnCar(false, 'traffic', 30, 1e9);
     for (let k = 0; k < LIMITS.people; ++k) this.spawnPerson(false, 4, 1e9);
+    for (let k = 0; k < LIMITS.patrol; ++k) this.spawnPerson(true, 20, 1e9);
   }
-  get officers() { return this.people.filter(p => p.cop); }
+  /** Those who help at a robbery do not count for the patrol. */
+  get officers() { return this.people.filter(p => p.cop && !p.heist); }
+  blockCounts() {
+    const n = Array(C.BLOCKS * C.BLOCKS).fill(0);
+    for (const o of this.people) if (!o.cop) { const [i, j] = C.blockOf(o.x, o.y); ++n[i * C.BLOCKS + j]; }
+    return n;
+  }
+  quarterCounts(list) {
+    const n = Array(C.QUARTERS).fill(0);
+    for (const o of list) ++n[C.quarterOf(...C.blockOf(o.x, o.y))];
+    return n;
+  }
   get time() { return this.game.time; }
   get evading() { return this.level > 0 && this.time - this.seenAt > 1.5; }
   get evadeShare() { return this.level ? clamp((this.time - this.seenAt) / C.evadeSeconds(this.level), 0, 1) : 0; }
@@ -136,13 +149,13 @@ export class Traffic {
     // One stands ready on the ground in front of the gate, for the way back.
     this.cars.push(new Car(-12.5, 9, Math.PI / 2, false));
   }
-  spawnCar(police, mode, least, most) {
+  spawnCar(police, mode, least, most, quarter = -1) {
     const p = this.game.player;
     for (let k = 0; k < 40; ++k) {
       const a = Math.floor(Math.random() * C.LINES * C.LINES), d = Math.floor(Math.random() * 4), b = C.step(a, d);
       if (b < 0) continue;
       const [x, y] = C.lanePoint(a, b, rand(0.25, 0.75)), far = Math.hypot(x - p.x, y - p.y);
-      if (far < least || far > most || !this.free(x, y, 3)) continue;
+      if (far < least || far > most || !this.free(x, y, 3) || (quarter >= 0 && k < 30 && C.quarterOf(...C.blockOf(x, y)) !== quarter)) continue;
       const car = new Car(x, y, Math.atan2(C.DIR[d][1], C.DIR[d][0]), police);
       Object.assign(car, {driver: true, mode, brake: false, from: a, to: b});
       car.vx = Math.cos(car.yaw) * 6; car.vy = Math.sin(car.yaw) * 6;
@@ -152,10 +165,18 @@ export class Traffic {
     }
     return null;
   }
+  /** Passers-by go to the emptiest block, officers on patrol to the emptiest quarter. During a chase officers come from anywhere near. */
   spawnPerson(cop, least, most) {
-    const p = this.game.player;
+    const p = this.game.player, any = n => Math.floor(Math.random() * n), counts = cop ? this.quarterCounts(this.officers) : this.blockCounts();
     for (let k = 0; k < 40; ++k) {
-      const i = Math.floor(Math.random() * C.BLOCKS), j = Math.floor(Math.random() * C.BLOCKS), c = Math.floor(Math.random() * 4), loop = C.blockLoop(i, j), t = rand(0.1, 0.9), A = loop[c], B = loop[(c + 1) % 4];
+      let i = any(C.BLOCKS), j = any(C.BLOCKS);
+      if (!cop || !this.level) {
+        // Too near to the player: the next try goes somewhere else.
+        const area = C.emptiest(counts, any(1e6));
+        ++counts[area];
+        if (cop) { const half = C.BLOCKS / 2; i = i % half + (area >> 1) * half; j = j % half + (area & 1) * half; } else { i = Math.floor(area / C.BLOCKS); j = area % C.BLOCKS; }
+      }
+      const c = Math.floor(Math.random() * 4), loop = C.blockLoop(i, j), t = rand(0.1, 0.9), A = loop[c], B = loop[(c + 1) % 4];
       const x = A[0] + (B[0] - A[0]) * t, y = A[1] + (B[1] - A[1]) * t, far = Math.hypot(x - p.x, y - p.y);
       if (far < least || far > most) continue;
       const one = new Person(x, y, cop), on = Math.random() < 0.5;
@@ -176,6 +197,9 @@ export class Traffic {
       return true;
     });
     for (let k = 0; k < 2 && driving < LIMITS.cars; ++k) driving += this.spawnCar(false, 'traffic', 50, 1e9) ? 1 : 0;
+    // Who ran away stays there: one at a time leaves a crowded block when nobody looks, and the next one comes to an empty block.
+    const full = C.crowded(this.blockCounts(), 3), one = full < 0 ? null : this.people.find(o => { const [i, j] = C.blockOf(o.x, o.y); return !o.cop && !o.down && i * C.BLOCKS + j === full && far(o) > 35 && hidden(o); });
+    if (one) this.people.splice(this.people.indexOf(one), 1);
     for (let k = 0, n = this.people.filter(o => !o.cop).length; k < 3 && n + k < LIMITS.people; ++k) this.spawnPerson(false, 35, 1e9);
   }
 
@@ -363,7 +387,7 @@ export class Traffic {
         if (o.down || Math.abs(o.x - c.x) > 3 || Math.abs(o.y - c.y) > 3 || !c.covers(o.x, o.y, 0.3)) continue;
         if (v > 2.5 && !g.explorer) { this.hurt(o, v > 9 ? 999 : v * 8, c.x, c.y, c.player, true); if (!o.down) g.walls.move(o, c.vx * 0.12, c.vy * 0.12, 0.3); } else this.shove(c, o, 0.3);
       }
-      for (const m of g.machines) { // the guards in front of the gate
+      for (const m of g.everyMachine) { // the guards in front of the gate, robbers in the city
         if (m.dead || Math.abs(m.x - c.x) > 3.5 || Math.abs(m.y - c.y) > 3.5 || !c.covers(m.x, m.y, m.radius)) continue;
         if (v > 4 && c.player && !(this.time - m.hitAt < 0.4)) { g.hurtMachine(m, v * 14); this.crash(c, v * 0.5, m.x, m.y); }
         if (!m.dead) this.shove(c, m, m.radius);
@@ -409,6 +433,7 @@ export class Traffic {
       o.health = o.cop ? 120 : 100;
       if (!o.cop) this.panic(o, o.fromX, o.fromY, 10);
     }
+    if (o.cop && o.heist && !o.engaged) { o.heist.guard(o, dt); return; }
     if (o.cop && o.engaged) { this.chase(o, dt); return; }
     o.aiming = false;
     o.clock += dt;
@@ -421,6 +446,13 @@ export class Traffic {
       o.corner = (o.corner + o.way) % 4;
       if (Math.random() < 0.15) { o.state = 'idle'; o.clock = 0; }
     }
+  }
+  /** An officer who does not belong to the patrol (yet). */
+  addOfficer(x, y) {
+    const o = new Person(x, y, true);
+    o.block = C.blockOf(x, y);
+    this.people.push(o);
+    return o;
   }
   settle(o) {
     o.block = C.blockOf(o.x, o.y);
@@ -437,7 +469,7 @@ export class Traffic {
   }
   panicAround(x, y, radius) { for (const o of this.people) if (!o.down && !o.cop && Math.hypot(o.x - x, o.y - y) < radius) this.panic(o, x, y, 8); }
   hurt(o, damage, x, y, byPlayer, byCar) {
-    if (o.down) return;
+    if (o.down || (o.heist && byPlayer && !byCar)) return; // a stray bullet at a robbery does not hit the officers
     if (this.game.explorer) { this.panic(o, x, y, 6); return; }
     o.health -= damage;
     const out = o.health <= 0;
@@ -453,7 +485,7 @@ export class Traffic {
 
   report(crime, x, y) {
     const g = this.game;
-    if (g.explorer || g.respawn > 0 || g.maze.inside(x, y, 3)) return;
+    if (g.explorer || g.respawn > 0 || g.maze.inside(x, y, 3) || g.heist.excuses(crime, x, y)) return;
     const near = (o, r) => Math.hypot(o.x - x, o.y - y) < r;
     const seen = this.people.some(o => !o.down && near(o, o.cop ? 50 : 40)) || this.cars.some(c => c.police && c.driver && near(c, 50)), level = C.applyCrime(this.level, crime, seen);
     if (level > this.level) {
@@ -484,14 +516,15 @@ export class Traffic {
       if (this.time - this.seenAt > C.evadeSeconds(this.level)) this.clear(true); else { this.hold(dt); if (this.level) this.deploy(); }
     }
     if ((this.force -= dt) > 0) return;
-    this.force = this.level ? 1.5 : 4;
+    this.force = this.level ? 1.5 : 1;
     const q = C.quota(this.level), far = o => Math.hypot(o.x - p.x, o.y - p.y), cops = this.officers, most = Math.max(LIMITS.patrol, q.officers);
     if (!this.level) {
-      let extra = cops.length - most, cars = this.cars.filter(c => c.police && !c.player).length - q.cars;
-      this.people = this.people.filter(o => !(o.cop && extra > 0 && far(o) > 60 && extra--));
+      const full = C.crowded(this.quarterCounts(cops), cops.length > most ? 1 : 2), one = full < 0 && cops.length <= most ? null : cops.find(o => (full < 0 || C.quarterOf(...C.blockOf(o.x, o.y)) === full) && far(o) > 60 && !g.walls.sees(p.x, p.y, 1.6, o.x, o.y, 1.2));
+      if (one) { this.people.splice(this.people.indexOf(one), 1); this.force = 0.5; return; }
+      let cars = this.cars.filter(c => c.police && !c.player).length - q.cars;
       this.cars = this.cars.filter(c => !(c.police && !c.player && cars > 0 && far(c) > 60 && cars--));
     }
-    if (this.cars.filter(c => c.police && c.driver).length < q.cars) { this.spawnCar(true, this.level ? 'pursuit' : 'patrol', this.level ? 50 : 30, this.level ? 110 : 1e9); return; }
+    if (this.cars.filter(c => c.police && c.driver).length < q.cars) { this.spawnCar(true, this.level ? 'pursuit' : 'patrol', this.level ? 50 : 30, this.level ? 110 : 1e9, this.level ? -1 : C.emptiest(this.quarterCounts(this.cars.filter(c => c.police && !c.player)), Math.floor(Math.random() * 1e6))); return; }
     if (cops.length < most) this.spawnPerson(true, this.level ? 25 : 20, this.level ? 60 : 1e9);
   }
   hold(dt) {

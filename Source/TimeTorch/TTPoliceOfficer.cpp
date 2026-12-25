@@ -6,6 +6,9 @@
 #include "Kismet/GameplayStatics.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
+#include "TTHeistQuest.h"
+#include "TTPlayerCharacter.h"
+#include "TTRobber.h"
 #include "TTShared.h"
 #include "TTVehicle.h"
 #include "TTWantedSystem.h"
@@ -28,6 +31,26 @@ void ATTPoliceOfficer::BeginPlay()
 {
 	Super::BeginPlay();
 	SetCap(FLinearColor(0.015f, 0.025f, 0.09f));
+}
+
+void ATTPoliceOfficer::JoinHeist(ATTHeistQuest* InHeist)
+{
+	Heist = InHeist;
+	if (!InHeist && !bEngaged && !bDead)
+	{
+		bWantsAimPose = false;
+		ResumeWalkingNearby();
+	}
+}
+
+float ATTPoliceOfficer::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	// A stray bullet of the player who helps does not hit the officers.
+	if (Heist.IsValid() && !bEngaged && DamageCauser && DamageCauser->IsA<ATTPlayerCharacter>())
+	{
+		return 0.f;
+	}
+	return Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
 }
 
 void ATTPoliceOfficer::SetEngaged(bool bInEngaged)
@@ -78,17 +101,53 @@ bool ATTPoliceOfficer::CanSee(const AActor* Target, float MaxDistance) const
 
 void ATTPoliceOfficer::Tick(float DeltaSeconds)
 {
-	if (bEngaged && !bDead)
+	if ((bEngaged || Heist.IsValid()) && !bDead)
 	{
 		// Skip the pedestrian behaviour but keep the body animation from ATTHumanBase.
 		ATTHumanBase::Tick(DeltaSeconds);
 		if (!IsDown())
 		{
-			TickChase(DeltaSeconds);
+			if (bEngaged)
+			{
+				TickChase(DeltaSeconds);
+			}
+			else
+			{
+				TickHeist(DeltaSeconds);
+			}
 		}
 		return;
 	}
 	Super::Tick(DeltaSeconds);
+}
+
+void ATTPoliceOfficer::TickHeist(float DeltaSeconds)
+{
+	ATTRobber* Target = nullptr;
+	float Least = 1e9f;
+	for (const TWeakObjectPtr<ATTRobber>& M : Heist->GetMachines())
+	{
+		const float Distance = M.IsValid() && !M->IsDead() ? static_cast<float>(FVector::Dist2D(M->GetActorLocation(), GetActorLocation())) : 1e9f;
+		if (Distance < Least)
+		{
+			Least = Distance;
+			Target = M.Get();
+		}
+	}
+	bWantsAimPose = Target != nullptr;
+	if (!Target)
+	{
+		return;
+	}
+	const FVector To = Target->GetActorLocation() - GetActorLocation();
+	AimPitch = static_cast<float>(To.Rotation().Pitch);
+	SetActorRotation(FMath::RInterpTo(GetActorRotation(), To.GetSafeNormal2D().Rotation(), DeltaSeconds, 10.f));
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Heist->IsFiring() && Now >= NextShotTime)
+	{
+		NextShotTime = Now + FMath::FRandRange(0.8f, 1.4f);
+		ShootAt(Target, static_cast<float>(TTQuest::OfficerAccuracy));
+	}
 }
 
 void ATTPoliceOfficer::TickChase(float DeltaSeconds)
@@ -125,7 +184,7 @@ void ATTPoliceOfficer::TickChase(float DeltaSeconds)
 		if (Now >= NextShotTime)
 		{
 			NextShotTime = Now + FMath::FRandRange(0.7f, 1.2f);
-			ShootAt(Target);
+			ShootAt(Target, HitChance);
 		}
 		return;
 	}
@@ -138,13 +197,13 @@ void ATTPoliceOfficer::TickChase(float DeltaSeconds)
 	}
 }
 
-void ATTPoliceOfficer::ShootAt(APawn* Target)
+void ATTPoliceOfficer::ShootAt(APawn* Target, float Accuracy)
 {
 	UWorld* World = GetWorld();
 	// Rules use a fixed point in front of the chest; the tracer starts at the barrel.
 	const FVector Muzzle = GetActorLocation() + GetActorForwardVector() * 55.f + FVector(0.f, 0.f, 40.f);
 	FVector AimPoint = Target->GetActorLocation() + FVector(0.f, 0.f, 25.f);
-	const bool bLucky = FMath::FRand() < HitChance;
+	const bool bLucky = FMath::FRand() < Accuracy;
 	FVector Dir = (AimPoint - Muzzle).GetSafeNormal();
 	if (!bLucky)
 	{
@@ -164,7 +223,8 @@ void ATTPoliceOfficer::ShootAt(APawn* Target)
 			FX->Impact(Hit.ImpactPoint, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>());
 		}
 	}
-	if (bHit && Hit.GetActor())
+	// At a robbery only the machines are hurt.
+	if (bHit && Hit.GetActor() && (bEngaged || Hit.GetActor()->IsA<ATTRobber>()))
 	{
 		UGameplayStatics::ApplyPointDamage(Hit.GetActor(), ShotDamage, Dir, Hit, GetController(), this, UDamageType::StaticClass());
 	}

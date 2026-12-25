@@ -37,13 +37,16 @@ public:
 	/** Takes control of an officer spawned elsewhere (e.g. the driver of a stolen police car). */
 	void AdoptOfficer(ATTPoliceOfficer* Officer);
 
+	/** Officers on patrol in every quarter of the city; those at a robbery do not count. */
+	std::vector<int> CountByQuarter() const;
+
 	bool IsWitnessed(const FVector& Where) const;
 
 	/** Police positions for the minimap: officers then cars. */
 	void GetPoliceLocations(TArray<FVector>& OutOfficers, TArray<FVector>& OutCars) const;
 
 	UPROPERTY(EditAnywhere, Category = "Police")
-	int32 PatrolOfficers = 3;
+	int32 PatrolOfficers = TTLogic::Patrol;
 
 	UPROPERTY(EditAnywhere, Category = "Police")
 	float SightRange = 5000.f;

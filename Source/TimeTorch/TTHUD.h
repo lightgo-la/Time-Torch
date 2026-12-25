@@ -34,6 +34,10 @@ private:
 	void DrawCrosshair(const ATTPlayerCharacter* Player);
 	void DrawMessage(const ATTGameMode* GM);
 	void DrawObjective(const ATTGameMode* GM, const APawn* Pawn);
+	/** Side quest: the question, or what is left to do. */
+	void DrawHeist(const ATTGameMode* GM, const APawn* Pawn);
+	/** Diamond with a text at a place in the world, at the edge of the screen when it is not in view. */
+	void DrawPointer(const APawn* Pawn, const FVector& Where, const FString& Text, const FLinearColor& Color);
 	void DrawWeapon(const ATTPlayerCharacter* Player);
 	void DrawLesson(const ATTGameMode* GM);
 	void DrawRadio(const ATTGameMode* GM);

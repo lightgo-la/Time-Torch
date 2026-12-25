@@ -3,6 +3,7 @@
 #include "Engine/World.h"
 #include "TimeTorch.h"
 #include "TTGameMode.h"
+#include "TTHeistQuest.h"
 #include "TTMazeMission.h"
 #include "TTPlayerCharacter.h"
 #include "TTPoliceOfficer.h"
@@ -79,6 +80,10 @@ void ATTWantedSystem::ReportCrime(TTLogic::Crime Crime, const FVector& Where)
 	}
 	// The walled maze is a lawless zone: nobody outside sees or reports what happens in it.
 	if (GM->Mission && GM->Mission->IsInMaze(Where, 300.f))
+	{
+		return;
+	}
+	if (GM->Heist && GM->Heist->Excuses(Crime, Where))
 	{
 		return;
 	}
@@ -318,6 +323,21 @@ void ATTWantedSystem::DeployOfficers()
 	}
 }
 
+std::vector<int> ATTWantedSystem::CountByQuarter() const
+{
+	std::vector<int> Counts(TTLogic::Quarters, 0);
+	for (const TWeakObjectPtr<ATTPoliceOfficer>& W : Officers)
+	{
+		if (W.IsValid() && !W->IsAtHeist())
+		{
+			int32 BI = 0, BJ = 0;
+			TTLogic::BlockOf(TT::ToVec2(W->GetActorLocation()), BI, BJ);
+			++Counts[TTLogic::QuarterOf(BI, BJ)];
+		}
+	}
+	return Counts;
+}
+
 void ATTWantedSystem::MaintainForce(float DeltaSeconds)
 {
 	ATTGameMode* GM = ATTGameMode::Get(this);
@@ -331,15 +351,27 @@ void ATTWantedSystem::MaintainForce(float DeltaSeconds)
 	const int32 OfficerTarget = FMath::Max(PatrolOfficers, Quota.Officers);
 	const int32 CarTarget = Quota.Cars;
 
-	// Calm down: send extra units away once they are out of sight.
+	int32 OnPatrol = 0;
+	for (const int N : CountByQuarter())
+	{
+		OnPatrol += N;
+	}
+
+	// Calm down: send extra units away once they are out of sight, also when a quarter has more than its share.
 	if (Level == 0)
 	{
-		for (int32 K = Officers.Num() - 1; K >= 0 && Officers.Num() > OfficerTarget; --K)
+		const bool bTooMany = OnPatrol > OfficerTarget;
+		const int32 Full = TTLogic::CrowdedArea(CountByQuarter(), bTooMany ? 1 : 2);
+		for (int32 K = Officers.Num() - 1; K >= 0 && (bTooMany || Full >= 0); --K)
 		{
-			if (FVector::Dist2D(Officers[K]->GetActorLocation(), P) > 6000.f)
+			int32 BI = 0, BJ = 0;
+			const FVector At = Officers[K]->GetActorLocation();
+			TTLogic::BlockOf(TT::ToVec2(At), BI, BJ);
+			if (!Officers[K]->IsAtHeist() && (Full < 0 || TTLogic::QuarterOf(BI, BJ) == Full) && FVector::Dist2D(At, P) > 6000.f && !GM->Traffic->CanPlayerSee(At))
 			{
 				Officers[K]->Destroy();
 				Officers.RemoveAtSwap(K);
+				return;
 			}
 		}
 		for (int32 K = PoliceCars.Num() - 1; K >= 0 && PoliceCars.Num() > CarTarget; --K)
@@ -359,28 +391,36 @@ void ATTWantedSystem::MaintainForce(float DeltaSeconds)
 	{
 		return;
 	}
-	SpawnTimer = Level > 0 ? 1.5f : 4.f;
+	SpawnTimer = Level > 0 ? 1.5f : 1.f;
 
 	int32 ActiveCars = 0;
+	std::vector<int> CarQuarters(TTLogic::Quarters, 0);
 	for (const TWeakObjectPtr<ATTVehicle>& W : PoliceCars)
 	{
-		ActiveCars += (W.IsValid() && W->HasAIDriver()) ? 1 : 0;
+		if (W.IsValid() && W->HasAIDriver())
+		{
+			++ActiveCars;
+			int32 BI = 0, BJ = 0;
+			TTLogic::BlockOf(TT::ToVec2(W->GetActorLocation()), BI, BJ);
+			++CarQuarters[TTLogic::QuarterOf(BI, BJ)];
+		}
 	}
 	if (ActiveCars < CarTarget)
 	{
 		const float MinDist = Level > 0 ? 5000.f : 3000.f;
 		const float MaxDist = Level > 0 ? 11000.f : 1e9f;
-		if (ATTVehicle* Car = GM->Traffic->SpawnCarOnLane(true, Level > 0 ? ETTDriveMode::Pursuit : ETTDriveMode::Patrol, MinDist, MaxDist))
+		if (ATTVehicle* Car = GM->Traffic->SpawnCarOnLane(true, Level > 0 ? ETTDriveMode::Pursuit : ETTDriveMode::Patrol, MinDist, MaxDist,
+			Level > 0 ? -1 : TTLogic::EmptiestArea(CarQuarters, static_cast<uint32>(FMath::Rand()))))
 		{
 			PoliceCars.Add(Car);
 		}
 		return;
 	}
-	if (Officers.Num() < OfficerTarget)
+	if (OnPatrol < OfficerTarget)
 	{
 		const float MinDist = Level > 0 ? 2500.f : 2000.f;
 		const float MaxDist = Level > 0 ? 6000.f : 1e9f;
-		if (ATTPedestrian* Ped = GM->Traffic->SpawnPedestrian(ATTPoliceOfficer::StaticClass(), MinDist, MaxDist))
+		if (ATTPedestrian* Ped = GM->Traffic->SpawnPedestrian(ATTPoliceOfficer::StaticClass(), MinDist, MaxDist, Level > 0 ? std::vector<int>() : CountByQuarter()))
 		{
 			AdoptOfficer(Cast<ATTPoliceOfficer>(Ped));
 		}

@@ -56,6 +56,8 @@ public:
 	bool GiveAmmo(TTWeapons::Weapon W, int32 Rounds);
 	/** Returns false at full health (the pickup stays). */
 	bool Heal(float Amount);
+	/** Reward of the side quest: full health and one magazine for every weapon found. */
+	void Resupply();
 
 	/** Player controller currently driving this character, also while sitting in a vehicle. */
 	APlayerController* GetOwningPlayerController() const;

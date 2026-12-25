@@ -9,7 +9,7 @@
 | 36 sound effects, 4 pieces of music (`Sounds/` and `site/play/sound/`: `S_`, `A_`, `M_`) | Made with ElevenLabs from the descriptions in `Scripts/sounds.py` | ElevenLabs terms (Creator plan); not Apache 2.0 |
 | 15 calls of machines, police and passers-by (same folders: `B_`, `P_`, `C_`) | Text from this game, spoken by the ElevenLabs premade voices Sarah, Adam, Jessica and Eric; `Scripts/sounds.py` | ElevenLabs terms (Creator plan); not Apache 2.0 |
 | Browser edition (`site/play`): city, cars, people, machines, weapons, surfaces, and the sounds used while a recording loads | Calculated by its own JavaScript and shaders; no picture files, nothing from Unreal Engine | Apache 2.0 |
-| Voices of Wick, Ember and the vault guard (51 lines, `Voices/` and `site/play/voice/`) | Text from this game, spoken by the ElevenLabs premade voices Bill and Sarah; made by `Scripts/voices.py` | ElevenLabs terms (Creator plan); not Apache 2.0 |
+| Voices of Wick, Ember and the vault guard (58 lines, `Voices/` and `site/play/voice/`) | Text from this game, spoken by the ElevenLabs premade voices Bill and Sarah; made by `Scripts/voices.py` | ElevenLabs terms (Creator plan); not Apache 2.0 |
 | Story, radio lines, shop names and all other texts | Written for this game | Apache 2.0 |
 | Body (mannequin without its head) and its animations | Unreal Engine 5.9, `TemplateResources/High/Characters` | Unreal Engine EULA; copied at build time, not in the repository |
 | Pistol, rifle, grenade launcher (used as a shotgun) | Unreal Engine 5.9, `TemplateResources/Standard/Weapons` | Unreal Engine EULA; as above |
@@ -20,7 +20,7 @@
 | Date | Tool | Model | Plan | Result | Licence of the result |
 |---|---|---|---|---|---|
 | 2026-12 | Claude Code | Claude Opus 5.5, Claude Opus 5.6 | *not stated yet* | Code, art scripts, sounds, texts, tests, documents | Owned by the author under the Anthropic terms; released under Apache 2.0 |
-| 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 51 lines of the story, 3,559 characters | ElevenLabs terms of the paid plan |
+| 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 58 lines of the story, 4,018 characters | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 15 calls of machines, police and passers-by | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs sound effects | default model | Creator | 36 sound effects | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs music | music_v2 | Creator | 4 instrumental pieces | ElevenLabs music terms of the paid plan |

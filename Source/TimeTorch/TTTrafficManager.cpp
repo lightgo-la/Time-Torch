@@ -120,7 +120,7 @@ void ATTTrafficManager::SpawnParkedCarsNearStart()
 	SpawnCarAt(TT::ToVector(TTLogic::LanePoint(Centre, South, 0.4, TTLogic::ParkOffset), 75.0), static_cast<float>(TTLogic::DirYaw(3)), false);
 }
 
-ATTVehicle* ATTTrafficManager::SpawnCarOnLane(bool bPolice, ETTDriveMode Mode, float MinDist, float MaxDist)
+ATTVehicle* ATTTrafficManager::SpawnCarOnLane(bool bPolice, ETTDriveMode Mode, float MinDist, float MaxDist, int32 Quarter)
 {
 	const FVector P = PlayerLocation();
 	for (int32 Attempt = 0; Attempt < 40; ++Attempt)
@@ -134,7 +134,9 @@ ATTVehicle* ATTTrafficManager::SpawnCarOnLane(bool bPolice, ETTDriveMode Mode, f
 		}
 		const FVector Loc = TT::ToVector(TTLogic::LanePoint(A, B, Rng.FRandRange(0.25f, 0.75f)), 75.0);
 		const float Dist = FVector::Dist2D(Loc, P);
-		if (Dist < MinDist || Dist > MaxDist)
+		int32 BI = 0, BJ = 0;
+		TTLogic::BlockOf(TT::ToVec2(Loc), BI, BJ);
+		if (Dist < MinDist || Dist > MaxDist || (Quarter >= 0 && Attempt < 30 && TTLogic::QuarterOf(BI, BJ) != Quarter))
 		{
 			continue;
 		}
@@ -147,17 +149,43 @@ ATTVehicle* ATTTrafficManager::SpawnCarOnLane(bool bPolice, ETTDriveMode Mode, f
 	return nullptr;
 }
 
-ATTPedestrian* ATTTrafficManager::SpawnPedestrian(TSubclassOf<ATTPedestrian> Class, float MinDist, float MaxDist)
+std::vector<int> ATTTrafficManager::CountByBlock() const
+{
+	std::vector<int> Counts(TTLogic::Blocks * TTLogic::Blocks, 0);
+	for (const TWeakObjectPtr<ATTPedestrian>& W : Peds)
+	{
+		if (W.IsValid() && !W->IsDead())
+		{
+			int32 BI = 0, BJ = 0;
+			TTLogic::BlockOf(TT::ToVec2(W->GetActorLocation()), BI, BJ);
+			++Counts[TTLogic::BlockIndex(BI, BJ)];
+		}
+	}
+	return Counts;
+}
+
+ATTPedestrian* ATTTrafficManager::SpawnPedestrian(TSubclassOf<ATTPedestrian> Class, float MinDist, float MaxDist, const std::vector<int>& Quarters)
 {
 	if (!*Class)
 	{
 		return nullptr;
 	}
 	const FVector P = PlayerLocation();
+	const bool bPasserBy = !Class->IsChildOf(ATTPoliceOfficer::StaticClass());
+	std::vector<int> Counts = bPasserBy ? CountByBlock() : Quarters;
 	for (int32 Attempt = 0; Attempt < 40; ++Attempt)
 	{
-		const int32 BI = Rng.RandRange(0, TTLogic::Blocks - 1);
-		const int32 BJ = Rng.RandRange(0, TTLogic::Blocks - 1);
+		int32 BI = Rng.RandRange(0, TTLogic::Blocks - 1);
+		int32 BJ = Rng.RandRange(0, TTLogic::Blocks - 1);
+		if (!Counts.empty())
+		{
+			// Too near to the player: the next try goes somewhere else.
+			const int32 Area = TTLogic::EmptiestArea(Counts, Rng.GetUnsignedInt());
+			++Counts[Area];
+			constexpr int32 Half = TTLogic::Blocks / 2;
+			BI = bPasserBy ? Area / TTLogic::Blocks : BI % Half + (Area >> 1) * Half;
+			BJ = bPasserBy ? Area % TTLogic::Blocks : BJ % Half + (Area & 1) * Half;
+		}
 		const int32 C = Rng.RandRange(0, 3);
 		const std::vector<TTLogic::Vec2> Loop = TTLogic::BlockLoop(BI, BJ);
 		const TTLogic::Vec2 Spot = Loop[C] + (Loop[(C + 1) % 4] - Loop[C]) * Rng.FRandRange(0.1f, 0.9f);
@@ -317,6 +345,21 @@ void ATTTrafficManager::Maintain()
 	for (int32 K = 0; K < 2 && Driving < TrafficCars; ++K)
 	{
 		Driving += SpawnCarOnLane(false, ETTDriveMode::Traffic, 5000.f, 1e9f) ? 1 : 0;
+	}
+	// Who ran away stays there: one at a time leaves a crowded block when nobody looks, and the next one comes to an empty block.
+	if (const int32 Full = TTLogic::CrowdedArea(CountByBlock(), 3); Full >= 0)
+	{
+		const int32 Leaves = Peds.IndexOfByPredicate([&](const TWeakObjectPtr<ATTPedestrian>& W)
+		{
+			int32 BI = 0, BJ = 0;
+			TTLogic::BlockOf(TT::ToVec2(W->GetActorLocation()), BI, BJ);
+			return TTLogic::BlockIndex(BI, BJ) == Full && !W->IsDown() && FVector::Dist2D(W->GetActorLocation(), P) > 3500.f && !CanPlayerSee(W->GetActorLocation());
+		});
+		if (Leaves != INDEX_NONE)
+		{
+			Peds[Leaves]->Destroy();
+			Peds.RemoveAtSwap(Leaves);
+		}
 	}
 	for (int32 K = 0; K < 3 && Peds.Num() < Pedestrians; ++K)
 	{

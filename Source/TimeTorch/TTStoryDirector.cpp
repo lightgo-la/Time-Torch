@@ -425,6 +425,16 @@ void ATTStoryDirector::OnGuard(bool bDown)
 	}
 }
 
+void ATTStoryDirector::OnHeistWon()
+{
+	Torch.Refill(1.0);
+	Say(TTStory::Moment::HeistWon);
+	if (ATTGameMode* GM = GameMode(); GM && GM->Effects)
+	{
+		GM->Effects->Play2D(TEXT("S_Win"), 0.6f);
+	}
+}
+
 // ---- music -------------------------------------------------------------------------------------
 
 bool ATTStoryDirector::IsHunted() const

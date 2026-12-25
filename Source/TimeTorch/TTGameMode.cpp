@@ -8,6 +8,7 @@
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTEnvironment.h"
+#include "TTHeistQuest.h"
 #include "TTHUD.h"
 #include "TTMazeMission.h"
 #include "TTPlayerCharacter.h"
@@ -68,6 +69,7 @@ void ATTGameMode::StartPlay()
 	Wanted = GetWorld()->SpawnActor<ATTWantedSystem>(ATTWantedSystem::StaticClass(), FTransform::Identity, Params);
 	Story = GetWorld()->SpawnActor<ATTStoryDirector>(ATTStoryDirector::StaticClass(), FTransform::Identity, Params);
 	Mission = GetWorld()->SpawnActor<ATTMazeMission>(ATTMazeMission::StaticClass(), FTransform::Identity, Params);
+	Heist = GetWorld()->SpawnActor<ATTHeistQuest>(ATTHeistQuest::StaticClass(), FTransform::Identity, Params);
 	Super::StartPlay();
 	StartTime = GetWorld()->GetTimeSeconds();
 }

@@ -17,7 +17,12 @@ public:
 	ATTPoliceOfficer();
 
 	virtual void Tick(float DeltaSeconds) override;
+	virtual float TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 	virtual void Panic(const FVector& Source, float Seconds = 8.f) override;
+
+	/** Helps at a robbery until it is over; null = back on patrol. */
+	void JoinHeist(class ATTHeistQuest* InHeist);
+	bool IsAtHeist() const { return Heist.IsValid(); }
 
 	void SetEngaged(bool bInEngaged);
 	bool IsEngaged() const { return bEngaged; }
@@ -31,7 +36,10 @@ protected:
 	virtual TTLogic::Crime CrimeFor(bool bKilled) const override { return bKilled ? TTLogic::Crime::CopKilled : TTLogic::Crime::CopAssault; }
 
 	void TickChase(float DeltaSeconds);
-	void ShootAt(APawn* Target);
+	void TickHeist(float DeltaSeconds);
+	void ShootAt(APawn* Target, float Accuracy);
+
+	TWeakObjectPtr<class ATTHeistQuest> Heist;
 
 	bool bEngaged = false;
 	float NextShotTime = 0.f;
