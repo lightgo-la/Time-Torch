@@ -9,18 +9,20 @@
                   guard machines                                                 Scripts/art/audio.py
  TTHeroLogic.h    name, takes     ──►  TTProfile, TTMenu
  TTQuestLogic.h   side quest      ──►  TTHeistQuest, TTPoliceOfficer
+ TTRoyaleLogic.h  battle royale   ──►  TTRoyale
  TTShareLogic.h   text, links     ──►  TTMenu, TTHUD
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
                   ranks, lessons,      TTHUD
                   age regions
+ TTZombieLogic.h  zombie mode     ──►  TTZombie, TTTrafficManager
       │                                     │
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of six headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of eight headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
-**One game mode, no maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
+**No maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
 meshes (about 70,000 instances in 37 layers). Rooms behind windows exist only in the shader.
 
 **Two clocks.** The torch sets the global time dilation to 0.32 and gives the player a time of their own, so they run at 0.8.
@@ -33,9 +35,23 @@ static head on the head bone. The mannequin's own head is cut off in the shader.
 the shortest way through the maze. From Hard on they share every sighting, and every second one walks to a crossing ahead of the player
 instead of behind them. Only a few may shoot at the same time (`TTMazeMission::ClaimShot`), so a fight against twenty machines stays a fight.
 
+**Three modes, one city.** HEIST, ZOMBIES and BATTLE ROYALE are values in the profile. The managers ask the story director
+(`IsZombies()`, `IsRoyale()`, `IsCityEmpty()`) and clear or fill the streets; the vault stays shut during a battle royale.
+Explorer mode comes before all of them.
+
+**The battle royale is a simulation without the engine.** `TTRoyale::Match` moves all 50 or 100 rivals along the pavements, lets them see, choose
+a target, shoot and fall, and closes the ring, in steps of 0.1 s. `ATTRoyale` gives a body (`ATTRival`) only to the nearest 26 within
+110 m. A body walks by the physics of the engine and reports its place and what it really sees back to the rules; all the others exist as
+numbers. Shots between rivals are decided by the rules, shots at the player by the world. How fast the rivals beat each other follows a
+plan, so no match ends at once and none takes forever. The browser runs a port of the same class, and `Tests/Web/royale.test.mjs` compares 14 whole
+matches step by step.
+
 **The maze** is made by `TTMaze::Generate` from a seed, a size, the share of side ways and the share of walls opened again. The gate is
 always at the same place in the city; larger mazes grow behind it. `TTStory::LevelFor` holds the numbers of
 the first step of each tier in one row and mixes the steps between them, so 25 levels need six rows.
+
+**Five kinds of walls.** `TTStory::WallsFor` gives each tier its material, its line of light and its top; `ATTMazeMission::DressWalls` and `dress()` in `render.mjs` put them on.
+Both editions use the same surfaces, made by `Scripts/walls.py`.
 
 **Nobody crosses an empty maze.** `TTMaze::PlaceRobbers` puts one machine on the way soon after the gate and one half-way; the others are
 spread out. A beam of light over the box, a marker and the map tell where things are, never how to get there. The map draws
@@ -59,7 +75,7 @@ file cannot break the game. Tests use `-SkipIntro` or `-NewProfile`, which never
 editor without a window. A hash of the scripts decides whether anything has to be made again.
 
 **Browser edition.** `site/play` is a second, small program in plain JavaScript: `rules.mjs` and `city.mjs` are ports of the mazes, levels, ranks, the torch,
-the street plan and the rules of the police. `game.mjs`, `walls.mjs` and `traffic.mjs` are the simulation without any graphics. `render.mjs` with `shaders.mjs` and `figures.mjs` draws
+the street plan and the rules of the police. `game.mjs`, `walls.mjs`, `traffic.mjs`, `zombies.mjs` and `royale.mjs` are the simulation without any graphics. `render.mjs` with `shaders.mjs` and `figures.mjs` draws
 in WebGL 2; `bodies.mjs` calculates the people and machines from distance fields, with bones, and `shapes.mjs` the cars, trees, weapons and street furniture. `audio.mjs` makes the sounds.
 `Tests/Web/run_dump.bat` writes its tables, 100 sample mazes and samples of the city rules from the C++ headers. `Tests/Web` compares both, lets an automatic driver cross the city
 and lets an automatic player finish vaults.

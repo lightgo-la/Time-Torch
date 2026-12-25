@@ -11,6 +11,7 @@
 #include "TTMazeMission.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
+#include "TTRoyale.h"
 #include "TTShareLogic.h"
 #include "TTStoryDirector.h"
 
@@ -154,6 +155,27 @@ void FTTMenu::Build()
 			}
 		});
 	};
+	// Younger players always play in explorer mode.
+	auto Mode = [&Value, this, P]()
+	{
+		if (P->GetAudience() == TTStory::Audience::OldEnough && !P->bExplorer)
+		{
+			Value(ModeLabel(), P->bRoyale ? TEXT("BATTLE ROYALE") : P->bZombies ? TEXT("ZOMBIES") : TEXT("HEIST"), [this, P](int32 D)
+			{
+				const int32 Next = ((P->bRoyale ? 2 : P->bZombies ? 1 : 0) + (D < 0 ? 2 : 1)) % 3;
+				P->bZombies = Next == 1;
+				P->bRoyale = Next == 2;
+				Story()->ApplyMode();
+			});
+			if (P->bRoyale)
+			{
+				Value(CrowdLabel(), FString::FromInt(P->RoyaleCrowd), [P](int32)
+				{
+					P->RoyaleCrowd = P->RoyaleCrowd == TTRoyale::SmallCrowd ? TTRoyale::LargeCrowd : TTRoyale::SmallCrowd;
+				});
+			}
+		}
+	};
 	auto Go = [this](ETTScreen S) { return [this, S](int32) { Open(S); }; };
 	auto Quit = [this](int32) { UKismetSystemLibrary::QuitGame(Owner, Owner, EQuitPreference::Quit, false); };
 
@@ -223,11 +245,12 @@ void FTTMenu::Build()
 		Button(TEXT("CONTINUE"), [this](int32) { Back(); });
 		break;
 	case ETTScreen::Title:
-		Button(P->VaultsCleared > 0 ? TEXT("CONTINUE") : TEXT("START"), [this](int32)
+		Button(P->IsRoyale() ? TEXT("START THE MATCH") : P->VaultsCleared > 0 ? TEXT("CONTINUE") : TEXT("START"), [this](int32)
 		{
 			Close();
 			Story()->StartGame();
 		});
+		Mode();
 		Level();
 		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
 		Button(TEXT("HOW TO PLAY"), Go(ETTScreen::Controls));
@@ -245,15 +268,33 @@ void FTTMenu::Build()
 		{
 			Button(TEXT("SHARE THE LAST RESULT"), Go(ETTScreen::Share));
 		}
-		Button(TEXT("RESTART THE VAULT"), [this](int32)
+		if (P->IsRoyale())
 		{
-			Close();
-			if (ATTGameMode* GM = ATTGameMode::Get(Owner))
+			Button(TEXT("START A NEW MATCH"), [this](int32)
 			{
-				GM->RestartVault();
-			}
-		});
-		if (Story()->IsTeaching())
+				Close();
+				if (const ATTGameMode* GM = ATTGameMode::Get(Owner); GM && GM->Royale)
+				{
+					GM->Royale->Restart();
+				}
+			});
+		}
+		else
+		{
+			Button(TEXT("RESTART THE VAULT"), [this](int32)
+			{
+				Close();
+				if (ATTGameMode* GM = ATTGameMode::Get(Owner))
+				{
+					GM->RestartVault();
+				}
+			});
+		}
+		if (P->IsRoyale())
+		{
+			// Nothing to teach in a match.
+		}
+		else if (Story()->IsTeaching())
 		{
 			Button(TEXT("SKIP THE TUTORIAL"), [this](int32) { Story()->SkipTutorial(); Close(); });
 		}
@@ -271,10 +312,24 @@ void FTTMenu::Build()
 			Button(TEXT("QUIT"), Quit);
 		}
 		break;
+	case ETTScreen::Match:
+		Button(TEXT("PLAY AGAIN"), [this](int32) { Close(); });
+		if (Story()->GetShareable())
+		{
+			Button(TEXT("SHARE YOUR RESULT"), Go(ETTScreen::Share));
+		}
+		Mode();
+		Level();
+		Button(TEXT("SETTINGS"), Go(ETTScreen::Settings));
+		if (!P->bAskAge)
+		{
+			Button(TEXT("QUIT"), Quit);
+		}
+		break;
 	case ETTScreen::Share:
 		if (const FTTResult* R = Story()->GetShareable())
 		{
-			const std::string Words = TTShare::Text(R->Vault, R->Level, FMath::RoundToDouble(R->Seconds), R->Rank, R->Score);
+			const std::string Words = R->ShareWords();
 			if (TTShare::MayPost(P->GetAudience()))
 			{
 				for (const TTShare::Site& Site : TTShare::Sites)
@@ -315,6 +370,7 @@ void FTTMenu::Build()
 			}
 			P->MaxFps = Limits[(K + (D < 0 ? 5 : 1)) % 6];
 		});
+		Mode();
 		Level();
 		// Younger players always play in explorer mode, so there is nothing to choose.
 		if (P->GetAudience() == TTStory::Audience::OldEnough)
@@ -437,7 +493,7 @@ void FTTMenu::SavePicture()
 		return;
 	}
 	const FString Folder = FPaths::ConvertRelativePathToFull(Profile()->bTemporary ? FPaths::ProjectSavedDir() / TEXT("Share") : FPaths::Combine(FPlatformProcess::UserDir(), TEXT("Time Torch")));
-	Shared = Folder / FString::Printf(TEXT("TimeTorch_Vault%d_%s.png"), R->Vault, *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
+	Shared = Folder / FString::Printf(TEXT("TimeTorch_%s%d_%s.png"), R->bRoyale ? TEXT("Place") : TEXT("Vault"), R->bRoyale ? R->Place : R->Vault, *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
 	HUD->SaveCard(Shared);
 	Note = Profile()->bTemporary ? Folder : FString(TEXT("Saved in your documents, folder Time Torch."));
 }

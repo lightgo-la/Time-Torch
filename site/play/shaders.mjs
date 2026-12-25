@@ -9,6 +9,7 @@ precision highp usampler2D;
 
 const LIGHT = `
 uniform vec3 uEye, uSun;
+uniform float uNight; // the mode ZOMBIES: the last light after sunset, and mist
 uniform mat4 uShadow, uShadowFar; // near the camera, and the whole district
 uniform sampler2DShadow uShadowMap, uShadowFarMap;
 uniform sampler2D uNoise;
@@ -18,14 +19,15 @@ uniform vec4 uLamps[6]; // place and reach
 uniform vec3 uLampColors[6];
 uniform int uLampCount;
 const float CELL = 4.2;
-const vec3 SUN = vec3(1.0, 0.82, 0.57) * 2.3;
-const vec3 SKY = vec3(0.50, 0.61, 0.80) * 0.58, BOUNCE = vec3(0.60, 0.46, 0.32) * 0.50;
+#define SUN mix(vec3(1.0, 0.82, 0.57) * 2.3, vec3(0.34, 0.27, 0.17), uNight)
+#define SKY mix(vec3(0.50, 0.61, 0.80) * 0.58, vec3(0.115, 0.15, 0.145), uNight)
+#define BOUNCE mix(vec3(0.60, 0.46, 0.32) * 0.50, vec3(0.075, 0.07, 0.055), uNight)
 
 vec3 skyColor(vec3 d) {
   float h = clamp(d.z, 0.0, 1.0);
   vec3 c = mix(vec3(0.86, 0.87, 0.86), vec3(0.13, 0.30, 0.62), pow(h, 0.5)) * 0.82;
   c += vec3(1.0, 0.72, 0.42) * 0.45 * pow(max(dot(d, uSun), 0.0), 6.0);
-  return c;
+  return mix(c, mix(vec3(0.150, 0.145, 0.105), vec3(0.020, 0.032, 0.038), pow(h, 0.45)), uNight);
 }
 uint wallsAt(ivec2 c) {
   int n = int(uMazeInfo.x);
@@ -103,7 +105,7 @@ vec3 lit(vec3 p, vec3 n, vec3 albedo, float rough, float metal, float open) {
 vec3 haze(vec3 c, vec3 p) {
   vec3 d = p - uEye;
   float l = length(d);
-  return mix(c, skyColor(vec3(normalize(d).xy, 0.06)) * 0.92, 1.0 - exp(-l * 0.0007 - l * l * 0.0000011));
+  return mix(c, skyColor(vec3(normalize(d).xy, 0.06)) * 0.92, 1.0 - exp(-l * mix(0.0007, 0.010, uNight) - l * l * 0.0000011));
 }
 `;
 
@@ -128,7 +130,9 @@ in vec3 vPos;
 flat in vec3 vNormal;
 flat in int vKind;
 flat in vec4 vColor;
-uniform float uTrim, uTime;
+uniform float uTrim, uTime, uPicture;
+uniform vec3 uTrimColor, uTop;
+uniform sampler2D uWall, uRelief;
 out vec4 oColor;
 
 float line(float at, float size, float width) { // 1 on the joints of a grid, soft at a distance
@@ -179,7 +183,23 @@ vec3 street(vec2 p, inout vec3 n, out float rough) {
 void main() {
   vec3 n = vNormal, p = vPos, c = vec3(0.5), glow = vec3(0.0);
   float rough = 0.85, metal = 0.0, open = 1.0;
-  if (vKind == 0 || vKind == 7) { // concrete
+  if ((vKind == 0 || vKind == 12) && uPicture > 0.0) { // the surface of the tier: 2.4 m of hedge, brick, stone, steel or obsidian
+    bool side = abs(n.z) < 0.5;
+    vec3 across = side && abs(n.x) > 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), up = side ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+    vec2 u = vec2(dot(p, across), -dot(p, up)) / 2.4;
+    vec3 t = texture(uWall, u).rgb, r = texture(uRelief, u).rgb * 2.0 - 1.0;
+    t *= t;
+    float big = texture(uNoise, vec2(p.x + p.y, p.z) * 0.045 + n.xy * 0.37).r;
+    c = t * 1.25 * (0.62 + 0.75 * big);
+    if (side) c *= mix(0.55, 1.0, smoothstep(0.0, 1.1, p.z));
+    float shine = uPicture > 4.5 ? clamp((t.r - t.b * 1.6) * 3.0, 0.0, 1.0) : 0.0, d = p.z - 3.86;
+    glow = t * shine * 1.6 + uTrimColor * (c + 0.03) * exp(-d * d * 9.0) * 0.95 * uTrim * (vKind == 0 ? 1.0 : 0.0);
+    rough = uPicture > 4.5 ? 0.22 : uPicture > 3.5 ? 0.5 : 0.9;
+    metal = uPicture > 3.5 && uPicture < 4.5 ? 0.35 : 0.0;
+    n = normalize(n * r.z + across * r.x + up * r.y);
+    open = corner(p, vNormal);
+  } else if (vKind == 12) c = uTop;
+  else if (vKind == 0 || vKind == 7) { // concrete
     vec2 u = abs(n.z) > 0.5 ? p.xy : vec2(abs(n.x) > 0.5 ? p.y - uMazeInfo.y : p.x, p.z);
     float big = texture(uNoise, u * 0.061 + n.xy * 0.37).r, mid = texture(uNoise, u * 0.27).b, fine = texture(uNoise, u * 1.9).g;
     c = vec3(0.50, 0.465, 0.42) * (0.70 + 0.52 * big) * (0.88 + 0.24 * mid) * (0.92 + 0.16 * fine);
@@ -197,7 +217,7 @@ void main() {
       c *= 1.0 + 0.10 * (smoothstep(0.034, 0.04 + w, h) - smoothstep(0.05, 0.06 + w, h));
       // Light of the amber line below the top.
       float t = p.z - 3.86;
-      glow = vec3(1.0, 0.42, 0.09) * c * exp(-t * t * 9.0) * 0.95 * uTrim;
+      glow = uTrimColor * c * exp(-t * t * 9.0) * 0.95 * uTrim;
     }
     n = normalize(n + (vec3(texture(uNoise, u * 0.9).g, texture(uNoise, u * 0.9 + 0.5).g, texture(uNoise, u * 0.9 + 0.25).g) - 0.5) * 0.14);
     open = corner(p, vNormal);
@@ -212,7 +232,7 @@ void main() {
     rough = mix(0.85, 0.42, smoothstep(0.56, 0.72, big));
     open = corner(p, vNormal);
   } else if (vKind == 4) c = vec3(0.075, 0.07, 0.066);
-  else if (vKind == 5) { c = vec3(0.3, 0.18, 0.06); glow = vec3(1.0, 0.40, 0.06) * 2.5 * uTrim; }
+  else if (vKind == 5) { c = uTrimColor * 0.3; glow = uTrimColor * 2.5 * uTrim; }
   else if (vKind == 3 || vKind == 6) c = grass(p.xy, n, rough);
   else if (vKind == 8) c = street(p.xy, n, rough);
   else if (vKind == 9) { // pavement, kerb and parks: every block is 46 m wide, 60 m from the next
@@ -541,12 +561,14 @@ void main() {
       vec2 e = vec2(y - 0.031, q.z - 0.008);
       float spot = length(e * vec2(1.0, 1.25));
       c = mix(c, c * vec3(1.06, 0.80, 0.74), exp(-dot(vec2(y - 0.040, q.z + 0.022), vec2(y - 0.040, q.z + 0.022)) * 2600.0) * 0.6 * step(0.03, q.x));
+      if (E.w > 0.5) c *= 1.0 - 0.62 * exp(-dot(e, e) * 3800.0) * step(0.03, q.x); // hollow eyes
       if (q.x > 0.05) {
         float lid = 0.0068 * (1.0 - e.x * e.x / 0.000289), f = fine;
         if (lid > 0.0 && e.y < 0.012) {
           float eye_ = smoothstep(lid + f, lid - f, e.y) * smoothstep(-lid * 0.85 - f, -lid * 0.85 + f, e.y);
           vec3 w = spot < 0.0030 ? vec3(0.01) : spot < 0.0064 ? vec3(0.07, 0.13, 0.09) : vec3(0.50, 0.46, 0.43);
           c = mix(c * 0.86, w * smoothstep(lid + 0.001, lid - 0.005, e.y), eye_);
+          if (E.w > 0.5) glow = (E.w > 1.5 ? vec3(9.0, 0.35, 0.12) : vec3(5.0, 2.6, 0.5)) * eye_;
           rough = mix(rough, 0.12, eye_);
           c *= 1.0 - 0.8 * smoothstep(0.0012 + f, 0.0004, abs(e.y - lid));
         }
@@ -641,9 +663,9 @@ void main() {
     vec2 u = d.xy / (d.z + 0.12) * 0.11 + uTime * 0.0006;
     float a = texture(uNoise, u).r * 0.62 + texture(uNoise, u * 2.7 + 0.3).r * 0.26 + texture(uNoise, u * 7.0).b * 0.12;
     float cloud = smoothstep(0.50, 0.72, a) * smoothstep(0.0, 0.22, d.z), dark = smoothstep(0.60, 0.85, a);
-    c = mix(c, mix(vec3(1.08, 1.02, 0.94), vec3(0.52, 0.56, 0.63), dark), cloud * 0.88);
+    c = mix(c, mix(vec3(1.08, 1.02, 0.94), vec3(0.52, 0.56, 0.63), dark), cloud * 0.88 * (1.0 - 0.8 * uNight));
   }
-  c += vec3(1.0, 0.85, 0.6) * 14.0 * smoothstep(0.9994, 0.9998, dot(d, uSun));
+  c += vec3(1.0, 0.85, 0.6) * 14.0 * (1.0 - uNight) * smoothstep(0.9994, 0.9998, dot(d, uSun));
   oColor = vec4(c, 1.0);
 }`;
 

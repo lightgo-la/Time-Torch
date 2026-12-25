@@ -6,7 +6,12 @@
 #include "TTPedestrian.h"
 #include "TTPoliceOfficer.h"
 #include "TTShared.h"
+#include "TTMazeMission.h"
+#include "TTProfile.h"
+#include "TTStoryDirector.h"
 #include "TTWantedSystem.h"
+#include "TTZombie.h"
+#include "TTZombieLogic.h"
 
 ATTTrafficManager::ATTTrafficManager()
 {
@@ -255,6 +260,13 @@ ATTPedestrian* ATTTrafficManager::SpawnEjectedDriver(ATTVehicle* Vehicle, const 
 void ATTTrafficManager::PanicAround(const FVector& Location, float Radius)
 {
 	const float R2 = Radius * Radius;
+	for (const TWeakObjectPtr<ATTZombie>& Z : Walkers)
+	{
+		if (Z.IsValid() && FVector::DistSquared2D(Z->GetActorLocation(), Location) < R2)
+		{
+			Z->Alert(Location, false); // these come to the noise
+		}
+	}
 	for (const TWeakObjectPtr<ATTPedestrian>& Weak : Peds)
 	{
 		ATTPedestrian* Ped = Weak.Get();
@@ -283,11 +295,124 @@ int32 ATTTrafficManager::CountWitnesses(const FVector& Location, float Radius) c
 void ATTTrafficManager::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	if (const bool bWanted = GM && GM->Story && GM->Story->IsCityEmpty(); bWanted != bEmpty)
+	{
+		SetEmpty(bWanted);
+	}
+	const bool bZombies = GM && GM->Story && GM->Story->IsZombies();
+	if (!bZombies && !Walkers.IsEmpty())
+	{
+		ClearWalkers();
+	}
 	MaintainTimer -= DeltaSeconds;
 	if (MaintainTimer <= 0.f)
 	{
 		MaintainTimer = 1.f;
-		Maintain();
+		if (bZombies)
+		{
+			MaintainZombies();
+		}
+		else if (!bEmpty)
+		{
+			Maintain();
+		}
+	}
+}
+
+void ATTTrafficManager::ClearWalkers()
+{
+	for (const TWeakObjectPtr<ATTZombie>& W : Walkers)
+	{
+		if (W.IsValid())
+		{
+			W->Destroy();
+		}
+	}
+	Walkers.Reset();
+}
+
+void ATTTrafficManager::SetEmpty(bool bOn)
+{
+	bEmpty = bOn;
+	for (const TWeakObjectPtr<ATTPedestrian>& W : Peds)
+	{
+		if (W.IsValid())
+		{
+			W->Destroy();
+		}
+	}
+	Peds.Reset();
+	if (!bOn)
+	{
+		return;
+	}
+	for (int32 K = Cars.Num() - 1; K >= 0; --K)
+	{
+		ATTVehicle* V = Cars[K].Get();
+		if (V && V->HasAIDriver())
+		{
+			V->Destroy();
+			Cars.RemoveAtSwap(K);
+		}
+	}
+	// Cars that were left where they stopped.
+	int32 Left = 0;
+	for (int32 Attempt = 0; Attempt < 80 && Left < MaxParkedCars; ++Attempt)
+	{
+		const TTLogic::Node A(Rng.RandRange(0, TTLogic::GridLines - 1), Rng.RandRange(0, TTLogic::GridLines - 1));
+		const int32 D = Rng.RandRange(0, 3);
+		const TTLogic::Node B = TTLogic::Step(A, D);
+		if (TTLogic::IsValid(B))
+		{
+			const FVector At = TT::ToVector(TTLogic::LanePoint(A, B, Rng.FRandRange(0.25f, 0.75f), TTLogic::ParkOffset), 75.0);
+			Left += !IsNearPlayerView(At, 1200.f) && SpawnCarAt(At, static_cast<float>(TTLogic::DirYaw(D)), false) ? 1 : 0;
+		}
+	}
+}
+
+void ATTTrafficManager::MaintainZombies()
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const FVector P = PlayerLocation();
+	const bool bAway = !GM || GM->IsPlayerRespawning() || (GM->Mission && GM->Mission->IsInMaze(P));
+	for (int32 K = Walkers.Num() - 1; K >= 0; --K)
+	{
+		ATTZombie* Z = Walkers[K].Get();
+		if (Z && !Z->IsDead() && !bAway && FVector::Dist2D(Z->GetActorLocation(), P) < TTZombie::StreetLeaves)
+		{
+			continue;
+		}
+		if (Z && !Z->IsDead())
+		{
+			Z->Destroy();
+		}
+		Walkers.RemoveAtSwap(K);
+	}
+	if (bAway)
+	{
+		return;
+	}
+	const TTStory::Difficulty Skill = TTZombie::SkillFor(GM->Story->GetVault(), GM->Story->GetProfile()->Level);
+	for (int32 Attempt = 0, New = 0; Attempt < 60 && New < 3 && Walkers.Num() < TTZombie::InTheStreets; ++Attempt)
+	{
+		const std::vector<TTLogic::Vec2> Loop = TTLogic::BlockLoop(Rng.RandRange(0, TTLogic::Blocks - 1), Rng.RandRange(0, TTLogic::Blocks - 1));
+		const int32 C = Rng.RandRange(0, 3);
+		const FVector Loc = TT::ToVector(Loop[C] + (Loop[(C + 1) % 4] - Loop[C]) * Rng.FRandRange(0.1f, 0.9f), TTLogic::SidewalkHeight + 96.0);
+		const float Dist = FVector::Dist2D(Loc, P);
+		if (Dist < TTZombie::StreetNear || Dist > TTZombie::StreetFar || (Dist < 4500.f && CanPlayerSee(Loc)))
+		{
+			continue;
+		}
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
+		if (ATTZombie* Z = GetWorld()->SpawnActor<ATTZombie>(ATTZombie::StaticClass(), Loc, FRotator(0.f, Rng.FRandRange(0.f, 360.f), 0.f), Params))
+		{
+			Z->SetupInStreet(Walked % 4 == 3 ? TTWeapons::RobberType::Rusher : TTWeapons::RobberType::Thug, Skill, Walked);
+			++Walked;
+			++New;
+			Walkers.Add(Z);
+		}
 	}
 }
 

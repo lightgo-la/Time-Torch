@@ -87,6 +87,18 @@ namespace TTStory
 	/** Saves from the time of the five levels: each became the first step of its tier. */
 	inline int FromOldLevel(int Old) { return Old >= 0 && Old < TierCount ? Old * StepsPerTier : NormalLevel; }
 
+	/** What the walls of the maze are made of: another surface and another line of light on every tier. The pictures are T_Wall0 to T_Wall4. */
+	struct Walls { const char* Maze; double Light[3]; double Top[3]; };
+	inline const Walls& WallsFor(int L)
+	{
+		static const Walls All[TierCount] = {
+			{"a hedge maze", {1.0, 0.60, 0.16}, {0.10, 0.17, 0.05}},
+			{"a brick maze", {1.0, 0.45, 0.07}, {0.24, 0.21, 0.18}},
+			{"a mossy stone maze", {0.25, 1.0, 0.55}, {0.13, 0.14, 0.11}},
+			{"a steel maze", {1.0, 0.20, 0.05}, {0.05, 0.055, 0.06}},
+			{"an obsidian maze", {0.45, 0.35, 1.0}, {0.02, 0.02, 0.028}}};
+		return All[std::max(0, std::min(TierCount - 1, L / StepsPerTier))];
+	}
 	inline const Level& LevelFor(int L)
 	{
 		// The first step of every tier and the very last level; the steps between them are mixed.
@@ -110,8 +122,8 @@ namespace TTStory
 					"They shoot slowly and badly. More time, a faster torch and more recovery.",
 					"The game as it is meant to be played.",
 					"They share what they see and cut off your way. More dead ends.",
-					"Two vault guards and a crew that closes in while it shoots. What you switch off stays off after a rewind.",
-					"Giants, a squad of vault guards and hardly any recovery. What you switch off stays off after a rewind."};
+					"Two vault guards and a crew that closes in while it shoots. What you switch off stays off.",
+					"Giants, a squad of vault guards, hardly any recovery. What you switch off stays off."};
 				Words.reserve(2 * LevelCount); // the levels point into it
 				for (int L = 0; L < LevelCount; ++L)
 				{
@@ -147,7 +159,7 @@ namespace TTStory
 					const int Percent = (int)std::lround((X.Size - 1.0) * 100.0);
 					Words.push_back(std::string(Tiers[L / StepsPerTier]) + " " + std::to_string(L % StepsPerTier + 1));
 					X.Name = Words.back().c_str();
-					Words.push_back("Level " + std::to_string(L + 1) + " of " + std::to_string(LevelCount) + ": a maze of " + Side + " x " + Side + " with " + std::to_string(X.Robbers) + " to "
+					Words.push_back("Level " + std::to_string(L + 1) + " of " + std::to_string(LevelCount) + ": " + WallsFor(L).Maze + " of " + Side + " x " + Side + ", " + std::to_string(X.Robbers) + " to "
 						+ std::to_string(X.MaxRobbers) + " machines" + (Percent > 0 ? ", " + std::to_string(Percent) + "% larger than people. " : ". ") + About[L / StepsPerTier]);
 					X.Text = Words.back().c_str();
 				}

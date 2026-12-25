@@ -29,7 +29,7 @@ class TIMETORCH_API ATTRobber : public ATTHumanBase
 public:
 	ATTRobber();
 
-	void Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, ATTMazeMission* InMission, const TTStory::Difficulty& InSkill, int32 InNumber = 0);
+	virtual void Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, ATTMazeMission* InMission, const TTStory::Difficulty& InSkill, int32 InNumber = 0);
 
 	/** A machine that robs a shop in the city: it has no maze, stays near its place and also fights the police. */
 	void SetupInCity(TTWeapons::RobberType InType, ATTHeistQuest* InHeist, const TTStory::Difficulty& InSkill, int32 InNumber);
@@ -49,10 +49,22 @@ public:
 	/** Place in the crew of this maze. */
 	int32 GetNumber() const { return Number; }
 	bool IsHunting() const { return State == ETTRobberState::Hunt; }
+	TTWeapons::RobberType GetType() const { return Type; }
 
 protected:
 	virtual void BeginPlay() override;
 	virtual void OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled) override;
+
+	virtual const TTWeapons::RobberSpec& GetSpec() const { return TTWeapons::Robber(Type); }
+	/** The one that knows the player and speaks. */
+	virtual bool IsGuard() const { return Type == TTWeapons::RobberType::Boss; }
+	virtual float GetPatrolSpeed() const { return 170.f; }
+	/** What is heard and what is left behind. */
+	virtual void OnSeen();
+	virtual void OnLost();
+	virtual void OnStrike() {}
+	virtual void OnSwitchedOff();
+	virtual void DropLoot();
 
 	void TickPatrol(float DeltaSeconds);
 	void TickHunt(float DeltaSeconds);
@@ -71,7 +83,7 @@ protected:
 
 	virtual float GetAimPitch() const override { return AimPitch; }
 	/** Visor: the colour of the weapon while it patrols, red while it hunts, off when it is down. */
-	void UpdateLights();
+	virtual void UpdateLights();
 
 	FTimerHandle SendHomeTimer;
 	float AimPitch = 0.f;

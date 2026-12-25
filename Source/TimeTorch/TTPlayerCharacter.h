@@ -61,6 +61,8 @@ public:
 	bool Heal(float Amount);
 	/** Reward of the side quest: full health and one magazine for every weapon found. */
 	void Resupply();
+	/** What the player begins with; the battle royale leaves only the pistol. */
+	void ResetWeapons(bool bOnlyPistol);
 
 	/** Player controller currently driving this character, also while sitting in a vehicle. */
 	APlayerController* GetOwningPlayerController() const;

@@ -1,0 +1,372 @@
+// The mode BATTLE ROYALE. Match is a port of Source/TimeTorch/TTRoyaleLogic.h: centimetres, the middle of the city at (0, 0).
+// Tests/Web/royale.test.mjs compares whole matches with the C++ version. Royale below brings a match into the browser game.
+import {LEVELS, ROYALE, ROYALE_LINES} from './data.mjs';
+import {Rng, WEAPONS, forVault, clock} from './rules.mjs';
+import {CX, groundAt} from './city.mjs';
+
+const {stages: STAGES, kinds: KINDS, supplies: SUPPLIES, loot: LOOT, corners: CORNERS, beat: BEAT, first: FIRST} = ROYALE;
+export const NOBODY = -1, PLAYER = -2, RING = -3;
+const HALF = 24000, PITCH = 6000, WALL = 1100, EDGE = 900, BLOCKS = 8;
+const len = (x, y) => Math.sqrt(x * x + y * y);
+
+export const crowdFor = n => n === ROYALE.large ? ROYALE.large : ROYALE.small;
+export const cornerLine = k => -HALF + Math.trunc(k / 2) * PITCH + (k % 2 ? PITCH - EDGE : EDGE);
+export function nearestLine(v) {
+  let best = 0;
+  for (let k = 1; k < CORNERS; ++k) if (Math.abs(cornerLine(k) - v) < Math.abs(cornerLine(best) - v)) best = k;
+  return best;
+}
+const blockAt = v => Math.max(0, Math.min(BLOCKS - 1, Math.floor((v + HALF) / PITCH)));
+/** Can two people in the streets see each other? The inside of every block counts as a house. */
+export function sees(ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, i0 = blockAt(Math.min(ax, bx)), i1 = blockAt(Math.max(ax, bx)), j0 = blockAt(Math.min(ay, by)), j1 = blockAt(Math.max(ay, by));
+  for (let i = i0; i <= i1; ++i) for (let j = j0; j <= j1; ++j) {
+    let from = 0, to = 1, miss = false;
+    for (let axis = 0; axis < 2; ++axis) {
+      const p = axis ? ay : ax, v = axis ? dy : dx, low = -HALF + (axis ? j : i) * PITCH + WALL, high = low + PITCH - 2 * WALL;
+      if (Math.abs(v) < 1e-6) { miss ||= p <= low || p >= high; continue; }
+      const s = (low - p) / v, e = (high - p) / v;
+      from = Math.max(from, Math.min(s, e));
+      to = Math.min(to, Math.max(s, e));
+    }
+    if (!miss && from < to) return false;
+  }
+  return true;
+}
+
+const timeScale = crowd => crowd === ROYALE.large ? ROYALE.longer : 1;
+export const ringSeconds = crowd => STAGES.reduce((a, s) => a + (s.wait + s.close), 0) * timeScale(crowd);
+export function ringAt(time, crowd, [fx, fy]) {
+  const middle = r => [fx * (1 - r / FIRST), fy * (1 - r / FIRST)], ring = (radius, next, hurt, left, stage, closes) => ({radius, next, hurt, left, stage, closes, middle: middle(radius), nextMiddle: middle(next)});
+  let before = FIRST, t = Math.max(0, time);
+  for (let k = 0; k < STAGES.length; ++k) {
+    const s = STAGES[k], wait = s.wait * timeScale(crowd), close = s.close * timeScale(crowd);
+    if (t < wait + close) { const closes = t >= wait; return ring(closes ? before + (s.radius - before) * ((t - wait) / close) : before, s.radius, s.hurt, closes ? wait + close - t : wait - t, k, closes); }
+    t -= wait + close;
+    before = s.radius;
+  }
+  return ring(before, before, STAGES[STAGES.length - 1].hurt, 0, STAGES.length, false);
+}
+
+export function skillFor(level) {
+  const l = Math.max(0, Math.min(LEVELS.length - 1, level)), d = forVault(1, l);
+  return {...d, weight: 1.5 - 0.045 * l, truce: 14 - 0.25 * l, hearing: 2000 + 75 * l};
+}
+const MIX = [0, 1, 0, 2, 3, 0, 1, 0, 2, 0];
+export function typeFor(number, crowd, level) {
+  if (number < Math.trunc(LEVELS[level].elites * crowd / ROYALE.small)) return 4;
+  const t = MIX[number % 10];
+  return t === 0 && number * 7 % 48 < level ? 2 : t;
+}
+export const suppliesFor = (level, crowd) => Math.trunc((34 - Math.trunc(level / 2)) * (crowd === ROYALE.large ? 4 : 3) / 3);
+const seeded = seed => new Rng((Math.imul(seed, 2654435761) + 7) >>> 0);
+export function startFor(seed) {
+  const r = seeded(seed);
+  for (let k = 0; k < 3; ++k) r.next();
+  const i = 2 + r.range(CORNERS - 4), j = 2 + r.range(CORNERS - 4);
+  return [cornerLine(i), cornerLine(j)];
+}
+const other = k => k % 2 ? (k + 1 < CORNERS ? k + 1 : k - 1) : k > 0 ? k - 1 : k + 1;
+/** Hit chance of a machine at a distance in cm (TTWeapons::HitChance). */
+const hitChance = (s, distance) => distance > s.range ? 0 : s.accuracy * Math.max(0.3, Math.min(1, 1.2 - distance / s.range));
+
+/** One match. events: {what: shot | atPlayer | down | closes | ten | last | won, who, whom, hit}; the game reads and clears them. */
+export class Match {
+  constructor(seed, crowd, level, [sx, sy]) {
+    const r = this.rng = seeded(seed);
+    for (let k = 0; k < 4; ++k) r.next();
+    Object.assign(this, {crowd: crowdFor(crowd), level: Math.max(0, Math.min(LEVELS.length - 1, level)), time: 0, carry: 0, beats: 0, lastStage: -1, rivals: [], supplies: [], events: [], turns: [], playerOut: 0, place: 0, player: {x: sx, y: sy}, playerThere: true});
+    this.skill = skillFor(this.level);
+    const fi = r.range(5), fj = r.range(5);
+    this.final = [(fi - 2) * PITCH, (fj - 2) * PITCH];
+    this.ring = ringAt(0, this.crowd, this.final);
+    const free = [];
+    for (let k = 0; k < CORNERS * CORNERS; ++k) if (len(cornerLine(Math.trunc(k / CORNERS)) - sx, cornerLine(k % CORNERS) - sy) > 7000) free.push(k);
+    for (let n = 0; n < this.crowd; ++n) {
+      const pick = r.range(free.length), c = free[pick];
+      free[pick] = free[free.length - 1];
+      free.pop();
+      const type = typeFor(n, this.crowd, this.level), i = Math.trunc(c / CORNERS), j = c % CORNERS, [x, y] = this.spot(n, i, j), health = KINDS[type].health * this.skill.health;
+      this.rivals.push({number: n, type, x, y, gx: x, gy: y, fx: 1, fy: 0, speed: 0, health, maxHealth: health, i, j, backI: i, backJ: j, target: NOBODY, wait: r.unit() * 4, nextShot: 0, hurtAt: -99, heardUntil: -1, hx: 0, hy: 0,
+        rounds: WEAPONS[KINDS[type].gun].mag, out: 0, dead: false, held: false, seesPlayer: false});
+    }
+    this.alive = this.crowd;
+    const i = nearestLine(sx), j = nearestLine(sy);
+    for (let k = 0; k < suppliesFor(this.level, this.crowd); ++k) {
+      const a = k === 0 ? other(i) : k === 1 ? i : r.range(CORNERS), b = k === 0 ? j : k === 1 ? other(j) : r.range(CORNERS);
+      this.supplies.push({...SUPPLIES[k % 5], x: cornerLine(a), y: cornerLine(b)});
+    }
+  }
+  spot(n, i, j) { return [cornerLine(i) + (n % 5 - 2) * 45, cornerLine(j) + (Math.trunc(n / 5) % 5 - 2) * 45]; }
+  update(seconds) { for (this.carry += seconds; this.carry >= BEAT - 1e-9; this.carry -= BEAT) this.step(); }
+
+  /** Returns true when it goes down. by: a rival, PLAYER or RING. */
+  hurt(who, damage, by) {
+    const r = this.rivals[who];
+    if (r.dead || damage <= 0) return false;
+    r.health -= damage;
+    r.hurtAt = this.time;
+    if (r.health > 0) {
+      if (by !== RING && r.target !== by && (r.target === NOBODY || by === PLAYER)) {
+        if (r.target === NOBODY) r.nextShot = Math.max(r.nextShot, this.time + 0.5 * KINDS[r.type].reaction * this.skill.reaction);
+        r.target = by;
+      }
+      return false;
+    }
+    Object.assign(r, {health: 0, dead: true, speed: 0, target: NOBODY});
+    --this.alive;
+    if (by === PLAYER) ++this.playerOut; else if (by >= 0) ++this.rivals[by].out;
+    this.events.push({what: 'down', who, whom: by});
+    if (this.alive === 10) this.events.push({what: 'ten'});
+    if (this.alive === 1) this.events.push({what: 'last'});
+    if (this.alive === 0 && !this.place) { this.place = 1; this.events.push({what: 'won'}); }
+    return true;
+  }
+  playerFalls() { this.place ||= this.alive + 1; this.playerThere = false; }
+  noise(x, y) { for (const r of this.rivals) if (!r.dead && r.target === NOBODY && len(r.x - x, r.y - y) < this.skill.hearing) Object.assign(r, {hx: x, hy: y, heardUntil: this.time + 12}); }
+  stuck(who) { const r = this.rivals[who]; r.i = nearestLine(r.x); r.j = nearestLine(r.y); [r.gx, r.gy] = this.spot(who, r.i, r.j); r.heardUntil = -1; }
+  outside(x, y) { return len(x - this.ring.middle[0], y - this.ring.middle[1]) > this.ring.radius; }
+  /** cm to the next circle, 0 = is inside. */
+  wayToRing(x, y) { return Math.max(0, len(x - this.ring.nextMiddle[0], y - this.ring.nextMiddle[1]) - this.ring.next); }
+  planned() { const f = Math.max(0, 1 - this.time / ringSeconds(this.crowd)); return 1 + (this.crowd - 1) * f * (0.45 + 0.55 * f); }
+
+  step() {
+    this.time += BEAT;
+    ++this.beats;
+    const ring = this.ring = ringAt(this.time, this.crowd, this.final);
+    if (ring.closes && ring.stage !== this.lastStage) { this.lastStage = ring.stage; this.events.push({what: 'closes', who: ring.stage}); }
+    const plan = this.planned(), pace = this.alive < plan ? Math.max(0.05, 1 - 6 * (plan - this.alive) / plan) : Math.min(4, 1 + 6 * (this.alive - plan) / plan);
+    this.rivals.forEach((r, k) => {
+      if (r.dead) return;
+      if (this.outside(r.x, r.y) && this.hurt(k, ring.hurt * BEAT, RING)) return;
+      if (this.time - r.hurtAt > 8) r.health = Math.min(r.maxHealth, r.health + 4 * BEAT);
+      if ((this.beats + k) % 4 === 0) this.look(r);
+      if (r.target !== NOBODY && !(r.target >= 0 ? !this.rivals[r.target].dead : this.playerThere)) r.target = NOBODY;
+      if (r.target !== NOBODY) this.fight(r, pace); else this.walk(r);
+      if (!r.held && r.speed > 0) {
+        const dx = r.gx - r.x, dy = r.gy - r.y, d = len(dx, dy), go = r.speed * BEAT;
+        if (d <= go) { r.x = r.gx; r.y = r.gy; } else { r.x += dx * (go / d); r.y += dy * (go / d); }
+      }
+    });
+  }
+  placeOf(who) { return who === PLAYER ? this.player : this.rivals[who]; }
+  look(r) {
+    if (this.time < this.skill.truce) return;
+    const range = KINDS[r.type].sight * this.skill.sight, before = r.target;
+    let least = 1e12, best = NOBODY;
+    const look = (who, weight) => {
+      const o = this.placeOf(who), dx = o.x - r.x, dy = o.y - r.y, d = len(dx, dy), counts = d * weight * (who === before ? 0.7 : 1);
+      if (d > range || counts >= least) return;
+      if (who !== before && d > 700 && dx * r.fx + dy * r.fy < 0.2 * d) return;
+      if (who === PLAYER && r.held ? !r.seesPlayer : !sees(r.x, r.y, o.x, o.y)) return;
+      least = counts;
+      best = who;
+    };
+    if (this.playerThere) look(PLAYER, this.skill.weight);
+    for (const o of this.rivals) if (!o.dead && o !== r) look(o.number, 1);
+    if (best === NOBODY && before === PLAYER && this.playerThere) Object.assign(r, {hx: this.player.x, hy: this.player.y, heardUntil: this.time + 6});
+    r.target = best;
+    if (best !== NOBODY && best !== before) r.nextShot = Math.max(r.nextShot, this.time + KINDS[r.type].reaction * this.skill.reaction);
+  }
+  fight(r, pace) {
+    const s = KINDS[r.type], w = WEAPONS[s.gun], o = this.placeOf(r.target), dx = o.x - r.x, dy = o.y - r.y, d = len(dx, dy);
+    if (d > 1) { r.fx = dx * (1 / d); r.fy = dy * (1 / d); }
+    const wanted = !w.mag ? 110 : r.type === 1 ? 600 : s.range * 0.8;
+    r.speed = 0;
+    if (this.outside(r.x, r.y)) { [r.gx, r.gy] = this.spot(r.number, r.i, r.j); this.next(r, true); } else if (d > wanted) {
+      r.gx = o.x; r.gy = o.y;
+      r.speed = s.run * this.skill.speed;
+      r.i = nearestLine(r.x);
+      r.j = nearestLine(r.y);
+    }
+    if (this.time < r.nextShot || this.time < this.skill.truce || d > (w.mag ? s.range : ROYALE.blade)) return;
+    if (r.target === PLAYER && w.mag && !this.mayShoot(r.number)) return;
+    if (w.mag && r.rounds <= 0) { r.rounds = w.mag; r.nextShot = this.time + w.reload * Math.max(0.6, this.skill.cadence); return; }
+    if (w.mag) --r.rounds;
+    r.nextShot = this.time + w.interval * this.skill.cadence * (w.mag ? 2.5 * (0.8 + 0.5 * this.rng.unit()) : 1);
+    if (r.target === PLAYER) { this.events.push({what: 'atPlayer', who: r.number, whom: PLAYER}); return; }
+    const chance = Math.min(0.95, hitChance(s, d) * this.skill.accuracy * pace), whom = r.target;
+    let damage = 0;
+    for (let p = 0; p < w.pellets; ++p) if (this.rng.unit() < chance) damage += w.damage * s.damage * this.skill.damage * 1.5;
+    this.events.push({what: 'shot', who: r.number, whom, hit: damage > 0});
+    if (damage > 0) this.hurt(whom, damage, r.number);
+  }
+  mayShoot(who) {
+    this.turns = this.turns.filter(t => !(t.until < this.time || this.rivals[t.who].dead || this.rivals[t.who].target !== PLAYER));
+    if (this.turns.some(t => t.who === who)) return true;
+    if (this.turns.length >= this.skill.shooters) return false;
+    this.turns.push({who, until: this.time + 2.2});
+    return true;
+  }
+  hurrySpeed(r) { return Math.min(760, KINDS[r.type].run * this.skill.speed); }
+  walk(r) {
+    const {nextMiddle: [mx, my], next} = this.ring, hurry = len(r.x - mx, r.y - my) > next || r.heardUntil > this.time;
+    if (r.wait > 0 && !hurry) { r.wait -= BEAT; r.speed = 0; return; }
+    const dx = r.gx - r.x, dy = r.gy - r.y, d = len(dx, dy);
+    if (d < 80) {
+      r.speed = 0;
+      if (!hurry && this.rng.unit() < 0.3) { r.wait = 0.5 + this.rng.unit() * 3; return; }
+      this.next(r, hurry);
+      return;
+    }
+    r.fx = dx * (1 / d); r.fy = dy * (1 / d);
+    r.speed = hurry ? this.hurrySpeed(r) : 240;
+  }
+  /** The next corner: into the next circle, towards a noise, or anywhere inside but not back. */
+  next(r, hurry) {
+    const {nextMiddle: [mx, my], next} = this.ring, out = len(r.x - mx, r.y - my) > next;
+    let i = r.i, j = r.j;
+    if (out || r.heardUntil > this.time) {
+      const tx = (out ? mx : r.hx) - cornerLine(i), ty = (out ? my : r.hy) - cornerLine(j);
+      if (Math.abs(tx) > 1000 && (Math.abs(ty) <= 1000 || this.rng.range(2) === 0)) i += tx > 0 ? 1 : -1;
+      else if (Math.abs(ty) > 1000) j += ty > 0 ? 1 : -1;
+      else r.heardUntil = -1;
+    } else for (let t = 0; t < 6; ++t) {
+      const w = this.rng.range(4), a = r.i + (w === 0) - (w === 1), b = r.j + (w === 2) - (w === 3);
+      if (a < 0 || b < 0 || a >= CORNERS || b >= CORNERS || (a === r.backI && b === r.backJ && t < 4) || len(cornerLine(a) - mx, cornerLine(b) - my) > next * 0.95) continue;
+      i = a; j = b;
+      break;
+    }
+    i = Math.max(0, Math.min(CORNERS - 1, i));
+    j = Math.max(0, Math.min(CORNERS - 1, j));
+    Object.assign(r, {backI: r.i, backJ: r.j, i, j});
+    [r.gx, r.gy] = this.spot(r.number, i, j);
+    r.speed = hurry ? this.hurrySpeed(r) : 240;
+  }
+}
+
+// ---- the result --------------------------------------------------------------------------------
+
+export const rankFor = (place, crowd) => place <= 0 ? 0 : place === 1 ? 4 : place * 10 <= crowd ? 3 : place * 3 <= crowd ? 2 : 1;
+export const scoreFor = (place, crowd, out, level) => Math.trunc(LEVELS[level].score * (crowd === ROYALE.large ? 1.5 : 1) * (Math.trunc(2000 * (crowd + 1 - Math.max(1, place)) / crowd) + 100 * out + (place === 1 ? 1000 : 0)));
+export const royaleText = r => `${r.place === 1 ? `I was the last one standing out of ${r.crowd + 1}` : `I took place ${r.place} out of ${r.crowd + 1}`} in the battle royale on ${LEVELS[r.level].name}: ${r.out} switched off, ${clock(r.seconds)}, ${r.score} points. Can you beat that? #TimeTorch`;
+/** moment: open, ring, ten, last, won or out. */
+export const royaleLines = (moment, turn) => { const all = ROYALE_LINES[moment]; return all[turn % all.length]; };
+
+// ---- in the game -------------------------------------------------------------------------------
+
+const X = cm => cm / 100 + CX, Y = cm => cm / 100, turn = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * Math.min(1, share);
+
+/** The match around the player: whoever is near walks around things and really looks; the others are only moved by the rules. */
+export class Royale {
+  constructor(game, crowd, makeMachine) {
+    const start = startFor(game.seed);
+    Object.assign(this, {game, near: [], choose: 0, burn: 0, said: {}, over: false});
+    this.match = new Match(game.seed, crowd, game.level, start);
+    this.start = [X(start[0]), Y(start[1])];
+    this.bodies = this.match.rivals.map(r => {
+      const m = makeMachine(X(r.x), Y(r.y), r.number, r.type);
+      return Object.assign(m, {rival: r.number, street: true, z: groundAt(X(r.x), Y(r.y)), stuck: 0, aside: 0});
+    });
+    game.things = this.match.supplies.map(s => ({kind: s.kind, weapon: s.weapon, amount: s.amount, x: X(s.x), y: Y(s.y)}));
+  }
+  get alive() { return this.match.alive; }
+  get ring() { const r = this.match.ring; return {x: X(r.middle[0]), y: Y(r.middle[1]), radius: r.radius / 100, nextX: X(r.nextMiddle[0]), nextY: Y(r.nextMiddle[1]), next: r.next / 100, left: r.left, closes: r.closes, stage: r.stage}; }
+  /** Metres to the next circle, and the point where it begins. */
+  way() {
+    const p = this.game.player, r = this.ring, dx = p.x - r.nextX, dy = p.y - r.nextY, d = Math.hypot(dx, dy);
+    return d <= r.next ? {far: 0} : {far: d - r.next, x: r.nextX + dx / d * (r.next - 4), y: r.nextY + dy / d * (r.next - 4)};
+  }
+  outside() { const p = this.game.player; return this.match.outside((p.x - CX) * 100, p.y * 100); }
+  say(moment) { const n = this.said[moment] = (this.said[moment] ?? -1) + 1; this.game.tell('radio', {lines: royaleLines(moment, n), interrupt: moment !== 'ring'}); }
+  noise(x, y) { this.match.noise((x - CX) * 100, y * 100); }
+  /** The player or a car of the player hits one of them. */
+  hurt(m, damage) { return this.match.hurt(m.rival, damage, PLAYER); }
+
+  update(dt) {
+    const g = this.game, p = g.player, M = this.match;
+    if (!this.over) { M.player = {x: (p.x - CX) * 100, y: p.y * 100}; M.playerThere = !p.dead; }
+    if ((this.choose -= dt) <= 0) {
+      this.choose = 0.5;
+      const range = ROYALE.body / 100, far = m => Math.hypot(m.x - p.x, m.y - p.y);
+      this.near = this.bodies.filter(m => !m.dead && far(m) < range).sort((a, b) => far(a) - far(b)).slice(0, ROYALE.bodies);
+      for (const m of this.bodies) M.rivals[m.rival].held = false;
+      for (const m of this.near) M.rivals[m.rival].held = true;
+    }
+    for (const m of this.near) if (!m.dead && (m.sightIn -= dt) <= 0) {
+      m.sightIn = 0.2;
+      M.rivals[m.rival].seesPlayer = !p.dead && Math.hypot(m.x - p.x, m.y - p.y) < m.spec.sight * m.skill.sight && g.walls.sees(m.x, m.y, 1.5 * m.size, p.x, p.y, 1.2);
+    }
+    M.update(dt);
+    for (const m of this.bodies) if (!m.dead) this.move(m, M.rivals[m.rival], dt);
+    for (const e of M.events.splice(0)) this.happened(e);
+    this.bodies = this.bodies.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); return false; });
+    if (this.over) return;
+    if (!p.dead && this.outside() && (this.burn += dt) >= 0.5) {
+      const r = this.ring;
+      g.hurtPlayer(M.ring.hurt * this.burn, {x: 2 * p.x - r.x, y: 2 * p.y - r.y});
+      this.burn = 0;
+      if (g.real - (this.warned ?? -9) > 4) { this.warned = g.real; g.say('OUTSIDE THE RING - RUN', 2, 'bad'); }
+    }
+    if (p.dead) { M.playerFalls(); this.end(); }
+  }
+  body(number) { return this.bodies.find(m => m.rival === number) || null; }
+  move(m, r, dt) {
+    const g = this.game, p = g.player, was = m.hunting;
+    m.speed = 0;
+    m.health = r.health;
+    m.hunting = r.target === PLAYER;
+    if (m.hunting && !was) g.tell('alert', {x: m.x, y: m.y});
+    const o = r.target >= 0 ? this.body(r.target) : m.hunting ? p : null, d = o ? Math.hypot(o.x - m.x, o.y - m.y) : 0;
+    m.aiming = !!o && !m.blade && d < m.spec.range;
+    if (o) { m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt); m.pitch = Math.atan2(1.2 - 1.4 * m.size, Math.max(1, d)); }
+    if (!r.held) {
+      // By the rules only, smoothly from one step to the next.
+      const x = X(r.x), y = Y(r.y), k = Math.min(1, 12 * dt), dx = (x - m.x) * k, dy = (y - m.y) * k;
+      m.x += dx; m.y += dy;
+      m.speed = Math.min(8, Math.hypot(dx, dy) / dt);
+      if (!o && r.speed) m.yaw = turn(m.yaw, Math.atan2(r.gy - r.y, r.gx - r.x), 10 * dt);
+    } else if (r.speed > 0) {
+      let x = X(r.gx), y = Y(r.gy);
+      if ((m.aside -= dt) > 0) { const a = Math.atan2(y - m.y, x - m.x) + m.bend; x = m.x + Math.cos(a) * 3; y = m.y + Math.sin(a) * 3; }
+      g.walk(m, x, y, dt, Math.min(7.6, r.speed / 100), !o);
+      // Something in the way: around it, and after a while back to the pavement.
+      if (m.speed < 0.35 * r.speed / 100) { m.stuck += dt; if (m.stuck > 0.5 && m.aside <= 0) { m.aside = 0.8; m.bend = (m.bend || 1) > 0 ? -1.2 : 1.2; } if (m.stuck > 2.5) { m.stuck = 0; this.match.stuck(m.rival); } } else m.stuck = Math.max(0, m.stuck - dt);
+      r.x = (m.x - CX) * 100;
+      r.y = m.y * 100;
+    }
+    m.z += (groundAt(m.x, m.y) - m.z) * Math.min(1, 12 * dt);
+    m.walked += m.speed * dt;
+  }
+  happened(e) {
+    const g = this.game, p = g.player, m = this.body(e.who);
+    switch (e.what) {
+      case 'atPlayer':
+        if (!m || p.dead) return;
+        m.mag = 99;
+        g.attack(m, Math.hypot(p.x - m.x, p.y - m.y));
+        break;
+      case 'shot': {
+        const o = this.body(e.whom), far = m && Math.hypot(m.x - p.x, m.y - p.y);
+        if (!m || !o || far > 160) return;
+        m.shotAt = g.time;
+        if (m.blade) { g.tell('slash', {x: m.x, y: m.y}); return; }
+        const a = Math.atan2(o.y - m.y, o.x - m.x), from = [m.x + Math.cos(a) * 0.6, m.y + Math.sin(a) * 0.6, 1.35 * m.size + m.z], off = () => e.hit ? 0 : (Math.random() - 0.5) * 2.4;
+        g.tell('shot', {weapon: m.spec.gun, x: from[0], y: from[1], z: from[2]});
+        if (far < 110) { const to = [o.x + off(), o.y + off(), 1.2 + off() / 2]; g.tell('tracer', {from, to}); if (e.hit) { o.hitAt = g.time; g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-Math.cos(a), -Math.sin(a), 0.2], machine: true}); } }
+        break;
+      }
+      case 'down': {
+        if (!m) return;
+        Object.assign(m, {dead: true, deadAt: g.time, aiming: false, hunting: false, speed: 0});
+        g.tell('down', {x: m.x, y: m.y, size: m.size});
+        g.things.push({...LOOT[m.type], x: m.x, y: m.y, until: g.time + 90});
+        if (e.whom === PLAYER) g.say(`${this.match.playerOut} SWITCHED OFF - ${this.alive} LEFT`, 1.6, 'good');
+        break;
+      }
+      case 'closes': g.say('THE RING IS CLOSING', 3); g.tell('unlocked'); if (e.who < 3) this.say('ring'); break;
+      case 'ten': g.say('TEN RIVALS LEFT', 2.5); this.say('ten'); break;
+      case 'last': g.say('ONE LEFT', 2.5); this.say('last'); break;
+      case 'won': if (!this.over) { this.say('won'); this.end(); } break;
+    }
+  }
+  end() {
+    const g = this.game, M = this.match, {place, crowd, playerOut: out, level} = M, r = {royale: true, place, crowd, out, level, seconds: M.time, rank: rankFor(place, crowd), score: scoreFor(place, crowd, out, level)};
+    this.over = true;
+    this.result = r;
+    g.state = 'complete';
+    g.doneAt = g.time;
+    if (place > 1) { g.say(`PLACE ${place} OF ${crowd + 1}`, 4, 'bad'); this.say('out'); }
+    g.tell('royale', r);
+  }
+}

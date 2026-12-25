@@ -17,7 +17,10 @@
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
+#include "TTRoyale.h"
+#include "TTShareLogic.h"
 #include "TTRobber.h"
+#include "TTZombieLogic.h"
 #include "TTWantedSystem.h"
 #include "TTVehicle.h"
 
@@ -61,6 +64,7 @@ void ATTStoryDirector::BeginPlay()
 	{
 		Tracks[I] = Loop(Names[I]);
 	}
+	StillCity = Loop(TEXT("M_Still"));
 	Ambience = Loop(TEXT("A_City"));
 	VaultAir = Loop(TEXT("A_Vault"));
 	ApplySettings();
@@ -76,6 +80,20 @@ void ATTStoryDirector::EndPlay(const EEndPlayReason::Type Reason)
 }
 
 bool ATTStoryDirector::IsExplorer() const { return Profile && Profile->IsExplorer(); }
+bool ATTStoryDirector::IsZombies() const { return Profile && Profile->IsZombies(); }
+bool ATTStoryDirector::IsRoyale() const { return Profile && Profile->IsRoyale(); }
+
+FString FTTResult::Title() const
+{
+	return !bRoyale ? FString::Printf(TEXT("VAULT %d SECURED"), Vault) : Place == 1 ? FString(TEXT("LAST ONE STANDING")) : FString::Printf(TEXT("PLACE %d OF %d"), Place, Crowd + 1);
+}
+
+std::string FTTResult::ShareWords() const
+{
+	const double Whole = FMath::RoundToDouble(Seconds);
+	return bRoyale ? TTRoyale::ShareText(Place, Crowd, Level, Out, TTShare::Clock(Whole), Score) : TTShare::Text(Vault, Level, Whole, Rank, Score);
+}
+
 int32 ATTStoryDirector::GetVault() const { return Profile ? Profile->GetVault() : 1; }
 
 void ATTStoryDirector::ShowTitle()
@@ -110,11 +128,14 @@ void ATTStoryDirector::StartGame()
 	{
 		ApplyMode();
 		Queue.Reset();
-		if (Profile->VaultsCleared == 0)
+		if (Profile->VaultsCleared == 0 && !IsRoyale())
 		{
 			Say(TTStory::Moment::Intro);
 		}
-		Say(TTStory::Moment::VaultOpen);
+		if (!IsRoyale())
+		{
+			Say(TTStory::Moment::VaultOpen);
+		}
 	}
 	StartLesson(Profile->bTutorialDone ? TTStory::Lesson::Done : TTStory::Lesson::Look);
 }
@@ -166,12 +187,17 @@ void ATTStoryDirector::ApplySettings()
 
 void ATTStoryDirector::Say(TTStory::Moment Moment, bool bInterrupt)
 {
+	Speak(TTZombie::LinesFor(IsZombies(), Moment, GetVault(), IsExplorer(), Said[static_cast<int32>(Moment)]++), bInterrupt);
+}
+
+void ATTStoryDirector::Speak(const std::vector<TTStory::Line>& Lines, bool bInterrupt)
+{
 	if (bInterrupt)
 	{
 		Queue.Reset();
 		LineLeft = FMath::Min(LineLeft, 0.1f);
 	}
-	for (const TTStory::Line& L : TTStory::Lines(Moment, GetVault(), IsExplorer(), Said[static_cast<int32>(Moment)]++))
+	for (const TTStory::Line& L : Lines)
 	{
 		const TTHero::Spoken S = TTHero::Say(L, TCHAR_TO_UTF8(*Profile->HeroName), Profile->bMan);
 		Queue.Add({UTF8_TO_TCHAR(S.Id.c_str()), UTF8_TO_TCHAR(S.Speaker.c_str()), UTF8_TO_TCHAR(S.Text.c_str())});
@@ -259,7 +285,7 @@ void ATTStoryDirector::StartLesson(TTStory::Lesson Next)
 	}
 	Lesson = Next;
 	Deeds = TTStory::Deeds();
-	bLessonUnsaid = *TTStory::SpokenFor(Next).Id != 0;
+	bLessonUnsaid = *TTStory::SpokenFor(Next).Id != 0 && (!IsZombies() || TTZombie::IsSpoken(Next));
 	LessonAge = 0.f;
 }
 
@@ -381,7 +407,8 @@ void ATTStoryDirector::OnSecured(float Seconds, float Par, int32 RobbersSent, in
 	Result.Rewinds = Rewinds;
 	Result.Rank = TTStory::RankFor(Seconds, Par, Rewinds);
 	Result.Score = TTStory::ScoreFor(Result.Vault, Seconds, Par, RobbersSent, Rewinds, Result.Level);
-	Result.bBestScore = Result.Score > Profile->BestScore;
+	Result.bZombies = IsZombies();
+	Result.bBestScore = !Result.bZombies && Result.Score > Profile->BestScore;
 	ResultLeft = 9.f;
 
 	Say(TTStory::Moment::Secured, true);
@@ -390,13 +417,17 @@ void ATTStoryDirector::OnSecured(float Seconds, float Par, int32 RobbersSent, in
 		Say(TTStory::Moment::Ending);
 	}
 	Profile->TotalScore += Result.Score;
-	Profile->BestScore = FMath::Max(Profile->BestScore, Result.Score);
-	Profile->BestSeconds = Profile->BestSeconds <= 0.f ? Seconds : FMath::Min(Profile->BestSeconds, Seconds);
-	Profile->BestRank = FMath::Max(Profile->BestRank, static_cast<uint8>(Result.Rank));
-	if (Profile->LevelRanks.IsValidIndex(Result.Level))
+	if (!Result.bZombies)
 	{
-		uint8& Best = Profile->LevelRanks[Result.Level];
-		Best = FMath::Max(Best, static_cast<uint8>(Result.Rank));
+		// The best results belong to the heist: more zombies than machines would give more points.
+		Profile->BestScore = FMath::Max(Profile->BestScore, Result.Score);
+		Profile->BestSeconds = Profile->BestSeconds <= 0.f ? Seconds : FMath::Min(Profile->BestSeconds, Seconds);
+		Profile->BestRank = FMath::Max(Profile->BestRank, static_cast<uint8>(Result.Rank));
+		if (Profile->LevelRanks.IsValidIndex(Result.Level))
+		{
+			uint8& Best = Profile->LevelRanks[Result.Level];
+			Best = FMath::Max(Best, static_cast<uint8>(Result.Rank));
+		}
 	}
 	++Profile->VaultsCleared;
 	Profile->Save();
@@ -407,6 +438,42 @@ void ATTStoryDirector::OnSecured(float Seconds, float Par, int32 RobbersSent, in
 	if (GM && GM->Effects)
 	{
 		GM->Effects->Play2D(TEXT("S_Win"), 0.9f);
+	}
+}
+
+void ATTStoryDirector::OnMatchBegins()
+{
+	ResultLeft = 0.f;
+	Rewinds = 0;
+	Torch = TTStory::Torch();
+}
+
+void ATTStoryDirector::OnMatchOver(int32 Place, int32 Crowd, int32 Out, int32 Level, float Seconds)
+{
+	Result = FTTResult();
+	Result.bRoyale = true;
+	Result.Place = Place;
+	Result.Crowd = Crowd;
+	Result.Out = Out;
+	Result.Level = Level;
+	Result.Seconds = Seconds;
+	Result.Rank = TTRoyale::RankFor(Place, Crowd);
+	Result.Score = TTRoyale::ScoreFor(Place, Crowd, Out, Level);
+	ResultLeft = 30.f; // until the menu opens
+	const int32 Slot = Profile->RoyaleSlot(Crowd, Level);
+	if (Profile->RoyaleScores.IsValidIndex(Slot) && Profile->RoyalePlaces.IsValidIndex(Slot))
+	{
+		Result.bBestScore = Result.Score > Profile->RoyaleScores[Slot];
+		Profile->RoyaleScores[Slot] = FMath::Max(Profile->RoyaleScores[Slot], Result.Score);
+		uint8& Best = Profile->RoyalePlaces[Slot];
+		Best = static_cast<uint8>(Best == 0 ? Place : FMath::Min<int32>(Best, Place));
+	}
+	Profile->TotalScore += Result.Score;
+	Profile->Save();
+	ATTGameMode* GM = GameMode();
+	if (GM && GM->Effects)
+	{
+		GM->Effects->Play2D(Place == 1 ? TEXT("S_Win") : TEXT("S_Rewind"), 0.9f);
 	}
 }
 
@@ -459,7 +526,7 @@ void ATTStoryDirector::OnHeistWon()
 
 const FTTResult* ATTStoryDirector::GetShareable() const
 {
-	return Result.Vault > 0 && !Profile->bAskAge ? &Result : nullptr;
+	return (Result.Vault > 0 || Result.bRoyale) && !Profile->bAskAge ? &Result : nullptr;
 }
 
 bool ATTStoryDirector::IsHunted() const
@@ -485,7 +552,9 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 	const APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
 	const bool bVault = bStarted && Pawn && GM->Mission && GM->Mission->IsInMaze(Pawn->GetActorLocation(), 400.f);
 	VaultMix = FMath::FInterpConstantTo(VaultMix, bVault ? 1.f : 0.f, RealSeconds, 0.6f);
-	const TTStory::Track Now = Music.Update(RealSeconds, bVault, bStarted && IsHunted(), bVault && GM->Mission->IsCarryingBox());
+	// The fewer rivals are left in a battle royale, the closer it gets.
+	const int32 Left = bStarted && GM && GM->Royale && GM->Royale->IsRunning() ? GM->Royale->GetMatch().Alive : 1000;
+	const TTStory::Track Now = Music.Update(RealSeconds, bVault || Left <= 10, bStarted && IsHunted(), (bVault && GM->Mission->IsCarryingBox()) || Left <= 3);
 	// The radio comes first.
 	const float Duck = GetLine() ? 0.55f : 1.f;
 	auto Set = [this](UAudioComponent* C, float Volume)
@@ -507,9 +576,15 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 		const TTStory::Track T = static_cast<TTStory::Track>(I);
 		const bool bOn = Tracks[static_cast<int32>(Now)] ? T == Now : T == (bVault ? TTStory::Track::Vault : TTStory::Track::City);
 		Mix[I] = FMath::FInterpConstantTo(Mix[I], bOn ? 1.f : 0.f, RealSeconds, Now == TTStory::Track::Chase || Now == TTStory::Track::Escape ? 1.6f : 0.6f);
-		Set(Tracks[I], Profile->MusicVolume * Mix[I] * Duck * static_cast<float>(TTStory::LoudnessOf(T)));
+		const float Volume = Profile->MusicVolume * Mix[I] * Duck * static_cast<float>(TTStory::LoudnessOf(T));
+		const bool bStill = T == TTStory::Track::City && StillCity && IsZombies();
+		Set(Tracks[I], bStill ? 0.f : Volume);
+		if (T == TTStory::Track::City)
+		{
+			Set(StillCity, bStill ? Volume : 0.f);
+		}
 	}
-	Set(Ambience, 0.45f * (1.f - VaultMix * 0.8f));
+	Set(Ambience, IsZombies() ? 0.f : 0.45f * (1.f - VaultMix * 0.8f));
 	Set(VaultAir, 0.5f * VaultMix);
 }
 
@@ -588,6 +663,10 @@ void ATTStoryDirector::Tick(float DeltaSeconds)
 		}
 	}
 	ResultLeft -= RealSeconds;
+	if (ATTGameMode* GM = GameMode(); GM && GM->Environment)
+	{
+		GM->Environment->SetNight(IsZombies());
+	}
 	UpdateTorch(RealSeconds);
 	if (bStarted)
 	{

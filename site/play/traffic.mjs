@@ -120,6 +120,7 @@ export class Traffic {
     this.force = 0;
     this.quietUntil = 0;   // for the radio line
     this.spawnParked();
+    if (game.empty) { this.spawnLeft(); return; }
     for (let k = 0; k < LIMITS.cars; ++k) this.spawnCar(false, 'traffic', 30, 1e9);
     for (let k = 0; k < LIMITS.people; ++k) this.spawnPerson(false, 4, 1e9);
     for (let k = 0; k < LIMITS.patrol; ++k) this.spawnPerson(true, 20, 1e9);
@@ -148,6 +149,17 @@ export class Traffic {
     for (const [to, t, d] of [[west, 0.3, 2], [west, 0.52, 2], [west, 0.74, 2], [south, 0.4, 3]]) this.cars.push(new Car(...C.lanePoint(mid, to, t, C.PARK), Math.atan2(C.DIR[d][1], C.DIR[d][0]), false));
     // One stands ready on the ground in front of the gate, for the way back.
     this.cars.push(new Car(-12.5, 9, Math.PI / 2, false));
+  }
+  /** The modes ZOMBIES and BATTLE ROYALE: cars stand where they stopped, nobody else is there. */
+  spawnLeft() {
+    for (let k = 0, left = 0; k < 80 && left < LIMITS.parked; ++k) {
+      const a = Math.floor(Math.random() * C.LINES * C.LINES), d = Math.floor(Math.random() * 4), b = C.step(a, d);
+      if (b < 0) continue;
+      const [x, y] = C.lanePoint(a, b, rand(0.25, 0.75), C.PARK);
+      if (!this.free(x, y, 6)) continue;
+      this.cars.push(new Car(x, y, Math.atan2(C.DIR[d][1], C.DIR[d][0]), false));
+      ++left;
+    }
   }
   spawnCar(police, mode, least, most, quarter = -1) {
     const p = this.game.player;
@@ -209,12 +221,12 @@ export class Traffic {
   update(dt) {
     const g = this.game, p = g.player;
     if (p.x > 30 && !this.level) return;
-    if ((this.keep -= dt) <= 0) { this.keep = 1; this.maintain(); }
+    if (!g.empty && (this.keep -= dt) <= 0) { this.keep = 1; this.maintain(); }
     for (const c of this.cars) if (!c.player) this.think(c, dt);
     for (const c of this.cars) if (c.fast > 0.01 || c.throttle || Math.abs(c.spin) > 0.01 || c.player) c.drive(dt);
     this.collide();
     for (const o of this.people) this.walk(o, dt);
-    this.police(dt);
+    if (!g.empty) this.police(dt);
   }
 
   // ---- drivers ---------------------------------------------------------------------------------
@@ -487,7 +499,7 @@ export class Traffic {
 
   report(crime, x, y) {
     const g = this.game;
-    if (g.explorer || g.respawn > 0 || g.maze.inside(x, y, 3) || g.heist.excuses(crime, x, y)) return;
+    if (g.explorer || g.empty || g.respawn > 0 || g.maze.inside(x, y, 3) || g.heist.excuses(crime, x, y)) return;
     const near = (o, r) => Math.hypot(o.x - x, o.y - y) < r;
     const seen = this.people.some(o => !o.down && near(o, o.cop ? 50 : 40)) || this.cars.some(c => c.police && c.driver && near(c, 50)), level = C.applyCrime(this.level, crime, seen);
     if (level > this.level) {

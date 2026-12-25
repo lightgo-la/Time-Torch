@@ -101,10 +101,27 @@ void ATTEnvironment::BeginPlay()
 	}
 }
 
+void ATTEnvironment::SetNight(bool bOn)
+{
+	if (bNight == bOn)
+	{
+		return;
+	}
+	bNight = bOn;
+	Sun->SetRelativeRotation(bOn ? FRotator(-9.f, 38.f, 0.f) : FRotator(-27.f, 38.f, 0.f));
+	Sun->SetIntensity(bOn ? 1.1f : 9.f);
+	Sun->SetLightColor(bOn ? FLinearColor(0.75f, 0.62f, 0.42f) : FLinearColor(FColor(255, 226, 190)));
+	SkyLight->SetIntensity(bOn ? 1.5f : 2.3f);
+	Fog->SetFogDensity(bOn ? 0.05f : 0.011f);
+	Fog->SetFogHeightFalloff(bOn ? 0.06f : 0.11f);
+	Fog->SetFogInscatteringColor(bOn ? FLinearColor(0.035f, 0.045f, 0.035f) : FLinearColor(0.09f, 0.11f, 0.15f));
+	Fog->SetDirectionalInscatteringColor(bOn ? FLinearColor(0.12f, 0.08f, 0.03f) : FLinearColor(0.5f, 0.3f, 0.14f));
+}
+
 void ATTEnvironment::SetTorch(float Glow, bool bCalm)
 {
 	FPostProcessSettings& S = PostProcess->Settings;
-	const float Colour = FMath::Lerp(1.06f, 0.5f, Glow);
+	const float Colour = FMath::Lerp(bNight ? 0.72f : 1.06f, 0.5f, Glow);
 	S.ColorSaturation = FVector4(Colour, Colour, Colour, 1.f);
 	S.VignetteIntensity = FMath::Lerp(0.32f, bCalm ? 0.5f : 0.72f, Glow);
 	S.ColorGainHighlights = FMath::Lerp(FVector4(1.04f, 1.f, 0.95f, 1.f), FVector4(1.22f, 1.f, 0.74f, 1.f), Glow);

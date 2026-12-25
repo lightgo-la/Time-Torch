@@ -354,6 +354,10 @@ export function pose(o) {
     const t = o.torch, w = tips[-1][2].map((v, k) => mix(v, [0.36, -0.26, 1.42 + bob][k], t));
     tips[-1] = [tips[-1][0], joint(tips[-1][0], w, 0.28, 0.258, [0.1, -0.7, -0.8]), w];
   }
+  if (o.reach > 0) for (const s of [-1, 1]) { // a zombie stretches out its arms and strikes with them
+    const sway = Math.sin((o.time || 0) * 2.3 + s) * 0.03, w = tips[s][2].map((v, k) => mix(v, [0.50 + 0.06 * kick, s * (0.13 - 0.05 * kick), 1.36 + bob + sway + s * 0.03 - 0.22 * kick][k], o.reach));
+    tips[s] = [tips[s][0], joint(tips[s][0], w, 0.28, 0.258, [0, s * 0.4, -1]), w];
+  }
   if (o.phone) { const w = [0.10, 0.15, 1.56 + bob]; tips[1] = [tips[1][0], joint(tips[1][0], w, 0.28, 0.258, [0.5, 0.25, -1]), w]; }
   for (const s of [-1, 1]) { const [a, b, c] = tips[s], f = boneFrame(b, c); out.push(boneFrame(a, b), f, [...f.slice(0, 9), ...c]); }
   return {bones: out, gun, left: tips[-1][2], right: tips[1][2], head, chest};

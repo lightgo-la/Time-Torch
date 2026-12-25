@@ -24,6 +24,8 @@ foreach ($Dir in 'Voices', 'Sounds') {
     robocopy (Join-Path $Root $Dir) (Join-Path $WorkDir $Dir) *.wav /MIR /XD raw /NJH /NJS /NDL /NP
     if ($LASTEXITCODE -ge 8) { throw "robocopy $Dir failed ($LASTEXITCODE)" }
 }
+robocopy (Join-Path $Root 'Textures') (Join-Path $WorkDir 'Textures') T_*.png /MIR /XD raw /NJH /NJS /NDL /NP
+if ($LASTEXITCODE -ge 8) { throw "robocopy Textures failed ($LASTEXITCODE)" }
 # Web holds the cloned signalling server in the work folder, so never delete extras there.
 robocopy (Join-Path $Root 'Web') (Join-Path $WorkDir 'Web') /E /XD PixelStreamingInfrastructure /NJH /NJS /NDL /NP
 if ($LASTEXITCODE -ge 8) { throw "robocopy Web failed ($LASTEXITCODE)" }

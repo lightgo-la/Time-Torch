@@ -71,7 +71,7 @@ void ATTRobber::Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, 
 	Type = InType;
 	Home = InHome;
 	Mission = InMission;
-	const TTWeapons::RobberSpec& Spec = TTWeapons::Robber(Type);
+	const TTWeapons::RobberSpec& Spec = GetSpec();
 	MaxHealth = static_cast<float>(Spec.Health * Skill.Health);
 	Health = MaxHealth;
 	RoundsInMag = TTWeapons::Spec(Spec.Gun).MagSize;
@@ -81,7 +81,7 @@ void ATTRobber::Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, 
 	// Harder levels send darker machines; the vault guards are black and gold.
 	const bool bBoss = Type == TTWeapons::RobberType::Boss;
 	PlateColor = bBoss ? FLinearColor(0.035f, 0.035f, 0.04f) : FLinearColor(0.42f, 0.44f, 0.47f) * static_cast<float>(FMath::Clamp(1.45 - 0.75 * Skill.Health, 0.12, 1.0));
-	if (bBoss && !bBossBody)
+	if (bBoss && bAndroid && !bBossBody)
 	{
 		bBossBody = true;
 		DressAsMachine();
@@ -147,7 +147,7 @@ void ATTRobber::OpenFire()
 		return;
 	}
 	Alert(Post, Number == 0);
-	NextShotTime = Now() + static_cast<float>(TTWeapons::Robber(Type).ReactionSeconds * Skill.Reaction) * FMath::FRandRange(0.8f, 1.6f);
+	NextShotTime = Now() + static_cast<float>(GetSpec().ReactionSeconds * Skill.Reaction) * FMath::FRandRange(0.8f, 1.6f);
 }
 
 APawn* ATTRobber::FindPrey(float& OutDistance) const
@@ -182,7 +182,7 @@ APawn* ATTRobber::FindPrey(float& OutDistance) const
 
 void ATTRobber::TickCity(float DeltaSeconds)
 {
-	const TTWeapons::RobberSpec& Spec = TTWeapons::Robber(Type);
+	const TTWeapons::RobberSpec& Spec = GetSpec();
 	SightTimer -= DeltaSeconds;
 	if (SightTimer <= 0.f)
 	{
@@ -231,7 +231,7 @@ bool ATTRobber::CanSeeTarget(const APawn* Target, float& OutDistance) const
 	const FVector Eye = GetActorLocation() + FVector(0.f, 0.f, 60.f * GetActorScale3D().Z);
 	const FVector Aim = Target->GetActorLocation() + FVector(0.f, 0.f, 30.f);
 	OutDistance = static_cast<float>(FVector::Dist(Eye, Aim));
-	const TTWeapons::RobberSpec& Spec = TTWeapons::Robber(Type);
+	const TTWeapons::RobberSpec& Spec = GetSpec();
 	if (OutDistance > Spec.SightRange * Skill.Sight)
 	{
 		return false;
@@ -276,10 +276,10 @@ void ATTRobber::UpdatePerception()
 		if (bFirstSight)
 		{
 			// Reaction time before the first shot, then call the others.
-			NextShotTime = FMath::Max(NextShotTime, Now() + static_cast<float>(TTWeapons::Robber(Type).ReactionSeconds * Skill.Reaction));
+			NextShotTime = FMath::Max(NextShotTime, Now() + static_cast<float>(GetSpec().ReactionSeconds * Skill.Reaction));
 			Alert(LastKnown, true);
 		}
-		if (Type == TTWeapons::RobberType::Boss && GM->Story)
+		if (IsGuard() && GM->Story)
 		{
 			GM->Story->OnGuard(false);
 		}
@@ -310,7 +310,7 @@ void ATTRobber::StopHunting()
 {
 	State = ETTRobberState::Patrol;
 	PathPoints.Reset();
-	GetCharacterMovement()->MaxWalkSpeed = 170.f;
+	GetCharacterMovement()->MaxWalkSpeed = GetPatrolSpeed();
 	UpdateLights();
 }
 
@@ -325,15 +325,14 @@ void ATTRobber::Alert(const FVector& Where, bool bRadioOthers)
 	if (!bWasHunting)
 	{
 		UpdateLights();
-		if (ATTEffects* FX = bRadioOthers ? ATTEffects::Get(this) : nullptr)
+		if (bRadioOthers)
 		{
-			FX->Play(TEXT("S_BotAlert"), GetActorLocation(), 0.6f, FMath::FRandRange(0.9f, 1.1f));
-			FX->Call(TEXT("B_Seen"), 4, GetActorLocation(), 6.f);
+			OnSeen();
 		}
 	}
 	LastKnown = Where;
 	LastSeenTime = FMath::Max(LastSeenTime, Now());
-	GetCharacterMovement()->MaxWalkSpeed = static_cast<float>(FMath::Min(760.0, TTWeapons::Robber(Type).RunSpeed * Skill.Speed));
+	GetCharacterMovement()->MaxWalkSpeed = static_cast<float>(FMath::Min(760.0, GetSpec().RunSpeed * Skill.Speed));
 	RepathTimer = 0.f;
 	if (bRadioOthers && Mission.IsValid())
 	{
@@ -434,7 +433,7 @@ void ATTRobber::TickPatrol(float DeltaSeconds)
 				FMath::Clamp(Home.J + FMath::RandRange(-Radius, Radius), 0, Maze.H - 1));
 		}
 		SetPathTo(M->CellWorld(Goal));
-		GetCharacterMovement()->MaxWalkSpeed = 170.f;
+		GetCharacterMovement()->MaxWalkSpeed = GetPatrolSpeed();
 	}
 }
 
@@ -442,7 +441,7 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 {
 	ATTGameMode* GM = ATTGameMode::Get(this);
 	APawn* Target = GM ? GM->GetPlayerPawn() : nullptr;
-	const TTWeapons::RobberSpec& Spec = TTWeapons::Robber(Type);
+	const TTWeapons::RobberSpec& Spec = GetSpec();
 
 	if (Target && bTargetVisible && TargetDistance <= Spec.FireRange)
 	{
@@ -478,10 +477,7 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 	if (bArrived && Now() - LastSeenTime > 10.f)
 	{
 		// Lost them: go back to patrolling around home.
-		if (ATTEffects* FX = ATTEffects::Get(this))
-		{
-			FX->Call(TEXT("B_Lost"), 2, GetActorLocation(), 12.f);
-		}
+		OnLost();
 		StopHunting();
 		PatrolWait = 1.f;
 	}
@@ -489,7 +485,7 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 
 void ATTRobber::Attack(APawn* Target, float Distance)
 {
-	const TTWeapons::RobberSpec& RSpec = TTWeapons::Robber(Type);
+	const TTWeapons::RobberSpec& RSpec = GetSpec();
 	const TTWeapons::WeaponSpec& WSpec = TTWeapons::Spec(RSpec.Gun);
 	UWorld* World = GetWorld();
 	const float Damage = static_cast<float>(WSpec.Damage * RSpec.DamageScale * Skill.Damage);
@@ -500,6 +496,7 @@ void ATTRobber::Attack(APawn* Target, float Distance)
 		if (Distance <= WSpec.Range)
 		{
 			NextShotTime = Now() + static_cast<float>(WSpec.Interval * Skill.Cadence);
+			OnStrike();
 			FHitResult Hit;
 			Hit.ImpactPoint = Target->GetActorLocation();
 			UGameplayStatics::ApplyPointDamage(Target, Damage, GetActorForwardVector(), Hit, GetController(), this, UDamageType::StaticClass());
@@ -584,12 +581,7 @@ void ATTRobber::Die(AController* Killer)
 	bWantsAimPose = false;
 	Gun->SetVisibility(false);
 	UpdateLights();
-	if (ATTEffects* FX = ATTEffects::Get(this))
-	{
-		FX->Play(TEXT("S_BotDown"), GetActorLocation(), 0.8f, FMath::FRandRange(0.9f, 1.1f));
-		FX->Call(TEXT("B_Down"), 2, GetActorLocation(), 15.f);
-		FX->Impact(GetActorLocation() + FVector(0.f, 0.f, 30.f), GetActorForwardVector(), false);
-	}
+	OnSwitchedOff();
 	// Nothing is left lying around: the torch sends the machine back to its own time.
 	GetWorldTimerManager().SetTimer(SendHomeTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
 	{
@@ -602,8 +594,53 @@ void ATTRobber::Die(AController* Killer)
 	}), 1.6f, false);
 	SetLifeSpan(6.f);
 
-	// Drop loot: ammo for the robber's gun (which also unlocks it), or a medkit.
-	const TTWeapons::Weapon W = TTWeapons::Robber(Type).Gun;
+	DropLoot();
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story && IsGuard())
+	{
+		GM->Story->OnGuard(true);
+	}
+	if (ATTMazeMission* M = Mission.Get())
+	{
+		M->OnRobberKilled(this);
+	}
+	if (AController* C = GetController())
+	{
+		C->UnPossess();
+		C->Destroy();
+	}
+}
+
+void ATTRobber::OnSeen()
+{
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(TEXT("S_BotAlert"), GetActorLocation(), 0.6f, FMath::FRandRange(0.9f, 1.1f));
+		FX->Call(TEXT("B_Seen"), 4, GetActorLocation(), 6.f);
+	}
+}
+
+void ATTRobber::OnLost()
+{
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Call(TEXT("B_Lost"), 2, GetActorLocation(), 12.f);
+	}
+}
+
+void ATTRobber::OnSwitchedOff()
+{
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(TEXT("S_BotDown"), GetActorLocation(), 0.8f, FMath::FRandRange(0.9f, 1.1f));
+		FX->Call(TEXT("B_Down"), 2, GetActorLocation(), 15.f);
+		FX->Impact(GetActorLocation() + FVector(0.f, 0.f, 30.f), GetActorForwardVector(), false);
+	}
+}
+
+/** Ammo for its gun (which also unlocks it), or a medkit. */
+void ATTRobber::DropLoot()
+{
+	const TTWeapons::Weapon W = GetSpec().Gun;
 	const FVector Drop = GetActorLocation() + FVector(0.f, 0.f, 50.f - 90.f * GetActorScale3D().Z);
 	if (W == TTWeapons::Weapon::Knife)
 	{
@@ -617,18 +654,5 @@ void ATTRobber::Die(AController* Killer)
 		{
 			ATTPickup::SpawnPickup(GetWorld(), Drop + FVector(90.f, 0.f, 0.f), ETTPickupKind::Health, W, 60, 120.f);
 		}
-	}
-	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story && Type == TTWeapons::RobberType::Boss)
-	{
-		GM->Story->OnGuard(true);
-	}
-	if (ATTMazeMission* M = Mission.Get())
-	{
-		M->OnRobberKilled(this);
-	}
-	if (AController* C = GetController())
-	{
-		C->UnPossess();
-		C->Destroy();
 	}
 }

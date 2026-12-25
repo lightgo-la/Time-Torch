@@ -16,6 +16,8 @@
 #include "TTPlayerCharacter.h"
 #include "TTProfile.h"
 #include "TTRobber.h"
+#include "TTZombie.h"
+#include "TTZombieLogic.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
 #include "TTVehicle.h"
@@ -95,6 +97,26 @@ void ATTMazeMission::BuildStaticGeometry()
 	Shutter->RegisterComponent();
 	AddInstanceComponent(Shutter);
 	UpdateShutter();
+}
+
+void ATTMazeMission::DressWalls()
+{
+	BuildStaticGeometry();
+	const int32 Tier = FMath::Clamp(Level / TTStory::StepsPerTier, 0, TTStory::TierCount - 1);
+	if (!WallLayer || !CapLayer || !TrimLayer || WallTier == Tier)
+	{
+		return;
+	}
+	WallTier = Tier;
+	const TTStory::Walls& Walls = TTStory::WallsFor(Level);
+	auto Color = [](const double (&C)[3]) { return FLinearColor(static_cast<float>(C[0]), static_cast<float>(C[1]), static_cast<float>(C[2])); };
+	UMaterialInterface* Surface = TTArt::Material(*FString::Printf(TEXT("M_Wall%d"), Tier));
+	WallLayer->SetMaterial(0, Surface);
+	TTArt::FFinish Light;
+	Light.Emissive = 2.2f;
+	TrimLayer->SetMaterial(0, TTArt::Make(this, TEXT("M_Solid"), Color(Walls.Light), Light));
+	// A hedge has leaves on top as well.
+	CapLayer->SetMaterial(0, Tier == 0 ? Surface : TTArt::Make(this, TEXT("M_Solid"), Color(Walls.Top), {Tier < 3 ? 0.85f : 0.4f, Tier < 3 ? 0.f : 0.6f}));
 }
 
 void ATTMazeMission::UpdateShutter()
@@ -252,7 +274,9 @@ void ATTMazeMission::Populate()
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	const int32 Vault = GM && GM->Story ? GM->Story->GetVault() : 1;
 	Job = TTStory::JobFor(Vault);
-	TokensTotal = Job.Keys + Job.Pieces;
+	// During a battle royale the vault stays shut: no coin, no machines, nothing to find.
+	const bool bSleeps = GM && GM->Story && GM->Story->IsRoyale();
+	TokensTotal = bSleeps ? 0 : Job.Keys + Job.Pieces;
 	TokensTaken = 0;
 	bBoxTaken = false;
 	GateEnd = 0.f;
@@ -283,8 +307,10 @@ void ATTMazeMission::Populate()
 	}
 
 	// The crew.
-	const bool bExplorer = GM && GM->Story && GM->Story->IsExplorer();
-	const std::vector<TTWeapons::RobberType> Roster = bExplorer ? std::vector<TTWeapons::RobberType>() : TTStory::Crew(Vault, Level);
+	const bool bExplorer = GM && GM->Story && (GM->Story->IsExplorer() || bSleeps);
+	const bool bZombies = GM && GM->Story && GM->Story->IsZombies();
+	const std::vector<TTWeapons::RobberType> Roster = bExplorer ? std::vector<TTWeapons::RobberType>() : bZombies ? TTZombie::Horde(Vault, Level) : TTStory::Crew(Vault, Level);
+	const TTStory::Difficulty Skill = bZombies ? TTZombie::SkillFor(Vault, Level) : TTStory::ForVault(Vault, Level);
 	const std::vector<TTMaze::Cell> Spots = TTMaze::PlaceRobbers(Maze, static_cast<int>(Roster.size()), CurrentSeed);
 	RobbersTotal = static_cast<int32>(FMath::Min(Spots.size(), Roster.size()));
 	for (size_t K = 0; K < Spots.size() && K < Roster.size(); ++K)
@@ -294,10 +320,10 @@ void ATTMazeMission::Populate()
 			continue;
 		}
 		const FVector Loc = CellWorld(Spots[K]);
-		ATTRobber* R = World->SpawnActor<ATTRobber>(ATTRobber::StaticClass(), Loc, FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f), Params);
+		ATTRobber* R = World->SpawnActor<ATTRobber>(bZombies ? ATTZombie::StaticClass() : ATTRobber::StaticClass(), Loc, FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f), Params);
 		if (R)
 		{
-			R->Setup(Roster[K], Spots[K], this, TTStory::ForVault(Vault, Level), static_cast<int32>(K));
+			R->Setup(Roster[K], Spots[K], this, Skill, static_cast<int32>(K));
 			Robbers.Add(R);
 		}
 	}
@@ -306,7 +332,7 @@ void ATTMazeMission::Populate()
 	{
 		Stops.push_back(Maze.Box); // any order
 	}
-	Par = static_cast<float>(TTStory::ParSeconds(TTStory::TourSteps(Maze, Stops, &Maze.Box), RobbersTotal, Level, TokensTotal));
+	Par = static_cast<float>(TTStory::ParSeconds(TTStory::TourSteps(Maze, Stops, &Maze.Box), bZombies ? TTStory::ForVault(Vault, Level).Robbers : RobbersTotal, Level, TokensTotal));
 
 	// Supplies in dead ends.
 	struct FSupply { ETTPickupKind Kind; TTWeapons::Weapon Weapon; int32 Amount; };
@@ -333,7 +359,7 @@ void ATTMazeMission::Populate()
 	}
 	State = ETTMissionState::GoToMaze;
 	RunStart = 0.f;
-	if (Box)
+	if (Box && !bSleeps)
 	{
 		Box->SetAvailable(true); // last: it may be touched at once
 	}
@@ -347,6 +373,7 @@ void ATTMazeMission::StartRun(uint32 Seed)
 	Maze = TTStory::MazeFor(Seed, Level);
 	SeenCells.Init(false, Maze.W * Maze.H);
 	SentHome.Reset();
+	DressWalls();
 	BuildWalls();
 	BuildGarden();
 	Populate();
@@ -524,7 +551,7 @@ void ATTMazeMission::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	ATTGameMode* GM = ATTGameMode::Get(this);
 	const APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
-	if (!Pawn || GM->IsPlayerRespawning())
+	if (!Pawn || GM->IsPlayerRespawning() || (GM->Story && GM->Story->IsRoyale()))
 	{
 		return;
 	}
@@ -687,7 +714,7 @@ void ATTMazeMission::OnRobberKilled(ATTRobber* Robber)
 	{
 		if (ATTGameMode* GM = ATTGameMode::Get(this))
 		{
-			GM->ShowMessage(TEXT("ALL GUARD MACHINES ARE DOWN"), 2.5f, FLinearColor(0.6f, 1.f, 0.6f));
+			GM->ShowMessage(GM->Story && GM->Story->IsZombies() ? TEXT("THE MAZE IS QUIET") : TEXT("ALL GUARD MACHINES ARE DOWN"), 2.5f, FLinearColor(0.6f, 1.f, 0.6f));
 		}
 	}
 }
@@ -768,7 +795,7 @@ void ATTMazeMission::AlertRobbers(const FVector& Where, float Radius, const ATTR
 		LastAnnounce = Now();
 		if (ATTGameMode* GM = ATTGameMode::Get(this))
 		{
-			GM->ShowMessage(TEXT("THE MACHINES HAVE DETECTED YOU"), 2.f, FLinearColor(1.f, 0.3f, 0.2f));
+			GM->ShowMessage(GM->Story && GM->Story->IsZombies() ? TEXT("THEY HAVE NOTICED YOU") : TEXT("THE MACHINES HAVE DETECTED YOU"), 2.f, FLinearColor(1.f, 0.3f, 0.2f));
 		}
 	}
 }

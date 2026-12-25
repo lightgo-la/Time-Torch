@@ -15,7 +15,7 @@ if (-not $Root) { $Root = Get-BuildRoot $WorkDir }
 $Content = Join-Path $Root 'Content'
 $Art = Join-Path $Root 'Scripts\art'
 
-$Inputs = @(Get-ChildItem $Art -Filter *.py) + @('Voices', 'Sounds' | ForEach-Object { Get-ChildItem (Join-Path $Root $_) -Filter *.wav -ErrorAction SilentlyContinue }) + @(Get-Item $PSCommandPath)
+$Inputs = @(Get-ChildItem $Art -Filter *.py) + @(Get-ChildItem (Join-Path $Root 'Textures') -Filter T_*.png) + @('Voices', 'Sounds' | ForEach-Object { Get-ChildItem (Join-Path $Root $_) -Filter *.wav -ErrorAction SilentlyContinue }) + @(Get-Item $PSCommandPath)
 $Stamp = (($Inputs | Sort-Object Name | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash }) -join '') + (Get-EngineBranch $EngineDir)
 $StampFile = Join-Path $Content 'TT\made_by.txt'
 if (-not $Force -and (Test-Path $StampFile) -and ((Get-Content $StampFile -Raw).Trim() -eq $Stamp)) { Write-Host 'Assets are up to date.'; return }

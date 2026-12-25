@@ -14,6 +14,7 @@
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
+#include "TTRoyale.h"
 #include "TTStoryDirector.h"
 #include "TTTrafficManager.h"
 #include "TTVehicle.h"
@@ -70,6 +71,7 @@ void ATTGameMode::StartPlay()
 	Story = GetWorld()->SpawnActor<ATTStoryDirector>(ATTStoryDirector::StaticClass(), FTransform::Identity, Params);
 	Mission = GetWorld()->SpawnActor<ATTMazeMission>(ATTMazeMission::StaticClass(), FTransform::Identity, Params);
 	Heist = GetWorld()->SpawnActor<ATTHeistQuest>(ATTHeistQuest::StaticClass(), FTransform::Identity, Params);
+	Royale = GetWorld()->SpawnActor<ATTRoyale>(ATTRoyale::StaticClass(), FTransform::Identity, Params);
 	Super::StartPlay();
 	StartTime = GetWorld()->GetTimeSeconds();
 }
@@ -142,6 +144,11 @@ void ATTGameMode::OnGateShut()
 
 void ATTGameMode::OnPlayerDown(ATTPlayerCharacter* Player)
 {
+	if (Royale && Royale->IsOn())
+	{
+		Royale->OnPlayerDown(); // one life
+		return;
+	}
 	// Already on the way back (the gate was shut a moment ago): that counts once.
 	if (City && !IsPlayerRespawning())
 	{
@@ -162,7 +169,7 @@ void ATTGameMode::OnPlayerDown(ATTPlayerCharacter* Player)
 void ATTGameMode::RestartVault()
 {
 	ATTPlayerCharacter* Player = GetPlayerCharacter();
-	if (!Player || !Mission || IsPlayerRespawning() || Player->IsDead() || Mission->GetState() == ETTMissionState::Complete)
+	if (!Player || !Mission || IsPlayerRespawning() || Player->IsDead() || Mission->GetState() == ETTMissionState::Complete || (Royale && Royale->IsOn()))
 	{
 		return;
 	}

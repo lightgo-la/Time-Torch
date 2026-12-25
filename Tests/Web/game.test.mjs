@@ -172,3 +172,67 @@ test('the vault guard speaks once per vault, before it is switched off and after
   }
   assert.ok(heard > 0, 'somebody met the guard');
 });
+
+test('ZOMBIES: the first vaults are won, nobody shoots at the player, and nobody else is in the city', () => {
+  for (const level of [0, 5, 10]) {
+    const game = new Game({level, seed: 4242, zombies: true}), all = play(game, 2400, secured(2)), done = all.find(e => e.type === 'secured');
+    assert.ok(done, LEVELS[level].name);
+    assert.ok(all.every(e => e.type !== 'shot' || e.own) && all.some(e => e.type === 'down' && e.zombie), 'bare hands');
+    assert.ok(all.every(e => e.type !== 'message' || !/MACHINE|ROBBER/.test(e.text)), 'the words fit');
+    console.log(`  ${LEVELS[level].name}: ${done.seconds.toFixed(0)} s of ${done.par.toFixed(0)} s, ${done.sent} of ${done.crew} zombies, ${done.rewinds} rewinds`);
+  }
+  assert.ok(new Game({zombies: true, explorer: true}).zombies === false, 'explorer mode comes first');
+});
+
+test('ZOMBIES: in the maze the light of the torch calls who is near, also behind a wall', () => {
+  const game = new Game({level: 5, seed: 9, zombies: true}), m = game.machines.find(o => o.type === 0 && !o.post), p = game.player;
+  for (const o of game.machines) if (o !== m) o.dead = true;
+  // The next cell behind a wall.
+  const at = game.maze.at(m.x, m.y), d = [0, 1, 2, 3].find(k => !(game.maze.open[at] >> k & 1));
+  assert.ok(d !== undefined);
+  [p.x, p.y] = [m.x + [4.2, 0, -4.2, 0][d], m.y + [0, 4.2, 0, -4.2][d]];
+  m.wait = 99;
+  for (let k = 0; k < 40; ++k) game.update(1 / 40, STILL);
+  assert.ok(!m.hunting, 'in the dark nobody comes');
+  for (let k = 0; k < 40; ++k) game.update(1 / 40, {...STILL, torch: true});
+  assert.ok(m.hunting, 'the light is seen');
+});
+
+test('ZOMBIES: in the city they come up around the player, follow a shot, strike, and cannot reach into a car', () => {
+  const game = new Game({level: 5, seed: 9, zombies: true, place: 'city', lesson: LESSONS.length}), p = game.player, run = (s, input = STILL) => { for (let t = 0; t < s; t += 1 / 40) game.update(1 / 40, input); };
+  run(8);
+  assert.ok(game.streets.walkers.length >= 8 && game.streets.walkers.length <= 14, String(game.streets.walkers.length));
+  assert.ok(!game.traffic.people.length && game.traffic.cars.length > 8 && game.traffic.cars.every(c => !c.driver && !c.police), 'nobody drives or walks');
+  const m = game.streets.walkers[0];
+  m.x = p.x + 6; m.y = p.y; m.z = p.z; m.yaw = 0;
+  game.streets.call(p.x, p.y, 35);
+  assert.ok(m.hunting);
+  run(5);
+  assert.ok(p.health < p.maxHealth, 'it strikes');
+  game.traffic.report('murder', p.x, p.y);
+  assert.equal(game.traffic.level, 0, 'no police');
+  const car = game.traffic.nearest() || game.traffic.cars[0];
+  [p.x, p.y] = [car.x, car.y + 2];
+  game.traffic.take(car);
+  const health = p.health = 100;
+  for (const o of game.streets.walkers.slice(0, 4)) Object.assign(o, {x: car.x + 1, y: car.y + 1.6, hunting: true, known: {x: car.x, y: car.y}});
+  run(4);
+  assert.ok(p.car && p.health >= health, 'safe in the car');
+  run(20, {...STILL, forward: 1});
+  assert.ok(game.streets.walkers.every(o => Math.hypot(o.x - p.x, o.y - p.y) < 111), 'who is left behind goes');
+  // Back to the heist and to the maze.
+  game.setMode(false, false);
+  assert.ok(!game.zombies && !game.streets.walkers.length && game.traffic.people.length > 20 && game.machines.every(o => !o.zombie));
+  game.setMode(true, true);
+  assert.ok(!game.zombies && !game.machines.length);
+});
+
+test('ZOMBIES: the largest horde on the largest level runs much faster than real time', () => {
+  const game = new Game({level: 24, vault: 9, seed: 3, zombies: true}), t = performance.now();
+  for (const m of game.machines) { m.hunting = true; m.known = {x: 60, y: 0}; }
+  Object.assign(game.player, {x: game.maze.x(game.maze.box), y: game.maze.y(game.maze.box), health: 1e9});
+  for (let k = 0; k < 400; ++k) game.update(1 / 40, STILL);
+  const used = performance.now() - t;
+  console.log(`  ${game.crewSize} zombies: 10 s in ${used.toFixed(0)} ms`);
+  assert.ok(used < 4000);
+});

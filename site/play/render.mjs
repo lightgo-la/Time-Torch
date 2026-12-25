@@ -1,19 +1,20 @@
-// Draws a Game with WebGL 2. No library and no picture files: every surface is calculated.
+// Draws a Game with WebGL 2. No library; every surface is calculated except the walls of the maze (wall/, made by Scripts/walls.py).
 import {CELL, WALL_HEIGHT, Rng} from './rules.mjs';
+import {LEVELS, WALLS} from './data.mjs';
 import {APRON} from './walls.mjs';
 import * as C from './city.mjs';
 import * as S from './shaders.mjs';
 import {buildBodies} from './bodies.mjs';
 import {buildProps} from './shapes.mjs';
 import {MODELS} from './traffic.mjs';
-import {MESHES, Scene, Props, Crowd, ROW, ROWS, GLOWS, made, frame, put, drawPlayer, drawPerson, drawMachine, drawCoin, drawCase, drawThing} from './figures.mjs';
+import {MESHES, Scene, Props, Crowd, ROW, ROWS, GLOWS, made, frame, put, drawPlayer, drawPerson, drawZombie, drawMachine, drawCoin, drawCase, drawThing} from './figures.mjs';
 
 const unit = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const SUN = unit([-0.42, -0.5, 0.76]);
 const SHADOW = 2048, SHADOW_HALF = 36, SHADOW_DEEP = 400, FAR_HALF = 210, FAR_STEP = 14, NEAR = 0.1, FAR = 1700;
-const KIND = {wall: 0, paving: 1, apron: 2, grass: 3, dark: 4, trim: 5, land: 6, plain: 7, street: 8, block: 9, sand: 10, sea: 11};
+const KIND = {wall: 0, paving: 1, apron: 2, grass: 3, dark: 4, trim: 5, land: 6, plain: 7, street: 8, block: 9, sand: 10, sea: 11, top: 12};
 const CHUNK = CELL * 8;
 /** How far the things of the street are drawn, and their radius. */
 const REACH = {lamp: [190, 8], bin: [55, 1], hydrant: [70, 1], busstop: [130, 3], bench: [70, 1.5], cross: [400, 2], canopy: [300, 6], band: [400, 8], hedge: [110, 1.8], planter: [120, 1.5], signal: [200, 7], unit: [200, 2], tank: [420, 5]};
@@ -98,7 +99,7 @@ export class Renderer {
     }
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error('Shader: ' + p.parts.map(s => gl.getShaderInfoLog(s)).join('\n') + gl.getProgramInfoLog(p));
-    const u = {}, units = {uShadowMap: 0, uNoise: 1, uMaze: 2, uImage: 3, uBloom: 4, uShadowFarMap: 5, uBones: 6};
+    const u = {}, units = {uShadowMap: 0, uNoise: 1, uMaze: 2, uImage: 3, uBloom: 4, uShadowFarMap: 5, uBones: 6, uWall: 7, uRelief: 8};
     gl.useProgram(p);
     for (let k = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; k < n; ++k) {
       const name = gl.getActiveUniform(p, k).name.replace('[0]', '');
@@ -153,6 +154,33 @@ export class Renderer {
     const more = gl.getExtension('EXT_texture_filter_anisotropic');
     if (more) gl.texParameterf(gl.TEXTURE_2D, more.TEXTURE_MAX_ANISOTROPY_EXT, 8);
     return t;
+  }
+
+  /** The walls of a tier. Until its picture is there they are concrete. */
+  dress(tier) {
+    if (this.tier === tier) return;
+    this.tier = tier;
+    this.dressed = 0;
+    const image = new Image();
+    image.onload = () => {
+      if (this.tier !== tier) return;
+      const gl = this.gl, n = image.width, more = gl.getExtension('EXT_texture_filter_anisotropic'), part = document.createElement('canvas');
+      part.width = part.height = n;
+      // Colour above, relief below.
+      this.pictures = [0, 1].map(k => {
+        part.getContext('2d').drawImage(image, 0, -k * n);
+        const t = this.pictures?.[k] || gl.createTexture();
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, part);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        this.sampling(gl.LINEAR, gl.REPEAT, gl.LINEAR_MIPMAP_LINEAR);
+        if (more) gl.texParameterf(gl.TEXTURE_2D, more.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+        return t;
+      });
+      this.dressed = tier + 1;
+    };
+    image.src = new URL(`wall/${tier}.jpg`, import.meta.url).href;
   }
 
   // ---- meshes ----------------------------------------------------------------------------------
@@ -303,6 +331,7 @@ export class Renderer {
   setMaze(game) {
     const gl = this.gl, maze = game.maze, b = new Builder(), half = maze.size * CELL / 2, far = maze.size * CELL, north = game.walls.north, side = C.SIDE;
     this.maze = maze;
+    this.dress(Math.floor(game.level * WALLS.length / LEVELS.length));
     gl.bindTexture(gl.TEXTURE_2D, this.mazeTexture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, maze.size, maze.size, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, maze.open);
@@ -313,7 +342,7 @@ export class Renderer {
       if (w.kind === 'bollard') { b.box(w.x0, w.y0, 0, w.x1, w.y1, w.h, KIND.dark); b.box(w.x0 - 0.01, w.y0 - 0.01, w.h - 0.16, w.x1 + 0.01, w.y1 + 0.01, w.h - 0.1, KIND.trim); continue; }
       b.box(w.x0, w.y0, 0, w.x1, w.y1, w.h, w.kind === 'kerb' ? KIND.plain : KIND.wall);
       if (w.kind === 'kerb') { b.box(w.x0 - 0.04, w.y0 - 0.04, w.h, w.x1 + 0.04, w.y1 + 0.04, w.h + 0.07, KIND.plain); continue; }
-      b.box(w.x0 - 0.03, w.y0 - 0.03, w.h, w.x1 + 0.03, w.y1 + 0.03, w.h + 0.09, KIND.dark);
+      b.box(w.x0 - 0.03, w.y0 - 0.03, w.h, w.x1 + 0.03, w.y1 + 0.03, w.h + 0.09, KIND.top);
       const z = w.kind === 'pillar' ? WALL_HEIGHT + 0.9 : 3.83;
       b.box(w.x0 - 0.014, w.y0 - 0.014, z, w.x1 + 0.014, w.y1 + 0.014, z + 0.055, KIND.trim);
     }
@@ -562,6 +591,7 @@ export class Renderer {
     this.bind(5, this.far.map);
     this.bind(1, this.noise);
     this.bind(2, this.mazeTexture);
+    if (this.dressed) { this.bind(7, this.pictures[0]); this.bind(8, this.pictures[1]); }
     const time = game.real, places = new Float32Array(24), colors = new Float32Array(18);
     lamps.slice(0, 6).forEach((l, k) => { places.set([l.x, l.y, l.z, l.reach], k * 4); colors.set(l.color, k * 3); });
     for (const {p: program, u} of this.lit) {
@@ -575,7 +605,11 @@ export class Renderer {
       if (u.uLampCount) gl.uniform1i(u.uLampCount, Math.min(6, lamps.length));
       if (u.uLamps) gl.uniform4fv(u.uLamps, places);
       if (u.uLampColors) gl.uniform3fv(u.uLampColors, colors);
+      if (u.uNight) gl.uniform1f(u.uNight, game.zombies ? 1 : 0);
       if (u.uTrim) gl.uniform1f(u.uTrim, 1);
+      if (u.uPicture) gl.uniform1f(u.uPicture, this.dressed);
+      if (u.uTrimColor) gl.uniform3fv(u.uTrimColor, WALLS[this.tier].light);
+      if (u.uTop) gl.uniform3fv(u.uTop, WALLS[this.tier].top);
       if (u.uTime) gl.uniform1f(u.uTime, time);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.main.frame);
@@ -732,6 +766,11 @@ export class Renderer {
       if (d > 110) continue;
       if (d > 11 && !seen(m.x, m.y, 1.4) && !seen(m.x, m.y, m.height)) continue;
       if (d > 11 && (m.x - eye[0]) * f[0] + (m.y - eye[1]) * f[1] < 0) continue;
+      if (m.zombie) {
+        m.arms = (m.arms || 0) + ((m.reach ? 1 : 0) - (m.arms || 0)) * 0.12;
+        drawZombie(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {look: m.look, speed: m.speed / m.size, walked: m.walked / m.size, hunting: m.hunting, reach: m.arms, time, far: d > 18, kick: Math.max(0, 1 - (time - m.shotAt) * 3), off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0});
+        continue;
+      }
       drawMachine(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {type: m.type, gun: m.spec.gun, speed: m.speed / m.size, walked: m.walked / m.size, aim: m.aiming || (m.type === 3 && m.hunting), pitch: m.pitch, hunting: m.hunting, time, far: d > 18,
         kick: Math.max(0, 1 - (time - m.shotAt) * (m.type === 3 ? 3 : 8)), off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0, flash: !this.calm && time - m.hitAt < 0.07});
       if (!m.dead && d < 22) near.push({d, x: m.x + Math.cos(m.yaw) * 0.4, y: m.y + Math.sin(m.yaw) * 0.4, z: 1.2 * m.size, reach: 4.5, color: (m.hunting ? [1, 0.12, 0.06] : GLOWS[m.type]).map(v => v * 0.6)});
@@ -754,6 +793,14 @@ export class Renderer {
       this.beams.push({x: bx, y: by, wide: 1.5, tall: 34, color, strength: 1});
       if (d < 30) near.push({d: d - 4, x: bx, y: by, z: 1.5, reach: 8.5, color: locked ? [4, 0.5, 0.2] : gold.map(v => v * 5.5)});
     } else if (game.state === 'escaping' && !p.car) drawCoin(s, frame(p.x - Math.cos(p.face) * 0.3, p.y - Math.sin(p.face) * 0.3, 1.3, p.face), 0.34);
+    if (game.royale && !look) {
+      // The ring: a fence of light, drawn where it is near.
+      const r = game.royale.ring, gap = 5 / r.radius, off = Math.atan2(eye[1] - r.y, eye[0] - r.x), count = Math.min(Math.PI / gap, 30);
+      if (Math.abs(Math.hypot(eye[0] - r.x, eye[1] - r.y) - r.radius) < 130) for (let q = -Math.floor(count); q < count; ++q) {
+        const a = (Math.round(off / gap) + q) * gap;
+        this.beams.push({x: r.x + Math.cos(a) * r.radius, y: r.y + Math.sin(a) * r.radius, wide: 1.6, tall: 17, color: r.closes ? [2.2, 0.62, 0.2] : [0.35, 1.1, 2], strength: 0.75});
+      }
+    }
     near.sort((a, b) => a.d - b.d);
     lamps.push(...near);
 

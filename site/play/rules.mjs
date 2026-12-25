@@ -1,7 +1,7 @@
 // The rules of Time Torch in JavaScript: a port of Source/TimeTorch/TTMazeLogic.h and TTStoryLogic.h.
 // Tests/Web/rules.test.mjs compares it with the C++ version. Tables and texts come from data.mjs.
 // Lengths are metres; x points north, y points east, the gate is at (0, 0).
-import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES, CROWD, HEIST, HERO} from './data.mjs';
+import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES, CROWD, HEIST, HERO, ZOMBIES, ZOMBIE_LINES} from './data.mjs';
 
 export const CELL = 4.2, WALL = 0.4, WALL_HEIGHT = 4.2;
 export const CHAPTERS = JOBS.length, NORMAL = 5;
@@ -217,6 +217,14 @@ export function crewFor(vault, level) {
   return out;
 }
 
+/** TTZombie::SkillFor and Horde: more of them, without a plan. */
+export function zombieSkill(vault, level) {
+  const d = forVault(vault, level);
+  return {...d, tactics: 0, radio: d.radio * 0.5, robbers: Math.max(d.robbers, Math.min(ZOMBIES.most, Math.trunc(d.robbers * 8 / 5) + 2))};
+}
+export const hordeFor = (vault, level) => Array.from({length: zombieSkill(vault, level).robbers}, (_, k) => k % 8 === 0 && k / 8 < LEVELS[level].elites ? 4 : k % 4 === 3 ? 3 : 0);
+export const zombieLoot = (number, type) => ZOMBIES.loot[type === 4 ? 4 : number % 4];
+
 export const jobFor = vault => JOBS[vault <= CHAPTERS ? Math.max(1, vault) - 1 : 1 + (vault - CHAPTERS - 1) % 4];
 export const suppliesFor = level => Math.max(4, Math.trunc((LEVELS[level].cells - 9) / 2));
 export const gateSeconds = (steps, level) => 10 + steps * CELL / 4 * 1.2 * clamp(LEVELS[level].par, 0.85, 1.5);
@@ -229,6 +237,7 @@ export function hitChance(type, distance) {
   return distance > s.range ? 0 : s.accuracy * clamp(1.2 - distance / s.range, 0.3, 1);
 }
 
+export const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 export const RANKS = ['-', 'C', 'B', 'A', 'S'];
 export function rankFor(seconds, par, rewinds) {
   if (seconds <= 0 || par <= 0) return 0;
@@ -241,7 +250,8 @@ export function scoreFor(vault, seconds, par, sent, rewinds, level) {
 }
 
 /** turn: how often it happened before. What happens often has other words the next time. */
-export const linesFor = (moment, vault, explorer, turn = 0) => {
+export const linesFor = (moment, vault, explorer, turn = 0, zombies = false) => {
+  if (zombies && ZOMBIE_LINES[moment]) return ZOMBIE_LINES[moment][(vault <= 17 ? vault : 6 + (vault - 6) % 12) - 1];
   const more = MORE_LINES[moment], k = more ? turn % (more.length + 1) : 0;
   return k ? more[k - 1] : LINES[moment][explorer ? 1 : 0][clamp(vault, 1, CHAPTERS + 1) - 1];
 };
@@ -292,4 +302,4 @@ export function audienceFor(birthYear, year, region) {
   return Math.max(0, year - birthYear - 1) >= region.age ? 'oldEnough' : 'younger';
 }
 
-export {LEVELS, JOBS, WEAPONS, ROBBERS, CROWD, HEIST};
+export {LEVELS, JOBS, WEAPONS, ROBBERS, CROWD, HEIST, ZOMBIES};

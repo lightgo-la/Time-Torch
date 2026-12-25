@@ -20,6 +20,7 @@ enum class ETTScreen : uint8
 	Ratings,   // the ages the author recommends per region
 	Credits,   // who made it, notices of others
 	Share,     // the last result for social networks
+	Match,     // a battle royale is over
 };
 
 struct FTTMenuItem
@@ -43,6 +44,8 @@ public:
 	void Init(ATTPlayerController* InOwner) { Owner = InOwner; }
 
 	static const TCHAR* DifficultyLabel() { return TEXT("DIFFICULTY"); }
+	static const TCHAR* ModeLabel() { return TEXT("GAME MODE"); }
+	static const TCHAR* CrowdLabel() { return TEXT("RIVALS"); }
 	void Open(ETTScreen New);
 	void Close();
 	void Back();

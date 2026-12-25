@@ -36,6 +36,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 | Very Hard 1-5 | 43 x 43 to 51 x 51 | 24-34 to 36-47 | 128 to 139% | 2 |
 | Master 1-5 | 53 x 53 to 61 x 61 | 39-50 to 54-70 | 142 to 155% | 3 to 5 |
 
+- **Every tier has its own walls**: a hedge maze for beginners, brick, mossy stone, riveted steel, and black obsidian with veins of gold for masters.
 - **A map that remembers**: it shows your character from above, where you look and the corridors you have walked. The rest of the maze stays dark.
 - **A living city around it**: traffic that stops at red lights, pedestrians, cars to take and to dent, suburbs, and police with
   three wanted levels. People and patrols are spread evenly over the map.
@@ -44,6 +45,9 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 - **You choose who carries the torch**: a woman or a man, with a name of your own (Latin or Korean letters). Your friend in the clock tower
   uses it in the subtitles, and the voices fit.
 - **Share a result**: after a vault, make a picture of it and open a post on X, Threads or Facebook with the text filled in. The game posts nothing by itself.
+- **Three game modes**: the heist, and two more in the same city, each on all 25 levels.
+  - **Zombies**: the clock has stopped and the city has fallen asleep on its feet. A horde without weapons comes to noise and to the light of the torch.
+  - **Battle royale**: you against 50 or 100 armed machines that also fight each other. A ring of light closes; one life, find better weapons, be the last one standing.
 - **Explorer mode** without weapons, guard machines or police. Younger players always get it ([age rating](docs/AGE_RATING.md)).
 
 > **Flashing lights:** muzzle flashes and police lights can trigger seizures in people with photosensitive epilepsy.
@@ -69,8 +73,8 @@ The first vault is a tutorial that teaches one thing at a time. It can be skippe
 ## Run it
 
 **In the browser:** <https://lightgo-la.github.io/Time-Torch/play/>. The browser edition (`site/play`) has the same game: the open city with cars, people and police,
-all 25 levels, the five kinds of jobs, armed guard machines and the torch. It is a separate program in plain JavaScript and WebGL 2 with no library, no
-picture files and nothing from Unreal Engine, so its picture is simpler than the one of the Windows version. It needs a current browser with a graphics card; keyboard and mouse, gamepad and touch work.
+all 25 levels, the three game modes, the five kinds of jobs, armed guard machines and the torch. It is a separate program in plain JavaScript and WebGL 2 with no library
+and nothing from Unreal Engine; its only picture files are the five wall surfaces. Its picture is simpler than the one of the Windows version. It needs a current browser with a graphics card; keyboard and mouse, gamepad and touch work.
 
 **Download:** unpack the Windows build from the [Releases page](https://github.com/lightgo-la/Time-Torch/releases/latest) and start `TimeTorch.exe`. It needs Windows 10/11 and a
 graphics card with DirectX 12. The full lighting needs Shader Model 6;
@@ -93,9 +97,9 @@ There is no Content folder in this repository. The build generates it, see below
 | Tool | Model | What it did |
 |---|---|---|
 | Claude Code | Claude Opus 5.5 and 5.6 (Anthropic) | Wrote the C++ code, the shaders, the Python that models every mesh and synthesises sounds, the story, the texts, the tests and these documents, following the author's directions. It ran the game without a window, looked at the screenshots and fixed what it saw. |
-| ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill, Sarah and Will | Spoke the 68 lines of the story and of the tutorial, once, before the build: Wick, the player and the vault guard, who is the player forty years older and has the same voice. 28 more takes are for a man as the player and for names other than Ember. The game plays the recordings and never calls ElevenLabs. |
+| ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill, Sarah and Will | Spoke the 93 lines of the story, the tutorial and the two other modes, once, before the build: Wick, the player and the vault guard, who is the player forty years older and has the same voice. 31 more takes are for a man as the player and for names other than Ember. The game plays the recordings and never calls ElevenLabs. |
 | ElevenLabs | Eleven v4, voices Sarah, Will, Adam, Jessica, Eric, Laura, Matilda, Liam and George | 34 short calls of the guard machines, the police and passers-by. The machines have the voice of the player, who built them: a woman's or a man's. |
-| ElevenLabs | Music v2 (`music_v2`) and the sound effects model | Four pieces of music: the city, and three for the vaults (calm, chase, escape) that play in step, so the music changes with what happens. 40 sound effects, from the clicks of the menu to car doors, horns and the air of the vault; steps and shots have several takes. |
+| ElevenLabs | Music v2 (`music_v2`) and the sound effects model | Five pieces of music: the city, the city with stopped clocks, and three for the vaults (calm, chase, escape) that play in step, so the music changes with what happens. 41 sound effects, from the clicks of the menu to car doors, horns and the air of the vault, and 9 sounds of the zombies; steps and shots have several takes. |
 
 No image or 3D generator was used for the game. (The demo video is narrated by a synthetic Microsoft voice, en-US-BrianNeural.) Nothing was trained on or copied from another game.
 
@@ -103,7 +107,9 @@ No image or 3D generator was used for the game. (The demo video is narrated by a
 
 - `heads.py` sculpts the faces as distance fields: skull, jaw, lids, lips, ears, eight heads. No photo or scan was used.
 - `meshes.py` models cars, houses, trees, street furniture, props and the armour of the machines with Geometry Script.
-- `materials.py` writes the shaders. Windows have rooms behind them, shops have shelves, roads have puddles. There are no texture files.
+- `materials.py` writes the shaders. Windows have rooms behind them, shops have shelves, roads have puddles. Only the walls of the maze use texture files.
+- `Scripts/walls_drawn.py` calculates those five surfaces: some thousand leaves painted one over the other, bricks, stones, rivets and rust. `Scripts/walls.py` cuts them so that they repeat, makes the relief,
+  and can take a generated picture instead.
 - `audio.py` synthesises 27 sounds, two pieces of music and a hum for the radio. They are heard only where a recording is missing.
 
 `Scripts/voices.py` lets ElevenLabs speak the radio lines, gives them the sound of a radio link and saves them in `Voices/` (Windows) and `site/play/voice/` (browser).
@@ -111,7 +117,7 @@ No image or 3D generator was used for the game. (The demo video is narrated by a
 The recordings are part of this repository, so building and playing need no key.
 
 **Inside the game** the characters are driven by written rules, not by a language model: the machines patrol, see, hear,
-call for help by radio and hunt through the maze; traffic follows lanes and lights; police search, chase and arrest.
+call for help by radio and hunt through the maze; the rivals of the battle royale choose whom to fight, look for the ring and leave weapons behind; traffic follows lanes and lights; police search, chase and arrest.
 So the game needs no key, no server and no internet. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Tests

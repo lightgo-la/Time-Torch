@@ -7,6 +7,7 @@
 #include "TTTrafficManager.generated.h"
 
 class ATTPedestrian;
+class ATTZombie;
 class ATTPoliceOfficer;
 
 /**
@@ -46,6 +47,8 @@ public:
 	/** Number of living pedestrians/officers within Radius of Location. */
 	int32 CountWitnesses(const FVector& Location, float Radius) const;
 
+	const TArray<TWeakObjectPtr<ATTZombie>>& GetZombies() const { return Walkers; }
+
 	UPROPERTY(EditAnywhere, Category = "Traffic")
 	int32 TrafficCars = 22;
 
@@ -59,6 +62,14 @@ private:
 	void SpawnParkedCarsNearStart();
 	ATTVehicle* SpawnCarAt(const FVector& Location, float Yaw, bool bPolice);
 	void Maintain();
+	/** Modes ZOMBIES and BATTLE ROYALE: everybody leaves the streets and cars stand around. */
+	void SetEmpty(bool bOn);
+	/** Zombies come up around the player. */
+	void MaintainZombies();
+	void ClearWalkers();
+	TArray<TWeakObjectPtr<ATTZombie>> Walkers;
+	bool bEmpty = false;
+	int32 Walked = 0;
 	FVector PlayerLocation() const;
 	bool IsNearPlayerView(const FVector& Location, float Radius) const;
 	FLinearColor RandomPaint();

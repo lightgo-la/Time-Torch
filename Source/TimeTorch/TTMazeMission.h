@@ -59,6 +59,7 @@ public:
 	void AlertRobbers(const FVector& Where, float Radius, const ATTRobber* Except, bool bAnnounce);
 
 	const TTMaze::Maze& GetMaze() const { return Maze; }
+	const UInstancedStaticMeshComponent* GetWalls() const { return WallLayer; }
 	bool IsInMaze(const FVector& Where, float Margin = 0.f) const;
 	bool CellAt(const FVector& Where, TTMaze::Cell& OutCell) const;
 	FVector CellWorld(const TTMaze::Cell& Cell) const;
@@ -99,7 +100,10 @@ protected:
 
 private:
 	void BuildStaticGeometry();
+	/** Gives the walls the look of the tier: hedge, brick, stone, steel or obsidian. */
+	void DressWalls();
 	void BuildWalls();
+	int32 WallTier = INDEX_NONE;
 	void Populate();
 	void BuildGarden();
 	int32 MenuLevel() const;

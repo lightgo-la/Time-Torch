@@ -63,7 +63,7 @@ export class Heist {
   /** In the city, not hunted, and the way of driving is known. */
   free() {
     const g = this.game, p = g.player;
-    return !g.explorer && !p.dead && g.respawn <= 0 && p.x < -40 && !g.traffic.level && g.lesson >= 6 && !g.talking && ['goToMaze', 'complete'].includes(g.state);
+    return !g.explorer && !g.empty && !p.dead && g.respawn <= 0 && p.x < -40 && !g.traffic.level && g.lesson >= 6 && !g.talking && ['goToMaze', 'complete'].includes(g.state);
   }
   answer(yes) {
     if (!this.offered) return;
@@ -72,7 +72,7 @@ export class Heist {
   }
   update(dt) {
     const g = this.game, p = g.player;
-    if (g.explorer || p.dead || g.respawn > 0 || p.x > -14) this.finish(this.quest.leave());
+    if (g.explorer || g.empty || p.dead || g.respawn > 0 || p.x > -14) this.finish(this.quest.leave());
     // While the question is on the screen Wick talks about it.
     const event = this.quest.update(dt, this.free() || (this.offered && !g.explorer && !g.traffic.level && p.x < -40), this.standing);
     if (event === 'offered') this.begin(); else this.finish(event);

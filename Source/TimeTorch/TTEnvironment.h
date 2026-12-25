@@ -25,9 +25,14 @@ public:
 
 	/** Look of slowed time, 0..1: less colour, warm light, darker edges. */
 	void SetTorch(float Glow, bool bCalm);
+	/** The last light after sunset and mist in the streets (mode ZOMBIES). */
+	void SetNight(bool bOn);
+	bool IsNight() const { return bNight; }
 
 protected:
 	virtual void BeginPlay() override;
+
+	bool bNight = false;
 
 	UPROPERTY(VisibleAnywhere, Category = "Environment")
 	TObjectPtr<UDirectionalLightComponent> Sun;

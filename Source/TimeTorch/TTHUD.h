@@ -7,6 +7,7 @@
 
 class ATTGameMode;
 class ATTPlayerCharacter;
+class ATTRoyale;
 class FTTMenu;
 class UFont;
 struct FTTResult;
@@ -30,6 +31,7 @@ private:
 	void DrawVitals(const ATTGameMode* GM, const ATTPlayerCharacter* Player, float X, float Y, float W);
 	void DrawMinimap(const ATTGameMode* GM, const APawn* Pawn, float X, float Y, float Size);
 	/** The character on the map: seen from above, with the direction of the body and of the camera. */
+	void DrawRingOnMap(const ATTRoyale* Royale, const FVector& P, float X, float Y, float Size, float Scale);
 	void DrawMapFigure(const FVector2D& At, const APawn* Pawn);
 	void DrawVehicleInfo(const APawn* Pawn);
 	void DrawPrompt(const ATTPlayerCharacter* Player, const APawn* Pawn);

@@ -17,5 +17,5 @@ exit /b 2
 :build
 cl /nologo /std:c++17 /utf-8 /EHsc /W4 /WX /O2 /Fe"%OUT%\dump.exe" /Fo"%OUT%\\" "%HERE%dump.cpp"
 if errorlevel 1 exit /b 1
-"%OUT%\dump.exe" "%HERE%..\..\site\play\data.mjs" "%HERE%golden.json" "%HERE%city.json"
+"%OUT%\dump.exe" "%HERE%..\..\site\play\data.mjs" "%HERE%golden.json" "%HERE%city.json" "%HERE%royale.json"
 exit /b %errorlevel%

@@ -6,6 +6,8 @@
 #include "../../Source/TimeTorch/TTHeroLogic.h"
 #include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
+#include "../../Source/TimeTorch/TTRoyaleLogic.h"
+#include "../../Source/TimeTorch/TTZombieLogic.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -922,6 +924,97 @@ static void TestShare()
 	CHECK(MayPost(TTStory::Audience::OldEnough) && !MayPost(TTStory::Audience::Unknown), "networks only for who is old enough");
 }
 
+static void TestZombies()
+{
+	using namespace TTZombie;
+	std::set<std::string> Ids;
+	for (int L = 0; L < TTStory::LevelCount; ++L)
+		for (int V = 1; V <= 20; ++V)
+		{
+			const auto Crowd = Horde(V, L);
+			const TTStory::Difficulty D = SkillFor(V, L), Machines = TTStory::ForVault(V, L);
+			CHECK((int)Crowd.size() == D.Robbers && D.Robbers >= Machines.Robbers && D.Robbers <= std::max(MostInMaze, Machines.Robbers), "a crowd, but not more than the computer can move");
+			CHECK(Crowd.front() == RobberType::Boss && std::count(Crowd.begin(), Crowd.end(), RobberType::Boss) <= TTStory::LevelFor(L).Elites, "the giant is next to the coin");
+			for (RobberType T : Crowd) CHECK(TTWeapons::Spec(Spec(T).Gun).MagSize == 0, "nobody of them shoots");
+			// Who walks can get away from the slow ones, who runs from all but the hardest quick ones.
+			CHECK(Spec(RobberType::Thug).RunSpeed * D.Speed < 680.0, "the slow ones can be left behind");
+		}
+	CHECK(Spec(RobberType::Thug).RunSpeed < 360.0 && Spec(RobberType::Rusher).RunSpeed > 360.0, "walking is enough for the slow ones only");
+	int Health = 0, Guns = 0;
+	for (int K = 0; K < 40; ++K) { const Loot X = LootOf(K, RobberType::Thug); Health += X.Amount > 0 && X.bHealth; Guns += X.Amount > 0 && !X.bHealth; }
+	CHECK(Health == 10 && Guns == 20, "every fourth has a medkit, half of them ammunition");
+	for (int M = 0; M < (int)TTStory::Moment::Count; ++M)
+		for (int V = 1; V <= 20; ++V)
+		{
+			for (const TTStory::Line& X : LinesFor(true, (TTStory::Moment)M, V, false, 0)) if (HasLines((TTStory::Moment)M)) Ids.insert(X.Id);
+			const auto Plain = LinesFor(false, (TTStory::Moment)M, V, false, 1), Same = TTStory::Lines((TTStory::Moment)M, V, false, 1);
+			CHECK(Plain.size() == Same.size() && std::string(Plain.front().Id) == Same.front().Id, "the heist keeps its words");
+		}
+	for (const std::string& Id : Ids) CHECK(Id.rfind("Dead", 0) == 0, "their own recordings");
+	CHECK(Ids.size() == 14, "all lines are used");
+	CHECK(OwnLines(TTStory::Moment::Guard, 1).empty() && !IsSpoken(TTStory::Lesson::Aim) && IsSpoken(TTStory::Lesson::Torch), "nobody speaks of machines");
+}
+
+static void TestRoyale()
+{
+	using namespace TTRoyale;
+	CHECK(CrowdFor(100) == 100 && CrowdFor(50) == 50 && CrowdFor(0) == 50 && CrowdFor(77) == 50, "only 50 or 100");
+	for (int Crowd : {SmallCrowd, LargeCrowd})
+	{
+		double Before = FirstRadius + 1.0;
+		const Vec2 Final(12000.0, -6000.0);
+		for (double T = 0.0; T < RingSeconds(Crowd) + 20.0; T += 0.5)
+		{
+			const Ring R = RingAt(T, Crowd, Final);
+			CHECK(R.Radius <= Before + 1e-6 && R.NextRadius <= R.Radius + 1e-6, "the ring never grows");
+			CHECK((R.NextMiddle - R.Middle).Length() + R.NextRadius <= R.Radius + 1.0, "the next circle lies inside");
+			Before = R.Radius;
+		}
+		CHECK(std::fabs(Before - 1500.0) < 1e-6, "at the end 15 m");
+	}
+	Skill Last = SkillFor(0);
+	for (int L = 0; L < TTStory::LevelCount; ++L)
+	{
+		const Skill S = SkillFor(L);
+		CHECK(L == 0 || (S.PlayerWeight < Last.PlayerWeight && S.Truce < Last.Truce && S.Hearing > Last.Hearing), "every level is harder than the one before");
+		Last = S;
+		for (int Crowd : {SmallCrowd, LargeCrowd})
+		{
+			int Kings = 0, Rifles = 0;
+			for (int K = 0; K < Crowd; ++K) { Kings += TypeFor(K, Crowd, L) == RobberType::Boss; Rifles += TypeFor(K, Crowd, L) == RobberType::Rifleman; }
+			CHECK(Kings == TTStory::LevelFor(L).Elites * Crowd / 50 && Rifles * 2 < Crowd, "a mixed crowd");
+			CHECK(ScoreFor(1, Crowd, 5, L) > ScoreFor(2, Crowd, 5, L) && ScoreFor(2, Crowd, 5, L) > ScoreFor(Crowd, Crowd, 5, L), "a better place gives more points");
+			Match M;
+			const Vec2 Start = StartFor(L * 31 + Crowd);
+			M.Begin(L * 31 + Crowd, Crowd, L, Start);
+			CHECK((int)M.Rivals.size() == Crowd && M.Alive == Crowd, "everybody is there");
+			for (const Rival& R : M.Rivals) CHECK((R.At - Start).Length() > 6500.0, "nobody next to the player");
+			// The player does nothing and is not there: the others find an end by themselves.
+			M.PlayerFalls();
+			int Alive = Crowd, Wrong = 0;
+			double T = 0.0;
+			for (; T < 900.0 && M.Alive > 1; T += 0.5)
+			{
+				M.Update(0.5);
+				Wrong += M.Alive > Alive;
+				Alive = M.Alive;
+				M.Events.clear();
+				for (const Rival& R : M.Rivals) Wrong += !std::isfinite(R.At.X + R.At.Y) || std::fabs(R.At.X) > TTLogic::HalfExtent + 100.0 || std::fabs(R.At.Y) > TTLogic::HalfExtent + 100.0;
+			}
+			CHECK(Wrong == 0, "nobody leaves the city or comes back");
+			CHECK(M.Alive <= 1 && T > 100.0 && T < RingSeconds(Crowd) + 120.0, "no match is over at once, none takes forever");
+			CHECK(M.Place == Crowd + 1, "the place of the player stays");
+		}
+	}
+	CHECK(RankFor(1, 50) == TTStory::Rank::S && RankFor(5, 50) == TTStory::Rank::A && RankFor(16, 50) == TTStory::Rank::B && RankFor(17, 50) == TTStory::Rank::C, "ranks");
+	std::set<std::string> Ids;
+	for (int M = 0; M < (int)Moment::Count; ++M)
+		for (int T = 0; T < 6; ++T)
+			for (const TTStory::Line& X : LinesFor((Moment)M, T)) Ids.insert(X.Id);
+	CHECK(Ids.size() == 11, "all lines are used");
+	for (const std::string& Id : Ids) CHECK(Id.rfind("Roy", 0) == 0, "their own recordings");
+}
+
 int main()
 {
 	std::printf("Time Torch offline logic tests\n");
@@ -932,6 +1025,8 @@ int main()
 	TestSpokenLessons();
 	TestHero();
 	TestShare();
+	TestZombies();
+	TestRoyale();
 	TestSteering();
 	TestMaze();
 	TestLevelMazes();

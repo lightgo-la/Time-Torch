@@ -21,6 +21,8 @@ test('100 mazes with crews, supplies, key cards and results equal the C++ versio
     assert.deepEqual([m.i(m.box), m.j(m.box)], g.box, `${at}: box`);
     const types = R.crewFor(g.vault, g.level), spots = R.placeRobbers(m, types.length, g.seed);
     assert.equal(hash([...cells(spots), ...types]), g.crew, `${at}: crew`);
+    const heard = R.linesFor('vaultOpen', g.vault + golden.indexOf(g) % 4 * 7, false, 0, true);
+    assert.equal(hash([...R.hordeFor(g.vault, g.level), ...heard.flatMap(l => [...Buffer.from(l[2])])]), g.horde, `${at}: horde and its words`);
     const tokens = R.placeTokens(m, job.keys + job.pieces);
     assert.equal(hash([...cells(R.placeSupplies(m, R.suppliesFor(g.level))), ...cells(tokens)]), g.things, `${at}: supplies and key cards`);
     const steps = R.tourSteps(m, job.pieces ? [...tokens, m.box] : tokens, m.box);

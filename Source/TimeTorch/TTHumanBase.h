@@ -148,6 +148,8 @@ protected:
 	float StuckTime = 0.f;
 	float AvoidTime = 0.f;
 	float AvoidSign = 1.f;
+	/** Stretches out the arms without a gun. */
+	bool bReaches = false;
 	/** Gun raised while aiming / shooting. */
 	bool bWantsAimPose = false;
 

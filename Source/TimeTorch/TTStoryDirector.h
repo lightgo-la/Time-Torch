@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
 #include "TTStoryDirector.generated.h"
 
@@ -24,6 +25,17 @@ struct FTTResult
 	int32 Score = 0;
 	TTStory::Rank Rank = TTStory::Rank::None;
 	bool bBestScore = false;
+	bool bZombies = false;
+	/** A battle royale: then there is no vault, but a place. */
+	bool bRoyale = false;
+	int32 Place = 0;
+	int32 Crowd = 0;
+	int32 Out = 0;
+
+	/** VAULT 3 SECURED, or PLACE 4 OF 51. */
+	FString Title() const;
+	/** The text for the social networks. */
+	std::string ShareWords() const;
 };
 
 struct FTTRadioLine
@@ -49,6 +61,11 @@ public:
 
 	UTTProfile* GetProfile() const { return Profile; }
 	bool IsExplorer() const;
+	/** The clock has stopped: no machines, no traffic, no police, but zombies. */
+	bool IsZombies() const;
+	bool IsRoyale() const;
+	/** No traffic, people or police: in the modes ZOMBIES and BATTLE ROYALE. */
+	bool IsCityEmpty() const { return IsZombies() || IsRoyale(); }
 	int32 GetVault() const;
 
 	/** Title camera over the city until the player starts. */
@@ -64,6 +81,9 @@ public:
 
 	// ---- radio ----
 	void Say(TTStory::Moment Moment, bool bInterrupt = false);
+	void Speak(const std::vector<TTStory::Line>& Lines, bool bInterrupt);
+	/** Everything has been said. */
+	bool IsSilent() const { return Queue.IsEmpty() && LineLeft < -0.4f; }
 	/** Line on the radio right now; null when silent. */
 	const FTTRadioLine* GetLine() const { return LineLeft > 0.f ? &Line : nullptr; }
 
@@ -79,7 +99,7 @@ public:
 
 	// ---- tutorial ----
 	TTStory::Lesson GetLesson() const { return Lesson; }
-	bool IsTeaching() const { return bStarted && Lesson != TTStory::Lesson::Done; }
+	bool IsTeaching() const { return bStarted && !IsRoyale() && Lesson != TTStory::Lesson::Done; }
 	void RestartTutorial();
 	void SkipTutorial();
 
@@ -95,6 +115,9 @@ public:
 	void OnWanted();
 	/** The vault guard sees the player, or is switched off. Each speaks once per vault. */
 	void OnGuard(bool bDown);
+	/** A battle royale begins, and what the player made of it. */
+	void OnMatchBegins();
+	void OnMatchOver(int32 Place, int32 Crowd, int32 Out, int32 Level, float Seconds);
 	/** The robbery in the city is stopped. */
 	void OnHeistWon();
 	void ClearRewinds() { Rewinds = 0; }
@@ -102,6 +125,8 @@ public:
 	/** Result card while it is on the screen. */
 	/** The last vault of this session, to share it. Not on shared screens: links and pictures would end up on the machine that runs the game. */
 	const FTTResult* GetShareable() const;
+	/** The last result, also on shared screens. */
+	const FTTResult* GetLast() const { return Result.Vault > 0 || Result.bRoyale ? &Result : nullptr; }
 	const FTTResult* GetResult() const { return ResultLeft > 0.f ? &Result : nullptr; }
 
 protected:
@@ -126,6 +151,8 @@ private:
 	TObjectPtr<UAudioComponent> Tracks[4];
 	static_assert(static_cast<int32>(TTStory::Track::Count) == 4);
 
+	/** The city in the mode ZOMBIES. */
+	UPROPERTY() TObjectPtr<UAudioComponent> StillCity;
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> Ambience;
 	UPROPERTY() TObjectPtr<UAudioComponent> VaultAir;

@@ -19,6 +19,7 @@
 #include "TTMazeMission.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
+#include "TTRoyale.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
 #include "TTTrafficManager.h"
@@ -334,6 +335,18 @@ bool ATTPlayerCharacter::GiveAmmo(TTWeapons::Weapon W, int32 Rounds)
 	return true;
 }
 
+void ATTPlayerCharacter::ResetWeapons(bool bOnlyPistol)
+{
+	for (int32 K = 0; K < TTWeapons::PlayerWeaponCount; ++K)
+	{
+		bOwned[K] = K == 0 || (K == 1 && !bOnlyPistol);
+		AmmoState[K] = TTWeapons::StartingAmmo(static_cast<TTWeapons::Weapon>(K));
+	}
+	CurrentWeapon = TTWeapons::Weapon::Pistol;
+	ReloadEndTime = 0.f;
+	UpdateGunVisual();
+}
+
 void ATTPlayerCharacter::Resupply()
 {
 	if (!bDead)
@@ -460,6 +473,10 @@ void ATTPlayerCharacter::FireOnce()
 		if (GM->Traffic)
 		{
 			GM->Traffic->PanicAround(GetActorLocation(), 3500.f);
+		}
+		if (GM->Royale)
+		{
+			GM->Royale->Noise(GetActorLocation());
 		}
 	}
 }

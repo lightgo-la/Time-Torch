@@ -69,6 +69,10 @@ UTTProfile* UTTProfile::LoadOrCreate()
 	}
 	P->Level = FMath::Min<uint8>(P->Level, TTStory::LevelCount - 1);
 	P->LevelRanks.SetNumZeroed(TTStory::LevelCount);
+	P->bZombies &= !P->bRoyale;
+	P->RoyaleCrowd = static_cast<uint8>(TTRoyale::CrowdFor(P->RoyaleCrowd));
+	P->RoyalePlaces.SetNumZeroed(2 * TTStory::LevelCount);
+	P->RoyaleScores.SetNumZeroed(2 * TTStory::LevelCount);
 	for (uint8& Best : P->LevelRanks)
 	{
 		Best = FMath::Min<uint8>(Best, 4);

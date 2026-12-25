@@ -165,6 +165,15 @@ export function drawPerson(s, crowd, props, f, o, p) {
   if (o.phone && !o.far) s.put('box', inside(f, j.bones[14]), 0.02, -0.02, -0.07, 0.012, 0.07, 0.14, [0.02, 0.02, 0.025], 0.2);
 }
 
+const CLOTHES = [[0.20, 0.20, 0.19], [0.10, 0.13, 0.12], [0.24, 0.15, 0.11], [0.09, 0.11, 0.17], [0.26, 0.24, 0.17], [0.13, 0.08, 0.09]];
+/** A zombie: a person without colour whose eyes glow, red when it hunts. o.look (0 to 1) chooses the clothes. */
+export function drawZombie(s, crowd, props, f, o) {
+  const n = Math.floor(o.look * 997), pale = 0.75 + 0.3 * (n % 7) / 6, still = Math.sin((o.time || 0) * 0.9 + n);
+  f = fallen(f, (o.off || 0) * 2.4);
+  const j = pose({...o, gun: -1, nod: 0.16 + 0.05 * still, turn: 0.18 * Math.sin((o.time || 0) * 0.6 + n * 2)});
+  crowd.add(n % 2 ? 'woman' : 'man', o.far, f, j.bones, [...CLOTHES[n % 6], n % 5 === 0 ? 1 : 0, ...CLOTHES[(n + 2) % 6].map(v => v * 0.5), 0, 0.07, 0.065, 0.055, 0, 0.27 * pale, 0.32 * pale, 0.23 * pale, o.off ? 0 : o.hunting ? 2 : 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+}
+
 export const GLOWS = [[0.06, 0.62, 1], [1, 0.36, 0.02], [0.1, 1, 0.28], [0.62, 0.1, 1], [1, 0.68, 0.14]]; // the light tells the weapon
 const PLATES = [[0.60, 0.62, 0.65], [0.63, 0.59, 0.54], [0.55, 0.61, 0.56], [0.58, 0.55, 0.64], [0.030, 0.029, 0.031]], TRIMS = [[0.045, 0.07, 0.11], [0.11, 0.05, 0.02], [0.03, 0.09, 0.05], [0.07, 0.03, 0.11], [0.75, 0.47, 0.10]], GOLD = [0.95, 0.60, 0.14];
 /** A guard machine. o.type as in ROBBERS; off is 0 to 1 after it went down. */

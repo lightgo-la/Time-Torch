@@ -350,7 +350,7 @@ void ATTHumanBase::Tick(float DeltaSeconds)
 		// Longer legs take longer steps.
 		Pose.Speed = static_cast<float>(Velocity.Size2D() / GetActorScale3D().Z);
 		Pose.Direction = Pose.Speed > 10.f ? static_cast<float>(FRotator::NormalizeAxis(Velocity.Rotation().Yaw - GetActorRotation().Yaw)) : 0.f;
-		Pose.bAiming = bWantsAimPose && GunLook != ETTGunLook::None;
+		Pose.bAiming = bWantsAimPose && (bReaches || GunLook != ETTGunLook::None);
 		Pose.bLongGun = GunLook == ETTGunLook::Rifle || GunLook == ETTGunLook::Shotgun || GunLook == ETTGunLook::SMG;
 		Pose.AimPitch = GetAimPitch();
 		Pose.Recoil = Recoil;

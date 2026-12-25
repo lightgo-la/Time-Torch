@@ -75,7 +75,7 @@ void ATTHeistQuest::Tick(float DeltaSeconds)
 	{
 		return;
 	}
-	if (GM->Story->IsExplorer() || Player->IsDead() || GM->IsPlayerRespawning() || (GM->Mission && GM->Mission->IsInMaze(Pawn->GetActorLocation(), 400.f)))
+	if (GM->Story->IsExplorer() || GM->Story->IsCityEmpty() || Player->IsDead() || GM->IsPlayerRespawning() || (GM->Mission && GM->Mission->IsInMaze(Pawn->GetActorLocation(), 400.f)))
 	{
 		Finish(Quest.Leave());
 		return;

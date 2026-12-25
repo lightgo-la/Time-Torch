@@ -11,6 +11,7 @@ class ATTEnvironment;
 class ATTHeistQuest;
 class ATTMazeMission;
 class ATTPlayerCharacter;
+class ATTRoyale;
 class ATTStoryDirector;
 class ATTTrafficManager;
 class ATTWantedSystem;
@@ -58,6 +59,10 @@ public:
 	/** Side quest: a robbery in the city. */
 	UPROPERTY(Transient)
 	TObjectPtr<ATTHeistQuest> Heist;
+
+	/** The mode BATTLE ROYALE. */
+	UPROPERTY(Transient)
+	TObjectPtr<ATTRoyale> Royale;
 
 	/** The player's character (also while it sits in a vehicle). */
 	ATTPlayerCharacter* GetPlayerCharacter() const;

@@ -15,6 +15,7 @@
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
+#include "TTRoyale.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
 #include "TTVehicle.h"
@@ -199,6 +200,15 @@ void ATTHUD::DrawHUD()
 
 void ATTHUD::DrawMarker(const ATTGameMode* GM, const APawn* Pawn)
 {
+	if (const ATTRoyale* Royale = GM->Royale; Royale && Royale->IsOn())
+	{
+		FVector Ring;
+		if (const float Far = Pawn && !Royale->IsOver() ? Royale->GetWay(Pawn->GetActorLocation(), Ring) : 0.f; Far > 0.f)
+		{
+			DrawPointer(Pawn, Ring + FVector(0.f, 0.f, 220.f), FString::Printf(TEXT("RING   %d m"), FMath::RoundToInt32(Far / 100.f)), Gold);
+		}
+		return;
+	}
 	const ATTMazeMission* Mission = GM->Mission;
 	if (!Mission || !Pawn || Mission->GetState() == ETTMissionState::Complete)
 	{
@@ -405,14 +415,21 @@ void ATTHUD::DrawMinimap(const ATTGameMode* GM, const APawn* Pawn, float X, floa
 				}
 			}
 		}
-		float EX, EY;
-		ToScreen(Mission->GetEntranceLocation(), EX, EY);
-		const bool bPulse = Mission->IsCarryingBox() && FMath::Fmod(static_cast<float>(GetWorld()->GetRealTimeSeconds()), 0.6f) < 0.3f;
-		const float M = (bPulse ? 9.f : 6.f) * UIScale;
-		// Outside the map it sticks to the edge and shows the direction.
-		EX = FMath::Clamp(EX, X + M, X + Size - M);
-		EY = FMath::Clamp(EY, Y + M, Y + Size - M);
-		DrawRect(FLinearColor(1.f, 0.75f, 0.1f, 1.f), EX - M, EY - M, M * 2.f, M * 2.f);
+		if (GM->Story->IsRoyale())
+		{
+			DrawRingOnMap(GM->Royale, P, X, Y, Size, Scale);
+		}
+		else
+		{
+			float EX, EY;
+			ToScreen(Mission->GetEntranceLocation(), EX, EY);
+			const bool bPulse = Mission->IsCarryingBox() && FMath::Fmod(static_cast<float>(GetWorld()->GetRealTimeSeconds()), 0.6f) < 0.3f;
+			const float M = (bPulse ? 9.f : 6.f) * UIScale;
+			// Outside the map it sticks to the edge and shows the direction.
+			EX = FMath::Clamp(EX, X + M, X + Size - M);
+			EY = FMath::Clamp(EY, Y + M, Y + Size - M);
+			DrawRect(FLinearColor(1.f, 0.75f, 0.1f, 1.f), EX - M, EY - M, M * 2.f, M * 2.f);
+		}
 		if (Mission->GetState() == ETTMissionState::Searching)
 		{
 			// What has to be found: a ring of gold, at the edge when it is farther away than the map shows.
@@ -487,6 +504,63 @@ void ATTHUD::DrawMinimap(const ATTGameMode* GM, const APawn* Pawn, float X, floa
 
 	DrawOutline(X, Y, Size, Size, FLinearColor(1.f, 1.f, 1.f, 0.6f), 2.f);
 	Label(TEXT("N"), CX, Y + 4.f * UIScale, 15.f, Pale, true, 0.5f);
+}
+
+void ATTHUD::DrawRingOnMap(const ATTRoyale* Royale, const FVector& P, float X, float Y, float Size, float Scale)
+{
+	if (!Royale || !Royale->IsOn())
+	{
+		return;
+	}
+	const FVector2D Middle(X + Size * 0.5f, Y + Size * 0.5f), Low(X, Y), High(X + Size, Y + Size);
+	auto ToMap = [&](const FVector2D& W) { return Middle + FVector2D(W.Y - P.Y, P.X - W.X) * Scale; };
+	auto Circle = [&](const TTLogic::Vec2& C, double Radius, const FLinearColor& Color, bool bDashed)
+	{
+		constexpr int32 Parts = 240;
+		for (int32 K = 0; K < Parts; ++K)
+		{
+			const double A = UE_TWO_PI * K / Parts, B = UE_TWO_PI * (K + 1) / Parts;
+			const FVector2D From = ToMap(FVector2D(C.X + FMath::Cos(A) * Radius, C.Y + FMath::Sin(A) * Radius)), To = ToMap(FVector2D(C.X + FMath::Cos(B) * Radius, C.Y + FMath::Sin(B) * Radius));
+			const auto Inside = [&](const FVector2D& Q) { return Q.X > Low.X && Q.Y > Low.Y && Q.X < High.X && Q.Y < High.Y; };
+			if ((!bDashed || K % 4 < 2) && Inside(From) && Inside(To))
+			{
+				DrawLine(From.X, From.Y, To.X, To.Y, Color, 3.f * UIScale);
+			}
+		}
+	};
+	const TTRoyale::Ring& R = Royale->GetMatch().Circle;
+	Circle(R.Middle, R.Radius, R.bCloses ? FLinearColor(1.f, 0.35f, 0.1f) : FLinearColor(0.2f, 0.6f, 1.f), false);
+	if (R.NextRadius < R.Radius)
+	{
+		Circle(R.NextMiddle, R.NextRadius, Pale, true);
+	}
+	auto Dot = [&](const FVector& W, float Half, const FLinearColor& Color, bool bStick)
+	{
+		FVector2D At = ToMap(FVector2D(W.X, W.Y));
+		if (bStick)
+		{
+			At = FVector2D(FMath::Clamp(At.X, Low.X + Half, High.X - Half), FMath::Clamp(At.Y, Low.Y + Half, High.Y - Half));
+		}
+		if (At.X >= Low.X + Half && At.Y >= Low.Y + Half && At.X <= High.X - Half && At.Y <= High.Y - Half)
+		{
+			DrawRect(Color, At.X - Half, At.Y - Half, Half * 2.f, Half * 2.f);
+		}
+	};
+	FVector Way;
+	if (!Royale->IsOver() && Royale->GetWay(P, Way) > 0.f)
+	{
+		Dot(Way, 7.f * UIScale, Gold, true);
+	}
+	TArray<FVector> Others, Hunters;
+	Royale->GetContacts(Others, Hunters);
+	for (const FVector& W : Others)
+	{
+		Dot(W, 3.5f * UIScale, FLinearColor(0.55f, 0.2f, 0.16f), false);
+	}
+	for (const FVector& W : Hunters)
+	{
+		Dot(W, 4.5f * UIScale, FLinearColor(1.f, 0.18f, 0.08f), false);
+	}
 }
 
 void ATTHUD::DrawMapFigure(const FVector2D& At, const APawn* Pawn)
@@ -628,15 +702,22 @@ void ATTHUD::DrawObjective(const ATTGameMode* GM, const APawn* Pawn)
 	const float T = TextScale;
 	const int32 Vault = GM->Story->GetVault();
 	const FString Job = UTF8_TO_TCHAR(Mission->GetJob().Name);
-	const FString Head = Vault <= TTStory::Chapters ? FString::Printf(TEXT("VAULT %d OF %d  -  %s"), Vault, TTStory::Chapters, *Job) : FString::Printf(TEXT("VAULT %d  -  %s"), Vault, *Job);
-	const FString Text = Mission->GetObjectiveText();
+	const ATTRoyale* Royale = GM->Royale && GM->Royale->IsOn() ? GM->Royale.Get() : nullptr;
+	const FString Head = Royale ? FString::Printf(TEXT("BATTLE ROYALE  -  %s"), UTF8_TO_TCHAR(TTStory::LevelFor(Royale->GetMatch().Level).Name))
+		: Vault <= TTStory::Chapters ? FString::Printf(TEXT("VAULT %d OF %d  -  %s"), Vault, TTStory::Chapters, *Job) : FString::Printf(TEXT("VAULT %d  -  %s"), Vault, *Job);
+	const FString Text = Royale ? Royale->GetObjectiveText() : Mission->GetObjectiveText();
 	FString Facts;
-	if (Mission->GetState() == ETTMissionState::Searching || Mission->GetState() == ETTMissionState::Escaping)
+	if (Royale)
+	{
+		const TTRoyale::Match& M = Royale->GetMatch();
+		Facts = FString::Printf(TEXT("%d of %d left   %d switched off   %s"), M.Alive, M.Crowd, M.PlayerOut, *ClockText(static_cast<float>(M.Time)));
+	}
+	else if (Mission->GetState() == ETTMissionState::Searching || Mission->GetState() == ETTMissionState::Escaping)
 	{
 		Facts = FString::Printf(TEXT("%s   good time %s"), *ClockText(Mission->GetRunSeconds()), *ClockText(Mission->GetParSeconds()));
 		if (Mission->GetRobbersTotal() > 0)
 		{
-			Facts += FString::Printf(TEXT("   machines %d"), Mission->GetRobbersAlive());
+			Facts += FString::Printf(TEXT("   %s %d"), GM->Story->IsZombies() ? TEXT("zombies") : TEXT("machines"), Mission->GetRobbersAlive());
 		}
 		else if (GM->Story->IsExplorer())
 		{
@@ -757,8 +838,8 @@ void ATTHUD::DrawCard(const FTTResult& R)
 	DrawRect(FLinearColor(0.008f, 0.01f, 0.016f, 0.86f), 0.f, Y, Canvas->ClipX, H);
 	const float X = Canvas->ClipX * 0.07f;
 	Label(TEXT("TIME TORCH"), X, 48.f * UIScale, 64.f, Gold, true);
-	Label(FString::Printf(TEXT("VAULT %d SECURED"), R.Vault), X, Y + 30.f * UIScale, 80.f, Gold, true);
-	Label(FString::Printf(TEXT("%s     time %s     %d points"), UTF8_TO_TCHAR(TTStory::LevelFor(R.Level).Name), *ClockText(R.Seconds), R.Score), X, Y + 150.f * UIScale, 44.f, Pale);
+	Label(R.Title(), X, Y + 30.f * UIScale, 80.f, Gold, true);
+	Label(FString::Printf(TEXT("%s     time %s     %s%d points"), UTF8_TO_TCHAR(TTStory::LevelFor(R.Level).Name), *ClockText(R.Seconds), R.bRoyale ? *FString::Printf(TEXT("%d switched off     "), R.Out) : TEXT(""), R.Score), X, Y + 150.f * UIScale, 44.f, Pale);
 	Label(FString::Printf(TEXT("Can you beat that?   %s"), UTF8_TO_TCHAR(TTShare::Page)), X, Y + 280.f * UIScale, 32.f, Pale, true);
 	Label(TEXT("RANK"), Canvas->ClipX * 0.93f, Y + 30.f * UIScale, 32.f, Pale, true, 1.f);
 	Label(UTF8_TO_TCHAR(TTStory::RankName(R.Rank)), Canvas->ClipX * 0.93f, Y + 50.f * UIScale, 260.f, Gold, true, 1.f);
@@ -773,7 +854,7 @@ void ATTHUD::DrawResult(const FTTResult& R, bool bInMenu)
 	Panel(X, Y, W, H, 1.25f);
 	DrawRect(Gold, X, Y, W, 4.f * UIScale);
 	const float L = X + 36.f * UIScale;
-	Label(FString::Printf(TEXT("VAULT %d SECURED  -  %s"), R.Vault, UTF8_TO_TCHAR(TTStory::LevelFor(R.Level).Name)), L, Y + 26.f * UIScale, 28.f, Gold, true);
+	Label(FString::Printf(TEXT("%s  -  %s"), *R.Title(), UTF8_TO_TCHAR(TTStory::LevelFor(R.Level).Name)), L, Y + 26.f * UIScale, 28.f, Gold, true);
 	Label(UTF8_TO_TCHAR(TTStory::RankName(R.Rank)), X + W - 40.f * UIScale, Y + 52.f * UIScale, 150.f, R.Rank == TTStory::Rank::S ? Gold : Pale, true, 1.f);
 	auto Row = [&](int32 K, const TCHAR* Name, const FString& Value)
 	{
@@ -781,11 +862,19 @@ void ATTHUD::DrawResult(const FTTResult& R, bool bInMenu)
 		Label(Value, L + 150.f * UIScale, Y + (80.f + K * 32.f) * UIScale, 20.f, Pale, true);
 	};
 	Row(0, TEXT("Time"), ClockText(R.Seconds));
-	Row(1, TEXT("Good time"), ClockText(R.Par));
+	if (R.bRoyale)
+	{
+		Row(1, TEXT("Switched off"), FString::FromInt(R.Out));
+		Row(2, TEXT("Rivals"), FString::FromInt(R.Crowd));
+	}
+	else
+	{
+		Row(1, TEXT("Good time"), ClockText(R.Par));
+	}
 	int32 Next = 2;
 	if (R.Robbers > 0)
 	{
-		Row(Next++, TEXT("Switched off"), FString::Printf(TEXT("%d of %d"), R.RobbersSent, R.Robbers));
+		Row(Next++, R.bZombies ? TEXT("Put to rest") : TEXT("Switched off"), FString::Printf(TEXT("%d of %d"), R.RobbersSent, R.Robbers));
 		Row(Next++, TEXT("Rewinds"), FString::FromInt(R.Rewinds));
 	}
 	Label(FString::Printf(TEXT("%d POINTS%s"), R.Score, R.bBestScore ? TEXT("   NEW BEST") : TEXT("")), L, Y + H - 58.f * UIScale, 28.f, R.bBestScore ? Gold : Pale, true);
@@ -810,7 +899,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	DrawRect(FLinearColor(0.008f, 0.01f, 0.016f, bTitle ? 0.62f : 0.85f), 0.f, 0.f, X + W, Canvas->ClipY);
 	DrawRect(Gold, X + W, 0.f, 3.f * UIScale, Canvas->ClipY);
 
-	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT")};
+	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER")};
 	float Y = Canvas->ClipY * (bTitle ? 0.07f : 0.1f);
 	const float TW = W - 70.f * UIScale;
 	Label(Names[static_cast<int32>(Screen)], X, Y, bTitle ? 84.f : 46.f, bTitle ? Gold : Pale, true);
@@ -841,7 +930,13 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	case ETTScreen::Title:
 		Text(TEXT("Burn a little time. Bring the coin home."), Pale, 24.f);
 		Text(FString::Printf(TEXT("The torch is carried by %s."), *P->HeroName), Gold, 21.f);
-		if (P->VaultsCleared > 0)
+		if (P->IsRoyale())
+		{
+			const int32 Slot = P->RoyaleSlot(P->RoyaleCrowd, P->Level);
+			Text(FString::Printf(TEXT("You against %d machines. The last one standing wins."), P->RoyaleCrowd) + (P->RoyalePlaces.IsValidIndex(Slot) && P->RoyalePlaces[Slot] > 0
+				? FString::Printf(TEXT(" Best here: place %d, %d points"), P->RoyalePlaces[Slot], P->RoyaleScores[Slot]) : FString()), Dim, 19.f);
+		}
+		else if (P->VaultsCleared > 0)
 		{
 			Text(FString::Printf(TEXT("Vaults %d     Best rank on this level %s     Best score %d     Best time %s"), P->VaultsCleared,
 				UTF8_TO_TCHAR(TTStory::RankName(static_cast<TTStory::Rank>(P->LevelRanks.IsValidIndex(P->Level) ? P->LevelRanks[P->Level] : 0))), P->BestScore, *ClockText(P->BestSeconds)), Dim, 19.f);
@@ -860,13 +955,21 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			}
 			if (TTShare::MayPost(P->GetAudience()))
 			{
-				Text(UTF8_TO_TCHAR(TTShare::Text(R->Vault, R->Level, FMath::RoundToDouble(R->Seconds), R->Rank, R->Score).c_str()), Pale, 23.f);
+				Text(UTF8_TO_TCHAR(R->ShareWords().c_str()), Pale, 23.f);
 				Text(TEXT("The game posts nothing by itself: it opens the page of the network, and you decide there. Save the picture first to add it to the post."), Dim, 19.f);
 			}
 			else
 			{
 				Text(TEXT("Keep a picture of your result."), Pale, 23.f);
 			}
+		}
+		break;
+	case ETTScreen::Match:
+		if (const FTTResult* R = GM->Story->GetLast())
+		{
+			Text(R->Place == 1 ? FString(TEXT("The last one standing!")) : FString::Printf(TEXT("Place %d of %d"), R->Place, R->Crowd + 1), Gold, 32.f);
+			Text(FString::Printf(TEXT("%s, rank %s, %d points%s"), UTF8_TO_TCHAR(TTStory::LevelFor(R->Level).Name), UTF8_TO_TCHAR(TTStory::RankName(R->Rank)), R->Score, R->bBestScore ? TEXT(" - new best") : TEXT("")), Pale, 23.f);
+			Text(FString::Printf(TEXT("%d switched off, %s"), R->Out, *ClockText(R->Seconds)), Dim);
 		}
 		break;
 	case ETTScreen::Hero:
@@ -876,7 +979,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	case ETTScreen::Advice:
 		if (P->GetAudience() == TTStory::Audience::OldEnough)
 		{
-			Text(TEXT("This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases. There is no blood: a machine that goes down vanishes in sparks. Passers-by and police officers are never killed."), Pale);
+			Text(TEXT("This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases, a mode with zombies and a battle royale against machines. There is no blood: who goes down vanishes in sparks. Passers-by and police officers are never killed."), Pale);
 			Text(TEXT("No bad language, no gambling, no purchases, no online chat. The Bitcoin in the story is only a prop."), Pale);
 			Text(FString::Printf(TEXT("The author recommends the full game from %d years (%s). This is not an official rating."), Region.MinAge, UTF8_TO_TCHAR(Region.Name)), Gold);
 			Text(TEXT("You can switch off all fighting at any time: Settings, Explorer mode."), Dim, 19.f);
@@ -900,12 +1003,16 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		{
 			Row(TEXT("Aim, fire"), TEXT("Right, left mouse button"), TEXT("LT, RT"));
 			Row(TEXT("Reload, weapon"), TEXT("R, 1-4 or mouse wheel"), TEXT("X, LB / RB"));
-			Row(TEXT("Robbery: help, walk on"), TEXT("Y, N"), TEXT("D-pad up, down"));
+			if (!GM->Story->IsCityEmpty())
+			{
+				Row(TEXT("Robbery: help, walk on"), TEXT("Y, N"), TEXT("D-pad up, down"));
+			}
 		}
 		Row(TEXT("Menu"), TEXT("Esc or P"), TEXT("Start"));
 		Y += 14.f * UIScale;
 		Text(TEXT("The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank."), Pale, 20.f);
-		Text(TEXT("If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank."), Dim, 19.f);
+		Text(GM->Story->IsRoyale() ? TEXT("Battle royale: one life, no rewind. Outside the ring of light your health runs out. Machines with red lights are after you; the others fight each other.")
+			: TEXT("If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank."), Dim, 19.f);
 		break;
 	case ETTScreen::Ratings:
 		Row(TEXT("REGION"), TEXT("RECOMMENDED AGE"), TEXT(""), true);
@@ -915,7 +1022,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		}
 		Y += 10.f * UIScale;
 		Text(TEXT("These ages are the author's own recommendation for the full game. No rating board has rated it."), Gold, 19.f);
-		Text(TEXT("Why: realistic-looking weapons used against human-shaped machines, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases, no contact with strangers."), Pale, 19.f);
+		Text(TEXT("Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases, no contact with strangers."), Pale, 19.f);
 		Text(GM->Story->IsExplorer() ? TEXT("Now active: explorer mode, without weapons, machines and chases.") : TEXT("Now active: full game."), Dim, 19.f);
 		Text(FlashWarning, Dim, 19.f);
 		break;
@@ -961,10 +1068,22 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	{
 		Y += 10.f * UIScale;
 		Text(UTF8_TO_TCHAR(TTStory::LevelFor(P->Level).Text), Pale, 20.f);
-		if (!bTitle && GM->Story->HasStarted() && GM->Mission && GM->Mission->GetLevel() != P->Level)
+		if (!bTitle && GM->Story->IsRoyale())
+		{
+			Text(TEXT("It counts from the next match."), Gold, 19.f);
+		}
+		else if (!bTitle && GM->Story->HasStarted() && GM->Mission && GM->Mission->GetLevel() != P->Level)
 		{
 			Text(TEXT("It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu."), Gold, 19.f);
 		}
+	}
+	if (const FString Chosen = Menu.Items.IsValidIndex(Menu.Selected) ? Menu.Items[Menu.Selected].Label : FString(); Chosen == FTTMenu::ModeLabel() || Chosen == FTTMenu::CrowdLabel())
+	{
+		Y += 10.f * UIScale;
+		Text(Chosen == FTTMenu::CrowdLabel() ? P->RoyaleCrowd == TTRoyale::SmallCrowd ? TEXT("A match of about 4 minutes.") : TEXT("A crowded city, a match of about 6 minutes, and half as many points again.")
+			: P->bRoyale ? TEXT("You against 50 or 100 armed machines in the whole city. They also fight each other. Find weapons, stay inside the closing ring, and be the last one standing.")
+			: P->bZombies ? TEXT("The city has fallen asleep on its feet. Weapons, cars, nobody to help.")
+			: TEXT("Bring the coin out of the vaults, past armed guard machines, through a living city."), Pale, 20.f);
 	}
 	if (!Menu.Note.IsEmpty())
 	{

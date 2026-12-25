@@ -8,11 +8,12 @@ the author's recommendation, and does not name the boards. The table below compa
 
 | Subject | Full game | Explorer mode |
 |---|---|---|
-| Violence | Guns against human-shaped guard machines that shoot and stab back; police shoot at the player | None |
-| Blood, injuries | None. Machines go out in sparks | None |
+| Violence | Guns against human-shaped guard machines that shoot and stab back; police shoot at the player. A mode with zombies, and a battle royale among machines | None |
+| Blood, injuries | None. Machines and zombies go out in sparks | None |
 | Harm to passers-by and police | They are knocked over and get up again, they cannot be killed | Cars push people aside |
 | Crime | Taking cars, police chases, arrest | Parked cars can be borrowed |
-| Language, sex, drugs, horror | None | None |
+| Language, sex, drugs | None | None |
+| Horror | Mode ZOMBIES: people who sleepwalk in a dark city, moan and strike with their hands. No wounds, no blood, nobody is eaten | None |
 | Gambling | None. The Bitcoin is a prop, no real currency is involved | None |
 | Purchases, adverts, chat, user content | None | None |
 | Flashing lights | Muzzle flashes, police lights. A warning is shown after the age question; *Calm effects* switches both off | None |

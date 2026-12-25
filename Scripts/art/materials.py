@@ -1,4 +1,5 @@
-"""Procedural materials of Time Torch. Everything is computed in the shader, so no texture files are needed."""
+"""Materials of Time Torch. Everything is computed in the shader except the walls of the maze (Textures/, made by Scripts/walls.py)."""
+import os
 import unreal
 
 MEL = unreal.MaterialEditingLibrary
@@ -275,6 +276,50 @@ Rough = .72 + (n - .5) * .2; return col;""",
                  {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'C': b.vec('Color', (.36, .35, .33))}, [('Rough', 1)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(b.node('VertexNormalWS'), 'NORMAL')
     return b.done()
+
+
+def picture(name, normal=False):
+    """Brings Textures/<name>.png into the game."""
+    source = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'Textures', name + '.png'))
+    t = unreal.AssetImportTask()
+    for key, value in (('filename', source), ('destination_path', ROOT), ('destination_name', name), ('automated', True), ('replace_existing', True), ('save', False)):
+        t.set_editor_property(key, value)
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([t])
+    asset = unreal.load_asset(f'{ROOT}/{name}')
+    if not asset:
+        raise RuntimeError(f'could not import {source}')
+    asset.set_editor_property('srgb', not normal)
+    asset.set_editor_property('compression_settings', getattr(unreal.TextureCompressionSettings, 'TC_NORMALMAP' if normal else 'TC_DEFAULT'))
+    unreal.EditorAssetLibrary.save_loaded_asset(asset)
+    return asset
+
+
+def walls():
+    """The walls of the maze on the five tiers. A picture covers 2.4 m; clouds as large as a corridor hide that it repeats."""
+    # Roughness, metal, and how much the bright gold of the picture shines.
+    for k, (rough, metal, shine) in enumerate(((.85, 0, 0), (.9, 0, 0), (.88, 0, 0), (.5, .55, 0), (.16, 0, 3))):
+        b = Builder(f'M_Wall{k}', world_normal=True)
+        at, nv = b.position(), b.node('VertexNormalWS')
+        uv = b.custom("""
+return (abs(Nv.z) > .5 ? float2(P.x, -P.y) : float2(abs(Nv.x) > .5 ? P.y : P.x, -P.z)) / 240;""", {'P': at, 'Nv': nv}, result=2)
+        color = b.node('TextureSample', texture=picture(f'T_Wall{k}'))
+        relief = b.node('TextureSample', texture=picture(f'T_Wall{k}_N', True), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        b.link(uv, color, 'UVs'); b.link(uv, relief, 'UVs')
+        c = b.custom("""
+float2 p = abs(Nv.z) > .5 ? P.xy : float2(P.x + P.y, P.z);
+bool side = abs(Nv.z) < .5;
+float cloud = N_.fbm(p * .0045), dirt = N_.fbm(float2(p.x * .02, p.y * .006));
+float3 col = T * (.62 + .75 * cloud) * (1 - .25 * dirt);
+if (side) col *= lerp(.55, 1, smoothstep(0, 110, P.z));
+float gold = saturate((T.r - T.b * 1.6) * 3) * Shine;
+Glow = T * gold; Rough = saturate(Base + (dirt - .5) * .25 + gold * .1);
+float3 u = side ? (abs(Nv.x) > .5 ? float3(0, 1, 0) : float3(1, 0, 0)) : float3(1, 0, 0), v = side ? float3(0, 0, 1) : float3(0, 1, 0);
+Nrm = normalize(Nv * R.z + u * R.x + v * R.y);
+return col;""", {'P': at, 'Nv': nv, 'T': (color, 'RGB'), 'R': (relief, 'RGB'), 'Base': b.num('Roughness', rough), 'Shine': b.num('Shine', shine)},
+                     [('Glow', 3), ('Rough', 1), ('Nrm', 3)])
+        b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'NORMAL', 'Nrm'); b.out(c, 'EMISSIVE_COLOR', 'Glow')
+        b.out(b.num('Metallic', metal), 'METALLIC')
+        b.done()
 
 
 FACADE = """
@@ -600,7 +645,7 @@ def particles():
 
 
 def build_all(textures):
-    for f in (solid, prop, paint, glass, road, marking, paving, grass, sand, water, field, concrete, facade, leaf, face, signal):
+    for f in (solid, prop, paint, glass, road, marking, paving, grass, sand, water, field, concrete, walls, facade, leaf, face, signal):
         f()
         unreal.log(f'TTART material {f.__name__}')
     particles()

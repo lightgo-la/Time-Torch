@@ -74,7 +74,7 @@ bool ATTWantedSystem::IsWitnessed(const FVector& Where) const
 void ATTWantedSystem::ReportCrime(TTLogic::Crime Crime, const FVector& Where)
 {
 	ATTGameMode* GM = ATTGameMode::Get(this);
-	if (!GM || GM->IsPlayerRespawning() || (GM->Story && GM->Story->IsExplorer()))
+	if (!GM || GM->IsPlayerRespawning() || (GM->Story && (GM->Story->IsExplorer() || GM->Story->IsCityEmpty())))
 	{
 		return;
 	}
@@ -183,6 +183,28 @@ void ATTWantedSystem::Tick(float DeltaSeconds)
 		return;
 	}
 
+	if (GM->Story && GM->Story->IsCityEmpty())
+	{
+		// Nobody is on duty any more.
+		if (Level > 0)
+		{
+			Clear(false);
+		}
+		for (const TWeakObjectPtr<ATTPoliceOfficer>& W : Officers)
+		{
+			W->Destroy();
+		}
+		for (const TWeakObjectPtr<ATTVehicle>& W : PoliceCars)
+		{
+			if (!W->HasPlayerDriver())
+			{
+				W->Destroy();
+			}
+		}
+		Officers.Reset();
+		PoliceCars.Reset();
+		return;
+	}
 	if (Level > 0)
 	{
 		UpdateSight();

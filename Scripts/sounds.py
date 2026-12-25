@@ -24,6 +24,16 @@ RAW, OUT, WEB = (os.path.join(ROOT, *p) for p in (('Sounds', 'raw'), ('Sounds',)
 
 # Name: (seconds to order, seconds to keep, peak, loop, description). Peaks are those of the synthesised sounds.
 EFFECTS = {
+    'Z_Moan1': (3.0, 2.4, .7, False, 'One long low tired groan of a sleepwalking man, breathy, close, no words, no music'),
+    'Z_Moan2': (3.0, 2.4, .7, False, 'One slow raspy moan of a woman half asleep, hollow and sad, close, no words, no music'),
+    'Z_Moan3': (2.5, 2.0, .7, False, 'Zombie breathing: one rattling breath in and a low growl out, close, no music'),
+    'Z_Moan4': (3.0, 2.2, .7, False, 'One deep wavering groan of an old man, slow, falling in pitch, no words, no music'),
+    'Z_Seen1': (1.5, 1.3, .8, False, 'Zombie notices somebody: one sudden hoarse rising snarl, starts at once, no music'),
+    'Z_Seen2': (1.5, 1.3, .8, False, 'One sharp hungry growl of a zombie woman, rising, starts at once, no music'),
+    'Z_Seen3': (1.5, 1.3, .8, False, 'One short throaty roar of a zombie, aggressive, starts at once, no music'),
+    'Z_Down1': (2.0, 1.6, .7, False, 'A zombie sinks down with one long relieved sigh and falls asleep, soft fall of a body on concrete, no music'),
+    'Z_Down2': (2.0, 1.6, .7, False, 'One fading groan that ends in a peaceful breath out, soft fall of a body, no music'),
+    'S_Claw': (.8, .5, .7, False, 'Quick swing of an arm through the air and a dull thump on a coat, starts at once'),
     'S_Pistol': (1.0, .6, .89, False, 'Single semi-automatic pistol gunshot, close, punchy and dry, short tail in a concrete corridor, starts at once'),
     'S_SMG': (1.0, .4, .89, False, 'One single 9 mm gunshot in a dry studio, short crisp crack, silence afterwards, not automatic fire'),
     'S_Shotgun': (1.5, 1.0, .89, False, 'One single 12 gauge gunshot, one deep heavy boom that fades quickly, silence afterwards, no pump, no second shot'),
@@ -63,6 +73,9 @@ MUSIC = {
     'M_City': (90000, .62, 'Instrumental background music for a heist game in a sunny modern city. 92 bpm, A minor. Warm electric piano chords, '
                'muted plucked guitar, soft upright bass, light brushed drums and a quiet ticking clock as percussion. Relaxed, clever, slightly '
                'mysterious. Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Still': (90000, .6, 'Instrumental music for a dead city at dusk in which all clocks have stopped. 60 bpm, A minor. Very sparse: a slow low cello drone, '
+                'a detuned music box with single notes, distant wind-like pads, now and then one muted clock bell. Lonely and uneasy, no drums, no jump '
+                'scares. Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
     'M_Vault': (90000, .66, 'Instrumental tense music for a stealth heist inside a concrete maze guarded by robots. 116 bpm, A minor. A ticking clock '
                 'in front, pulsing low synth bass, tight dark percussion, short low bells, cold pads. Urgent and focused, no melody on top. Even level '
                 'from the first to the last bar, no intro, no build-up, no ending, made to loop.'),

@@ -3,7 +3,7 @@
 
 const FILES = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Reload', 'S_Pickup', 'S_SendHome', 'S_Skid', 'S_Crash', 'S_Step', 'S_Lesson', 'S_Win', 'S_TorchOn', 'S_TorchOff',
   'S_Rewind', 'S_Token', 'S_Unlock', 'S_BotAlert', 'S_BotDown', 'S_Engine', 'S_Siren', 'A_City', 'M_City', 'M_Vault', 'M_Chase', 'M_Escape',
-  'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault'];
+  'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault', 'S_Claw', 'M_Still'];
 /** More takes of what is heard most often. */
 const TAKES = {S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3, S_Horn: 2};
 for (const [name, count] of Object.entries(TAKES)) for (let k = 2; k <= count; ++k) FILES.push(name + k);
@@ -15,7 +15,7 @@ const RECORDED = {down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9]
   pickup: ['S_Pickup', 0.5, 0], lesson: ['S_Lesson', 0.4, 0], token: ['S_Token', 0.5, 0], unlocked: ['S_Unlock', 0.6, 0], coin: ['S_Unlock', 0.7, 0], secured: ['S_Win', 0.7, 0],
   rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], horn: ['S_Horn', 0.6, 14], click: ['S_UIPick', 0.35, 0]};
 /** Calls in the world: number of lines, seconds until the next one of the group. */
-const CALLS = {B_Seen: [4, 6], B_Lost: [2, 12], B_Down: [2, 15], P_Halt: [10, 9], C_Fear: [16, 7]};
+const CALLS = {B_Seen: [4, 6], B_Lost: [2, 12], B_Down: [2, 15], P_Halt: [10, 9], C_Fear: [16, 7], Z_Moan: [4, 3], Z_Seen: [3, 4], Z_Down: [2, 2]};
 for (const [group, [count]] of Object.entries(CALLS)) for (let k = 1; k <= count; ++k) { FILES.push(group + k); if (group.startsWith('B_')) FILES.push('BM' + group.slice(1) + k); }
 
 export class Sound {
@@ -180,6 +180,8 @@ export class Sound {
     const c = this.context;
     if (!c || c.state !== 'running') return;
     const t = c.currentTime + 0.002, own = (gain = 1) => this.place(null, null, gain, 1);
+    if (e.zombie && e.type !== 'slash') { this.call(e.type === 'down' ? 'Z_Down' : 'Z_Seen', e, ear); return; }
+    if (e.zombie && this.play('S_Claw', this.place(e, ear, 0.8, 7))) return;
     if (e.type === 'alert') this.call('B_Seen', e, ear);
     if (e.type === 'down') this.call('B_Down', e, ear);
     if (e.type === 'call') { this.call(e.group, e, ear); return; }
@@ -259,16 +261,18 @@ export class Sound {
   }
 
   /** The clock in the walls: a tick, and a bass that comes when machines hunt. heat 0 to 1, glow of the torch 0 to 1. track: city, vault, chase or escape. */
-  update(heat, glow, hurry, track = 'city') {
+  /** still: the city of the mode ZOMBIES has its own music. */
+  update(heat, glow, hurry, track = 'city', still = false) {
     const c = this.context;
     if (!c || c.state !== 'running') return;
     this.soft.frequency.setTargetAtTime(18000 - 16600 * glow, c.currentTime, 0.06);
     this.glow = glow;
-    const calm = this.loop('M_City', this.music), pieces = Object.values(TOGETHER);
+    const quiet = this.loop('M_Still', this.music), calm = this.loop('M_City', this.music), pieces = Object.values(TOGETHER);
     if (calm && pieces.every(([name]) => this.files.has(name))) {
       const start = c.currentTime + 0.05, quick = track === 'chase' || track === 'escape';
       const set = (l, v) => { l.gain.setTargetAtTime(v, c.currentTime, quick ? 0.25 : 0.8); l.rate.setTargetAtTime((hurry ? 1.08 : 1) * (1 - 0.38 * glow), c.currentTime, 0.1); };
-      set(calm, track === 'city' ? 0.32 : 0);
+      set(calm, track === 'city' && !(still && quiet) ? 0.32 : 0);
+      if (quiet) set(quiet, track === 'city' && still ? 0.4 : 0);
       for (const [key, [name, loud]] of Object.entries(TOGETHER)) set(this.loop(name, this.music, start), track === key ? loud : 0);
       this.next = c.currentTime;
       return;

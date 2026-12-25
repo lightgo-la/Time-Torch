@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/SaveGame.h"
 #include "TTHeroLogic.h"
+#include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
 #include "TTProfile.generated.h"
 
@@ -33,6 +34,16 @@ public:
 	UPROPERTY() uint8 Audience = 0;
 	UPROPERTY() FString Country;
 	UPROPERTY() bool bExplorer = false;
+	/** The other game modes, never both; explorer mode comes first. */
+	UPROPERTY() bool bZombies = false;
+	bool IsZombies() const { return bZombies && !IsExplorer(); }
+	UPROPERTY() bool bRoyale = false;
+	bool IsRoyale() const { return bRoyale && !IsExplorer(); }
+	UPROPERTY() uint8 RoyaleCrowd = TTRoyale::SmallCrowd;
+	/** Best results of the battle royale: every level with 50 rivals, then every level with 100. Place 0 = not played. */
+	UPROPERTY() TArray<uint8> RoyalePlaces;
+	UPROPERTY() TArray<int32> RoyaleScores;
+	int32 RoyaleSlot(int32 Crowd, int32 AtLevel) const { return (Crowd == TTRoyale::LargeCrowd ? TTStory::LevelCount : 0) + AtLevel; }
 
 	/** The player: asked once, stays on this computer. */
 	UPROPERTY() bool bMan = false;
