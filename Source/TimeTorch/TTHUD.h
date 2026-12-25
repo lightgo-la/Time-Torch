@@ -57,6 +57,8 @@ private:
 	// Drawing
 	FSlateFontInfo FontFor(float Size, bool bBold) const;
 	FVector2D Measure(const FString& Text, float Size, bool bBold) const;
+	/** Lower right corner of the panel with the objective. */
+	FVector2D ObjectiveEnd = FVector2D::ZeroVector;
 	TArray<FString> Wrap(const FString& Text, float Size, float Width, bool bBold) const;
 	/** Align: 0 = X is the left edge, 0.5 = the centre, 1 = the right edge. */
 	void Label(const FString& Text, float X, float Y, float Size, const FLinearColor& Color, bool bBold = false, float Align = 0.f);

@@ -76,6 +76,10 @@ void ATTStoryDirector::EndPlay(const EEndPlayReason::Type Reason)
 	{
 		UGameplayStatics::SetGlobalTimeDilation(this, 1.f);
 	}
+	if (Profile)
+	{
+		Profile->Save(); // also what was chosen a moment before the window was closed
+	}
 	Super::EndPlay(Reason);
 }
 
@@ -147,12 +151,22 @@ void ATTStoryDirector::ApplyMode()
 	{
 		return;
 	}
-	if (ATTPlayerCharacter* Player = GM->GetPlayerCharacter())
+	ATTPlayerCharacter* Player = GM->GetPlayerCharacter();
+	if (Player)
 	{
 		Player->UpdateGunVisual();
 	}
 	if (GM->Mission)
 	{
+		if (bStarted)
+		{
+			ClearRewinds();
+			// A new run begins at the gate, not next to the coin. A battle royale looks for its own place.
+			if (Player && !Player->IsDead() && !GM->IsPlayerRespawning() && !IsRoyale() && GM->Mission->IsInMaze(Player->GetActorLocation(), 400.f))
+			{
+				Player->RespawnAt(GM->Mission->GetEntranceLocation(), 0.f);
+			}
+		}
 		GM->Mission->RestartRun();
 	}
 }
@@ -471,7 +485,7 @@ void ATTStoryDirector::OnMatchOver(int32 Place, int32 Crowd, int32 Out, int32 Le
 		Result.bBestScore = Result.Score > Profile->RoyaleScores[Slot];
 		Profile->RoyaleScores[Slot] = FMath::Max(Profile->RoyaleScores[Slot], Result.Score);
 		int32& Best = Profile->RoyaleBest[Slot];
-		Best = static_cast<uint8>(Best == 0 ? Place : FMath::Min<int32>(Best, Place));
+		Best = Best == 0 ? Place : FMath::Min(Best, Place);
 	}
 	Profile->TotalScore += Result.Score;
 	Profile->Save();

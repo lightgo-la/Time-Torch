@@ -710,21 +710,57 @@ void main() {
   for (int i = -1; i <= 1; ++i) for (int j = -1; j <= 1; ++j) c += texture(uImage, vUv + vec2(i, j) * t).rgb * float((2 - abs(i)) * (2 - abs(j)));
   oColor = vec4(c / 16.0, 1.0);
 }`;
+/** Corners and the ground under things get less light: how much of the half sphere over a point is covered nearby. */
+export const AO_FS = HEAD + `
+in vec2 vUv;
+uniform highp sampler2D uDepth;
+uniform vec3 uLens; // width and height of the picture one metre away, height of a dot
+out vec4 oColor;
+vec3 at(vec2 uv) {
+  float d = textureLod(uDepth, uv, 0.0).r * 2.0 - 1.0, z = 2.0 * 0.1 * 1700.0 / (1700.1 - d * 1699.9);
+  return vec3((uv * 2.0 - 1.0) * uLens.xy * z, z);
+}
+void main() {
+  vec3 p = at(vUv);
+  if (p.z > 70.0) { oColor = vec4(1.0); return; }
+  vec2 t = 1.0 / vec2(textureSize(uDepth, 0));
+  vec3 r = at(vUv + vec2(t.x, 0.0)) - p, l = p - at(vUv - vec2(t.x, 0.0)), u = at(vUv + vec2(0.0, t.y)) - p, d = p - at(vUv - vec2(0.0, t.y));
+  vec3 n = normalize(cross(abs(u.z) < abs(d.z) ? u : d, abs(r.z) < abs(l.z) ? r : l));
+  if (dot(n, p) > 0.0) n = -n;
+  float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2832, sum = 0.0;
+  vec2 reach = min(vec2(0.55) / (uLens.xy * p.z) * 0.5, vec2(0.12));
+  for (int k = 0; k < 10; ++k) {
+    float a = turn + float(k) * 2.4, q = sqrt((float(k) + 0.5) / 10.0);
+    vec3 v = at(vUv + vec2(cos(a), sin(a)) * q * reach) - p;
+    float m = dot(v, v);
+    sum += max(dot(v, n) - 0.012 * p.z - 0.01, 0.0) / (m + 0.02) * max(0.0, 1.0 - m / 0.5);
+  }
+  float open = clamp(1.0 - sum * 0.17, 0.35, 1.0);
+  oColor = vec4(vec3(mix(open, 1.0, smoothstep(35.0, 70.0, p.z))), 1.0);
+}`;
 export const FINAL_FS = HEAD + `
 in vec2 vUv;
-uniform sampler2D uImage, uBloom;
+uniform sampler2D uImage, uBloom, uShade;
+uniform float uCorners;
 uniform float uGlow, uHurt, uCalm, uFade, uTime;
 out vec4 oColor;
 vec3 film(vec3 x) { return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
   vec2 q = vUv - 0.5;
   float r2 = dot(q, q), split = uGlow * (1.0 - uCalm) * 0.016 * r2 * 2.0;
-  vec3 c = vec3(texture(uImage, vUv + q * split).r, texture(uImage, vUv).g, texture(uImage, vUv - q * split).b) + texture(uBloom, vUv).rgb * 0.11;
+  vec3 c = vec3(texture(uImage, vUv + q * split).r, texture(uImage, vUv).g, texture(uImage, vUv - q * split).b);
+  if (uCorners > 0.0) {
+    vec2 t = 1.0 / vec2(textureSize(uShade, 0));
+    float open = 0.0;
+    for (int i = -1; i <= 1; ++i) for (int j = -1; j <= 1; ++j) open += texture(uShade, vUv + vec2(i, j) * t * 1.3).r;
+    c *= mix(1.0, open / 9.0, uCorners * (1.0 - smoothstep(1.5, 4.0, max(c.r, max(c.g, c.b))))); // what shines stays bright
+  }
+  c += texture(uBloom, vUv).rgb * 0.11;
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = mix(c, l * vec3(1.12, 0.74, 0.38), 0.66 * uGlow);
-  c = film(c * 0.80);
+  c = mix(c, l * vec3(1.10, 0.74, 0.40), 0.44 * uGlow);
+  c = film(c * (0.80 + 0.14 * uGlow));
   c = mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, 1.06);
-  c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);
+  c = mix(c, c * c * (3.0 - 2.0 * c), 0.22 + 0.16 * uGlow);
   c *= 1.0 - r2 * mix(0.55, mix(1.25, 0.85, uCalm), uGlow);
   c = mix(c, vec3(0.62, 0.05, 0.02), uHurt * smoothstep(0.12, 0.5, r2) * 0.75);
   c = mix(c, vec3(1.0, 0.82, 0.5), uFade);

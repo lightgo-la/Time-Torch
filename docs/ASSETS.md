@@ -23,9 +23,9 @@
 | 2026-12 | Claude Code | Claude Opus 5.5, Claude Opus 5.6 | *not stated yet* | Code, art scripts, sounds, texts, tests, documents | Owned by the author under the Anthropic terms; released under Apache 2.0 |
 | 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 68 lines of the story and the tutorial in 96 recordings, 6,258 characters | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 34 calls of machines, police and passers-by in 42 recordings | ElevenLabs terms of the paid plan |
-| 2026-12 | ElevenLabs sound effects | default model | Creator | 36 sound effects | ElevenLabs terms of the paid plan |
+| 2026-12 | ElevenLabs sound effects | default model | Creator | 41 sound effects | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 25 lines for the modes ZOMBIES and BATTLE ROYALE in 28 recordings | ElevenLabs terms of the paid plan |
-| 2026-12 | ElevenLabs sound effects | default model | Creator | 10 sounds for the mode ZOMBIES | ElevenLabs terms of the paid plan |
+| 2026-12 | ElevenLabs sound effects | default model | Creator | 9 sounds for the mode ZOMBIES | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs music | music_v2 | Creator | 5 instrumental pieces | ElevenLabs music terms of the paid plan |
 | 2026-12 | Microsoft neural voice en-US-BrianNeural (through edge-tts 7.3.1) | | none | Narration of the demo video only. Not in the game, not in this repository | Microsoft service terms |
 

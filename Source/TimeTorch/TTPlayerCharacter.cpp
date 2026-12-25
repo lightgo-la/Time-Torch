@@ -20,6 +20,7 @@
 #include "TTPlayerController.h"
 #include "TTProfile.h"
 #include "TTRoyale.h"
+#include "TTHumanAnim.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
 #include "TTTrafficManager.h"
@@ -52,7 +53,7 @@ ATTPlayerCharacter::ATTPlayerCharacter()
 
 	TorchLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("TorchLight"));
 	TorchLight->SetupAttachment(GetCapsuleComponent());
-	TorchLight->SetRelativeLocation(FVector(45.f, -20.f, 45.f));
+	TorchLight->SetRelativeLocation(FVector(70.f, -25.f, 50.f));
 	TorchLight->SetLightColor(FLinearColor(1.f, 0.55f, 0.16f));
 	TorchLight->SetAttenuationRadius(900.f);
 	TorchLight->SetIntensity(0.f);
@@ -243,6 +244,7 @@ void ATTPlayerCharacter::StartReload()
 	}
 	ReloadDuration = static_cast<float>(TTWeapons::Spec(CurrentWeapon).ReloadSeconds);
 	ReloadEndTime = OwnTime() + ReloadDuration;
+	PlayAction(ETTAction::Reload, ReloadDuration);
 }
 
 float ATTPlayerCharacter::GetReloadFraction() const
@@ -270,6 +272,7 @@ void ATTPlayerCharacter::SelectWeapon(TTWeapons::Weapon W)
 	}
 	CurrentWeapon = W;
 	ReloadEndTime = 0.f;
+	PlayAction(ETTAction::None);
 	NextShotTime = OwnTime() + 0.25f;
 	UpdateGunVisual();
 }
@@ -304,7 +307,7 @@ void ATTPlayerCharacter::SetTorch(float Glow)
 {
 	TorchGlow = Glow;
 	TorchLight->SetVisibility(Glow > 0.01f);
-	TorchLight->SetIntensity(5200.f * Glow);
+	TorchLight->SetIntensity(2400.f * Glow);
 }
 
 float ATTPlayerCharacter::GetAimPitch() const
@@ -398,7 +401,8 @@ void ATTPlayerCharacter::FireOnce()
 	}
 	const TTWeapons::WeaponSpec& Spec = TTWeapons::Spec(CurrentWeapon);
 	const float Now = OwnTime();
-	NextShotTime = Now + static_cast<float>(Spec.Interval);
+	// The rest of the frame counts, so that a slow computer does not fire more slowly.
+	NextShotTime = FMath::Max(NextShotTime, Now - LastStep) + static_cast<float>(Spec.Interval);
 	LastShotTime = Now;
 	const float Range = static_cast<float>(Spec.Range);
 
@@ -417,6 +421,8 @@ void ATTPlayerCharacter::FireOnce()
 	ATTEffects* FX = ATTEffects::Get(this);
 	bWantsAimPose = true;
 	ShowShot();
+	static const float Kicks[TTWeapons::PlayerWeaponCount] = {0.35f, 0.22f, 1.f, 0.4f};
+	Jolt((FMath::RandBool() ? 1.f : -1.f) * Kicks[SlotOf(CurrentWeapon)], -1.6f * Kicks[SlotOf(CurrentWeapon)]);
 	if (FX)
 	{
 		static const TCHAR* Shots[TTWeapons::PlayerWeaponCount] = {TEXT("S_Pistol"), TEXT("S_SMG"), TEXT("S_Shotgun"), TEXT("S_Rifle")};
@@ -508,6 +514,7 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	Clock += DeltaSeconds;
+	LastStep = DeltaSeconds;
 	ATTEffects* FX = ATTEffects::Get(this);
 	if (TorchGlow > 0.5f && FX && !IsInVehicle())
 	{
@@ -546,7 +553,8 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 
 	// Slow regeneration after a few quiet seconds; how far depends on the level.
 	const ATTGameMode* Rules = ATTGameMode::Get(this);
-	const float RegenTo = MaxHealth * static_cast<float>(TTStory::LevelFor(Rules && Rules->Mission ? Rules->Mission->GetLevel() : TTStory::NormalLevel).Regen);
+	const int32 Level = Rules && Rules->Royale && Rules->Royale->IsOn() ? Rules->Royale->GetMatch().Level : Rules && Rules->Mission ? Rules->Mission->GetLevel() : TTStory::NormalLevel;
+	const float RegenTo = MaxHealth * static_cast<float>(TTStory::LevelFor(Level).Regen);
 	HealthRegenDelay -= DeltaSeconds;
 	if (HealthRegenDelay <= 0.f && Health < RegenTo)
 	{
@@ -558,6 +566,32 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 	CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetArm, DeltaSeconds, 10.f);
 	const FVector TargetOffset = bAiming ? FVector(0.f, 65.f, 15.f) : FVector(0.f, 55.f, 20.f);
 	CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetOffset, DeltaSeconds, 10.f);
+	MoveCamera(DeltaSeconds);
+}
+
+void ATTPlayerCharacter::Jolt(float Roll, float Zoom)
+{
+	const ATTEffects* FX = ATTEffects::Get(this);
+	if (FX && FX->IsCalm())
+	{
+		return;
+	}
+	// A burst does not add up.
+	JoltRoll = Roll;
+	JoltZoom = Zoom;
+	JoltTime = 0.f;
+}
+
+void ATTPlayerCharacter::MoveCamera(float DeltaSeconds)
+{
+	const ATTEffects* FX = ATTEffects::Get(this);
+	const bool bCalm = FX && FX->IsCalm();
+	JoltTime += DeltaSeconds;
+	const float Speed = static_cast<float>(GetVelocity().Size2D());
+	RunView = FMath::FInterpTo(RunView, !bCalm && bSprinting && Speed > WalkSpeed ? 1.f : 0.f, DeltaSeconds, 5.f);
+	const float Left = bCalm ? 0.f : FMath::Exp(-JoltTime * 9.f);
+	FollowCamera->SetFieldOfView(90.f + 6.f * RunView + JoltZoom * Left);
+	FollowCamera->SetRelativeRotation(FRotator(0.f, 0.f, JoltRoll * Left * FMath::Cos(JoltTime * 34.f)));
 }
 
 void ATTPlayerCharacter::UpdateMovementMode()
@@ -573,6 +607,8 @@ void ATTPlayerCharacter::UpdateMovementMode()
 void ATTPlayerCharacter::OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled)
 {
 	HealthRegenDelay = 6.f;
+	const FVector From = DamageCauser ? GetActorTransform().InverseTransformVectorNoScale(DamageCauser->GetActorLocation() - GetActorLocation()) : FVector::ZeroVector;
+	Jolt((From.Y >= 0.0 ? -1.f : 1.f) * FMath::Clamp(Amount * 0.07f, 0.4f, 2.2f), 1.f);
 }
 
 void ATTPlayerCharacter::EnterVehicle(ATTVehicle* Vehicle)
@@ -644,14 +680,19 @@ void ATTPlayerCharacter::ExitVehicle()
 	SetActorHiddenInGame(false);
 	const FRotator Rot(0.f, Vehicle->GetActorRotation().Yaw, 0.f);
 	UWorld* World = GetWorld();
-	FVector Loc = Vehicle->GetExitLocation(true);
-	if (!World->FindTeleportSpot(this, Loc, Rot))
+	FVector Loc;
+	// Nobody gets out through a wall: the way from the seat has to be free as well.
+	auto TryDoor = [&](bool bLeft)
 	{
-		Loc = Vehicle->GetExitLocation(false);
-		if (!World->FindTeleportSpot(this, Loc, Rot))
-		{
-			Loc = Vehicle->GetActorLocation() + FVector(0.f, 0.f, 260.f);
-		}
+		Loc = Vehicle->GetExitLocation(bLeft);
+		FHitResult Wall;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(TTDoor), false, Vehicle);
+		Params.AddIgnoredActor(this);
+		return World->FindTeleportSpot(this, Loc, Rot) && !World->LineTraceSingleByObjectType(Wall, Vehicle->GetActorLocation() + FVector(0.f, 0.f, 40.f), Loc, TT::StaticObjects(), Params);
+	};
+	if (!TryDoor(true) && !TryDoor(false))
+	{
+		Loc = Vehicle->GetActorLocation() + FVector(0.f, 0.f, 260.f);
 	}
 	SetActorLocationAndRotation(Loc, Rot, false, nullptr, ETeleportType::TeleportPhysics);
 	GetCharacterMovement()->SetMovementMode(MOVE_Falling);
@@ -693,7 +734,18 @@ void ATTPlayerCharacter::RespawnAt(const FVector& Location, float Yaw)
 	ReloadEndTime = 0.f;
 	// Refill the pistol so the player is never unarmed after a respawn.
 	AmmoState[SlotOf(TTWeapons::Weapon::Pistol)] = TTWeapons::StartingAmmo(TTWeapons::Weapon::Pistol);
-	SetActorLocationAndRotation(Location, FRotator(0.f, Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+	const FRotator Facing(0.f, Yaw, 0.f);
+	FVector Free = Location;
+	// A car may be parked exactly there: then beside or behind it.
+	for (const FVector& Step : {FVector::ZeroVector, FVector(0.f, 260.f, 0.f), FVector(0.f, -260.f, 0.f), FVector(-600.f, 0.f, 0.f), FVector(-600.f, 260.f, 0.f), FVector(-600.f, -260.f, 0.f)})
+	{
+		if (!GetWorld()->EncroachingBlockingGeometry(this, Location + Step, Facing))
+		{
+			Free = Location + Step;
+			break;
+		}
+	}
+	SetActorLocationAndRotation(Free, Facing, false, nullptr, ETeleportType::TeleportPhysics);
 	GetCharacterMovement()->StopMovementImmediately();
 	if (APlayerController* PC = GetOwningPlayerController())
 	{

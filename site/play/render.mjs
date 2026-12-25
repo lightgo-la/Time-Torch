@@ -1,6 +1,6 @@
 // Draws a Game with WebGL 2. No library; every surface is calculated except the walls of the maze (wall/, made by Scripts/walls.py).
 import {CELL, WALL_HEIGHT, Rng} from './rules.mjs';
-import {LEVELS, WALLS} from './data.mjs';
+import {LEVELS, WALLS, WEAPONS} from './data.mjs';
 import {APRON} from './walls.mjs';
 import * as C from './city.mjs';
 import * as S from './shaders.mjs';
@@ -47,6 +47,7 @@ export class Renderer {
     if (!gl) throw new Error('This browser or graphics card has no WebGL 2.');
     this.hdr = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
     this.scale = 1;
+    this.jolt = {at: -9, roll: 0};
     this.slow = 0;
     this.frames = 0;
     this.calm = false;
@@ -59,7 +60,7 @@ export class Renderer {
       house: this.program(S.HOUSE_VS, S.HOUSE_FS), prop: this.program(S.PROP_VS, S.PROP_FS), body: this.program(S.BODY_VS, S.BODY_FS),
       shadowWorld: this.program(S.SHADOW_WORLD_VS, S.SHADOW_FS), shadowThing: this.program(S.SHADOW_THING_VS, S.SHADOW_FS), shadowHouse: this.program(S.SHADOW_HOUSE_VS, S.SHADOW_FS), shadowBody: this.program(S.SHADOW_BODY_VS, S.SHADOW_FS),
       beam: this.program(S.SPRITE_VS, S.BEAM_FS), puff: this.program(S.SPRITE_VS, S.PUFF_FS), name: this.program(S.NAME_VS, S.NAME_FS),
-      down: this.program(S.FULL_VS, S.DOWN_FS), up: this.program(S.FULL_VS, S.UP_FS), final: this.program(S.FULL_VS, S.FINAL_FS)
+      down: this.program(S.FULL_VS, S.DOWN_FS), up: this.program(S.FULL_VS, S.UP_FS), final: this.program(S.FULL_VS, S.FINAL_FS), corners: this.program(S.FULL_VS, S.AO_FS)
     };
     this.lit = ['world', 'thing', 'house', 'prop', 'body', 'sky'].map(k => this.programs[k]);
     this.empty = gl.createVertexArray();
@@ -99,7 +100,7 @@ export class Renderer {
     }
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error('Shader: ' + p.parts.map(s => gl.getShaderInfoLog(s)).join('\n') + gl.getProgramInfoLog(p));
-    const u = {}, units = {uShadowMap: 0, uNoise: 1, uMaze: 2, uImage: 3, uBloom: 4, uShadowFarMap: 5, uBones: 6, uWall: 7, uRelief: 8};
+    const u = {}, units = {uShadowMap: 0, uNoise: 1, uMaze: 2, uImage: 3, uBloom: 4, uShadowFarMap: 5, uBones: 6, uWall: 7, uRelief: 8, uDepth: 9, uShade: 10};
     gl.useProgram(p);
     for (let k = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; k < n; ++k) {
       const name = gl.getActiveUniform(p, k).name.replace('[0]', '');
@@ -421,14 +422,14 @@ export class Renderer {
 
   // ---- effects ---------------------------------------------------------------------------------
 
-  event(e) {
+  event(e, game) {
     if (e.type === 'impact') {
       this.spray(e, e.machine ? 14 : 9, e.n, e.machine ? [8, 4.5, 1.4] : [5, 3.2, 1.4]);
       if (!e.machine) { this.marks.push({x: e.x, y: e.y, z: e.z, n: e.n, hot: 0.7, turn: Math.random()}); if (this.marks.length > 70) this.marks.shift(); }
     } else if (e.type === 'tracer') this.tracers.push({...e, life: 0.11});
-    else if (e.type === 'shot' && !this.calm) this.flashes.push({x: e.x, y: e.y, z: e.z, life: 0.085, size: (e.weapon === 2 ? 1.6 : 1.15) * (0.85 + 0.3 * Math.random())});
+    else if (e.type === 'shot' && !this.calm) this.flashes.push({x: e.x, y: e.y, z: e.z, life: 0.085, size: (e.weapon === 2 ? 1.6 : 1.15) * (0.85 + 0.3 * Math.random()), rays: Array.from({length: 7}, () => { const a = Math.random() * 6.283, h = Math.random() * 2 - 1, r = 0.10 + 0.13 * Math.random(), w = Math.sqrt(1 - h * h); return [Math.cos(a) * w * r, Math.sin(a) * w * r, h * r]; })});
     else if (e.type === 'down') this.spray({x: e.x, y: e.y, z: 1.1 * e.size}, 26, [0, 0, 1], [8, 4, 1]);
-    else if (e.type === 'crash') this.spray(e, Math.round(16 * e.hard), [0, 0, 1], [6, 3, 1]);
+    else if (e.type === 'crash') { this.spray(e, Math.round(16 * e.hard), [0, 0, 1], [6, 3, 1]); if (game && game.player.car && Math.hypot(e.x - game.player.car.x, e.y - game.player.car.y) < 5) this.jolt = {at: game.real, roll: (Math.random() < 0.5 ? -1 : 1) * Math.min(0.05, 0.05 * e.hard)}; }
     else if (e.type === 'sentHome') for (let k = 0; k < 30; ++k) this.spray({x: e.x + (Math.random() - 0.5) * 1.5, y: e.y + (Math.random() - 0.5) * 1.2, z: 0.2}, 1, [0, 0, 1.6], [5, 2.8, 0.7], 1.1);
     else if (e.type === 'maze' || e.type === 'rewind') { this.sparks.length = 0; this.tracers.length = 0; this.marks.length = 0; }
     if (this.tracers.length > 80) this.tracers.splice(0, this.tracers.length - 80);
@@ -469,7 +470,7 @@ export class Renderer {
     this.size = key;
     c.width = w; c.height = h;
     const format = this.hdr ? gl.RGBA16F : gl.RGBA8;
-    for (const t of this.targets || []) { gl.deleteFramebuffer(t.frame); if (t.texture) gl.deleteTexture(t.texture); (t.buffers || []).forEach(b => gl.deleteRenderbuffer(b)); }
+    for (const t of this.targets || []) { gl.deleteFramebuffer(t.frame); if (t.texture) gl.deleteTexture(t.texture); if (t.depth) gl.deleteTexture(t.depth); (t.buffers || []).forEach(b => gl.deleteRenderbuffer(b)); }
     const target = (tw, th) => {
       const texture = gl.createTexture(), f = gl.createFramebuffer();
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -480,6 +481,15 @@ export class Renderer {
       return {texture, frame: f, w: tw, h: th};
     };
     this.picture = target(w, h);
+    this.corners = null;
+    if (!this.low) {
+      const d = this.picture.depth = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, d);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h);
+      this.sampling(gl.NEAREST, gl.CLAMP_TO_EDGE);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, d, 0);
+      this.corners = target(Math.max(1, w >> 1), Math.max(1, h >> 1));
+    }
     const samples = this.low ? 0 : Math.min(4, (gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) || [0])[0] || 0);
     const f = gl.createFramebuffer(), color = gl.createRenderbuffer(), depth = gl.createRenderbuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, f);
@@ -491,7 +501,7 @@ export class Renderer {
     this.main = {frame: f, buffers: [color, depth], w, h};
     this.bloom = [];
     for (let k2 = 1; k2 <= 5 && (h >> k2) > 8; ++k2) this.bloom.push(target(Math.max(1, w >> k2), Math.max(1, h >> k2)));
-    this.targets = [this.main, this.picture, ...this.bloom];
+    this.targets = [this.main, this.picture, ...(this.corners ? [this.corners] : []), ...this.bloom];
   }
   /** Fewer dots while the pictures come too slowly. seconds: time since the last picture. */
   adapt(seconds) {
@@ -500,9 +510,18 @@ export class Renderer {
     if (++this.frames < 45) return;
     const mean = this.slow / this.frames;
     this.slow = this.frames = 0;
+    if (mean < 0.0206) this.limit = 0;
+    // Half the dots and not faster: the browser limits the pictures (power saving) or the processor is slow. Then the sharp picture is better.
+    if (this.first && this.scale <= 0.5) {
+      const {mean: before, scale} = this.first;
+      this.first = null;
+      if (mean > before * 0.93) { this.scale = scale; this.limit = mean * 1.15; return; }
+    }
+    if (this.limit && mean < this.limit) return;
+    if (mean > 0.024 && this.scale > 0.5) this.first ||= {mean, scale: this.scale};
     if (mean > 0.028 && this.scale <= 0.5 && !this.low) { this.low = true; this.size = ''; } // no smooth edges and a shorter view of small things
     else if (mean > 0.024 && this.scale > 0.5) { this.scale = Math.max(0.5, this.scale * 0.85); this.good = 0; }
-    else if (mean < 0.0172 && this.scale < 1 && ++this.good > 8) { this.scale = Math.min(1, this.scale * 1.1); this.good = 0; }
+    else if (mean < 0.0206 && this.scale < 1 && ++this.good > 8) { this.first = null; this.scale = Math.min(1, this.scale * 1.1); this.good = 0; }
   }
   full(program, target) {
     const gl = this.gl;
@@ -513,6 +532,22 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
+  /** The camera rolls a little after a shot, a blow or a crash; the point in the middle stays where it is. */
+  answer(cam, game) {
+    const p = game.player, now = game.real;
+    let roll = 0;
+    if (!p.car) {
+      const shot = now - p.shotAt, blow = now - p.hurtAt;
+      if (shot >= 0 && shot < 0.6) roll += (Math.floor(p.shotAt * 1000) % 2 ? 1 : -1) * [0.006, 0.004, 0.017, 0.007][p.weapon] * Math.exp(-shot * 9) * Math.cos(shot * 34);
+      if (blow >= 0 && blow < 0.7) roll += 0.022 * Math.exp(-blow * 8) * Math.cos(blow * 30);
+    }
+    const crash = now - this.jolt.at;
+    if (crash >= 0 && crash < 0.9) roll += this.jolt.roll * Math.exp(-crash * 6) * Math.cos(crash * 28);
+    if (!roll) return;
+    const c = Math.cos(roll), s = Math.sin(roll), r = cam.right, u = cam.up;
+    cam.right = r.map((v, k) => v * c + u[k] * s);
+    cam.up = u.map((v, k) => v * c - r[k] * s);
+  }
   /** look: {eye, forward, right, up, fov} replaces the camera of the player (title screen). */
   draw(game, dt, look) {
     const gl = this.gl;
@@ -520,7 +555,8 @@ export class Renderer {
     if (this.maze !== game.maze) this.setMaze(game);
     this.resize();
     this.moveEffects(dt * (1 - 0.68 * game.glow), game);
-    const p = game.player, cam = look || {eye: [game.cam.x, game.cam.y, game.cam.z], forward: game.cam.forward, right: game.cam.right, up: game.cam.up, fov: p.car ? 66 + Math.min(12, p.car.fast * 0.35) : 68 - 14 * (3.8 - p.arm) / 1.9 + (p.sprinting ? 3 : 0)};
+    const p = game.player, cam = look || {eye: [game.cam.x, game.cam.y, game.cam.z], forward: game.cam.forward, right: game.cam.right, up: game.cam.up, fov: p.car ? 66 + Math.min(12, p.car.fast * 0.35) : 68 - 14 * (3.8 - p.arm) / 1.9 + (p.sprinting ? this.calm ? 3 : 6 : 0)};
+    if (!look && !this.calm) this.answer(cam, game);
     this.fov = this.fov && !look ? this.fov + (Math.min(80, cam.fov) - this.fov) * Math.min(1, dt * 8) : cam.fov;
     const aspect = this.canvas.width / this.canvas.height, ly = Math.tan(this.fov * Math.PI / 360) * (aspect < 1 ? 1.25 : 1), lx = ly * aspect, eye = cam.eye;
     const rows = (r, u, f, e, sx, sy, zs, zo, w) => new Float32Array([
@@ -678,9 +714,17 @@ export class Renderer {
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.main.frame);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.picture.frame);
-    gl.blitFramebuffer(0, 0, this.main.w, this.main.h, 0, 0, this.main.w, this.main.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.blitFramebuffer(0, 0, this.main.w, this.main.h, 0, 0, this.main.w, this.main.h, gl.COLOR_BUFFER_BIT | (this.corners ? gl.DEPTH_BUFFER_BIT : 0), gl.NEAREST);
     gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
     const {down, up, final} = this.programs;
+    if (this.corners) {
+      const {corners} = this.programs;
+      gl.useProgram(corners.p);
+      gl.uniform3f(corners.u.uLens, lx, ly, 0);
+      this.bind(9, this.picture.depth);
+      this.full(corners, this.corners);
+      this.bind(10, this.corners.texture);
+    }
     let from = this.picture;
     this.bloom.forEach((t, k) => {
       gl.useProgram(down.p);
@@ -695,6 +739,7 @@ export class Renderer {
     gl.useProgram(final.p);
     const hurt = Math.max(0, 1 - (game.real - p.hurtAt) * 2) * (this.calm ? 0.35 : 0.8) + (p.health < 45 && !look ? 0.3 : 0);
     gl.uniform1f(final.u.uGlow, game.glow);
+    gl.uniform1f(final.u.uCorners, this.corners ? 1 : 0);
     gl.uniform1f(final.u.uHurt, look ? 0 : Math.min(1, hurt));
     gl.uniform1f(final.u.uCalm, this.calm ? 1 : 0);
     gl.uniform1f(final.u.uFade, game.respawn > 0 ? Math.max(0, 1 - game.respawn / 0.7) * (this.calm ? 0.4 : 0.9) : 0);
@@ -754,11 +799,15 @@ export class Renderer {
 
     if (!p.car && (look ? !look.empty : game.cam.distance > 0.75)) {
       const down = p.dead ? Math.min(1, (game.real - p.deadAt) * 2.2) : 0;
-      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {speed: p.speed, walked: p.walked, aim: p.combat || p.ready, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: game.glow, time: game.real, calm: this.calm, down, man: game.man});
+      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {speed: p.speed, walked: p.walked, aim: p.combat || p.ready || p.reloadEnd > 0, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: game.glow, time: game.real, calm: this.calm, down, man: game.man,
+        load: p.reloadEnd ? Math.min(1, Math.max(0.001, 1 - (p.reloadEnd - p.own) / WEAPONS[p.weapon].reload)) : 0, flinch: Math.max(0, 1 - (game.real - p.hurtAt) * 4)});
     }
     if (game.glow > 0.01) lamps.push({x: p.x + Math.cos(p.face) * 0.9, y: p.y + Math.sin(p.face) * 0.9, z: 1.9 + p.z, reach: 10, color: [1.1 * game.glow, 0.55 * game.glow, 0.14 * game.glow]});
     for (const q of this.flashes) {
-      s.put('ball', frame(q.x, q.y, q.z), 0, 0, 0, 0.16 * q.size, 0.16 * q.size, 0.16 * q.size, gold, 0.5, [22, 13, 5]);
+      // A small hot core and tongues of fire, another star for every shot.
+      const big = q.size * Math.min(1, Math.hypot(q.x - game.cam.x, q.y - game.cam.y, q.z - game.cam.z) / 2); // small when it is right before the camera
+      s.put('ball', frame(q.x, q.y, q.z), 0, 0, 0, 0.06 * big, 0.06 * big, 0.06 * big, gold, 0.5, [22, 15, 7]);
+      for (const [a, b, c] of q.rays) s.line([q.x, q.y, q.z], [q.x + a * big, q.y + b * big, q.z + c * big], 0.013 * big, gold, [16, 7, 1.8]);
       lamps.push({x: q.x, y: q.y, z: q.z, reach: 6, color: [1.7, 1, 0.38]});
     }
     for (const m of game.everyMachine) {
@@ -768,11 +817,12 @@ export class Renderer {
       if (d > 11 && (m.x - eye[0]) * f[0] + (m.y - eye[1]) * f[1] < 0) continue;
       if (m.zombie) {
         m.arms = (m.arms || 0) + ((m.reach ? 1 : 0) - (m.arms || 0)) * 0.12;
-        drawZombie(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {look: m.look, speed: m.speed / m.size, walked: m.walked / m.size, hunting: m.hunting, reach: m.arms, time, far: d > 18, kick: Math.max(0, 1 - (time - m.shotAt) * 3), off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0});
+        drawZombie(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {look: m.look, speed: m.speed / m.size, walked: m.walked / m.size, hunting: m.hunting, reach: m.arms, time, far: d > 18, kick: Math.max(0, 1 - (time - m.shotAt) * 3), flinch: Math.max(0, 1 - (time - m.hitAt) * 4), off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0});
         continue;
       }
       drawMachine(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {type: m.type, gun: m.spec.gun, speed: m.speed / m.size, walked: m.walked / m.size, aim: m.aiming || (m.type === 3 && m.hunting), pitch: m.pitch, hunting: m.hunting, time, far: d > 18,
-        kick: Math.max(0, 1 - (time - m.shotAt) * (m.type === 3 ? 3 : 8)), off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0, flash: !this.calm && time - m.hitAt < 0.07});
+        kick: Math.max(0, 1 - (time - m.shotAt) * (m.type === 3 ? 3 : 8)), flinch: Math.max(0, 1 - (time - m.hitAt) * 4),
+        load: m.loadEnd > time && !m.dead ? Math.max(0.001, (time - m.loadAt) / (m.loadEnd - m.loadAt)) : 0, off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0, flash: !this.calm && time - m.hitAt < 0.07});
       if (!m.dead && d < 22) near.push({d, x: m.x + Math.cos(m.yaw) * 0.4, y: m.y + Math.sin(m.yaw) * 0.4, z: 1.2 * m.size, reach: 4.5, color: (m.hunting ? [1, 0.12, 0.06] : GLOWS[m.type]).map(v => v * 0.6)});
     }
     for (const t of game.things) {
@@ -820,9 +870,9 @@ export class Renderer {
       s.put('ball', frame(m.x, m.y, m.z), 0, 0, 0, a, b, c, [0.05, 0.045, 0.04], 0.9, [h, h * 0.45, h * 0.1]);
     }
     for (const q of this.sparks) {
-      if (Math.abs(q.x - eye[0]) + Math.abs(q.y - eye[1]) + Math.abs(q.z - eye[2]) < 2.2) continue; // too near, it would be a large square
-      const size = 0.028 * Math.min(1, q.life * 4);
-      s.put('box', frame(q.x, q.y, q.z, q.life * 9), 0, 0, 0, size, size, size * 2, gold, 0.5, q.color);
+      if (Math.abs(q.x - eye[0]) + Math.abs(q.y - eye[1]) + Math.abs(q.z - eye[2]) < 1.3) continue; // too near
+      const l = Math.hypot(...q.v) || 1, long = Math.min(0.16, 0.03 + l * 0.016) / l, k = Math.min(1, q.life * 4);
+      s.line([q.x, q.y, q.z], [q.x - q.v[0] * long, q.y - q.v[1] * long, q.z - q.v[2] * long], 0.011 * k + 0.003, gold, q.color);
     }
     return lamps;
   }

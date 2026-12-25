@@ -183,6 +183,10 @@ void ATTWantedSystem::Tick(float DeltaSeconds)
 		return;
 	}
 
+	if (Level > 0 && GM->Story && GM->Story->IsExplorer())
+	{
+		Clear(false); // no chases there, not even one that has begun
+	}
 	if (GM->Story && GM->Story->IsCityEmpty())
 	{
 		// Nobody is on duty any more.

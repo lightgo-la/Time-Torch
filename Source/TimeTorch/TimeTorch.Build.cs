@@ -14,6 +14,7 @@ public class TimeTorch : ModuleRules
 			"Core",
 			"CoreUObject",
 			"Engine",
+			"AnimationCore", // legs on kerbs
 			"InputCore",
 			"EnhancedInput",
 			"AIModule",

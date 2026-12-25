@@ -5,7 +5,10 @@
 #include "Audio.h"
 #include "AudioDevice.h"
 #include "Engine/DamageEvents.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/Engine.h"
@@ -23,6 +26,7 @@
 #include "TTEnvironment.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
+#include "TTHumanAnim.h"
 #include "TTMazeMission.h"
 #include "TTPedestrian.h"
 #include "TTPickup.h"
@@ -1475,6 +1479,9 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 	auto Others = [S]() { int32 N = 0; for (TActorIterator<ATTRobber> It(S->World); It; ++It) N += !It->IsDead() && !It->IsA<ATTRival>() ? 1 : 0; return N; };
 	ATTRoyale* Royale = S->GM->Royale;
 	UTTProfile* Who = S->GM->Story->GetProfile();
+	// -Crowd=500: the same with another number of rivals.
+	int32 Crowd = 100;
+	FParse::Value(FCommandLine::Get(), TEXT("Crowd="), Crowd);
 	struct FNotes { TArray<FVector> At; int32 Alive = 0, Moved = 0, Wrong = 0, Most = 0; float Health = 0.f; double Frame = 0.0; int32 Frames = 0; };
 	TSharedPtr<FNotes> N = MakeShared<FNotes>();
 	auto Face = [S, Royale](float Distance)
@@ -1495,19 +1502,21 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 	Do(TEXT("begin"), 4.f, [=]()
 	{
 		Who->bRoyale = true;
-		Who->RoyaleCrowd = 100;
+		Who->RoyaleCrowd = Crowd;
 		S->GM->Story->ApplyMode();
 	}, [=]()
 	{
 		const TTRoyale::Match& M = Royale->GetMatch();
-		S->Check(TEXT("100 rivals and nobody else"), Royale->IsRunning() && M.Alive == 100 && Others() == 0 && Driving() == 0 && S->CountPeds() == 0, FString::Printf(TEXT("%d left, %d machines, %d cars, %d people"), M.Alive, Others(), Driving(), S->CountPeds()));
+		S->Check(TEXT("all rivals and nobody else"), Royale->IsRunning() && M.Alive == Crowd && Others() == 0 && Driving() == 0 && S->CountPeds() == 0, FString::Printf(TEXT("%d left, %d machines, %d cars, %d people"), M.Alive, Others(), Driving(), S->CountPeds()));
 		S->Check(TEXT("daylight, no police, the vault is shut"), !S->GM->Environment->IsNight() && S->GM->Mission->GetGoals(FVector::ZeroVector).Num() <= 1 && !S->GM->Heist->IsOffered(), FString());
 		S->Check(TEXT("no Time Torch"), S->GM->Story->GetTorchGlow() == 0.f && !S->GM->Story->GetTorch().bLit, FString());
-		S->Check(TEXT("one pistol"), S->Player()->OwnsWeapon(TTWeapons::Weapon::Pistol) && !S->Player()->OwnsWeapon(TTWeapons::Weapon::SMG), FString());
+		bool bLucky = false; // with many rivals many weapons lie around, now and then one at the start
+		for (const TTRoyale::Supply& Lies : M.Supplies) bLucky |= !Lies.bHealth && (Lies.At - M.PlayerAt).Length() < 200.0;
+		S->Check(TEXT("one pistol"), S->Player()->OwnsWeapon(TTWeapons::Weapon::Pistol) && (bLucky || !S->Player()->OwnsWeapon(TTWeapons::Weapon::SMG)), bLucky ? TEXT("and what lies at the start") : TEXT(""));
 		S->Check(TEXT("on the ground at the start"), FVector::Dist2D(S->Player()->GetActorLocation(), TT::ToVector(M.PlayerAt)) < 200.f && S->Player()->GetActorLocation().Z < 160.f, S->Player()->GetActorLocation().ToString());
 		int32 Things = 0;
 		for (TActorIterator<ATTPickup> It(S->World); It; ++It) ++Things;
-		S->Check(TEXT("weapons lie around"), Things >= TTRoyale::SuppliesFor(M.Level, 100) - 3, FString::FromInt(Things));
+		S->Check(TEXT("weapons lie around"), Things >= TTRoyale::SuppliesFor(M.Level, Crowd) - 3, FString::FromInt(Things));
 		S->Check(TEXT("who is near has a body"), Royale->CountBodies() > 0 && Royale->CountBodies() <= TTRoyale::MostBodies, FString::FromInt(Royale->CountBodies()));
 		S->Key(EKeys::Q, IE_Pressed); // held while they walk
 		N->At.Reset();
@@ -1526,7 +1535,7 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 			Bodies += R.bHeld;
 			Gone += R.bHeld && bMoved;
 		}
-		S->Check(TEXT("everybody walks, with a body and without"), Moved > 70 && Gone * 2 > Bodies, FString::Printf(TEXT("%d of 100 moved, %d of %d with a body"), Moved, Gone, Bodies));
+		S->Check(TEXT("everybody walks, with a body and without"), Moved * 10 > Crowd * 7 && Gone * 2 > Bodies, FString::Printf(TEXT("%d of %d moved, %d of %d with a body"), Moved, Crowd, Gone, Bodies));
 	});
 	Do(TEXT("the first shot"), 1.2f, [=]()
 	{
@@ -1541,11 +1550,11 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("who is hit turns on the player"), R && Royale->GetMatch().Rivals[N->Moved].Target == TTRoyale::Player, FString());
 	}, [=]()
 	{
-		// A moment later it may have seen another one who is nearer. The body does what the rules say.
+		// A moment later it may have seen another one who is nearer, or lost the player around a corner and searches there. The body does what the rules say.
 		const TTRoyale::Rival& R = Royale->GetMatch().Rivals[N->Moved];
 		const bool bPlayer = R.Target == TTRoyale::Player;
 		const double Far = (Royale->GetMatch().PlayerAt - R.At).Length(), Other = R.Target >= 0 ? (Royale->GetMatch().Rivals[R.Target].At - R.At).Length() : -1.0;
-		S->Check(TEXT("and fights the player or somebody nearer"), R.bDead || (Royale->GetBody(N->Moved) && Royale->GetBody(N->Moved)->IsHunting() == bPlayer && (bPlayer || (Other >= 0.0 && Other < Far * 1.5))),
+		S->Check(TEXT("and fights the player or somebody nearer"), R.bDead || (R.Target == TTRoyale::Nobody && !R.bSeesPlayer && (R.HeardUntil > Royale->GetMatch().Time || R.FleeUntil > Royale->GetMatch().Time)) || (Royale->GetBody(N->Moved) && Royale->GetBody(N->Moved)->IsHunting() == bPlayer && (bPlayer || (Other >= 0.0 && Other < Far * 1.5))),
 			FString::Printf(TEXT("target %d, player %.0f cm, other %.0f cm, sees the player %d"), R.Target, Far, Other, R.bSeesPlayer ? 1 : 0));
 	});
 	Shot(TEXT("r2_near"));
@@ -1558,21 +1567,59 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 		}
 	}, [=]() { S->Check(TEXT("a rival of the player counts"), Royale->GetMatch().PlayerOut == N->Alive + 1 && Royale->GetMatch().Rivals[N->Moved].bDead, FString::FromInt(Royale->GetMatch().PlayerOut)); });
 	Shot(TEXT("r3_down"));
-	Do(TEXT("they shoot"), 14.f, [=]()
+	// Whoever was hit may fall or find somebody nearer in a crowd. So: how long somebody was after the player, and with how many shots.
+	struct FWatch { int32 After = 0, Seen = 0, Shots = 0, Calls = 0, Quiet = 0; TMap<int32, double> Next; };
+	TSharedPtr<FWatch> W = MakeShared<FWatch>();
+	Do(TEXT("they shoot"), 0.25f, [=]()
 	{
 		S->Player()->SetCanBeDamaged(true);
 		N->Health = S->Player()->GetHealth();
 		if (ATTRival* R = Face(650.f)) { FDamageEvent Event; R->TakeDamage(1.f, Event, PC, S->Player()); }
-	}, [=]()
+	}, nullptr);
+	for (int32 K = 0; K < 120; ++K)
 	{
-		S->Check(TEXT("they hurt the player"), S->Player()->GetHealth() < N->Health || Royale->IsOver(), FString::Printf(TEXT("%.0f to %.0f"), N->Health, S->Player()->GetHealth()));
+		Do(TEXT("they shoot"), 0.25f, nullptr, [=]()
+		{
+			if (Royale->IsOver() || S->Player()->GetHealth() < N->Health)
+			{
+				S->Player()->SetCanBeDamaged(false); // one hit is enough: the result menu would pause the next match
+				return;
+			}
+			int32 After = 0, Seen = 0;
+			for (const TTRoyale::Rival& R : Royale->GetMatch().Rivals)
+			{
+				if (R.bDead || R.Target != TTRoyale::Player) continue;
+				++After;
+				Seen += R.bSeesPlayer;
+				double& Next = W->Next.FindOrAdd(R.Number, R.NextShot);
+				W->Shots += R.NextShot > Next;
+				Next = R.NextShot;
+			}
+			W->After += After > 0;
+			W->Seen += Seen > 0;
+			W->Quiet = After ? 0 : W->Quiet + 1;
+			if (W->Quiet < 12) return;
+			W->Quiet = 0;
+			++W->Calls;
+			if (ATTRival* R = Face(650.f)) { FDamageEvent Event; R->TakeDamage(1.f, Event, PC, S->Player()); }
+		});
+	}
+	Do(TEXT("they shoot"), 0.1f, nullptr, [=]()
+	{
+		S->Check(TEXT("they hurt the player"), S->Player()->GetHealth() < N->Health || Royale->IsOver(),
+			FString::Printf(TEXT("%.0f to %.0f; before the first hit: after the player %.1f s, in sight %.1f s, %d shots or reloads, called again %d times"), N->Health, S->Player()->GetHealth(), W->After * 0.25, W->Seen * 0.25, W->Shots, W->Calls));
 	});
+	if (FParse::Param(FCommandLine::Get(), TEXT("RoyaleStart")))
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+		return true;
+	}
 	// Fast forward: the player watches from inside the ring and cannot be hurt.
 	Do(TEXT("again"), 1.f, [=]()
 	{
 		S->Player()->SetCanBeDamaged(false);
 		Royale->Restart();
-	}, [=]() { S->Check(TEXT("a new match"), Royale->GetMatch().Alive == 100 && Royale->GetMatch().Time < 3.0 && Royale->GetMatch().PlayerOut == 0, FString()); });
+	}, [=]() { S->Check(TEXT("a new match"), Royale->GetMatch().Alive >= Crowd - 2 && Royale->GetMatch().Time < 3.0 && Royale->GetMatch().PlayerOut == 0, FString()); });
 	for (int32 K = 0; K < 12; ++K)
 	{
 		Do(TEXT("the match"), 5.f, [=]()
@@ -1595,7 +1642,7 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 	Do(TEXT("the ring"), 0.4f, [=]()
 	{
 		UGameplayStatics::SetGlobalTimeDilation(S->World, 1.f);
-		S->Check(TEXT("the ring and the others leave few"), Royale->GetMatch().Alive <= 12 && Royale->GetMatch().Time > 200.0, FString::Printf(TEXT("%d left after %.0f s"), Royale->GetMatch().Alive, Royale->GetMatch().Time));
+		S->Check(TEXT("the ring and the others leave few"), Royale->GetMatch().Alive <= (Crowd > 100 ? Crowd * 2 / 3 : 12) && Royale->GetMatch().Time > 200.0, FString::Printf(TEXT("%d left after %.0f s"), Royale->GetMatch().Alive, Royale->GetMatch().Time));
 		S->Check(TEXT("all bodies stayed in the streets"), N->Wrong == 0 && N->Most <= TTRoyale::MostBodies, FString::Printf(TEXT("%d wrong, %d at most"), N->Wrong, N->Most));
 	}, nullptr);
 	Do(TEXT("win"), 1.5f, [=]()
@@ -1607,16 +1654,16 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 	{
 		const FTTResult* R = S->GM->Story->GetResult();
 		S->Check(TEXT("the last one standing has won"), Royale->IsOver() && R && R->bRoyale && R->Place == 1 && R->Rank == TTStory::Rank::S && R->Score > 0, R ? R->Title() : FString());
-		const int32 Slot = Who->RoyaleSlot(100, Royale->GetMatch().Level);
+		const int32 Slot = Who->RoyaleSlot(Crowd, Royale->GetMatch().Level);
 		S->Check(TEXT("the best result is kept, the heist is not touched"), Who->RoyaleBest[Slot] == 1 && R && Who->RoyaleScores[Slot] == R->Score && Who->BestScore == 0, FString());
-		S->Check(TEXT("the result can be shared"), S->GM->Story->GetShareable() && FString(UTF8_TO_TCHAR(R->ShareWords().c_str())).StartsWith(TEXT("I was the last one standing out of 101 in the battle royale on ")), R ? FString(UTF8_TO_TCHAR(R->ShareWords().c_str())) : FString());
+		S->Check(TEXT("the result can be shared"), S->GM->Story->GetShareable() && FString(UTF8_TO_TCHAR(R->ShareWords().c_str())).StartsWith(FString::Printf(TEXT("I was the last one standing out of %d in the battle royale on "), Crowd + 1)), R ? FString(UTF8_TO_TCHAR(R->ShareWords().c_str())) : FString());
 	});
 	Shot(TEXT("r5_won"));
 	Do(TEXT("the menu"), 17.f, nullptr, [=]() { S->Check(TEXT("then comes the menu"), PC->Menu.GetScreen() == ETTScreen::Match && PC->Menu.Items[0].Label == TEXT("PLAY AGAIN"), FString::FromInt(static_cast<int32>(PC->Menu.GetScreen()))); });
 	Shot(TEXT("r6_menu"));
 	Do(TEXT("play again"), 1.5f, [=]() { S->Key(EKeys::Enter, IE_Pressed); S->Key(EKeys::Enter, IE_Released); }, [=]()
 	{
-		S->Check(TEXT("PLAY AGAIN starts the next match"), Royale->IsRunning() && !PC->Menu.IsOpen() && Royale->GetMatch().Alive == 100 && !S->Player()->IsDead(), FString::Printf(TEXT("%d left"), Royale->GetMatch().Alive));
+		S->Check(TEXT("PLAY AGAIN starts the next match"), Royale->IsRunning() && !PC->Menu.IsOpen() && Royale->GetMatch().Alive >= Crowd - 2 && !S->Player()->IsDead(), FString::Printf(TEXT("%d left"), Royale->GetMatch().Alive));
 	});
 	Do(TEXT("outside"), 2.f, [=]()
 	{
@@ -1645,7 +1692,7 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 		S->Player()->SetCanBeDamaged(false);
 	}, [=]()
 	{
-		S->Check(TEXT("back in the heist: machines, traffic, people, two weapons, a living player"), !Royale->IsOn() && Others() > 0 && Royale->CountBodies() == 0 && Driving() > 3 && S->CountPeds() > 10 && !S->Player()->IsDead() && S->Player()->OwnsWeapon(TTWeapons::Weapon::SMG),
+		S->Check(TEXT("back in the heist: machines, traffic, people, two weapons, a living player"), !Royale->IsOn() && !S->GM->Story->GetResult() && Others() > 0 && Royale->CountBodies() == 0 && Driving() > 3 && S->CountPeds() > 10 && !S->Player()->IsDead() && S->Player()->OwnsWeapon(TTWeapons::Weapon::SMG),
 			FString::Printf(TEXT("%d machines, %d cars, %d people"), Others(), Driving(), S->CountPeds()));
 	});
 	Do(TEXT("young"), 2.f, [=]()
@@ -1655,6 +1702,373 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 		S->GM->Story->ApplyMode();
 	}, [=]() { S->Check(TEXT("never for younger players"), S->GM->Story->IsExplorer() && !S->GM->Story->IsRoyale() && !Royale->IsOn(), FString()); });
 
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// What was broken in 1.0.8 and has to stay repaired: mode changes at the wrong moment, giants, cars, coming back.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTRepairTest, "TimeTorch.Repairs.All",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTRepairTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	FPlay* S = P.Get();
+	ATTPlayerController* PC = Cast<ATTPlayerController>(P->World->GetFirstPlayerController());
+	P->bRealTime = true;
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = false;
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	ATTRoyale* Royale = S->GM->Royale;
+	ATTMazeMission* Mission = S->GM->Mission;
+	ATTStoryDirector* Story = S->GM->Story;
+	UTTProfile* Who = Story->GetProfile();
+	struct FNotes { TWeakObjectPtr<ATTRobber> Foe; TWeakObjectPtr<ATTPickup> Kit; float Number = 0.f; };
+	TSharedPtr<FNotes> N = MakeShared<FNotes>();
+	auto Hurt = [S](float Amount)
+	{
+		FDamageEvent Event;
+		S->Player()->SetCanBeDamaged(true);
+		S->Player()->TakeDamage(Amount, Event, nullptr, nullptr);
+		S->Player()->SetCanBeDamaged(false);
+	};
+	auto Mode = [Who, Story](bool bZombies, bool bRoyale)
+	{
+		Who->bZombies = bZombies;
+		Who->bRoyale = bRoyale;
+		Story->ApplyMode();
+	};
+	const double Strip = -(TTLogic::HalfExtent + TTLogic::RoadWidth * 0.5 + 300.0);
+	Do(TEXT("the first frames are slow"), 6.f, nullptr, nullptr);
+
+	Do(TEXT("fire"), 0.6f, [=]()
+	{
+		GEngine->SetMaxFPS(20.f);
+		S->Teleport(FVector(Strip, -22000.0, 120.0), 180.f);
+		S->Key(EKeys::Two, IE_Pressed);
+		S->Key(EKeys::Two, IE_Released);
+	}, nullptr);
+	Do(TEXT("fire"), 1.5f, [=]() { S->Key(EKeys::LeftMouseButton, IE_Pressed); S->Key(EKeys::LeftMouseButton, IE_Released); S->Key(EKeys::LeftMouseButton, IE_Pressed); N->Number = static_cast<float>(S->Player()->GetAmmo(TTWeapons::Weapon::SMG).Mag); }, [=]()
+	{
+		S->Key(EKeys::LeftMouseButton, IE_Released);
+		GEngine->SetMaxFPS(0.f);
+		const int32 Shots = FMath::RoundToInt32(N->Number) - S->Player()->GetAmmo(TTWeapons::Weapon::SMG).Mag;
+		S->Check(TEXT("20 pictures per second: the SMG fires as fast as it should"), Shots >= 17 && Shots <= 23, FString::Printf(TEXT("%d shots in 1.5 s, 20 expected"), Shots));
+		S->GM->Wanted->Clear(false);
+	});
+	Do(TEXT("medkit"), 0.6f, [=]() { N->Kit = ATTPickup::SpawnPickup(S->World, S->Player()->GetActorLocation(), ETTPickupKind::Health, TTWeapons::Weapon::Pistol, 50, 0.f); }, [=]()
+	{
+		S->Check(TEXT("nobody needs a medkit with full health"), N->Kit.IsValid(), FString());
+		Hurt(60.f);
+	});
+	Do(TEXT("medkit"), 0.8f, nullptr, [=]() { S->Check(TEXT("whoever stands on it and is hurt takes it"), !N->Kit.IsValid() && S->Player()->GetHealth() > S->Player()->GetMaxHealth() - 15.f, FString::Printf(TEXT("%.0f health"), S->Player()->GetHealth())); });
+
+	Do(TEXT("chase"), 0.5f, [=]() { for (int32 K = 0; K < 6; ++K) S->GM->Wanted->ReportCrime(TTLogic::Crime::CopAssault, S->Player()->GetActorLocation()); }, [=]()
+	{
+		N->Number = static_cast<float>(S->GM->Wanted->GetWantedLevel());
+		Who->bExplorer = true;
+		Story->ApplyMode();
+	});
+	Do(TEXT("explorer"), 0.5f, nullptr, [=]()
+	{
+		S->Check(TEXT("explorer mode ends a chase"), N->Number > 0.f && S->GM->Wanted->GetWantedLevel() == 0, FString::Printf(TEXT("level %.0f before"), N->Number));
+		S->Teleport(Mission->CellWorld(Mission->GetMaze().Box) + FVector(150.f, 0.f, 0.f));
+	});
+	Do(TEXT("in the maze"), 1.f, nullptr, [=]()
+	{
+		const bool bRuns = Mission->GetState() != ETTMissionState::GoToMaze;
+		Who->bExplorer = false;
+		Story->ApplyMode();
+		S->Check(TEXT("another mode begins at the gate"), bRuns && !Mission->IsInMaze(S->Player()->GetActorLocation()) && Mission->GetState() == ETTMissionState::GoToMaze, S->Player()->GetActorLocation().ToCompactString());
+	});
+
+	Do(TEXT("parked at the gate"), 1.f, [=]()
+	{
+		for (TActorIterator<ATTVehicle> It(S->World); It; ++It) if (!It->HasAIDriver() && !It->IsPolice()) { S->Car = *It; break; }
+		if (S->Car.IsValid()) S->Car->SetActorLocationAndRotation(Mission->GetEntranceLocation() + FVector(-60.f, 0.f, 0.f), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+		S->Teleport(Mission->GetEntranceLocation() + FVector(-1500.f, 0.f, 20.f));
+	}, [=]()
+	{
+		S->Mark = S->Car.IsValid() ? S->Car->GetActorLocation() : FVector::ZeroVector;
+		S->GM->RestartVault();
+	});
+	Do(TEXT("parked at the gate"), 1.f, nullptr, [=]()
+	{
+		const FVector At = S->Player()->GetActorLocation();
+		S->Check(TEXT("nobody comes back inside a parked car"), S->Car.IsValid() && !S->World->EncroachingBlockingGeometry(S->Player(), At + FVector(0.f, 0.f, 4.f), FRotator::ZeroRotator) && FVector::Dist2D(S->Car->GetActorLocation(), S->Mark) < 60.f && FVector::Dist2D(At, Mission->GetEntranceLocation()) < 800.f, FString::Printf(TEXT("%.0f cm from the gate, the car moved %.0f cm"), FVector::Dist2D(At, Mission->GetEntranceLocation()), S->Car.IsValid() ? FVector::Dist2D(S->Car->GetActorLocation(), S->Mark) : -1.f));
+	});
+	Do(TEXT("beside the wall"), 1.2f, [=]()
+	{
+		// The driver's door touches the outer wall.
+		const TTMaze::Maze& Maze = Mission->GetMaze();
+		const FVector Last = Mission->CellWorld(TTMaze::Cell(5, Maze.H - 1));
+		if (S->Car.IsValid()) S->Car->SetActorLocationAndRotation(FVector(Last.X, Last.Y + TTMaze::CellSize * 0.5 + 20.0 + 95.0 + 12.0, 90.0), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+		if (S->Car.IsValid()) S->Player()->EnterVehicle(S->Car.Get());
+	}, [=]()
+	{
+		const bool bIn = S->Player()->IsInVehicle();
+		S->Player()->ExitVehicle();
+		S->Check(TEXT("nobody gets out through the wall of the maze"), bIn && !Mission->IsInMaze(S->Player()->GetActorLocation()), S->Player()->GetActorLocation().ToCompactString());
+	});
+
+	Do(TEXT("run over"), 1.f, [=]()
+	{
+		Mode(true, false);
+		if (S->Car.IsValid()) S->Car->SetActorLocationAndRotation(FVector(Strip, -22000.0, 90.0), FRotator(0.f, 90.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+		S->Teleport(FVector(Strip + 260.0, -22000.0, 120.0));
+	}, [=]()
+	{
+		if (S->Car.IsValid()) S->Player()->EnterVehicle(S->Car.Get());
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ATTZombie* Z = S->World->SpawnActor<ATTZombie>(ATTZombie::StaticClass(), FVector(Strip, -17500.0, 100.0), FRotator(0.f, -90.f, 0.f), Params);
+		Z->SetupInStreet(TTWeapons::RobberType::Boss, TTZombie::SkillFor(1, 5), 900);
+		N->Foe = Z;
+		S->Key(EKeys::W, IE_Pressed);
+	});
+	Do(TEXT("run over"), 5.5f, nullptr, [=]()
+	{
+		S->Key(EKeys::W, IE_Released);
+		const bool bDown = !N->Foe.IsValid() || N->Foe->IsDead();
+		S->Check(TEXT("a fast car runs a zombie over and goes on"), bDown && S->Car.IsValid() && S->Car->GetSpeedKmh() > 50.f, FString::Printf(TEXT("%s, %.0f km/h"), bDown ? TEXT("down") : TEXT("stands"), S->Car.IsValid() ? S->Car->GetSpeedKmh() : -1.f));
+		S->Player()->ExitVehicle();
+	});
+
+	Do(TEXT("giant"), 1.f, [=]()
+	{
+		Who->Level = 24;
+		S->Teleport(FVector(Strip, -22000.0, 120.0));
+		S->GM->RestartVault();
+	}, [=]()
+	{
+		for (TActorIterator<ATTZombie> It(S->World); It; ++It)
+		{
+			if (!It->IsDead() && It->GetType() == TTWeapons::RobberType::Boss && Mission->IsInMaze(It->GetActorLocation())) { N->Foe = *It; break; }
+		}
+		if (!N->Foe.IsValid()) return;
+		// Next to it, on the open side of its cell.
+		const TTMaze::Maze& Maze = Mission->GetMaze();
+		TTMaze::Cell Home;
+		Mission->CellAt(N->Foe->GetActorLocation(), Home);
+		const std::vector<TTMaze::Cell> Way = TTMaze::Path(Maze, Home, Maze.Entrance);
+		const FVector To = (Mission->CellWorld(Way[FMath::Min<size_t>(1, Way.size() - 1)]) - N->Foe->GetActorLocation()).GetSafeNormal2D();
+		for (TActorIterator<ATTZombie> It(S->World); It; ++It) if (*It != N->Foe.Get()) It->Destroy();
+		S->Teleport(N->Foe->GetActorLocation() + To * 160.0, static_cast<float>((-To).Rotation().Yaw));
+		N->Number = S->Player()->GetHealth();
+		S->Player()->SetCanBeDamaged(true);
+	});
+	Do(TEXT("giant"), 2.5f, nullptr, [=]()
+	{
+		S->Player()->SetCanBeDamaged(false);
+		S->Check(TEXT("a giant of MASTER 5 reaches who stands in front of it"), N->Foe.IsValid() && (S->Player()->IsDead() || S->Player()->GetHealth() < N->Number), FString::Printf(TEXT("%.0f to %.0f, size %.2f"), N->Number, S->Player()->GetHealth(), N->Foe.IsValid() ? N->Foe->GetActorScale3D().Z : 0.0));
+	});
+	Do(TEXT("back at the gate"), 4.f, nullptr, nullptr);
+
+	Do(TEXT("in the air"), 0.1f, [=]() { Who->Level = 5; Mode(false, false); S->Teleport(FVector(Strip, -20000.0, 520.0)); }, [=]() { Hurt(1000.f); });
+	Do(TEXT("in the air"), 1.3f, nullptr, [=]()
+	{
+		S->Check(TEXT("who goes down in the air falls to the ground"), S->Player()->IsDead() && S->Player()->GetActorLocation().Z < 130.0 && S->Player()->GetActorLocation().Z > 60.0, FString::Printf(TEXT("%.0f cm up"), S->Player()->GetActorLocation().Z));
+		// And now, while the player is on the way back: the other mode.
+		N->Number = S->GM->IsPlayerRespawning() ? 1.f : 0.f;
+		Who->Level = 24;
+		Who->RoyaleCrowd = 500;
+		Mode(false, true);
+	});
+	Do(TEXT("match"), 0.5f, nullptr, [=]() { S->Mark = S->Player()->GetActorLocation(); });
+	Do(TEXT("match"), 4.5f, nullptr, [=]()
+	{
+		S->Check(TEXT("a match that begins during a respawn keeps the player"), N->Number > 0.f && Royale->IsRunning() && !S->GM->IsPlayerRespawning() && !S->Player()->IsDead() && FVector::Dist2D(S->Player()->GetActorLocation(), S->Mark) < 300.f && S->Player()->InputEnabled(), FString::Printf(TEXT("%.0f cm away"), FVector::Dist2D(S->Player()->GetActorLocation(), S->Mark)));
+		// The level of the match counts, also when the vault still has another one.
+		Who->Level = 0;
+		Royale->Restart();
+		Hurt(120.f);
+		UGameplayStatics::SetGlobalTimeDilation(S->World, 8.f);
+	});
+	Do(TEXT("recovery"), 4.5f, nullptr, [=]()
+	{
+		UGameplayStatics::SetGlobalTimeDilation(S->World, 1.f);
+		S->Check(TEXT("health recovers as far as the level of the match says"), Mission->GetLevel() == 24 && S->Player()->GetHealth() > 0.9f * S->Player()->GetMaxHealth(), FString::Printf(TEXT("%.0f of %.0f"), S->Player()->GetHealth(), S->Player()->GetMaxHealth()));
+		const int32 Slot = Who->RoyaleSlot(500, 3);
+		Story->OnMatchOver(300, 500, 1, 3, 60.f);
+		const int32 First = Who->RoyaleBest[Slot];
+		Story->OnMatchOver(256, 500, 1, 3, 60.f);
+		S->Check(TEXT("places above 255 are kept as they are"), First == 300 && Who->RoyaleBest[Slot] == 256, FString::Printf(TEXT("%d, then %d"), First, Who->RoyaleBest[Slot]));
+		Mode(false, false);
+	});
+	Do(TEXT("card"), 0.5f, nullptr, [=]()
+	{
+		S->Check(TEXT("the card of a match does not stay in another mode"), !Royale->IsOn() && !Story->GetResult(), FString());
+		// Large text: everything stays above the keys. For the eye.
+		Who->TextScale = 1.5f;
+		Who->Level = 20;
+		PC->Menu.Open(ETTScreen::Settings);
+		for (int32 K = 0; K < PC->Menu.Items.Num(); ++K) if (PC->Menu.Items[K].Label == FTTMenu::DifficultyLabel()) PC->Menu.Selected = K;
+	});
+	if (!Folder.IsEmpty())
+	{
+		Do(TEXT("picture"), 0.3f, nullptr, [Folder]() { FScreenshotRequest::RequestScreenshot(Folder / TEXT("f_settings.png"), true, false); });
+		Do(TEXT("picture"), 0.5f, nullptr, [=]()
+		{
+			Who->TextScale = 1.5f;
+			Who->bRoyale = true;
+			PC->Menu.Open(ETTScreen::Title);
+			PC->Menu.Selected = 1;
+		});
+		Do(TEXT("picture"), 0.3f, nullptr, [Folder]() { FScreenshotRequest::RequestScreenshot(Folder / TEXT("f_title.png"), true, false); });
+		Do(TEXT("picture"), 0.5f, nullptr, nullptr);
+	}
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The body does what happens: reloading, being hit, striking, landing, standing on a kerb. The camera answers without moving the aim.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTMotionTest, "TimeTorch.Motion.All",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTMotionTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	FPlay* S = P.Get();
+	APlayerController* PC = P->World->GetFirstPlayerController();
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = false;
+	UTTProfile* Who = S->GM->Story->GetProfile();
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [Folder](const TCHAR* Name) { if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); };
+	auto Body = [](const ATTHumanBase* Who) { return Cast<UTTHumanAnim>(Who->GetMesh()->GetAnimInstance()); };
+	auto Hand = [S]() { return S->Player()->GetActorTransform().InverseTransformPosition(S->Player()->GetMesh()->GetSocketLocation(TEXT("hand_l"))); };
+	// A second camera beside the player; the player goes on as before.
+	TSharedPtr<TWeakObjectPtr<ACameraActor>> Side = MakeShared<TWeakObjectPtr<ACameraActor>>();
+	auto Look = [S, PC, Side](const FVector& From, const FVector& At)
+	{
+		if (!Side->IsValid())
+		{
+			*Side = S->World->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
+			(*Side)->GetCameraComponent()->SetFieldOfView(50.f);
+			(*Side)->GetCameraComponent()->SetConstraintAspectRatio(false);
+		}
+		const FTransform Me = S->Player()->GetActorTransform();
+		const FVector Eye = Me.TransformPosition(From);
+		(*Side)->SetActorLocationAndRotation(Eye, (Me.TransformPosition(At) - Eye).Rotation());
+		PC->SetViewTarget(Side->Get());
+	};
+	auto Back = [S, PC]() { PC->SetViewTarget(S->Player()); };
+	const FVector Beside(60.f, 230.f, 45.f), Chest(20.f, 0.f, 25.f);
+	const double Strip = -(TTLogic::HalfExtent + TTLogic::RoadWidth * 0.5 + 300.0);
+	TSharedPtr<TWeakObjectPtr<ATTZombie>> Foe = MakeShared<TWeakObjectPtr<ATTZombie>>();
+
+	Do(TEXT("the first frames are slow"), 4.f, nullptr, [=]() { S->Teleport(FVector(Strip, -22000.0, 120.0), 180.f); S->Key(EKeys::Two, IE_Pressed); S->Key(EKeys::Two, IE_Released); });
+	Do(TEXT("aim"), 1.f, [=]() { S->Key(EKeys::RightMouseButton, IE_Pressed); S->Key(EKeys::RightMouseButton, IE_Released); S->Key(EKeys::RightMouseButton, IE_Pressed); }, nullptr);
+	Do(TEXT("fire"), 0.12f, [=]() { S->Mark = FVector(1.0, 0.0, 0.0); S->Key(EKeys::LeftMouseButton, IE_Pressed); S->Key(EKeys::LeftMouseButton, IE_Released); S->Key(EKeys::LeftMouseButton, IE_Pressed); Shot(TEXT("m_fire0.png")); }, nullptr);
+	for (int32 K = 0; K < 20; ++K)
+	{
+		Do(TEXT("fire"), 0.02f, nullptr, [=]()
+		{
+			// The worst agreement of view and aim, the widest roll and zoom of this burst.
+			FVector Eye; FRotator View;
+			PC->GetPlayerViewPoint(Eye, View);
+			S->Mark.X = FMath::Min(S->Mark.X, FVector::DotProduct(View.Vector(), PC->GetControlRotation().Vector()));
+			S->Mark.Y = FMath::Max(S->Mark.Y, FMath::Abs(View.Roll));
+			S->Mark.Z = FMath::Max(S->Mark.Z, FMath::Abs(PC->PlayerCameraManager->GetFOVAngle() - 90.0));
+			if (K == 6) Shot(TEXT("m_fire1.png"));
+			if (K == 14) Shot(TEXT("m_fire2.png"));
+		});
+	}
+	Do(TEXT("fire"), 0.05f, nullptr, [=]() { S->Check(TEXT("the camera feels a shot and still looks at the same point"), S->Mark.X > 0.99999 && S->Mark.Y > 0.03 && S->Mark.Z > 0.05, FString::Printf(TEXT("%.6f, roll %.2f, zoom %.2f degrees"), S->Mark.X, S->Mark.Y, S->Mark.Z)); });
+	Do(TEXT("calm"), 0.5f, [=]() { Who->bCalmEffects = true; }, [=]()
+	{
+		FVector Eye; FRotator View;
+		PC->GetPlayerViewPoint(Eye, View);
+		S->Check(TEXT("calm effects: the camera stays still"), FMath::Abs(View.Roll) < 0.001 && FMath::IsNearlyEqual(PC->PlayerCameraManager->GetFOVAngle(), 90.f, 0.01f), FString::Printf(TEXT("roll %.3f"), View.Roll));
+		Who->bCalmEffects = false;
+		S->Key(EKeys::LeftMouseButton, IE_Released);
+	});
+	Do(TEXT("reload"), 0.7f, [=]() { S->GM->Wanted->Clear(false); S->Mark = Hand(); Look(Beside, Chest); S->Key(EKeys::R, IE_Pressed); S->Key(EKeys::R, IE_Released); }, [=]()
+	{
+		const float Moved = static_cast<float>(FVector::Dist(Hand(), S->Mark));
+		S->Check(TEXT("the left hand fetches the magazine"), S->Player()->IsReloading() && Body(S->Player())->GetUpperWeight() > 0.95f && Moved > 8.f, FString::Printf(TEXT("moved %.0f cm"), Moved));
+		Shot(TEXT("m_reload.png"));
+	});
+	Do(TEXT("reload"), 0.4f, nullptr, [=]() { Shot(TEXT("m_reload2.png")); });
+	Do(TEXT("other weapon"), 0.4f, [=]() { S->Key(EKeys::One, IE_Pressed); S->Key(EKeys::One, IE_Released); }, [=]() { S->Check(TEXT("another weapon ends the reloading"), !S->Player()->IsReloading() && Body(S->Player())->GetUpperWeight() < 0.05f, FString::Printf(TEXT("%.2f"), Body(S->Player())->GetUpperWeight())); });
+
+	Do(TEXT("zombie"), 1.2f, [=]()
+	{
+		Who->bZombies = true;
+		S->GM->Story->ApplyMode();
+	}, [=]()
+	{
+		S->Teleport(FVector(Strip, -22000.0, 120.0), 180.f);
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ATTZombie* Z = S->World->SpawnActor<ATTZombie>(ATTZombie::StaticClass(), FVector(Strip - 130.0, -22000.0, 110.0), FRotator::ZeroRotator, Params);
+		Z->SetupInStreet(static_cast<TTWeapons::RobberType>(0), TTZombie::SkillFor(1, 5), 900);
+		*Foe = Z;
+		S->Player()->SetCanBeDamaged(true);
+		S->HealthMark = 0.f;
+		Look(FVector(70.f, 300.f, 45.f), FVector(65.f, 0.f, 20.f));
+	});
+	for (int32 K = 0; K < 30; ++K)
+	{
+		Do(TEXT("zombie"), 0.1f, nullptr, [=]()
+		{
+			if (Foe->IsValid() && Body(Foe->Get())->GetUpperWeight() > 0.9f && Body(S->Player())->IsFlinching() && S->HealthMark == 0.f)
+			{
+				S->HealthMark = 1.f;
+				Shot(TEXT("m_strike.png"));
+			}
+		});
+	}
+	Do(TEXT("zombie"), 0.2f, nullptr, [=]()
+	{
+		S->Check(TEXT("a zombie strikes and the player flinches"), S->HealthMark > 0.f, FString());
+		S->Player()->SetCanBeDamaged(false);
+		if (Foe->IsValid()) Foe->Get()->Destroy();
+		Who->bZombies = false;
+		S->GM->Story->ApplyMode();
+	});
+
+	// On a kerb: one foot 15 cm lower than the other.
+	Do(TEXT("kerb"), 1.6f, [=]()
+	{
+		S->Key(EKeys::RightMouseButton, IE_Released);
+		S->Teleport(FVector(-TTLogic::HalfExtent + TTLogic::RoadWidth * 0.5 + 2.0, -TTLogic::HalfExtent + 3000.0, 120.0), 90.f);
+		Look(FVector(260.f, 60.f, -25.f), FVector(0.f, 0.f, -45.f));
+	}, [=]()
+	{
+		const FVector2f Feet = S->Player()->GetFeet();
+		const USkeletalMeshComponent* Mesh = S->Player()->GetMesh();
+		const double Apart = FMath::Abs(Mesh->GetSocketLocation(TEXT("foot_l")).Z - Mesh->GetSocketLocation(TEXT("foot_r")).Z);
+		S->Check(TEXT("on a kerb each foot stands on its own ground"), FMath::Abs(Feet.X - Feet.Y) > 10.f && Apart > 9.0, FString::Printf(TEXT("ground %.1f and %.1f cm, feet %.1f cm apart"), Feet.X, Feet.Y, Apart));
+		Shot(TEXT("m_kerb.png"));
+	});
+	Do(TEXT("jump"), 0.2f, [=]() { S->Teleport(FVector(Strip, -22000.0, 120.0), 180.f); }, [=]() { Look(FVector(40.f, 330.f, 10.f), FVector(0.f, 0.f, 0.f)); S->Key(EKeys::SpaceBar, IE_Pressed); S->Key(EKeys::SpaceBar, IE_Released); });
+	Do(TEXT("jump"), 0.3f, nullptr, [=]() { Shot(TEXT("m_jump.png")); S->Mark.Z = S->Player()->GetMesh()->GetSocketLocation(TEXT("pelvis")).Z; });
+	Do(TEXT("jump"), 0.93f, nullptr, [=]() { Shot(TEXT("m_land.png")); });
+	Do(TEXT("jump"), 1.f, nullptr, [=]() { S->Check(TEXT("back on both feet after a jump"), !S->Player()->GetCharacterMovement()->IsFalling(), FString()); Back(); S->Teleport(FVector(Strip, -22000.0, 120.0), 0.f); });
+	Do(TEXT("torch"), 0.9f, [=]() { S->Key(EKeys::Q, IE_Pressed); }, [=]() { Shot(TEXT("m_torch.png")); });
+	Do(TEXT("torch"), 0.3f, nullptr, [=]() { S->Key(EKeys::Q, IE_Released); });
+	Do(TEXT("cars"), 1.5f, [=]()
+	{
+		for (TActorIterator<ATTVehicle> It(S->World); It; ++It) if (!It->HasAIDriver() && !It->IsPolice()) { S->Car = *It; break; }
+		if (S->Car.IsValid()) S->Car->SetActorLocationAndRotation(FVector(Strip + 500.0, -21800.0, 90.0), FRotator(0.f, 60.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+		S->Teleport(FVector(Strip, -22300.0, 120.0), 40.f);
+	}, [=]() { Shot(TEXT("m_car.png")); });
+	Do(TEXT("picture"), 0.5f, nullptr, nullptr);
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;
 }

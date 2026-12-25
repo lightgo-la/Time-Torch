@@ -15,6 +15,7 @@
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
+#include "TTHumanAnim.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
 
@@ -110,6 +111,7 @@ float ATTRival::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, 
 		return 0.f;
 	}
 	Match->Hurt(Number, DamageAmount);
+	Flinch(DamageCauser ? DamageCauser->GetActorLocation() : GetActorLocation() + GetActorForwardVector());
 	return DamageAmount;
 }
 
@@ -135,7 +137,7 @@ void ATTRival::ShootAt(const FVector& Where, bool bHit)
 	const TTWeapons::Weapon Held = GetSpec().Gun;
 	if (Held == TTWeapons::Weapon::Knife)
 	{
-		Recoil = 1.f;
+		PlayAction(ETTAction::Strike, 0.8f);
 		return;
 	}
 	ShowShot();
@@ -252,6 +254,7 @@ void ATTRoyale::Begin()
 	ATTPlayerCharacter* Player = GM->GetPlayerCharacter();
 	const UTTProfile* Profile = GM->Story->GetProfile();
 	Clear();
+	GM->CancelRespawn(); // somebody who had just gone down in the other mode
 	bOn = true;
 	bOver = bMenuShown = bClosing = false;
 	ChooseTimer = Burn = WarnAfter = 0.f;
@@ -278,7 +281,8 @@ void ATTRoyale::End()
 {
 	Clear();
 	bOn = bOver = bMenuShown = false;
-	const ATTGameMode* GM = ATTGameMode::Get(this);
+	ATTGameMode* GM = ATTGameMode::Get(this);
+	GM->Story->HideResult();
 	if (ATTPlayerCharacter* Player = GM->GetPlayerCharacter(); Player && GM->City)
 	{
 		const FTransform Start = GM->City->GetPlayerStart();

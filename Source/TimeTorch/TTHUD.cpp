@@ -736,6 +736,7 @@ void ATTHUD::DrawObjective(const ATTGameMode* GM, const APawn* Pawn)
 	const float W = FMath::Max3(Measure(Head, 17.f * T, true).X, Measure(Text, 23.f * T, true).X, Measure(Facts, 18.f * T, false).X) + 40.f * UIScale;
 	const float X = 32.f * UIScale, Y = 28.f * UIScale;
 	Panel(X, Y, W, (Facts.IsEmpty() ? 68.f : 94.f) * UIScale * T, 1.f, true);
+	ObjectiveEnd = FVector2D(X + W, Y + (Facts.IsEmpty() ? 68.f : 94.f) * UIScale * T);
 	Label(Head, X + 20.f * UIScale, Y + 9.f * UIScale * T, 17.f * T, Gold, true);
 	Label(Text, X + 20.f * UIScale, Y + 31.f * UIScale * T, 23.f * T, Pale, true);
 	if (!Facts.IsEmpty())
@@ -794,7 +795,9 @@ void ATTHUD::DrawLesson(const ATTGameMode* GM)
 	const float T = TextScale;
 	const FString Head = FString::Printf(TEXT("%s   %d / %d"), UTF8_TO_TCHAR(Words.Title), static_cast<int32>(L) + 1, static_cast<int32>(TTStory::Lesson::Done));
 	const float W = FMath::Max(Measure(Head, 18.f * T, true).X, Measure(How, 22.f * T, false).X) + 44.f * UIScale;
-	const float X = Canvas->ClipX * 0.5f - W * 0.5f, Y = Canvas->ClipY * 0.135f;
+	const float X = Canvas->ClipX * 0.5f - W * 0.5f;
+	// Large text and a narrow screen: below the objective, not over it.
+	const float Y = X < ObjectiveEnd.X ? FMath::Max(Canvas->ClipY * 0.135f, static_cast<float>(ObjectiveEnd.Y) + 10.f * UIScale) : Canvas->ClipY * 0.135f;
 	Panel(X, Y, W, 72.f * UIScale * T, 1.15f);
 	DrawRect(Gold, X, Y, W * (static_cast<float>(L) + 0.5f) / static_cast<float>(TTStory::Lesson::Done), 3.f * UIScale);
 	Label(Head, Canvas->ClipX * 0.5f, Y + 11.f * UIScale * T, 18.f * T, Gold, true, 0.5f);
@@ -932,20 +935,23 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	switch (Screen)
 	{
 	case ETTScreen::Title:
-		Text(TEXT("Burn a little time. Bring the coin home."), Pale, 24.f);
-		Text(FString::Printf(TEXT("The torch is carried by %s."), *P->HeroName), Gold, 21.f);
+	{
+		const float Fit = FMath::Min(1.f, 1.1f / TextScale); // the list below needs its room, also with large text
+		Text(TEXT("Burn a little time. Bring the coin home."), Pale, 24.f * Fit);
+		Text(FString::Printf(TEXT("The torch is carried by %s."), *P->HeroName), Gold, 21.f * Fit);
 		if (P->IsRoyale())
 		{
 			const int32 Slot = P->RoyaleSlot(P->RoyaleCrowd, P->Level);
 			Text(FString::Printf(TEXT("You against %d machines, without the Time Torch. The last one standing wins."), P->RoyaleCrowd) + (P->RoyaleBest.IsValidIndex(Slot) && P->RoyaleBest[Slot] > 0
-				? FString::Printf(TEXT(" Best here: place %d, %d points"), P->RoyaleBest[Slot], P->RoyaleScores[Slot]) : FString()), Dim, 19.f);
+				? FString::Printf(TEXT(" Best here: place %d, %d points"), P->RoyaleBest[Slot], P->RoyaleScores[Slot]) : FString()), Dim, 19.f * Fit);
 		}
 		else if (P->VaultsCleared > 0)
 		{
 			Text(FString::Printf(TEXT("Vaults %d     Best rank on this level %s     Best score %d     Best time %s"), P->VaultsCleared,
-				UTF8_TO_TCHAR(TTStory::RankName(static_cast<TTStory::Rank>(P->LevelRanks.IsValidIndex(P->Level) ? P->LevelRanks[P->Level] : 0))), P->BestScore, *ClockText(P->BestSeconds)), Dim, 19.f);
+				UTF8_TO_TCHAR(TTStory::RankName(static_cast<TTStory::Rank>(P->LevelRanks.IsValidIndex(P->Level) ? P->LevelRanks[P->Level] : 0))), P->BestScore, *ClockText(P->BestSeconds)), Dim, 19.f * Fit);
 		}
 		break;
+	}
 	case ETTScreen::Age:
 		Text(TEXT("Please enter your year of birth. It decides which version of the game you see."), Pale);
 		Text(TEXT("The year is not stored or sent anywhere. The game only remembers the resulting age group on this computer."), Dim, 18.f);
@@ -1047,10 +1053,61 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	}
 
 	Y += 16.f * UIScale;
-	// Long lists move together, so that the last line stays above the keys. The level needs two lines of text below the list.
-	const bool bLevel = Menu.Items.ContainsByPredicate([](const FTTMenuItem& I) { return I.Label == FTTMenu::DifficultyLabel(); });
-	const float Room = Canvas->ClipY - (bLevel ? 160.f : Screen == ETTScreen::Share ? 110.f : 68.f) * UIScale - Y;
-	const float RowH = FMath::Clamp(Room / FMath::Max(1, Menu.Items.Num()) - 4.f * UIScale, 24.f * UIScale, 50.f * UIScale * FMath::Min(TextScale, 1.2f));
+	// What stands below the list about the chosen line.
+	struct FWords { FString Words; FLinearColor Color; float Size; };
+	auto About = [&](const FString& Item)
+	{
+		TArray<FWords> Out;
+		if (Item == FTTMenu::DifficultyLabel())
+		{
+			Out.Add({P->IsRoyale() ? FString(UTF8_TO_TCHAR(TTRoyale::AboutLevel(P->Level, P->RoyaleCrowd).c_str())) : FString(UTF8_TO_TCHAR(TTStory::LevelFor(P->Level).Text)), Pale, 20.f});
+			if (!bTitle && GM->Story->IsRoyale())
+			{
+				Out.Add({TEXT("It counts from the next match."), Gold, 19.f});
+			}
+			else if (!bTitle && GM->Story->HasStarted() && GM->Mission && GM->Mission->GetLevel() != P->Level)
+			{
+				Out.Add({TEXT("It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu."), Gold, 19.f});
+			}
+		}
+		else if (Item == FTTMenu::CrowdLabel())
+		{
+			static const TCHAR* Crowds[TTRoyale::CrowdCount] = {TEXT("A match of about 4 minutes."), TEXT("A crowded city, a match of about 6 minutes, and half as many points again."),
+				TEXT("Somebody at every second corner, a match of about 7 minutes, and twice the points."), TEXT("The whole city is full of them. A match of about 8 minutes, and two and a half times the points."),
+				TEXT("Three hundred. A match of about 9 minutes, and three times the points."), TEXT("Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points.")};
+			Out.Add({Crowds[TTRoyale::CrowdIndex(P->RoyaleCrowd)], Pale, 20.f});
+		}
+		else if (Item == FTTMenu::ModeLabel())
+		{
+			Out.Add({P->bRoyale ? TEXT("You against 50 to 500 armed machines in the whole city. They also fight each other. Find weapons, stay inside the closing ring, and be the last one standing.")
+				: P->bZombies ? TEXT("The city has fallen asleep on its feet. Weapons, cars, nobody to help.")
+				: TEXT("Bring the coin out of the vaults, past armed guard machines, through a living city."), Pale, 20.f});
+		}
+		return Out;
+	};
+	// Long lists move together, so that the last line stays above the keys. The longest text below decides, so that nothing jumps.
+	// Where even the lowest rows leave too little room, it is written smaller.
+	float Below = 0.f, Small = 1.f;
+	const float Most = (Canvas->ClipY - Y) / UIScale - 25.f * Menu.Items.Num() - 86.f;
+	for (int32 Try = 0; Try < 12; ++Try, Small *= 0.95f)
+	{
+		Below = 0.f;
+		for (const FTTMenuItem& I : Menu.Items)
+		{
+			float H = 0.f;
+			for (const FWords& T : About(I.Label))
+			{
+				H += Wrap(T.Words, T.Size * Small * TextScale, TW, false).Num() * T.Size * Small * 1.38f * TextScale + 12.f;
+			}
+			Below = FMath::Max(Below, H);
+		}
+		if (Below <= Most)
+		{
+			break;
+		}
+	}
+	const float Room = Canvas->ClipY - (Below > 0.f ? FMath::Max(160.f, Below + 76.f) : Screen == ETTScreen::Share ? 110.f : 68.f) * UIScale - Y;
+	const float RowH = FMath::Clamp(Room / FMath::Max(1, Menu.Items.Num()) - 4.f * UIScale, 21.f * UIScale, 50.f * UIScale * FMath::Min(TextScale, 1.2f));
 	for (int32 K = 0; K < Menu.Items.Num(); ++K)
 	{
 		FTTMenuItem& I = Menu.Items[K];
@@ -1071,29 +1128,13 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		}
 		Y += RowH + 4.f * UIScale;
 	}
-	if (Menu.Items.IsValidIndex(Menu.Selected) && Menu.Items[Menu.Selected].Label == FTTMenu::DifficultyLabel())
+	if (Menu.Items.IsValidIndex(Menu.Selected))
 	{
 		Y += 10.f * UIScale;
-		Text(P->IsRoyale() ? FString(UTF8_TO_TCHAR(TTRoyale::AboutLevel(P->Level, P->RoyaleCrowd).c_str())) : FString(UTF8_TO_TCHAR(TTStory::LevelFor(P->Level).Text)), Pale, 20.f);
-		if (!bTitle && GM->Story->IsRoyale())
+		for (const FWords& T : About(Menu.Items[Menu.Selected].Label))
 		{
-			Text(TEXT("It counts from the next match."), Gold, 19.f);
+			Text(T.Words, T.Color, T.Size * Small);
 		}
-		else if (!bTitle && GM->Story->HasStarted() && GM->Mission && GM->Mission->GetLevel() != P->Level)
-		{
-			Text(TEXT("It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu."), Gold, 19.f);
-		}
-	}
-	if (const FString Chosen = Menu.Items.IsValidIndex(Menu.Selected) ? Menu.Items[Menu.Selected].Label : FString(); Chosen == FTTMenu::ModeLabel() || Chosen == FTTMenu::CrowdLabel())
-	{
-		Y += 10.f * UIScale;
-		static const TCHAR* Crowds[TTRoyale::CrowdCount] = {TEXT("A match of about 4 minutes."), TEXT("A crowded city, a match of about 6 minutes, and half as many points again."),
-			TEXT("Somebody at every second corner, a match of about 7 minutes, and twice the points."), TEXT("The whole city is full of them. A match of about 8 minutes, and two and a half times the points."),
-			TEXT("Three hundred. A match of about 9 minutes, and three times the points."), TEXT("Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points.")};
-		Text(Chosen == FTTMenu::CrowdLabel() ? Crowds[TTRoyale::CrowdIndex(P->RoyaleCrowd)]
-			: P->bRoyale ? TEXT("You against 50 to 500 armed machines in the whole city. They also fight each other. Find weapons, stay inside the closing ring, and be the last one standing.")
-			: P->bZombies ? TEXT("The city has fallen asleep on its feet. Weapons, cars, nobody to help.")
-			: TEXT("Bring the coin out of the vaults, past armed guard machines, through a living city."), Pale, 20.f);
 	}
 	if (!Menu.Note.IsEmpty())
 	{

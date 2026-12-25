@@ -17,6 +17,7 @@
 #include "TTMazeMission.h"
 #include "TTPickup.h"
 #include "TTPlayerCharacter.h"
+#include "TTHumanAnim.h"
 #include "TTShared.h"
 
 namespace
@@ -221,6 +222,15 @@ void ATTRobber::TickCity(float DeltaSeconds)
 }
 
 // ---- senses ------------------------------------------------------------------------------------
+
+float ATTRobber::ReachTo(const APawn* Target) const
+{
+	const FVector To = Target->GetActorLocation() - GetActorLocation();
+	const float Bigger = GetCapsuleComponent()->GetScaledCapsuleRadius() - GetCapsuleComponent()->GetUnscaledCapsuleRadius();
+	// Somebody on a roof or a wall stays out of reach.
+	const float Above = FMath::Max(0.f, static_cast<float>(FMath::Abs(To.Z)) - GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	return FMath::Max(0.f, static_cast<float>(To.Size2D()) - Bigger) + Above;
+}
 
 bool ATTRobber::CanSeeTarget(const APawn* Target, float& OutDistance) const
 {
@@ -443,7 +453,9 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 	APawn* Target = GM ? GM->GetPlayerPawn() : nullptr;
 	const TTWeapons::RobberSpec& Spec = GetSpec();
 
-	if (Target && bTargetVisible && TargetDistance <= Spec.FireRange)
+	const bool bBlade = Spec.Gun == TTWeapons::Weapon::Knife;
+	const float Reach = Target ? bBlade ? ReachTo(Target) : TargetDistance : 0.f;
+	if (Target && bTargetVisible && Reach <= Spec.FireRange)
 	{
 		bWantsAimPose = Spec.Gun != TTWeapons::Weapon::Knife;
 		AimPitch = static_cast<float>((Target->GetActorLocation() - GetActorLocation()).Rotation().Pitch);
@@ -455,7 +467,7 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 		}
 		if (Now() >= NextShotTime && (Spec.Gun == TTWeapons::Weapon::Knife || !Mission.IsValid() || Mission->ClaimShot(this, Skill.Shooters)))
 		{
-			Attack(Target, TargetDistance);
+			Attack(Target, Reach);
 		}
 		PathPoints.Reset();
 		return;
@@ -496,6 +508,7 @@ void ATTRobber::Attack(APawn* Target, float Distance)
 		if (Distance <= WSpec.Range)
 		{
 			NextShotTime = Now() + static_cast<float>(WSpec.Interval * Skill.Cadence);
+			PlayAction(ETTAction::Strike, 0.8f);
 			OnStrike();
 			FHitResult Hit;
 			Hit.ImpactPoint = Target->GetActorLocation();
@@ -507,7 +520,9 @@ void ATTRobber::Attack(APawn* Target, float Distance)
 	if (RoundsInMag <= 0)
 	{
 		RoundsInMag = WSpec.MagSize;
-		NextShotTime = Now() + static_cast<float>(WSpec.ReloadSeconds * FMath::Max(0.6, Skill.Cadence));
+		const float Seconds = static_cast<float>(WSpec.ReloadSeconds * FMath::Max(0.6, Skill.Cadence));
+		NextShotTime = Now() + Seconds;
+		PlayAction(ETTAction::Reload, Seconds);
 		return;
 	}
 	--RoundsInMag;

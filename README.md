@@ -44,14 +44,14 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
   together with the police. It refills health, torch and ammo.
 - **You choose who carries the torch**: a woman or a man, with a name of your own (Latin or Korean letters). Your friend in the clock tower
   uses it in the subtitles, and the voices fit.
-- **Share a result**: after a vault, make a picture of it and open a post on X, Threads or Facebook with the text filled in. The game posts nothing by itself.
+- **Share a result**: after a vault or a battle royale, make a picture of it and open a post on X, Threads or Facebook with the text filled in. The game posts nothing by itself.
 - **Three game modes**: the heist, and two more in the same city, each on all 25 levels.
   - **Zombies**: the clock has stopped and the city has fallen asleep on its feet. A horde without weapons comes to noise and to the light of the torch.
   - **Battle royale**: you against 50 to 500 armed machines that also fight each other. A ring of light closes, and the higher the level, the more cleverly they play. One life, no Time Torch: find better weapons, be the last one standing.
 - **Explorer mode** without weapons, guard machines or police. Younger players always get it ([age rating](docs/AGE_RATING.md)).
 
 > **Flashing lights:** muzzle flashes and police lights can trigger seizures in people with photosensitive epilepsy.
-> *Settings > Calm effects* switches both off.
+> *Settings > Calm effects* switches both off and keeps the camera still when you shoot, are hit or crash.
 
 ## Controls
 
@@ -65,7 +65,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 | Aim, fire | Right, left mouse button | LT, RT |
 | Reload, weapon | R, 1-4 or mouse wheel | X, LB / RB |
 | Robbery: help, walk on | Y, N | D-pad up, down |
-| Share the result of a vault | T | D-pad right |
+| Share the last result | T | D-pad right |
 | Menu | Esc or P | Start |
 
 The first vault is a tutorial that teaches one thing at a time. It can be skipped and replayed in the pause menu.
@@ -126,7 +126,7 @@ So the game needs no key, no server and no internet. Details: [docs/ARCHITECTURE
 Tests\Offline\run_tests.bat                                                # the rules, without the engine
 powershell -ExecutionPolicy Bypass -File Scripts\play_test.ps1             # plays the real game with key presses
 powershell -ExecutionPolicy Bypass -File Scripts\soak_test.ps1             # one hour of city life
-powershell -ExecutionPolicy Bypass -File Scripts\balance_test.ps1          # an automatic player tries every vault on every level
+powershell -ExecutionPolicy Bypass -File Scripts\balance_test.ps1          # an automatic player tries every vault on 6 of the 25 levels
 node --test "Tests/Web/*.test.mjs"                                         # the browser edition: same rules as the C++, an automatic player
 node --test Web/gate.test.mjs                                              # access code and waiting line of the streamed game
 ```

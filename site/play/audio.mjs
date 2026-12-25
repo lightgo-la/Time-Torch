@@ -21,7 +21,8 @@ for (const [group, [count]] of Object.entries(CALLS)) for (let k = 1; k <= count
 export class Sound {
   constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); this.files = new Map(); this.loops = new Map(); this.lastTake = {}; this.nextCall = 0; this.nextOf = {}; this.glow = 0; }
   /** Browsers allow sound only after a click or a key. */
-  start() {
+  /** Loads everything at the first click. The world sounds only while somebody plays. */
+  start(play = false) {
     if (!this.context) {
       const Context = window.AudioContext || window.webkitAudioContext;
       if (!Context) return;
@@ -42,9 +43,32 @@ export class Sound {
       this.next = c.currentTime + 0.2;
       this.load();
     }
-    if (this.context.state === 'suspended') this.context.resume().catch(() => {});
+    if (play) this.context.resume().catch(() => {}); else this.pause();
   }
-  pause() { if (this.context && this.context.state === 'running') this.context.suspend().catch(() => {}); }
+  /** The menus have a context of their own, so that a click does not wake the siren and the engine behind them. */
+  click() {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (!Context || !this.volume) return;
+    const c = this.small ||= new Context(), t = c.currentTime + 0.002, o = c.createOscillator(), g = c.createGain();
+    if (c.state === 'suspended') c.resume().catch(() => {});
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(700, t);
+    o.frequency.exponentialRampToValueAtTime(620, t + 0.05);
+    g.gain.setValueAtTime(0.084 * this.volume ** 2, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.05);
+    o.connect(g).connect(c.destination);
+    o.start(t);
+    o.stop(t + 0.07);
+  }
+  /** A new run: nothing of the last one goes on. */
+  silence() {
+    this.hush();
+    if (!this.context) return;
+    const off = p => { p.cancelScheduledValues(0); p.value = 0; };
+    for (const l of this.loops.values()) off(l.gain);
+    if (this.engine) for (const g of [this.engine.loud, this.engine.wail, this.engine.hum]) off(g.gain);
+  }
+  pause() { if (this.context) this.context.suspend().catch(() => {}); }
   setMusic(v) { this.musicVolume = v; if (this.music) { this.music.gain.cancelScheduledValues(0); this.music.gain.value = v; } }
   setVolume(v) { this.volume = v; if (this.out) this.out.gain.value = v * v; }
 
@@ -223,7 +247,6 @@ export class Sound {
       case 'skid': this.hiss(own(0.22), t, 0.55, 0.8, 'bandpass', 1700, 1250, 6); this.hiss(own(0.14), t, 0.5, 0.8, 'bandpass', 2500, 1900, 7); break;
       case 'wanted': for (let k = 0; k < e.level; ++k) { this.tone(own(0.2), t + k * 0.2, 0.09, 0.7, 880, 880, 'square'); this.tone(own(0.2), t + k * 0.2 + 0.09, 0.09, 0.7, 660, 660, 'square'); } break;
       case 'arrested': this.hiss(own(0.35), t, 0.05, 0.8, 'bandpass', 3200, 2200, 4); this.hiss(own(0.35), t + 0.16, 0.05, 0.8, 'bandpass', 3400, 2300, 4); this.chord([392, 330, 262], 0.16); break;
-      case 'click': this.tone(own(0.12), t, 0.05, 0.7, 700, 620, 'triangle'); break;
     }
   }
   chord(notes, gap, length = 0.7) {

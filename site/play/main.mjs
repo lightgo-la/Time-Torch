@@ -1,7 +1,7 @@
 // The browser edition of Time Torch: menus, input, display and the loop. The rules are in game.mjs, the picture in render.mjs.
 import {HEIST, HERO, REGIONS, ROYALE, SHARE, TEACH, TEACH_AFTER, ZOMBIES} from './data.mjs';
 import {shareCard, shareLink, shareText} from './share.mjs';
-import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, cleanName, clock as time, jobFor, linesFor, personal} from './rules.mjs';
+import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, cleanName, clock as time, jobFor, linesFor, nextSeed, personal} from './rules.mjs';
 import {Game, LESSONS} from './game.mjs';
 import {crowdFor, crowdIndex, nextCrowd, royaleLines} from './royale.mjs';
 import * as C from './city.mjs';
@@ -18,7 +18,12 @@ const safe = t => String(t).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 
 const KEY = 'time-torch';
 const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, game: 'heist', rivals: 50, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, best: {}, bestZombies: {}, bestRoyale: {}, cleared: 0, run: null};
-try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* private window: nothing is remembered */ }
+try {
+  // A damaged entry keeps its default, the others are taken over.
+  const kept = JSON.parse(localStorage.getItem(KEY) || '{}') || {};
+  for (const k of Object.keys(state)) if (k in kept && (k === 'run' ? kept.run && typeof kept.run === 'object' && kept.run.vault >= 1 && kept.run.seed > 0 : typeof kept[k] === typeof state[k] && kept[k] !== null)) state[k] = kept[k];
+} catch { /* private window: nothing is remembered */ }
+if (!['heist', 'zombies', 'royale'].includes(state.game)) state.game = 'heist';
 state.name = cleanName(state.name);
 state.level = clamp(Math.trunc(Number(state.level) || 0), 0, LEVELS.length - 1);
 state.rivals = crowdFor(Number(state.rivals));
@@ -59,7 +64,7 @@ function show(title, html, list, {big = false, wide = false, escape = null, at =
 const below = i => { const b = $('below'); if (b) b.innerHTML = i && i.more ? i.more() : ''; };
 function use(k, by) {
   sound.start();
-  sound.event({type: 'click'});
+  sound.click();
   if (items[k]) items[k].act(by);
 }
 /** An item that changes something: the page is built again with the new value. */
@@ -159,7 +164,7 @@ function levels(from) {
     state.level = Number(b.dataset.level);
     save();
     page.querySelectorAll('[data-level]').forEach(o => o.setAttribute('aria-pressed', o === b));
-    sound.start(); sound.event({type: 'click'});
+    sound.start(); sound.click();
     text();
   };
   text();
@@ -181,6 +186,8 @@ function settings(from, at = 0) {
     // Younger players always play in explorer mode, so there is nothing to choose.
     ...(state.audience === 'oldEnough' && !(mode === 'pause' && game.royale) ? [{...set('EXPLORER MODE (NO WEAPONS)', onOff(state.explorer), () => {
       state.explorer = !state.explorer;
+      // A match is started from the title: here a vault goes on.
+      if (mode === 'pause' && state.game === 'royale') state.game = 'heist';
       if (mode === 'pause') { game.setMode(isExplorer(), isZombies()); remember(); } else setStage();
     }), more: () => `<p class="dim">${mode === 'pause' ? 'A change starts the vault again.' : 'On: no weapons, no guard machines, no police chases.'}</p>`}] : []),
     {label: sure ? 'REALLY DELETE RESULTS AND SETTINGS?' : 'DELETE SAVED DATA', act: () => {
@@ -278,7 +285,7 @@ function resume() {
   mode = 'play';
   menu.hidden = true;
   hud.hidden = false;
-  sound.start();
+  sound.start(true);
   clearInput();
   canvas.focus();
   if (!touch.used) lock();
@@ -288,7 +295,7 @@ function trouble(text) {
   mode = 'menu';
   hud.hidden = true;
   sound.pause();
-  show('TIME TORCH', `<p>${safe(text)}</p><p>The game needs a current browser with WebGL 2 and a graphics card. There is also a <a href="../">Windows version</a>.</p>`, [{label: 'TRY AGAIN', act: () => location.reload()}]);
+  show('TIME TORCH', `<p>${safe(text)}</p><p>The game needs a current browser with WebGL 2 and a graphics card. There is also a <a href="../">Windows version</a>.</p>`, [{label: 'TRY AGAIN', act: () => location.reload()}, {label: 'DELETE SAVED DATA AND TRY AGAIN', act: () => { try { localStorage.removeItem(KEY); } catch { /* nothing was saved */ } location.reload(); }}]);
 }
 
 // ---- a run -------------------------------------------------------------------------------------
@@ -304,7 +311,7 @@ function start(run, place = 'city') {
   look.yaw = game.player.yaw; look.pitch = -0.08;
   radio.queue = [];
   radio.until = 0;
-  sound.hush();
+  sound.silence();
   messageUntil = resultUntil = 0;
   $('result').classList.remove('show');
   resume();
@@ -319,7 +326,8 @@ function start(run, place = 'city') {
   if (!explorer) game.say(game.zombies ? place === 'city' ? 'THE COIN IS IN THE VAULT MAZE - FOLLOW THE GOLD MARKER' : 'THEY COME TO NOISE AND TO LIGHT' : place === 'city' ? 'THE GUARD MACHINES ARE AT THE VAULT MAZE - FOLLOW THE GOLD MARKER' : touch.used ? 'GUARDS AHEAD - PRESS FIRE' : usingPad ? 'GUARD MACHINES AHEAD - [LT] AIMS, [RT] FIRES' : 'GUARD MACHINES AHEAD - RIGHT BUTTON AIMS, LEFT BUTTON FIRES', touch.used ? 3.5 : 5);
 }
 let matches = 0, matchEnds = 0;
-const remember = () => { if (game.royale) return; state.run = {level: game.level, vault: game.vault, seed: game.seed, explorer: game.explorer, zombies: game.zombies, total: game.total, place: game.place}; save(); };
+/** What CONTINUE goes on with. A finished vault stays finished, also when the player leaves before the next one opens. */
+const remember = () => { if (game.royale) return; const done = game.state === 'complete'; state.run = {level: game.level, vault: game.vault + done, seed: done ? nextSeed(game.seed) : game.seed, explorer: game.explorer, zombies: game.zombies, total: game.total, place: game.place}; save(); };
 
 /** The pictures behind the title: the gate with its guards, and the city from above the streets. */
 let stage = null;
@@ -414,7 +422,7 @@ canvas.addEventListener('mousedown', e => {
   if (mode !== 'play' || touch.used) return;
   e.preventDefault();
   usingPad = false;
-  sound.start();
+  sound.start(true);
   if (!locked()) lock();
   if (e.button === 0) mouse.fire = mouse.tapped = true;
   if (e.button === 2) mouse.aim = true;
@@ -470,6 +478,15 @@ const lift = e => {
 canvas.addEventListener('touchend', lift);
 canvas.addEventListener('touchcancel', lift);
 addEventListener('touchstart', () => { if (!touch.used) { touch.used = true; document.body.classList.add('touch'); $('touch').hidden = false; } }, {passive: true, capture: true});
+// A laptop with a touch screen: whoever takes the mouse again plays with the mouse.
+for (const type of ['pointerdown', 'pointermove']) addEventListener(type, e => {
+  if (!touch.used || e.pointerType !== 'mouse') return;
+  touch.used = false;
+  Object.assign(touch, {stick: null, view: null, x: 0, y: 0, run: false, torch: false, fire: false});
+  fingers.clear();
+  document.body.classList.remove('touch');
+  $('touch').hidden = true;
+}, {capture: true});
 for (const [id, name] of [['tTorch', 'torch'], ['tFire', 'fire'], ['tGun', 'gun'], ['tCar', 'car'], ['tMenu', 'menu']]) {
   const b = $(id);
   b.addEventListener('touchstart', e => { e.preventDefault(); if (name === 'menu') pause(); else { touch[name] = true; b.classList.add('on'); } }, {passive: false});
@@ -559,7 +576,7 @@ function say(lines, interrupt) { if (interrupt) { radio.queue = []; radio.until 
 const write = (id, text) => { const e = typeof id === 'string' ? $(id) : id; if (e.textContent !== text) e.textContent = text; };
 
 function handle(e) {
-  renderer.event(e);
+  renderer.event(e, game);
   sound.event(e, {x: game.cam.x, y: game.cam.y, yaw: look.yaw});
   switch (e.type) {
     case 'message': write('message', e.text); $('message').className = e.tone; messageUntil = game.real + e.seconds; break;
@@ -579,12 +596,12 @@ function handle(e) {
       break;
     }
     case 'secured': {
-      const best = bests(game.zombies), b = best[e.level], isBest = !game.explorer && b && e.score > b.score;
+      const best = bests(game.zombies, false), b = best[e.level], isBest = !game.explorer && b && e.score > b.score;
       if (!game.explorer && (!b || e.score > b.score)) best[e.level] = {score: e.score, rank: Math.max(e.rank, b ? b.rank : 0)};
       else if (!game.explorer && e.rank > b.rank) b.rank = e.rank;
       ++state.cleared;
       game.level = state.level; // a new choice counts from the next vault
-      save();
+      remember();
       won = {vault: e.vault, level: e.level, seconds: e.seconds, rank: e.rank, score: e.score};
       $('result').innerHTML = `<span class="rank">${RANKS[e.rank]}</span><h2>Vault ${e.vault} secured</h2><p>${safe(jobFor(e.vault).name)}, ${LEVELS[e.level].name}</p><dl><dt>Time</dt><dd>${time(e.seconds)}</dd><dt>Good time</dt><dd>${time(e.par)}</dd>${e.crew ? `<dt>${game.zombies ? 'Put to rest' : 'Machines down'}</dt><dd>${e.sent} of ${e.crew}</dd>` : ''}<dt>Rewinds</dt><dd>${e.rewinds}</dd>${e.vault > 1 ? `<dt>All vaults</dt><dd>${game.total}</dd>` : ''}</dl><p class="gold">${e.score} POINTS${isBest ? '   NEW BEST' : ''}</p>${e.vault === CHAPTERS ? '<p style="margin-top:.8em">You finished the story. The vaults keep opening.</p>' : ''}<button>${touch.used ? 'SHARE' : usingPad ? '[D-pad right]&nbsp; Share' : '[T]&nbsp; Share'}</button>`;
       resultUntil = game.real + 9;

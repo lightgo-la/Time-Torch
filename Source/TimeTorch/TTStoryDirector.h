@@ -117,6 +117,8 @@ public:
 	void OnGuard(bool bDown);
 	/** A battle royale begins, and what the player made of it. */
 	void OnMatchBegins();
+	/** Another mode or the menu after a match: the card is gone. */
+	void HideResult() { ResultLeft = 0.f; }
 	void OnMatchOver(int32 Place, int32 Crowd, int32 Out, int32 Level, float Seconds);
 	/** The robbery in the city is stopped. */
 	void OnHeistWon();

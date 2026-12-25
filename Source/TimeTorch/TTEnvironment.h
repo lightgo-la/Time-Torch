@@ -33,6 +33,8 @@ protected:
 	virtual void BeginPlay() override;
 
 	bool bNight = false;
+	float LastGlow = 0.f;
+	bool bLastCalm = false;
 
 	UPROPERTY(VisibleAnywhere, Category = "Environment")
 	TObjectPtr<UDirectionalLightComponent> Sun;

@@ -82,6 +82,8 @@ public:
 	void RestartVault();
 	void OnPlayerArrested(ATTPlayerCharacter* Player);
 	bool IsPlayerRespawning() const { return RespawnTimer > 0.f; }
+	/** Another mode puts the player somewhere else. */
+	void CancelRespawn();
 
 	/** Seconds since the match started. */
 	float GetPlayTime() const;

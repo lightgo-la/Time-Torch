@@ -116,17 +116,22 @@ void ATTEnvironment::SetNight(bool bOn)
 	Fog->SetFogHeightFalloff(bOn ? 0.06f : 0.11f);
 	Fog->SetFogInscatteringColor(bOn ? FLinearColor(0.035f, 0.045f, 0.035f) : FLinearColor(0.09f, 0.11f, 0.15f));
 	Fog->SetDirectionalInscatteringColor(bOn ? FLinearColor(0.12f, 0.08f, 0.03f) : FLinearColor(0.5f, 0.3f, 0.14f));
+	SetTorch(LastGlow, bLastCalm); // the colours belong to the mode as well
 }
 
 void ATTEnvironment::SetTorch(float Glow, bool bCalm)
 {
+	LastGlow = Glow;
+	bLastCalm = bCalm;
 	FPostProcessSettings& S = PostProcess->Settings;
-	const float Colour = FMath::Lerp(bNight ? 0.72f : 1.06f, 0.5f, Glow);
+	const float Colour = FMath::Lerp(bNight ? 0.72f : 1.06f, 0.74f, Glow);
 	S.ColorSaturation = FVector4(Colour, Colour, Colour, 1.f);
+	const float Contrast = FMath::Lerp(1.06f, 1.16f, Glow);
+	S.ColorContrast = FVector4(Contrast, Contrast, Contrast, 1.f);
 	S.VignetteIntensity = FMath::Lerp(0.32f, bCalm ? 0.5f : 0.72f, Glow);
-	S.ColorGainHighlights = FMath::Lerp(FVector4(1.04f, 1.f, 0.95f, 1.f), FVector4(1.22f, 1.f, 0.74f, 1.f), Glow);
+	S.ColorGainHighlights = FMath::Lerp(FVector4(1.04f, 1.f, 0.95f, 1.f), FVector4(1.08f, 0.97f, 0.78f, 1.f), Glow);
 	S.bOverride_ColorGain = true;
-	S.ColorGain = FMath::Lerp(FVector4(1.f, 1.f, 1.f, 1.f), FVector4(1.3f, 1.08f, 0.78f, 1.f), Glow);
+	S.ColorGain = FMath::Lerp(FVector4(1.f, 1.f, 1.f, 1.f), FVector4(1.04f, 0.92f, 0.72f, 1.f), Glow);
 	S.bOverride_SceneFringeIntensity = true;
 	S.SceneFringeIntensity = bCalm ? 0.f : 2.2f * Glow;
 }

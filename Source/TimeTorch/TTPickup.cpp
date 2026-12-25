@@ -114,6 +114,18 @@ void ATTPickup::Tick(float DeltaSeconds)
 	Phase += DeltaSeconds;
 	Crate->SetRelativeLocation(FVector(0.f, 0.f, 15.f * FMath::Sin(Phase * 2.5f)));
 	Crate->SetRelativeRotation(FRotator(0.f, Phase * 90.f, 0.f));
+	// Who stood on it with full health may need it now.
+	RetryIn -= DeltaSeconds;
+	if (Kind == ETTPickupKind::Health && RetryIn <= 0.f)
+	{
+		RetryIn = 0.25f;
+		TArray<AActor*> Near;
+		Trigger->GetOverlappingActors(Near, ATTPlayerCharacter::StaticClass());
+		for (AActor* A : Near)
+		{
+			TryCollect(A);
+		}
+	}
 }
 
 void ATTPickup::OnOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)

@@ -7,9 +7,11 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/DamageEvents.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "PhysicsEngine/PhysicsSettings.h"
@@ -23,6 +25,7 @@
 #include "TTHumanBase.h"
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
+#include "TTRobber.h"
 #include "TTShared.h"
 #include "TTTrafficManager.h"
 
@@ -286,6 +289,7 @@ void ATTVehicle::Tick(float DeltaSeconds)
 		return;
 	}
 	UpdateAI(DeltaSeconds);
+	RunOver();
 	UpdatePhysics(DeltaSeconds);
 	AutoRight(DeltaSeconds);
 	UpdateSiren(DeltaSeconds);
@@ -312,6 +316,29 @@ FVector ATTVehicle::GetExitLocation(bool bLeftSide) const
 	FVector Loc = GetActorLocation() + Right * (bLeftSide ? -200.f : 200.f);
 	Loc.Z = GetActorLocation().Z + 40.f;
 	return Loc;
+}
+
+void ATTVehicle::RunOver()
+{
+	const FVector Velocity = Body->GetPhysicsLinearVelocity();
+	const float Speed = static_cast<float>(Velocity.Size2D());
+	if (!PlayerDriver.IsValid() || Speed < 400.f)
+	{
+		return;
+	}
+	TArray<FOverlapResult> Hits;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTRunOver), false, this);
+	const FVector Ahead = Velocity * 0.06f + Velocity.GetSafeNormal() * 20.f;
+	GetWorld()->OverlapMultiByObjectType(Hits, GetActorLocation() + Ahead, GetActorQuat(), FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeBox(Body->GetScaledBoxExtent()), Params);
+	for (const FOverlapResult& H : Hits)
+	{
+		ATTRobber* Who = Cast<ATTRobber>(H.GetActor());
+		// Who was thrown up already is not hit again before landing.
+		if (Who && !Who->IsDead() && !Who->GetCharacterMovement()->IsFalling())
+		{
+			Who->HitByVehicle(this, Speed);
+		}
+	}
 }
 
 void ATTVehicle::UpdatePhysics(float DeltaSeconds)
@@ -479,6 +506,13 @@ void ATTVehicle::AutoRight(float DeltaSeconds)
 void ATTVehicle::UpdateCamera(float DeltaSeconds)
 {
 	CameraFreeLookTime += DeltaSeconds;
+	// A wider view at speed, a jolt after a crash; neither with calm effects.
+	const ATTEffects* FX = ATTEffects::Get(this);
+	const bool bCalm = FX && FX->IsCalm();
+	JoltTime += DeltaSeconds;
+	const float View = bCalm ? 90.f : 90.f + 13.f * FMath::Clamp((FMath::Abs(GetForwardSpeed()) - 800.f) / 2700.f, 0.f, 1.f);
+	Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView, View, DeltaSeconds, 3.f));
+	Camera->SetRelativeRotation(FRotator(0.f, 0.f, bCalm ? 0.f : JoltRoll * FMath::Exp(-JoltTime * 6.f) * FMath::Cos(JoltTime * 28.f)));
 	AController* C = GetController();
 	if (!C || CameraFreeLookTime < 1.5f)
 	{
@@ -1044,13 +1078,15 @@ void ATTVehicle::OnBodyHit(UPrimitiveComponent* HitComponent, AActor* OtherActor
 	if (Bump > 250.f && PlayerDriver.IsValid() && GetWorld()->GetTimeSeconds() - CrashSoundTime > 0.25f)
 	{
 		CrashSoundTime = GetWorld()->GetTimeSeconds();
+		JoltRoll = (FMath::RandBool() ? 1.f : -1.f) * FMath::Clamp(Bump / 500.f, 0.5f, 3.f);
+		JoltTime = 0.f;
 		if (ATTEffects* FX = ATTEffects::Get(this))
 		{
 			FX->Play(TEXT("S_Crash"), Hit.ImpactPoint, FMath::Clamp(Bump / 1200.f, 0.3f, 1.f));
 			FX->Impact(Hit.ImpactPoint, Hit.ImpactNormal, false);
 		}
 	}
-	// The player's capsule blocks cars (NPC capsules only overlap them), so player hits arrive here.
+	// The player's capsule blocks cars (passers-by only overlap them, RunOver looks after the machines), so player hits arrive here.
 	ATTPlayerCharacter* Player = Cast<ATTPlayerCharacter>(OtherActor);
 	if (!Player || Player->IsDead() || Player->IsInVehicle())
 	{

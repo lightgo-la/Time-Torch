@@ -132,7 +132,7 @@ void ATTZombie::TickStreet(float DeltaSeconds)
 	}
 	if (State == ETTRobberState::Hunt)
 	{
-		const float Distance = static_cast<float>(FVector::Dist(GetActorLocation(), Target->GetActorLocation()));
+		const float Distance = ReachTo(Target);
 		FaceTowards(LastKnown, DeltaSeconds);
 		if (bTargetVisible && Distance <= GetSpec().FireRange)
 		{
@@ -158,8 +158,9 @@ void ATTZombie::TickStreet(float DeltaSeconds)
 		PatrolWait -= DeltaSeconds;
 		return;
 	}
-	if (MoveTowards(Goal, DeltaSeconds) < 90.f || StuckTime > 1.f)
+	if (MoveTowards(Goal, DeltaSeconds) < 90.f || AvoidTime > 0.f)
 	{
+		AvoidTime = 0.f; // a wall: somewhere else
 		PatrolWait = FMath::FRandRange(0.5f, 5.f);
 		Goal = Post + FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f).Vector() * FMath::FRandRange(150.f, 700.f);
 	}

@@ -579,7 +579,7 @@ namespace TTStory
 			{"AIM", "Hold the right mouse button", "Hold [LT]"},
 			{"ENTER THE MAZE", "Left click fires, [R] reloads, [1]-[4] change weapon", "[RT] fires, [X] reloads, [LB] [RB] change weapon"},
 			{"FIND THE COIN", "Follow the beam of light and walk into the glowing case", "Follow the beam of light and walk into the glowing case"},
-			{"BRING IT OUT", "Leave through the gate - the arrow on the map shows the way", "Leave through the gate - the arrow on the map shows the way"},
+			{"BRING IT OUT", "Leave through the gate - the gold square on the map shows the way", "Leave through the gate - the gold square on the map shows the way"},
 			{"", "", ""}};
 		return T[(int)S];
 	}

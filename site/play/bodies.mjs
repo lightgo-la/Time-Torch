@@ -306,12 +306,14 @@ const inFrame = (f, x, y, z) => [f[0] * x + f[3] * y + f[6] * z + f[9], f[1] * x
 
 /**
  * The frames of all bones in the frame of the figure, and where the weapon is.
- * o: speed, walked (metres), aim, out (how far the weapon is held to the right), pitch, gun (-1 none), kick (1 to 0 after a shot), torch, time, still (seconds of standing), panic
+ * o: speed, walked (metres), aim, out (how far the weapon is held to the right), pitch, gun (-1 none), kick (1 to 0 after a shot), torch, time, still (seconds of standing), panic,
+ * load (0 to 1 while reloading), flinch (1 to 0 after a hit)
  */
 export function pose(o) {
   const run = smooth(2.6, 6.2, o.speed), go = smooth(0.05, 1.5, o.speed), phase = o.walked * 2 * Math.PI / (1.5 + run * 1.15), breath = Math.sin((o.time || 0) * 1.7) * (1 - go), aim = o.aim ? 1 : 0;
-  const lean = aim * 0.06 + 0.05 * go * (1 - aim) + 0.24 * run, bob = Math.abs(Math.sin(phase)) * (0.03 + 0.03 * run) * go - 0.018 - 0.028 * run - aim * 0.035;
-  const twist = Math.sin(phase) * (0.10 + 0.16 * run) * go * (1 - aim), hipY = Math.cos(phase) * 0.018 * go;
+  const flinch = o.flinch || 0, load = o.load || 0, busy = smooth(0, 0.12, load) * (1 - smooth(0.85, 1, load));
+  const lean = aim * 0.06 + 0.05 * go * (1 - aim) + 0.24 * run - 0.2 * flinch, bob = Math.abs(Math.sin(phase)) * (0.03 + 0.03 * run) * go - 0.018 - 0.028 * run - aim * 0.035;
+  const twist = Math.sin(phase) * (0.10 + 0.16 * run) * go * (1 - aim) + 0.16 * flinch, hipY = Math.cos(phase) * 0.018 * go;
   const hip = [0, hipY, J.hip[2] + bob], pelvis = turned(-twist * 0.5, lean * 0.45, hip), chest = turned(twist + (aim && o.gun > 0 ? -0.42 : aim * -0.1), lean, inFrame(pelvis, 0, 0, J.chest[2] - J.hip[2]));
   chest[11] += breath * 0.003;
   const neck = inFrame(chest, 0, 0, J.neck[2] - J.chest[2]), look = o.aim ? clamp(-(o.pitch || 0), -0.6, 0.6) : lean * 0.25 + (o.nod || 0);
@@ -332,12 +334,14 @@ export function pose(o) {
   let gun = null;
   const kick = o.kick || 0;
   if (o.gun >= 0 && o.gun < 4) {
-    const p = aim ? (o.pitch || 0) + kick * 0.05 : -0.62 - 0.1 * run, c = Math.cos(p), q = Math.sin(p), long = o.gun > 0, yaw = aim ? 0 : long ? -0.5 : 0;
+    const p = aim ? (o.pitch || 0) + kick * 0.05 + 0.3 * busy : -0.62 - 0.1 * run, c = Math.cos(p), q = Math.sin(p), long = o.gun > 0, yaw = aim ? 0 : long ? -0.5 : 0;
     const ahead = (aim ? (long ? 0.27 : 0.46) : long ? 0.17 : 0) - kick * 0.05;
     if (aim || long) {
       const grip = [c * ahead + neck[0] * 0.5, aim ? (long ? 0.10 : 0.07) + (o.out || 0) : 0.17, (aim ? 1.405 : 1.04) + bob + q * ahead], along = [c * Math.cos(yaw), c * Math.sin(yaw), q], fore = FRONT_HAND[o.gun];
       const left = [grip[0] + along[0] * fore[0] - q * fore[1], grip[1] + along[1] * fore[0] - 0.02, grip[2] + along[2] * fore[0] + c * fore[1]];
       const reach = v => [v[0] - along[0] * 0.07, v[1] - along[1] * 0.07, v[2] - along[2] * 0.07 - 0.01], r = reach(grip), l = reach(left);
+      const away = smooth(0.05, 0.28, load) * (1 - smooth(0.42, 0.66, load)); // to the belt for a magazine and back
+      if (away > 0) { const belt = [0.02, -0.25, 0.98 + bob]; for (let k = 0; k < 3; ++k) l[k] = mix(l[k], belt[k], away); }
       tips[1] = [tips[1][0], joint(tips[1][0], r, 0.28, 0.258, [-0.25, 0.55, -0.9]), r];
       if (o.torch < 0.5 || !o.torch) tips[-1] = [tips[-1][0], joint(tips[-1][0], l, 0.28, 0.258, [0.1, -0.6, -0.9]), l];
       gun = {at: grip, pitch: p, yaw};

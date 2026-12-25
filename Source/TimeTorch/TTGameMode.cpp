@@ -23,6 +23,7 @@
 ATTGameMode::ATTGameMode()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bTickEvenWhenPaused = true; // a shared screen that was left in a menu
 	DefaultPawnClass = ATTPlayerCharacter::StaticClass();
 	PlayerControllerClass = ATTPlayerController::StaticClass();
 	HUDClass = ATTHUD::StaticClass();
@@ -255,10 +256,29 @@ void ATTGameMode::BeginRespawn(ATTPlayerCharacter* Player, const FVector& Where,
 	}
 }
 
+void ATTGameMode::CancelRespawn()
+{
+	if (!IsPlayerRespawning())
+	{
+		return;
+	}
+	RespawnTimer = 0.f;
+	RespawnTarget.Reset();
+	APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (PC && PC->GetPawn())
+	{
+		PC->GetPawn()->EnableInput(PC);
+	}
+}
+
 void ATTGameMode::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	UpdateMenus();
+	if (GetWorld()->IsPaused())
+	{
+		return; // only the menus go on
+	}
 	if (RespawnTimer <= 0.f)
 	{
 		return;

@@ -7,6 +7,17 @@
 
 class UAnimSequence;
 
+/** Something the body does once, on top of standing and walking. */
+enum class ETTAction : uint8
+{
+	None,
+	Reload,
+	Strike,
+	HitFront,
+	HitBack,
+	Fire,
+};
+
 /** What the body should show; filled by ATTHumanBase on the game thread. */
 struct FTTHumanPose
 {
@@ -22,6 +33,11 @@ struct FTTHumanPose
 	bool bDown = false;
 	/** Which of the falling animations to use. */
 	int32 DownVariant = 0;
+	/** Moving upwards at the start of a jump. */
+	bool bRising = false;
+	/** How far the ground under each foot is above (+) or below (-) the place where the animation puts it, in cm. */
+	float FootLeft = 0.f;
+	float FootRight = 0.f;
 };
 
 /** One locomotion set: idle, then walk and jog in four directions (forward, back, left, right). */
@@ -58,8 +74,17 @@ struct FTTHumanAnimProxy : public FAnimInstanceProxy
 		float Weight = 0.f;
 	};
 	TArray<FLayer, TInlineAllocator<10>> Layers;
+	/** Only for the upper body: reloading, striking. */
+	FLayer Upper;
+	/** Added to everything: being hit, the kick of a shot. */
+	TArray<FLayer, TInlineAllocator<2>> Adds;
 	float Pitch = 0.f;
 	float AimAlpha = 0.f;
+	float FootLeft = 0.f;
+	float FootRight = 0.f;
+
+private:
+	void PlantFeet(FPoseContext& Output) const;
 };
 
 /** Code-driven animation: walk / run by speed and direction, aiming, falling, being knocked down and getting up. */
@@ -73,6 +98,12 @@ public:
 
 	/** Loads the mannequin animations once; false when they are not in the project. */
 	static bool LoadAnimations();
+
+	/** Seconds: how long it takes; 0 = as recorded. None stops reloading. */
+	void Play(ETTAction Action, float Seconds = 0.f);
+	/** Share of the upper body that a reload or a strike has right now, 0..1. */
+	float GetUpperWeight() const { return UpperWeight; }
+	bool IsFlinching() const { return Adds[0].Sequence != nullptr; }
 
 protected:
 	virtual void NativeInitializeAnimation() override;
@@ -91,6 +122,40 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UAnimSequence>> Downs;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> Jump;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> Land;
+
+	/** Pistol, long gun. */
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> Reloads[2];
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> Fires[2];
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UAnimSequence>> Strikes;
+
+	/** Three from the front, one from behind. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UAnimSequence>> Hits;
+
+	struct FOnce
+	{
+		const UAnimSequence* Sequence = nullptr;
+		float Time = 0.f;
+		float Rate = 1.f;
+	};
+	FOnce Upper;
+	/** 0: being hit, 1: a shot. */
+	FOnce Adds[2];
+	float UpperWeight = 0.f;
+	float AirTime = 0.f;
+	float LandTime = 10.f;
+	bool bJumped = false;
 
 	bool bReady = false;
 	float Phase = 0.f;

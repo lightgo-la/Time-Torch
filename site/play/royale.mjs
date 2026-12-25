@@ -381,9 +381,10 @@ export class Royale {
         if (e.whom === PLAYER) g.say(`${this.match.playerOut} SWITCHED OFF - ${this.alive} LEFT`, 1.6, 'good');
         break;
       }
-      case 'closes': g.say('THE RING IS CLOSING', 3); g.tell('unlocked'); if (e.who < 3) this.say('ring'); break;
-      case 'ten': g.say('TEN RIVALS LEFT', 2.5); this.say('ten'); break;
-      case 'last': g.say('ONE LEFT', 2.5); this.say('last'); break;
+      // Who is out hears nothing more about the match.
+      case 'closes': if (this.over) break; g.say('THE RING IS CLOSING', 3); g.tell('unlocked'); if (e.who < 3) this.say('ring'); break;
+      case 'ten': if (this.over) break; g.say('TEN RIVALS LEFT', 2.5); this.say('ten'); break;
+      case 'last': if (this.over) break; g.say('ONE LEFT', 2.5); this.say('last'); break;
       case 'won': if (!this.over) { this.say('won'); this.end(); } break;
     }
   }

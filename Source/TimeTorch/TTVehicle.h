@@ -91,6 +91,8 @@ protected:
 	void OnLook(const FInputActionValue& Value);
 	void OnLookStick(const FInputActionValue& Value);
 
+	/** Machines and zombies block cars. Who stands in front of a fast one is hit a moment before, so that the car does not stop as at a post. */
+	void RunOver();
 	void UpdatePhysics(float DeltaSeconds);
 	void UpdateAI(float DeltaSeconds);
 	void UpdateCamera(float DeltaSeconds);
@@ -208,6 +210,9 @@ protected:
 	// Camera: seconds since the player last moved the mouse; after that the camera recentres.
 	float CameraFreeLookTime = 10.f;
 	float LastHumanHitTime = -10.f;
+	/** Roll of the camera after a crash in degrees, and its age. */
+	float JoltRoll = 0.f;
+	float JoltTime = 10.f;
 
 	void ChooseNextDir();
 	void BuildLaneRoute();

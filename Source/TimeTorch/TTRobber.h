@@ -72,6 +72,8 @@ protected:
 	/** Who the machine in the city fights: the nearest one it sees, the player or an officer. */
 	APawn* FindPrey(float& OutDistance) const;
 	void UpdatePerception();
+	/** Hand to body: from skin to skin on the ground, so that a giant reaches as far as the others. */
+	float ReachTo(const APawn* Target) const;
 	bool CanSeeTarget(const APawn* Target, float& OutDistance) const;
 	void SetPathTo(const FVector& Goal);
 	/** Walks the current path; returns true when it is finished. */

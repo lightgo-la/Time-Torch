@@ -124,7 +124,15 @@ protected:
 	/** The player's own clock: while the torch burns it runs faster than the world. */
 	float OwnTime() const { return Clock; }
 	float Clock = 0.f;
+	float LastStep = 0.f;
 	float TorchGlow = 0.f;
+	/** The camera answers to shots, blows and running. It rolls and zooms only, so that the point it looks at never moves. */
+	void Jolt(float Roll, float Zoom);
+	void MoveCamera(float DeltaSeconds);
+	float JoltRoll = 0.f;
+	float JoltZoom = 0.f;
+	float JoltTime = 10.f;
+	float RunView = 0.f;
 	float SparkTimer = 0.f;
 	float StepTravel = 0.f;
 	bool bAiming = false;

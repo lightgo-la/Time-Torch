@@ -1,8 +1,10 @@
 #include "TTEffects.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
 #include "Sound/SoundAttenuation.h"
@@ -102,7 +104,7 @@ void ATTEffects::Tracer(const FVector& From, const FVector& To, const FLinearCol
 	// A streak that flies along the shot instead of a solid beam.
 	const float Length = FMath::Min(420.f, Distance * 0.6f);
 	const float Speed = 24000.f;
-	AddSpark(From + Delta / Distance * Length * 0.5f, Delta / Distance * Speed, FMath::Max(0.02f, (Distance - Length) / Speed), 2.2f, Length, 0.f);
+	AddSpark(From + Delta / Distance * Length * 0.5f, Delta / Distance * Speed, FMath::Max(0.02f, (Distance - Length) / Speed), 1.5f, Length, 0.f);
 }
 
 bool ATTEffects::IsCalm() const
@@ -119,11 +121,20 @@ void ATTEffects::MuzzleFlash(const FVector& Where, const FVector& Direction)
 		Flash->SetWorldLocation(Where + Direction * 25.f);
 		Flash->SetVisibility(true);
 		FlashTime = 0.06f;
-		AddSpark(Where + Direction * 12.f, Direction * 200.f, 0.045f, 13.f, 34.f, 0.f);
+		// A tongue of fire and shorter ones around it, another star for every shot.
+		const float Reach = FMath::FRandRange(26.f, 40.f);
+		AddSpark(Where + Direction * Reach * 0.4f, Direction * 60.f, 0.05f, 3.6f, Reach, 0.f);
+		AddSpark(Where + Direction * 5.f, Direction * 60.f, 0.05f, 4.2f, 13.f, 0.f);
+		for (int32 K = 0; K < 5; ++K)
+		{
+			const FVector Side = FMath::VRandCone(Direction, 1.15f, 1.15f);
+			const float Length = FMath::FRandRange(9.f, 20.f);
+			AddSpark(Where + Side * Length * 0.45f, Side * 60.f, 0.045f, 1.6f, Length, 0.f);
+		}
 	}
 	for (int32 K = 0; K < 4; ++K)
 	{
-		AddSpark(Where, FMath::VRandCone(Direction, 0.35f) * FMath::FRandRange(500.f, 1100.f), FMath::FRandRange(0.05f, 0.11f), 1.6f, 12.f, 300.f);
+		AddSpark(Where, FMath::VRandCone(Direction, 0.35f) * FMath::FRandRange(600.f, 1500.f), FMath::FRandRange(0.06f, 0.14f), 0.4f, 11.f, 300.f);
 	}
 	Smoke(Where + Direction * 15.f, Direction * 90.f + FVector(0.f, 0.f, 25.f), 9.f, 0.5f, 0.16f);
 }
@@ -131,10 +142,10 @@ void ATTEffects::MuzzleFlash(const FVector& Where, const FVector& Direction)
 void ATTEffects::Impact(const FVector& Where, const FVector& Normal, bool bPerson)
 {
 	const FVector Out = Normal.IsNearlyZero() ? FVector::UpVector : Normal;
-	const int32 Count = bPerson ? 12 : 7;
+	const int32 Count = bPerson ? 14 : 10;
 	for (int32 K = 0; K < Count; ++K)
 	{
-		AddSpark(Where + Out * 2.f, FMath::VRandCone(Out, 1.1f) * FMath::FRandRange(120.f, 520.f), FMath::FRandRange(0.15f, 0.4f), 1.8f, 9.f, 900.f);
+		AddSpark(Where + Out * 2.f, FMath::VRandCone(Out, 1.1f) * FMath::FRandRange(160.f, 760.f), FMath::FRandRange(0.12f, 0.42f), FMath::FRandRange(0.3f, 0.55f), FMath::FRandRange(6.f, 16.f), 900.f);
 	}
 	if (!bPerson)
 	{
@@ -147,7 +158,7 @@ void ATTEffects::TimeBurst(const FVector& Where, int32 Count)
 	for (int32 K = 0; K < Count; ++K)
 	{
 		const FVector Offset(FMath::FRandRange(-32.f, 32.f), FMath::FRandRange(-32.f, 32.f), FMath::FRandRange(-75.f, 60.f));
-		AddSpark(Where + Offset, FVector(-Offset.Y, Offset.X, 0.f) * 2.2f + FVector(0.f, 0.f, FMath::FRandRange(70.f, 320.f)), FMath::FRandRange(0.6f, 1.5f), FMath::FRandRange(1.6f, 3.6f), 0.f, -60.f);
+		AddSpark(Where + Offset, FVector(-Offset.Y, Offset.X, 0.f) * 2.2f + FVector(0.f, 0.f, FMath::FRandRange(70.f, 320.f)), FMath::FRandRange(0.6f, 1.5f), FMath::FRandRange(0.35f, 0.8f), FMath::FRandRange(3.f, 7.f), -60.f);
 	}
 }
 
@@ -171,6 +182,8 @@ void ATTEffects::Update(TArray<FParticle>& Particles, UInstancedStaticMeshCompon
 		P.Size += P.Growth * Dt;
 	}
 	Layer->SetVisibility(!Particles.IsEmpty());
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const FVector Eye = PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
 	TArray<FTransform> Transforms;
 	Transforms.SetNum(Capacity);
 	TArray<float> Alpha;
@@ -185,7 +198,8 @@ void ATTEffects::Update(TArray<FParticle>& Particles, UInstancedStaticMeshCompon
 		const FParticle& P = Particles[K];
 		const float Left = 1.f - P.Age / P.Life;
 		// Engine sphere: 100 cm across.
-		const float Width = P.Size * 2.f / 100.f;
+		// Far away a thin streak would be less than a dot of the screen.
+		const float Width = FMath::Max(P.Size, FMath::Min(4.f, static_cast<float>(FVector::Dist(Eye, P.Location)) * 0.0011f)) * 2.f / 100.f;
 		Transforms[K] = FTransform(P.Length > 0.f ? P.Velocity.Rotation() : FRotator::ZeroRotator, P.Location, P.Length > 0.f ? FVector(P.Length / 100.f, Width, Width) : FVector(Width));
 		Alpha[K] = P.Alpha * (P.Length > 100.f ? 1.f : Left);
 	}

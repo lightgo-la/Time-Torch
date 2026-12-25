@@ -40,7 +40,7 @@ public:
 	UPROPERTY() bool bRoyale = false;
 	bool IsRoyale() const { return bRoyale && !IsExplorer(); }
 	UPROPERTY() int32 RoyaleCrowd = TTRoyale::SmallCrowd;
-	/** Best results of the battle royale: every level with 50 rivals, then every level with 100. Place 0 = not played. */
+	/** Best results of the battle royale: every level with 50 rivals, then every level with 100 and so on (TTRoyale::Crowds). Place 0 = not played. */
 	UPROPERTY() TArray<int32> RoyaleBest;
 	UPROPERTY() TArray<uint8> RoyalePlaces; // of 1.0.7, when nobody could be 256th
 	UPROPERTY() TArray<int32> RoyaleScores;

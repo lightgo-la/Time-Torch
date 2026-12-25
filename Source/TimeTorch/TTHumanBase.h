@@ -7,6 +7,7 @@
 class UMaterialInstanceDynamic;
 class UStaticMeshComponent;
 class ATTVehicle;
+enum class ETTAction : uint8;
 
 /** What the hand holds (only the look; the rules are in TTWeapons). */
 enum class ETTGunLook : uint8
@@ -50,6 +51,11 @@ public:
 	void SetOpenJacket(bool bOpen) { bOpenJacket = bOpen; }
 
 	/** Knocked down for a few seconds (civilians) - not dead. */
+	/** Reloads, strikes, flinches... with the body only. Seconds: how long it takes, 0 = as recorded. */
+	void PlayAction(ETTAction Action, float Seconds = 0.f);
+	/** The ground under the feet of a standing person in cm (left, right). */
+	FVector2f GetFeet() const { return Feet; }
+
 	bool IsDown() const { return DownTimer > 0.f; }
 	void KnockDown(const FVector& From, float Seconds);
 
@@ -81,6 +87,9 @@ protected:
 	void SetGun(ETTGunLook Look);
 	/** Cap in the given colour; a negative alpha hides it. */
 	void SetCap(const FLinearColor& Color);
+	/** A blow or a bullet from there, not more often than the eye can follow. */
+	void Flinch(const FVector& From);
+	bool IsLongGun() const { return GunLook == ETTGunLook::Rifle || GunLook == ETTGunLook::Shotgun || GunLook == ETTGunLook::SMG; }
 	/** Muzzle flash, recoil of the arms. */
 	void ShowShot();
 	virtual float GetAimPitch() const { return 0.f; }
@@ -145,6 +154,10 @@ protected:
 	ETTGunLook GunLook = ETTGunLook::None;
 	/** Negative alpha = no cap. */
 	FLinearColor CapColor = FLinearColor(0.f, 0.f, 0.f, -1.f);
+	/** Who goes down in the air falls to the ground: where that is, and how fast. */
+	void DropToGround();
+	float GroundZ = 0.f;
+	float DropSpeed = -1.f;
 	float StuckTime = 0.f;
 	float AvoidTime = 0.f;
 	float AvoidSign = 1.f;
@@ -167,6 +180,10 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> VisorMID;
 
 	float Talking = 0.f;
+	float NextFlinch = 0.f;
+	FVector2f Feet = FVector2f::ZeroVector;
+	/** Looks for the kerb, the step or the slope under each foot; only near the camera. */
+	void FeelGround(float DeltaSeconds);
 
 	/** Picks the falling animation from where the push came from. */
 	void ChooseDownVariant(const FVector& From);

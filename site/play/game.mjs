@@ -145,6 +145,8 @@ export class Game {
     this.zombies = zombies && !explorer;
     this.streets.walkers = [];
     this.traffic = new Traffic(this);
+    // Between two vaults there is nothing to start again: the old crew goes home.
+    if (this.state === 'complete') { this.machines = []; this.alive = this.crewSize = 0; }
     this.restart();
   }
   get sent() { return this.crewSize - this.alive; }
@@ -240,7 +242,7 @@ export class Game {
 
   look(dt, input) {
     const p = this.player, most = p.maxHealth * R.LEVELS[this.level].regen;
-    p.own += dt;
+    p.own += p.ownStep = dt;
     p.turned += Math.abs(Math.atan2(Math.sin(input.yaw - p.yaw), Math.cos(input.yaw - p.yaw))) + Math.abs(input.pitch - p.pitch);
     p.yaw = input.yaw;
     p.pitch = clamp(input.pitch, -1.2, 1.1);
@@ -357,7 +359,8 @@ export class Game {
   }
   fire(w) {
     const p = this.player, cam = this.cam, f = cam.forward, c = Math.cos(p.yaw), s = Math.sin(p.yaw);
-    p.nextShot = p.own + w.interval;
+    // The rest of the frame counts, so that a slow device does not fire more slowly.
+    p.nextShot = Math.max(p.nextShot, p.own - (p.ownStep || 0)) + w.interval;
     p.lastShot = p.own;
     p.shotAt = this.real;
     p.face = p.yaw;
@@ -588,7 +591,7 @@ export class Game {
       if (p === this.player) this.hurtPlayer(damage, m); else this.traffic.hurt(p, damage, m.x, m.y, false, false);
       return;
     }
-    if (m.mag <= 0) { m.mag = g.mag; m.nextShot = this.time + g.reload * Math.max(0.6, m.skill.cadence); return; }
+    if (m.mag <= 0) { m.mag = g.mag; m.nextShot = m.loadEnd = this.time + g.reload * Math.max(0.6, m.skill.cadence); m.loadAt = this.time; return; }
     --m.mag;
     m.nextShot = this.time + g.interval * m.skill.cadence * 2.5 * rand(0.8, 1.3);
     m.shotAt = this.time;

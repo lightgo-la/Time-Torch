@@ -76,6 +76,10 @@ void FTTMenu::Open(ETTScreen New)
 
 void FTTMenu::Close()
 {
+	if (Profile())
+	{
+		Profile()->Save();
+	}
 	Screen = ETTScreen::None;
 	Items.Reset();
 	History.Reset();
@@ -177,7 +181,7 @@ void FTTMenu::Build()
 		}
 	};
 	auto Go = [this](ETTScreen S) { return [this, S](int32) { Open(S); }; };
-	auto Quit = [this](int32) { UKismetSystemLibrary::QuitGame(Owner, Owner, EQuitPreference::Quit, false); };
+	auto Quit = [this, P](int32) { P->Save(); UKismetSystemLibrary::QuitGame(Owner, Owner, EQuitPreference::Quit, false); };
 
 	switch (Screen)
 	{

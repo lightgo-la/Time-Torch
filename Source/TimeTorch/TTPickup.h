@@ -55,5 +55,6 @@ protected:
 	TTWeapons::Weapon Weapon = TTWeapons::Weapon::Pistol;
 	int32 Amount = 0;
 	float Phase = 0.f;
+	float RetryIn = 0.f;
 	FVector BaseLocation = FVector::ZeroVector;
 };

@@ -136,9 +136,15 @@ float door = step(abs(L.x + 18), 78) * step(L.z, 96) * step(40, abs(L.y)) * Live
 float band = step(abs(L.z - 62), 4) * step(60, abs(L.y)) * Livery;
 float3 col = lerp(lerp(C, C2, door), float3(.02, .09, .5), band);
 float2 q = float2(L.x + L.y * .8, L.z) * .05; float worn = N_.fbm(q * 1.3) * .75 + N_.vn(float2(L.x * .9, L.z * .12 + L.y * .1)) * .4;
+// Gaps around the front door, the bonnet, the boot and the filler cap.
+float2 a = abs(L.xy); float side = step(66, a.y) * step(33, L.z) * step(L.z, 100); float gap = side * max(smoothstep(.75, .3, abs(L.x - 62)), smoothstep(.75, .3, abs(L.x + 22)));
+gap = max(gap, side * step(-22, L.x) * step(L.x, 62) * smoothstep(.75, .3, abs(L.z - 36)));
+gap = max(gap, smoothstep(.75, .3, abs(a.y - 64)) * step(104, a.x) * step(a.x, 204) * step(72, L.z) * step(L.z, 104) * step(.6, abs(Nw.z)));
+gap = max(gap, step(66, L.y) * smoothstep(.7, .3, abs(length(float2(L.x + 176, L.z - 86)) - 7)));
+col *= 1 - .82 * gap;
 float bare = smoothstep(1.02 - Damage * .62, 1.10 - Damage * .62, worn) * step(.01, Damage);
 Rough = lerp(R, .62, bare); return lerp(col, float3(.07, .065, .06), bare * .85);""",
-                 {'L': lp, 'Damage': b.num('Damage', 0), 'R': b.num('Roughness', .2), 'C': b.vec('Color', (.5, .05, .05)), 'C2': b.vec('Color2', (.01, .01, .012)), 'Livery': b.num('Livery', 0)}, [('Rough', 1)])
+                 {'L': lp, 'Nw': b.node('VertexNormalWS'), 'Damage': b.num('Damage', 0), 'R': b.num('Roughness', .2), 'C': b.vec('Color', (.5, .05, .05)), 'C2': b.vec('Color2', (.01, .01, .012)), 'Livery': b.num('Livery', 0)}, [('Rough', 1)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough')
     b.out(b.custom('float n = N_.vn(float2(L.x + L.y * .7, L.z * 1.3) * .035 + 3); return -Nv * smoothstep(.45, .9, n) * Damage * 11;',
                    {'L': lp, 'Nv': b.node('VertexNormalWS'), 'Damage': b.num('Damage', 0)}), 'WORLD_POSITION_OFFSET')
@@ -209,7 +215,7 @@ def grass():
     c = b.custom("""
 float2 p = P.xy; float aa = max(fwidth(p.x), fwidth(p.y)) + .001; float nearF = saturate(1 - aa / 3);
 float big = N_.fbm(p * .0008), mid = N_.fbm(p * .006 + 3), fine = N_.vn(float2(p.x * .45, p.y * .18)) * .5 + N_.vn(float2(p.x * .2, p.y * .5) + 8) * .5;
-float3 col = lerp(float3(.052, .115, .026), float3(.125, .175, .045), big * .6 + mid * .4);
+float3 col = lerp(float3(.050, .088, .028), float3(.112, .138, .048), big * .6 + mid * .4);
 col = lerp(col, float3(.20, .18, .085), smoothstep(.58, .78, mid) * .45);
 col *= 1 + (fine - .5) * .9 * nearF;
 float e = 1.2; float hx = N_.vn((p + float2(e, 0)) * .3) - N_.vn((p - float2(e, 0)) * .3), hy = N_.vn((p + float2(0, e)) * .3) - N_.vn((p - float2(0, e)) * .3);
@@ -424,8 +430,8 @@ def leaf():
     v = b.node('VertexColor')
     c = b.custom("""
 float tone = N_.fbm(P.xy * .0012 + 5);
-float3 col = C * lerp(float3(.75, .9, .7), float3(1.35, 1.12, .75), tone) * (.55 + V.g * .9);
-Sub = col * float3(1.1, 1.25, .5) * 1.2; return col;""", {'P': b.position(), 'C': b.vec('Color', (.095, .19, .045)), 'V': v}, [('Sub', 3)])
+float3 col = C * lerp(float3(.8, .9, .8), float3(1.3, 1.08, .8), tone) * (.5 + V.g * .8);
+Sub = col * float3(1.05, 1.1, .5) * .8; return col;""", {'P': b.position(), 'C': b.vec('Color', (.085, .135, .042)), 'V': v}, [('Sub', 3)])
     w = b.custom("""
 float t = T * 1.3 + dot(P.xy, float2(.004, .003));
 return float3(sin(t) + .5 * sin(t * 2.7 + P.z * .02), cos(t * .9) * .7, sin(t * 1.9 + P.x * .03) * .35) * Amt * saturate(P.z * .002);""",
@@ -437,7 +443,7 @@ return float3(sin(t) + .5 * sin(t * 2.7 + P.z * .02), cos(t * .9) * .7, sin(t * 
 
 def person(folder):
     """Dresses the mannequin: clothes and skin are zones of the reference pose."""
-    b = Builder('M_Person', skeletal=True, blend='BLEND_MASKED', world_normal=True)
+    b = Builder('M_Person', skeletal=True, blend='BLEND_MASKED', world_normal=True, two_sided=True)
     pre, vi = b.node('PreSkinnedPosition'), b.node('VertexInterpolator')
     b.link(pre, vi, '')
     tex = lambda n, st: b.node('TextureSampleParameter2D', parameter_name=n, sampler_type=getattr(unreal.MaterialSamplerType, st))
@@ -445,7 +451,7 @@ def person(folder):
     for node, path in ((nrm, f'{folder}/Manny/T_Manny_01_BN'), (mra, f'{folder}/Manny/T_Manny_01_MRA')):
         node.set_editor_property('texture', unreal.load_asset(path))
     c = b.custom("""
-float ax = abs(L.x); float3 col; float r = .82; float nl = 147.5 + ax * ax * .05; bool suit = Suit > .5, front = L.y > 0; Soft = .25;
+float ax = abs(L.x); float3 col; float r = .82; float nl = 147.5 + ax * ax * .05 + 3.6 * smoothstep(1, -3, L.y) * smoothstep(12.5, 7, ax); bool suit = Suit > .5, front = L.y > 0; Soft = .25;
 float arm = smoothstep(17.5, 19, ax - max(0, L.z - 138) * .3) * step(max(70, 110 - (ax - 17.5) * 1.3), L.z);
 if (nl < L.z && ax < 12.6) { bool shirt = suit && L.z < nl + 3.2 - .9 * smoothstep(4, 0, ax) * front; col = shirt ? float3(.74, .74, .72) : Skin; r = .5; }
 else if (arm > .5)
@@ -517,7 +523,7 @@ float body = smoothstep(86, 92, L.z) * smoothstep(147, 138, L.z) * (1 - arm) * (
 float sleeve = arm * smoothstep(cuff + 1, cuff - 1.5, ax) * 1.0;
 float hem = Suit * (1 - arm) * smoothstep(83, 88, L.z) * smoothstep(104, 90, L.z) * 1.2;
 float tuck = smoothstep(148.5, 152.5, L.z) * smoothstep(24, 14, ax) * -1.0;
-float seam = smoothstep(9, 13, ax) * smoothstep(31, 26, ax) * smoothstep(118, 126, L.z);   // the shoulder joint is split
+float seam = smoothstep(6, 12, ax) * smoothstep(36, 28, ax) * smoothstep(108, 122, L.z);   // the shoulder joint is split
 return Nv * ((legs + body + sleeve + hem) * (1 - seam) + tuck);""", {'L': pre, 'Nv': b.node('VertexNormalWS'), 'Sleeve': b.num('ShortSleeves', 0), 'Suit': b.num('Suit', 0)})
     b.out(w, 'WORLD_POSITION_OFFSET')
     # The blank head of the mannequin is cut off; heads.py provides a new one that covers the edge.
@@ -634,7 +640,10 @@ def particles():
     """Sparks (additive) and smoke (soft balls); the opacity comes from per-instance data."""
     b = Builder('M_Spark', blend='BLEND_ADDITIVE', shading='MSM_UNLIT')
     a = b.node('PerInstanceCustomData', data_index=0, const_default_value=1.0)
-    b.out(b.custom('return C * A * E;', {'C': b.vec('Color', (1, .6, .2)), 'A': a, 'E': b.num('Emissive', 12)}), 'EMISSIVE_COLOR')
+    # Hot in the middle, thin at the edge and at both ends; close to the eye it fades instead of becoming a ball.
+    b.out(b.custom("""float f = saturate(dot(normalize(Nv), normalize(V))); float core = pow(f, 7);
+return (C * f * f * f + float3(1, .82, .5) * core * 1.6) * A * E * saturate((D - 60) / 160);""",
+                   {'C': b.vec('Color', (1, .36, .07)), 'A': a, 'E': b.num('Emissive', 6), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D': b.node('PixelDepth')}), 'EMISSIVE_COLOR')
     b.done()
     b = Builder('M_Smoke', blend='BLEND_TRANSLUCENT', shading='MSM_UNLIT')
     a = b.node('PerInstanceCustomData', data_index=0, const_default_value=1.0)

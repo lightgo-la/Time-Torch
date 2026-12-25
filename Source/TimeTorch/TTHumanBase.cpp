@@ -7,7 +7,9 @@
 #include "Engine/DamageEvents.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
+#include "Camera/PlayerCameraManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/Paths.h"
@@ -293,10 +295,56 @@ FVector ATTHumanBase::GetMuzzleLocation() const
 void ATTHumanBase::ShowShot()
 {
 	Recoil = 1.f;
+	PlayAction(ETTAction::Fire);
 	if (ATTEffects* FX = ATTEffects::Get(this))
 	{
 		FX->MuzzleFlash(GetMuzzleLocation(), GetActorForwardVector());
 	}
+}
+
+void ATTHumanBase::PlayAction(ETTAction Action, float Seconds)
+{
+	if (UTTHumanAnim* Anim = Cast<UTTHumanAnim>(GetMesh()->GetAnimInstance()))
+	{
+		Anim->Pose.bLongGun = IsLongGun();
+		Anim->Play(Action, Seconds);
+	}
+}
+
+void ATTHumanBase::Flinch(const FVector& From)
+{
+	const float Time = GetWorld()->GetTimeSeconds();
+	if (Time < NextFlinch || bDead || IsDown())
+	{
+		return;
+	}
+	NextFlinch = Time + 0.3f;
+	const FVector Local = GetActorTransform().InverseTransformVectorNoScale(From - GetActorLocation());
+	PlayAction(Local.X >= 0.f ? ETTAction::HitFront : ETTAction::HitBack);
+}
+
+void ATTHumanBase::FeelGround(float DeltaSeconds)
+{
+	FVector2f Wanted = FVector2f::ZeroVector;
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const FVector Eye = PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
+	if (!bDead && !IsDown() && !IsHidden() && GetCharacterMovement()->IsMovingOnGround() && GetVelocity().SizeSquared2D() < FMath::Square(15.f)
+		&& FVector::DistSquared(Eye, GetActorLocation()) < FMath::Square(1500.f) && GetMesh()->GetSkeletalMeshAsset())
+	{
+		const float Bottom = static_cast<float>(GetActorLocation().Z) - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(TTFeet), false, this);
+		static const FName Names[2] = {TEXT("foot_l"), TEXT("foot_r")};
+		for (int32 K = 0; K < 2; ++K)
+		{
+			const FVector Foot = GetMesh()->GetSocketLocation(Names[K]);
+			FHitResult Hit;
+			if (GetWorld()->LineTraceSingleByObjectType(Hit, FVector(Foot.X, Foot.Y, Bottom + 45.f), FVector(Foot.X, Foot.Y, Bottom - 30.f), TT::StaticObjects(), Params) && !Hit.bStartPenetrating)
+			{
+				Wanted[K] = FMath::Clamp(static_cast<float>(Hit.ImpactPoint.Z) - Bottom, -22.f, 25.f) / GetActorScale3D().Z;
+			}
+		}
+	}
+	Feet = FVector2f(FMath::FInterpTo(Feet.X, Wanted.X, DeltaSeconds, 12.f), FMath::FInterpTo(Feet.Y, Wanted.Y, DeltaSeconds, 12.f));
 }
 
 void ATTHumanBase::SetBodyColors(const FLinearColor& Shirt, const FLinearColor& Pants, const FLinearColor& Skin)
@@ -329,6 +377,14 @@ void ATTHumanBase::ApplyColors()
 void ATTHumanBase::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (DropSpeed >= 0.f)
+	{
+		DropSpeed += 980.f * DeltaSeconds;
+		FVector At = GetActorLocation();
+		At.Z = FMath::Max(static_cast<double>(GroundZ), At.Z - DropSpeed * DeltaSeconds);
+		DropSpeed = At.Z <= GroundZ ? -1.f : DropSpeed;
+		SetActorLocation(At, false, nullptr, ETeleportType::TeleportPhysics);
+	}
 	if (DownTimer > 0.f && !bDead)
 	{
 		DownTimer -= DeltaSeconds;
@@ -351,12 +407,32 @@ void ATTHumanBase::Tick(float DeltaSeconds)
 		Pose.Speed = static_cast<float>(Velocity.Size2D() / GetActorScale3D().Z);
 		Pose.Direction = Pose.Speed > 10.f ? static_cast<float>(FRotator::NormalizeAxis(Velocity.Rotation().Yaw - GetActorRotation().Yaw)) : 0.f;
 		Pose.bAiming = bWantsAimPose && (bReaches || GunLook != ETTGunLook::None);
-		Pose.bLongGun = GunLook == ETTGunLook::Rifle || GunLook == ETTGunLook::Shotgun || GunLook == ETTGunLook::SMG;
+		Pose.bLongGun = IsLongGun();
 		Pose.AimPitch = GetAimPitch();
 		Pose.Recoil = Recoil;
 		Pose.bInAir = GetCharacterMovement()->IsFalling();
+		Pose.bRising = Velocity.Z > 50.0;
+		FeelGround(DeltaSeconds);
+		Pose.FootLeft = Feet.X;
+		Pose.FootRight = Feet.Y;
 		Pose.bDown = bDead || IsDown();
 		Pose.DownVariant = DownVariant;
+	}
+}
+
+void ATTHumanBase::DropToGround()
+{
+	if (DropSpeed >= 0.f || !GetCharacterMovement()->IsFalling())
+	{
+		return;
+	}
+	const FVector At = GetActorLocation();
+	FHitResult Ground;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTDrop), false, this);
+	if (GetWorld()->LineTraceSingleByObjectType(Ground, At, At - FVector(0.f, 0.f, 3000.f), TT::StaticObjects(), Params))
+	{
+		GroundZ = static_cast<float>(Ground.ImpactPoint.Z + GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+		DropSpeed = 0.f;
 	}
 }
 
@@ -386,6 +462,7 @@ void ATTHumanBase::KnockDown(const FVector& From, float Seconds)
 	}
 	DownTimer = FMath::Max(DownTimer, Seconds);
 	bWantsAimPose = false;
+	DropToGround();
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->DisableMovement();
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -416,7 +493,9 @@ float ATTHumanBase::TakeDamage(float DamageAmount, FDamageEvent const& DamageEve
 		}
 		ChooseDownVariant(From);
 		Die(EventInstigator);
+		return Applied;
 	}
+	Flinch(DamageCauser ? DamageCauser->GetActorLocation() : GetActorLocation() + GetActorForwardVector());
 	return Applied;
 }
 
@@ -448,6 +527,7 @@ void ATTHumanBase::Die(AController* Killer)
 	Health = 0.f;
 	bWantsAimPose = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
+	DropToGround();
 	Move->StopMovementImmediately();
 	Move->DisableMovement();
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -457,6 +537,7 @@ void ATTHumanBase::Die(AController* Killer)
 void ATTHumanBase::Revive()
 {
 	bDead = false;
+	DropSpeed = -1.f;
 	Health = MaxHealth;
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	GetCharacterMovement()->SetMovementMode(MOVE_Walking);

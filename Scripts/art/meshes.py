@@ -344,11 +344,14 @@ def car(name, body, cabin, pillars, roof, length, width, wheels=(138, -138), lam
         else: m.box((9, 42, 12), (rear + 5, s * (width * .5 - 29), lamp_z + 9), (.75, .012, .008), LAMP, 2, bevel=2, rot=(0, 0, -s * 10))
         m.box((15, 20, 13), (62, s * (width * .5 + 8), 101), black, slot=2, bevel=4).box((16, 2, 3), (-8, s * (width * .5 + .2), 82), (.5, .5, .52), METAL, 2, bevel=.8)
         m.box((length * .5, 4, 9), (0, s * (width * .5 - 3), 27), black, slot=2, bevel=1.5)
+        m.box((5, 17, 9), (front - 1.5, s * (width * .5 - 34), 44), (.9, .88, .8), METAL, 2, bevel=2)      # fog lamps
+        m.box((4, 15, 5), (rear + 1.5, s * (width * .5 - 30), 45), (.6, .015, .01), METAL, 2, bevel=1)     # reflectors
     if grille:
         m.box((8, width * .48, 15), (front - 3, 0, lamp_z - 16), black, slot=2, bevel=2)
         for i in range(4): m.box((2, width * .46, 1.2), (front + 1.4, 0, lamp_z - 21 + i * 3.4), (.5, .5, .52), METAL, 2)
     m.box((12, width * .80, 13), (front - 6, 0, 40), black, slot=2, bevel=3).box((12, width * .80, 13), (rear + 6, 0, 43), black, slot=2, bevel=3)
     m.box((1.5, 46, 12), (rear + .2, 0, 62), (.78, .78, .74), slot=2).box((1.5, 46, 12), (front + .8, 0, 41), (.78, .78, .74), slot=2)
+    for y in (-46, -57): m.cyl(3.6, 9, (rear + 4, y, 30), (.42, .42, .44), METAL, rot=(90, 90, 0), steps=16)   # exhaust
     if sign: m.box((24, 62, 16), (-20, 0, 157), (1, .72, .2), LAMP, 2, bevel=4).box((28, 66, 3), (-20, 0, 148), black, slot=2)
     m.save(name, ('M_Paint', 'M_Glass', 'M_Prop'))
 
