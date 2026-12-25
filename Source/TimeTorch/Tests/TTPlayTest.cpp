@@ -700,7 +700,12 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 	}});
 	S->Steps.Add({TEXT("the fight"), nullptr, 0.2f, [S]() { S->Key(EKeys::LeftMouseButton, IE_Released); }});
 	Shot(TEXT("robbery_fight"));
-	S->Steps.Add({TEXT("the fight goes on"), nullptr, 3.5f, [S]()
+	// Five machines can bring somebody down who stands still: from the first hits on the player is safe.
+	for (int32 K = 0; K < 14; ++K) S->Steps.Add({TEXT("the fight goes on"), nullptr, 0.25f, [S]()
+	{
+		if (S->Player()->GetHealth() < S->HealthMark) S->Player()->SetCanBeDamaged(false);
+	}});
+	S->Steps.Add({TEXT("the fight so far"), nullptr, 0.f, [S]()
 	{
 		const ATTHeistQuest* H = S->GM->Heist;
 		float Lost = 0.f;
@@ -773,19 +778,29 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 			const int32 K = N / TTStory::Turns;
 			for (const TTStory::Line& L : TTStory::Lines(static_cast<TTStory::Moment>(M), K / 2, K % 2 == 1, N % TTStory::Turns))
 			{
-				const FString Id = UTF8_TO_TCHAR(L.Id);
-				if (Ids.Contains(Id)) continue;
-				Ids.Add(Id);
-				const USoundBase* Sound = ATTEffects::Sound(*(TEXT("VO_") + Id));
-				if (!Sound || Sound->GetDuration() < 1.f || Sound->GetDuration() > 15.f) Missing += Id + TEXT(" ");
+				for (int32 Who = 0; Who < 4; ++Who)
+				{
+					const FString Id = UTF8_TO_TCHAR(TTHero::Say(L, Who & 1 ? "Zoe" : TTHero::DefaultName, Who > 1).Id.c_str());
+					if (Ids.Contains(Id)) continue;
+					Ids.Add(Id);
+					const USoundBase* Sound = ATTEffects::Sound(*(TEXT("VO_") + Id));
+					if (!Sound || Sound->GetDuration() < 1.f || Sound->GetDuration() > 15.f) Missing += Id + TEXT(" ");
+				}
 			}
 		}
+	}
+	for (int32 K = 0; K < static_cast<int32>(TTStory::Lesson::Done); ++K)
+	{
+		const FString Id = UTF8_TO_TCHAR(TTStory::SpokenFor(static_cast<TTStory::Lesson>(K)).Id);
+		if (Id.IsEmpty()) continue;
+		Ids.Add(Id);
+		if (!ATTEffects::Sound(*(TEXT("VO_") + Id))) Missing += Id + TEXT(" ");
 	}
 	S->Check(TEXT("every radio line has a recording"), Missing.IsEmpty() && Ids.Num() > 30, FString::Printf(TEXT("%d lines, missing: %s"), Ids.Num(), Missing.IsEmpty() ? TEXT("none") : *Missing));
 
 	FString NoCall;
 	int32 Calls = 0;
-	for (const TPair<const TCHAR*, int32>& Group : {TPair<const TCHAR*, int32>(TEXT("B_Seen"), 4), {TEXT("B_Lost"), 2}, {TEXT("B_Down"), 2}, {TEXT("P_Halt"), 3}, {TEXT("C_Fear"), 4}})
+	for (const TPair<const TCHAR*, int32>& Group : {TPair<const TCHAR*, int32>(TEXT("B_Seen"), 4), {TEXT("B_Lost"), 2}, {TEXT("B_Down"), 2}, {TEXT("BM_Seen"), 4}, {TEXT("BM_Lost"), 2}, {TEXT("BM_Down"), 2}, {TEXT("P_Halt"), 10}, {TEXT("C_Fear"), 16}})
 	{
 		for (int32 K = 1; K <= Group.Value; ++K, ++Calls)
 		{
@@ -795,6 +810,12 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 		}
 	}
 	S->Check(TEXT("machines, police and passers-by have their calls"), NoCall.IsEmpty(), FString::Printf(TEXT("%d calls, missing: %s"), Calls, NoCall.IsEmpty() ? TEXT("none") : *NoCall));
+	FString NoSound;
+	for (const TCHAR* Name : {TEXT("S_UIMove"), TEXT("S_UIPick"), TEXT("S_Door"), TEXT("S_Horn"), TEXT("S_Horn2"), TEXT("A_Vault")})
+	{
+		if (!ATTEffects::Sound(Name)) NoSound += FString(Name) + TEXT(" ");
+	}
+	S->Check(TEXT("doors, horns, menus and the air of the vault have sounds"), NoSound.IsEmpty(), NoSound);
 	bool bLoops = true, bTogether = true;
 	const USoundBase* Vault = ATTEffects::Sound(TEXT("M_Vault"));
 	for (const TCHAR* Name : {TEXT("M_City"), TEXT("M_Vault"), TEXT("M_Chase"), TEXT("M_Escape")})
@@ -855,8 +876,12 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 
 	// The guard of the vault sees the player, speaks, is switched off and speaks again. Then the coin.
 	TSharedRef<TArray<FString>> Heard = MakeShared<TArray<FString>>();
-	auto Listen = [S, Heard]()
+	TSharedRef<FIntPoint> Chase = MakeShared<FIntPoint>(0, 0); // quarter seconds: hunted, and with the music of the chase
+	auto Listen = [S, Heard, Chase]()
 	{
+		const bool bHunted = S->GM->Story->IsHunted();
+		Chase->X += bHunted ? 1 : 0;
+		Chase->Y += bHunted && S->GM->Story->GetTrack() == TTStory::Track::Chase ? 1 : 0;
 		const FTTRadioLine* Line = S->GM->Story->GetLine();
 		if (Line && (Heard->IsEmpty() || Heard->Last() != Line->Id)) Heard->Add(Line->Id);
 	};
@@ -872,10 +897,11 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 		}
 	}});
 	for (int32 K = 0; K < 56; ++K) S->Steps.Add({TEXT("listen"), nullptr, 0.25f, Listen});
-	S->Steps.Add({TEXT("switch the guard off"), nullptr, 0.f, [S, Heard]()
+	S->Steps.Add({TEXT("switch the guard off"), nullptr, 0.f, [S, Heard, Chase]()
 	{
 		S->Check(TEXT("the guard speaks to the player"), Heard->Contains(TEXT("Guard1")), FString::Join(*Heard, TEXT(" ")));
-		S->Check(TEXT("being hunted brings the chase"), S->GM->Story->GetTrack() == TTStory::Track::Chase, TEXT(""));
+		S->Check(TEXT("being hunted brings the chase"), Chase->X > 0 && Chase->Y >= Chase->X - 4,
+			FString::Printf(TEXT("hunted %d of 56, chase music %d, hunted at the end: %d"), Chase->X, Chase->Y, S->GM->Story->IsHunted() ? 1 : 0));
 		for (TActorIterator<ATTRobber> It(S->World); It; ++It)
 		{
 			if (It->GetRobberType() == TTWeapons::RobberType::Boss) It->TakeDamage(10000.f, FDamageEvent(), S->World->GetFirstPlayerController(), S->Player());
@@ -958,8 +984,45 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("the year is forgotten"), PC->Menu.Year.IsEmpty(), PC->Menu.Year);
 	});
 	Shot(TEXT("m2_advice_young"));
-	Do(TEXT("title"), 0.2f, [=]() { Tap(EKeys::Enter); }, [=]()
+	Do(TEXT("character"), 0.6f, [=]() { Tap(EKeys::Enter); }, [=]()
 	{
+		const UTTProfile* Who = S->GM->Story->GetProfile();
+		S->Check(TEXT("then the player says who they are"), PC->Menu.GetScreen() == ETTScreen::Hero && Who->HeroName == TTHero::DefaultName && !Who->bMan && !S->Player()->IsMan(), Who->HeroName);
+	});
+	Shot(TEXT("h1_woman"), 1.2f);
+	Do(TEXT("a man"), 0.2f, nullptr, [=]()
+	{
+		const UTTProfile* Who = S->GM->Story->GetProfile();
+		Tap(EKeys::D);
+		S->Check(TEXT("the character changes at once"), Who->bMan && S->Player()->IsMan() && Who->HeroName == TTHero::DefaultName, FString());
+		Tap(EKeys::Down);
+		Tap(EKeys::Right);
+		S->Check(TEXT("the arrows suggest names"), Who->HeroName == TTHero::Names[1], Who->HeroName);
+		for (const FKey& K : {EKeys::W, EKeys::A, EKeys::D, EKeys::E, EKeys::X, EKeys::BackSpace}) Tap(K);
+		S->Check(TEXT("letters write a new name"), Who->HeroName == TEXT("Wade"), Who->HeroName);
+	});
+	Shot(TEXT("h2_man"), 1.2f);
+	Do(TEXT("korean"), 0.2f, nullptr, [=]()
+	{
+		const UTTProfile* Who = S->GM->Story->GetProfile();
+		Tap(EKeys::Down);
+		Tap(EKeys::Right);
+		PC->Menu.Open(ETTScreen::Hero); // a new visit starts a new name
+		PC->Menu.Selected = 1;
+		for (const FKey& K : {EKeys::A, EKeys::L, EKeys::S, EKeys::W, EKeys::N, EKeys::S}) Tap(K);
+		S->Check(TEXT("a Korean name on the usual keys"), Who->HeroName == TEXT("\uBBFC\uC900"), Who->HeroName);
+	});
+	Shot(TEXT("h3_korean"), 1.2f);
+	Do(TEXT("title"), 0.2f, [=]()
+	{
+		for (int32 K = 0; K < 2; ++K) // the page was opened a second time
+		{
+			PC->Menu.Selected = 3;
+			Tap(EKeys::Enter);
+		}
+	}, [=]()
+	{
+		S->Check(TEXT("the choice is kept"), S->GM->Story->GetProfile()->bHeroChosen, FString());
 		S->Check(TEXT("then comes the title"), PC->Menu.GetScreen() == ETTScreen::Title, FString());
 		PC->Menu.Open(ETTScreen::Settings);
 		bool bOffered = false;
@@ -978,7 +1041,26 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		Tap(EKeys::LeftMouseButton);
 		S->Check(TEXT("explorer: clicks do not fire"), S->Player()->GetAmmo(TTWeapons::Weapon::Pistol).Mag == Mag, FString());
 	});
+	Do(TEXT("the radio"), 0.2f, nullptr, [=]()
+	{
+		const FTTRadioLine* L = S->GM->Story->GetLine();
+		S->Check(TEXT("the radio calls the player by the name"), L && L->Text.Contains(TEXT("\uBBFC\uC900")) && L->Id == TEXT("Intro1_N"), L ? L->Id : FString(TEXT("silence")));
+	});
 	Shot(TEXT("m3_explorer"), 1.f);
+	Do(TEXT("change in the pause"), 0.4f, [=]()
+	{
+		Tap(EKeys::Escape);
+		PC->Menu.Open(ETTScreen::Hero);
+		Tap(EKeys::Left);
+		PC->Menu.Selected = 1;
+		for (int32 K = 0; K < 9; ++K) Tap(EKeys::BackSpace);
+	}, nullptr);
+	Shot(TEXT("h4_pause"), 0.4f);
+	Do(TEXT("back in the game"), 0.4f, [=]() { Tap(EKeys::Escape); Tap(EKeys::Escape); }, [=]()
+	{
+		const UTTProfile* Who = S->GM->Story->GetProfile();
+		S->Check(TEXT("also later, and an empty name is Ember"), !PC->Menu.IsOpen() && !S->Player()->IsMan() && Who->HeroName == TTHero::DefaultName, Who->HeroName);
+	});
 	// The same session for a grown-up player.
 	Do(TEXT("adult"), 0.2f, nullptr, [=]()
 	{
@@ -1104,6 +1186,34 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("progress is counted"), S->GM->Story->GetVault() == 2 && S->GM->Story->GetResult() && S->GM->Story->GetProfile()->BestScore > 0, FString::FromInt(S->GM->Story->GetProfile()->BestScore));
 	});
 	Shot(TEXT("n4_result"));
+	Do(TEXT("share"), 0.4f, [=]() { Tap(EKeys::T); }, [=]()
+	{
+		S->Check(TEXT("T shares the result"), PC->Menu.GetScreen() == ETTScreen::Share && PC->Menu.Items.Num() == 6, FString::FromInt(PC->Menu.Items.Num()));
+		Tap(EKeys::Enter);
+		S->Check(TEXT("the text is ready to be posted"), PC->Menu.Shared.StartsWith(TEXT("https://x.com/intent/post?text=I%20brought")) && PC->Menu.Shared.Contains(TEXT("vault%201%20in")), PC->Menu.Shared);
+	});
+	Shot(TEXT("s1_share"));
+	Do(TEXT("save the picture"), 1.5f, [=]()
+	{
+		PC->Menu.Selected = 4;
+		Tap(EKeys::Enter);
+	}, [=]()
+	{
+		const int64 Size = IFileManager::Get().FileSize(*PC->Menu.Shared);
+		S->Check(TEXT("the picture is saved"), Size > 50000, FString::Printf(TEXT("%s, %lld bytes"), *PC->Menu.Shared, Size));
+	});
+	Do(TEXT("share as a child"), 0.2f, [=]()
+	{
+		Tap(EKeys::Escape);
+		S->GM->Story->GetProfile()->SetAudience(TTStory::Audience::Younger);
+		Tap(EKeys::Escape);
+		PC->Menu.Selected = 1;
+		Tap(EKeys::Enter);
+	}, [=]()
+	{
+		S->Check(TEXT("younger players get the picture, but no networks"), PC->Menu.GetScreen() == ETTScreen::Share && PC->Menu.Items.Num() == 2, FString::FromInt(PC->Menu.Items.Num()));
+	});
+	Shot(TEXT("s2_young"));
 
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;

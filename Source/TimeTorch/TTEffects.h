@@ -41,6 +41,8 @@ public:
 	void Play2D(const TCHAR* Name, float Volume = 1.f, float Pitch = 1.f);
 	/** Somebody near the player calls out one of the lines <Group>1..<Count>. Never two at once, never over the radio, slower in torch light. */
 	void Call(const TCHAR* Group, int32 Count, const FVector& Where, float Gap);
+	/** A driver is annoyed with the player; not all of them at once. */
+	void Honk(const FVector& Where);
 	static USoundBase* Sound(const TCHAR* Name);
 	/** One of the takes <Name>, <Name>2, <Name>3..., never the same twice in a row. */
 	USoundBase* Take(const TCHAR* Name);
@@ -89,6 +91,7 @@ private:
 	float FlashTime = 0.f;
 	/** Real time from which the next call may be heard: of anybody, and of each group. */
 	double NextCall = 0.0;
+	double NextHorn = 0.0;
 	TMap<FString, double> NextOfGroup;
 	TMap<FString, FIntPoint> Takes;
 	int32 LastCall = 0;

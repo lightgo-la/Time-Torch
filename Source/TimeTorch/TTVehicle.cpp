@@ -994,7 +994,12 @@ void ATTVehicle::UpdateAI(float DeltaSeconds)
 	const bool bWantsToMove = !bWaitsAtLight && (TargetSpeed > 300.f || (Probe >= 0.f && CruiseSpeed > 300.f));
 	if (bWantsToMove && FMath::Abs(Speed) < 60.f)
 	{
+		const float Before = StuckTime;
 		StuckTime += DeltaSeconds;
+		if (Before < 2.f && StuckTime >= 2.f && !bPolice && Probe >= 0.f && GM && Ahead && Ahead == GM->GetPlayerPawn() && GM->Effects)
+		{
+			GM->Effects->Honk(GetActorLocation());
+		}
 		const bool bBlockedByCar = Probe >= 0.f;
 		if ((!bBlockedByCar && StuckTime > 2.5f) || StuckTime > 9.f)
 		{

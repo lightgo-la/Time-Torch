@@ -73,12 +73,15 @@ h2{font-size:1em;font-weight:700}
 #radio{position:absolute;left:50%;bottom:calc(30*var(--u));transform:translateX(-50%);width:min(calc(900*var(--u)),calc(100vw - 640*var(--u)));text-align:center;opacity:0;transition:opacity .25s}
 #radio b{color:var(--gold);font-size:calc(18*var(--u))}
 #radio p{font-size:calc(23*var(--u));line-height:1.3}
-#radio.EMBER b{color:#ff8a4c}
+#radio.HERO b{color:#ff8a4c}
 #radio.ELDER b{color:#b3a2ff}
 #result{left:50%;top:20%;transform:translateX(-50%);padding:calc(24*var(--u)) calc(34*var(--u));width:min(calc(640*var(--u)),94vw);border-top:calc(4*var(--u)) solid var(--gold);opacity:0;transition:opacity .3s}
 #result h2{font-size:calc(30*var(--u));color:var(--gold);line-height:1.2}
 #result .rank{float:right;font-size:calc(150*var(--u));line-height:.95;font-weight:700;color:var(--gold);margin-left:.15em}
 #result dl{display:grid;grid-template-columns:auto auto;gap:0 1.4em;margin-top:.5em;justify-content:start}
+#result{position:absolute}#result button{position:absolute;right:calc(34*var(--u));bottom:calc(22*var(--u));width:auto;padding:0;background:none;border:0;color:var(--gold);font-size:calc(21*var(--u));font-weight:600;text-shadow:inherit}
+.touch #result.show button{pointer-events:auto;font-size:18px;min-width:96px;min-height:48px;border:2px solid #ffffff66;border-radius:8px;text-align:center;touch-action:none}
+#card{display:block;width:min(100%,calc(560*var(--u)));border:1px solid #ffffff33;margin:.6em 0}
 #result dt{color:var(--dim)}#result dd{margin:0}
 .show{opacity:1!important}
 
@@ -108,6 +111,7 @@ h2{font-size:1em;font-weight:700}
 .deep #page{background:#020305d9;padding-top:8vh}
 .wide #page{width:calc(var(--x) + 1120*var(--u))}
 #page h1{font-size:calc(84*var(--u));line-height:1.1;color:var(--gold);font-weight:700;margin-bottom:.12em;white-space:nowrap}
+#page:has(#heroForm) h1{font-size:calc(50*var(--u))}
 .deep #page h1{font-size:calc(46*var(--u));color:var(--pale);margin-bottom:.45em}
 #page p{margin-bottom:.6em}
 #page .dim{color:var(--dim);font-size:calc(19*var(--u))}

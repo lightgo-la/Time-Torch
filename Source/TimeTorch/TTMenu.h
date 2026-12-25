@@ -12,12 +12,14 @@ enum class ETTScreen : uint8
 	None,
 	Age,       // year of birth and country
 	Advice,    // what the game contains and which mode is used
+	Hero,      // woman or man, and the name
 	Title,
 	Pause,
 	Settings,
 	Controls,
 	Ratings,   // the ages the author recommends per region
 	Credits,   // who made it, notices of others
+	Share,     // the last result for social networks
 };
 
 struct FTTMenuItem
@@ -58,12 +60,20 @@ public:
 	/** Digits of the year typed so far. Cleared as soon as the age group is known. */
 	FString Year;
 	FString Note;
+	/** What was opened, saved or copied last. A throw-away profile (tests) only writes it down here. */
+	FString Shared;
+	/** Letter keys write Korean. */
+	bool bKorean = false;
 
 private:
 	void Build();
 	void Move(int32 Step);
 	void Act(int32 Direction);
 	void ConfirmAge();
+	void OpenLink(const FString& Address);
+	void SavePicture();
+	/** A letter key on the page with the name. False = the key does something else. */
+	bool TypeName(const FKey& Key);
 	void ChangeYear(int32 Step);
 	void Sound(const TCHAR* Name) const;
 	ATTStoryDirector* Story() const;
@@ -73,4 +83,7 @@ private:
 	ETTScreen Screen = ETTScreen::None;
 	TArray<ETTScreen> History;
 	bool bStickReady = true;
+	/** The next letter starts a new name instead of going on with the old one. */
+	bool bNewName = true;
+	bool bShift = false;
 };

@@ -55,6 +55,9 @@ public:
 	/** Adds reserve ammo and unlocks the weapon. Returns false if nothing was needed. */
 	bool GiveAmmo(TTWeapons::Weapon W, int32 Rounds);
 	/** Returns false at full health (the pickup stays). */
+	/** The player as a woman or a man. */
+	void SetHero(bool bMan);
+	bool IsMan() const { return BodyType == 0; }
 	bool Heal(float Amount);
 	/** Reward of the side quest: full health and one magazine for every weapon found. */
 	void Resupply();

@@ -3,9 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as C from '../../site/play/city.mjs';
-import {Game} from '../../site/play/game.mjs';
+import {Game, LESSONS} from '../../site/play/game.mjs';
 import {Quest, crewFor, findSpot} from '../../site/play/heist.mjs';
-import {HEIST} from '../../site/play/data.mjs';
+import {HEIST, LINES, SHARE, TEACH} from '../../site/play/data.mjs';
+import {shareLink, shareText} from '../../site/play/share.mjs';
+import {CHAPTERS, cleanName, linesFor, personal} from '../../site/play/rules.mjs';
 import {Car, steerTowards, throttleFor} from '../../site/play/traffic.mjs';
 
 const golden = JSON.parse(fs.readFileSync(new URL('city.json', import.meta.url)));
@@ -49,7 +51,29 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
     const s = findSpot(x + C.CX, y, x * 13 + y * 7 + 9000);
     if (s) { heists.at([s.x, s.y]); heists.add(Math.floor(s.ax * 100 + 0.5), Math.floor(s.ay * 100 + 0.5)); }
   }
-  for (const [name, h] of Object.entries({lanes, ways, signals, blocks, roads, numbers, crimes, spread, heists})) assert.equal(h.value, golden[name], name);
+  const heroes = new Hash();
+  for (const moment of Object.keys(LINES)) for (let v = 1; v <= CHAPTERS + 1; ++v) for (let t = 0; t < 3; ++t) for (const l of linesFor(moment, v, false, t)) for (let k = 0; k < 4; ++k) {
+    const [speaker, text, id] = personal(l, k & 1 ? 'Zoe' : 'Ember', k > 1);
+    heroes.add(...Buffer.from(`${id}|${speaker}|${text}`));
+  }
+  const shares = new Hash();
+  for (let l = 0; l < 25; ++l) for (const site of SHARE.sites) shares.add(...Buffer.from(shareLink(site, shareText({vault: l + 1, level: l, seconds: 37.6 * l, rank: l % 5, score: l * 777}))));
+  for (const [name, h] of Object.entries({lanes, ways, signals, blocks, roads, numbers, crimes, spread, heists, heroes, shares})) assert.equal(h.value, golden[name], name);
+});
+
+test('the name of the player: cleaned like in C++, and every take of every line was recorded', () => {
+  for (const [raw, name] of [['', 'Ember'], ['  \u202e \n', 'Ember'], ['  A   b ', 'A b'], ['abcdefghijklmnop', 'abcdefghijkl'], ['abcdefghijk mn', 'abcdefghijk'], ['\ubbfc\uc900', '\ubbfc\uc900'], [undefined, 'Ember']]) assert.equal(cleanName(raw), name);
+  assert.equal(personal(['WICK', 'Hello, Ember.', 'X'], "$& <b>", true)[1], 'Hello, $& <b>.', 'the name is only text');
+  for (const explorer of [false, true]) for (const moment of Object.keys(LINES)) for (let v = 1; v <= CHAPTERS + 1; ++v) for (let t = 0; t < 3; ++t) for (const l of linesFor(moment, v, explorer, t)) for (let k = 0; k < 4; ++k) {
+    const id = personal(l, k & 1 ? 'Zoe' : 'Ember', k > 1)[2];
+    assert.ok(fs.existsSync(new URL(`../../site/play/voice/${id}.mp3`, import.meta.url)), id);
+  }
+});
+
+test('the steps of the tutorial and all calls have their sounds', () => {
+  assert.equal(TEACH.length, LESSONS.length);
+  for (const [, text, id] of TEACH) if (id) assert.ok(text && fs.existsSync(new URL(`../../site/play/voice/${id}.mp3`, import.meta.url)), id);
+  for (const [group, count] of [['B_Seen', 4], ['B_Lost', 2], ['B_Down', 2], ['BM_Seen', 4], ['BM_Lost', 2], ['BM_Down', 2], ['P_Halt', 10], ['C_Fear', 16]]) for (let k = 1; k <= count; ++k) assert.ok(fs.existsSync(new URL(`../../site/play/sound/${group}${k}.mp3`, import.meta.url)), group + k);
 });
 
 test('the city is built: houses, parks, trees, signals, and nothing solid stands on a lane', () => {
@@ -237,7 +261,10 @@ test('side quest: asked, refused, forgotten, accepted, won, lost; never in explo
   g.traffic.keep = 1e9;
   for (let t = 0; t < 110 && g.heist.active; t += 1 / 30) {
     const m = g.heist.crew.find(o => !o.dead), p = g.player;
-    const aim = m ? {yaw: Math.atan2(m.y - p.y, m.x - p.x), pitch: 0, aim: true, assist: true, fire: true} : {};
+    // An officer in the line of fire: wait, for shooting one down stays a crime.
+    const yaw = m ? Math.atan2(m.y - p.y, m.x - p.x) : 0, c = Math.cos(yaw), n = Math.sin(yaw);
+    const clear = m && g.traffic.people.every(o => !o.cop || o.down || (o.x - p.x) * c + (o.y - p.y) * n < 0 || Math.abs((o.y - p.y) * c - (o.x - p.x) * n) > 1.6);
+    const aim = m ? {yaw, pitch: 0, aim: true, assist: true, fire: clear} : {};
     g.update(1 / 30, {...STILL, ...aim});
     all.push(...g.events.splice(0));
   }

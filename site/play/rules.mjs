@@ -1,7 +1,7 @@
 // The rules of Time Torch in JavaScript: a port of Source/TimeTorch/TTMazeLogic.h and TTStoryLogic.h.
 // Tests/Web/rules.test.mjs compares it with the C++ version. Tables and texts come from data.mjs.
 // Lengths are metres; x points north, y points east, the gate is at (0, 0).
-import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES, CROWD, HEIST} from './data.mjs';
+import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES, CROWD, HEIST, HERO} from './data.mjs';
 
 export const CELL = 4.2, WALL = 0.4, WALL_HEIGHT = 4.2;
 export const CHAPTERS = JOBS.length, NORMAL = 5;
@@ -244,6 +244,16 @@ export function scoreFor(vault, seconds, par, sent, rewinds, level) {
 export const linesFor = (moment, vault, explorer, turn = 0) => {
   const more = MORE_LINES[moment], k = more ? turn % (more.length + 1) : 0;
   return k ? more[k - 1] : LINES[moment][explorer ? 1 : 0][clamp(vault, 1, CHAPTERS + 1) - 1];
+};
+/** TTHero::Say: which recording is played and what the subtitle says. line: [speaker, text, recording] */
+export const personal = ([speaker, text, id], name, man) => {
+  const own = speaker === 'EMBER' || speaker === 'ELDER', out = name !== HERO.names[0] && text.includes(HERO.names[0]), tail = (man && own ? 'M' : '') + (out ? 'N' : '');
+  return [speaker === 'EMBER' ? 'HERO' : speaker, out ? text.replace(HERO.names[0], () => name) : text, id + (tail && '_' + tail)];
+};
+/** TTHero::Clean: single spaces, no hidden signs, not too long; nothing left: the default name. */
+export const cleanName = raw => {
+  const seen = [...String(raw ?? '').normalize('NFC')].filter(c => { const u = c.codePointAt(0); return u >= 0x20 && !(u >= 0x7f && u <= 0x9f) && !(u >= 0x200b && u <= 0x200f) && !(u >= 0x2028 && u <= 0x202e) && !(u >= 0x2060 && u <= 0x206f) && !(u >= 0xd800 && u <= 0xf8ff) && u !== 0xad && u !== 0xfeff && u < 0xfff0; });
+  return [...seen.join('').replace(/^ +/, '').replace(/ {2,}/g, ' ')].slice(0, HERO.longest).join('').trimEnd() || HERO.names[0];
 };
 /** TTStory::Music: which piece plays. The chase goes on for some seconds after the last machine gave up. */
 export const CALM = 5;

@@ -167,7 +167,7 @@ void ATTPoliceOfficer::TickChase(float DeltaSeconds)
 	bWantsAimPose = bMayShoot && bSees;
 	if (ATTEffects* FX = bSees ? ATTEffects::Get(this) : nullptr)
 	{
-		FX->Call(TEXT("P_Halt"), 3, GetActorLocation(), 9.f);
+		FX->Call(TEXT("P_Halt"), 10, GetActorLocation(), 9.f);
 	}
 	AimPitch = static_cast<float>((Target->GetActorLocation() - GetActorLocation()).Rotation().Pitch);
 

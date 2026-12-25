@@ -19,6 +19,8 @@
 #include "TTStoryDirector.h"
 #include "TTVehicle.h"
 #include "TTWantedSystem.h"
+#include "TTShareLogic.h"
+#include "UnrealClient.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -133,6 +135,21 @@ void ATTHUD::DrawHUD()
 	bGamepad = PC->IsUsingGamepad();
 	PC->Menu.ViewSize = FVector2D(Canvas->ClipX, Canvas->ClipY);
 
+	if (!CardFile.IsEmpty())
+	{
+		// The picture is taken at the end of a frame; the first one is only there to be sure that no menu is left.
+		const FTTResult* Last = GM->Story->GetShareable();
+		if (Last && CardFrames < 4)
+		{
+			DrawCard(*Last);
+			if (CardFrames++ == 1)
+			{
+				FScreenshotRequest::RequestScreenshot(CardFile, false, false);
+			}
+			return;
+		}
+		CardFile.Reset();
+	}
 	if (GM->Story->HasStarted() && !PC->Menu.IsOpen())
 	{
 		const APawn* Pawn = PC->GetPawn();
@@ -709,7 +726,9 @@ void ATTHUD::DrawRadio(const ATTGameMode* GM)
 	const float T = TextScale;
 	const float Width = FMath::Min(Canvas->ClipX * 0.5f, 900.f * UIScale * T);
 	const TArray<FString> Rows = Wrap(Line->Text, 23.f * T, Width, false);
-	float W = static_cast<float>(Measure(Line->Speaker, 18.f * T, true).X);
+	const bool bHero = Line->Speaker == TEXT("HERO");
+	const FString Speaker = bHero ? GM->Story->GetProfile()->HeroName.ToUpper() : Line->Speaker;
+	float W = static_cast<float>(Measure(Speaker, 18.f * T, true).X);
 	for (const FString& R : Rows)
 	{
 		W = FMath::Max(W, static_cast<float>(Measure(R, 23.f * T, false).X));
@@ -719,17 +738,38 @@ void ATTHUD::DrawRadio(const ATTGameMode* GM)
 	const float H = 40.f * UIScale * T + RowH * Rows.Num();
 	const float X = Canvas->ClipX * 0.5f - W * 0.5f, Y = Canvas->ClipY - 46.f * UIScale - H;
 	Panel(X, Y, W, H, 1.1f);
-	Label(Line->Speaker, Canvas->ClipX * 0.5f, Y + 8.f * UIScale * T, 18.f * T, Line->Speaker == TEXT("EMBER") ? FLinearColor(1.f, 0.42f, 0.2f) : Line->Speaker == TEXT("ELDER") ? FLinearColor(0.62f, 0.5f, 1.f) : Gold, true, 0.5f);
+	Label(Speaker, Canvas->ClipX * 0.5f, Y + 8.f * UIScale * T, 18.f * T, bHero ? FLinearColor(1.f, 0.42f, 0.2f) : Line->Speaker == TEXT("ELDER") ? FLinearColor(0.62f, 0.5f, 1.f) : Gold, true, 0.5f);
 	for (int32 K = 0; K < Rows.Num(); ++K)
 	{
 		Label(Rows[K], Canvas->ClipX * 0.5f, Y + 32.f * UIScale * T + K * RowH, 23.f * T, Pale, false, 0.5f);
 	}
 }
 
-void ATTHUD::DrawResult(const FTTResult& R)
+void ATTHUD::DrawCard(const FTTResult& R)
+{
+	// The picture looks the same from every size of window.
+	TGuardValue<float> Scale(UIScale, Canvas->ClipY / 1080.f);
+	const float CX = Canvas->ClipX * 0.5f, H = 420.f * UIScale, Y = Canvas->ClipY - H;
+	for (int32 K = 0; K < 12; ++K) // a soft edge above the band
+	{
+		DrawRect(FLinearColor(0.008f, 0.01f, 0.016f, 0.07f * (K + 1)), 0.f, Y - (12 - K) * 10.f * UIScale, Canvas->ClipX, 10.f * UIScale);
+	}
+	DrawRect(FLinearColor(0.008f, 0.01f, 0.016f, 0.86f), 0.f, Y, Canvas->ClipX, H);
+	const float X = Canvas->ClipX * 0.07f;
+	Label(TEXT("TIME TORCH"), X, 48.f * UIScale, 64.f, Gold, true);
+	Label(FString::Printf(TEXT("VAULT %d SECURED"), R.Vault), X, Y + 30.f * UIScale, 80.f, Gold, true);
+	Label(FString::Printf(TEXT("%s     time %s     %d points"), UTF8_TO_TCHAR(TTStory::LevelFor(R.Level).Name), *ClockText(R.Seconds), R.Score), X, Y + 150.f * UIScale, 44.f, Pale);
+	Label(FString::Printf(TEXT("Can you beat that?   %s"), UTF8_TO_TCHAR(TTShare::Page)), X, Y + 280.f * UIScale, 32.f, Pale, true);
+	Label(TEXT("RANK"), Canvas->ClipX * 0.93f, Y + 30.f * UIScale, 32.f, Pale, true, 1.f);
+	Label(UTF8_TO_TCHAR(TTStory::RankName(R.Rank)), Canvas->ClipX * 0.93f, Y + 50.f * UIScale, 260.f, Gold, true, 1.f);
+	DrawRect(Gold, 0.f, Y, CX * 2.f, 5.f * UIScale);
+}
+
+void ATTHUD::DrawResult(const FTTResult& R, bool bInMenu)
 {
 	const float W = 640.f * UIScale, H = 290.f * UIScale;
-	const float X = Canvas->ClipX * 0.5f - W * 0.5f, Y = Canvas->ClipY * 0.2f;
+	const float Middle = bInMenu ? (Canvas->ClipX * 1.085f + 700.f * UIScale) * 0.5f : Canvas->ClipX * 0.5f;
+	const float X = Middle - W * 0.5f, Y = Canvas->ClipY * 0.2f;
 	Panel(X, Y, W, H, 1.25f);
 	DrawRect(Gold, X, Y, W, 4.f * UIScale);
 	const float L = X + 36.f * UIScale;
@@ -749,6 +789,10 @@ void ATTHUD::DrawResult(const FTTResult& R)
 		Row(Next++, TEXT("Rewinds"), FString::FromInt(R.Rewinds));
 	}
 	Label(FString::Printf(TEXT("%d POINTS%s"), R.Score, R.bBestScore ? TEXT("   NEW BEST") : TEXT("")), L, Y + H - 58.f * UIScale, 28.f, R.bBestScore ? Gold : Pale, true);
+	if (!bInMenu && ATTGameMode::Get(this)->Story->GetShareable())
+	{
+		Label(bGamepad ? TEXT("[D-pad right]  Share") : TEXT("[T]  Share"), X + W - 40.f * UIScale, Y + H - 52.f * UIScale, 21.f, Gold, true, 1.f);
+	}
 }
 
 // ---- menus -------------------------------------------------------------------------------------
@@ -758,7 +802,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	const UTTProfile* P = GM->Story->GetProfile();
 	const ETTScreen Screen = Menu.GetScreen();
 	const bool bTitle = Screen == ETTScreen::Title;
-	DrawRect(FLinearColor(0.f, 0.f, 0.f, bTitle ? 0.12f : 0.6f), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, bTitle ? 0.12f : Screen == ETTScreen::Hero ? 0.f : 0.6f), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
 
 	const float X = Canvas->ClipX * 0.085f;
 	const bool bWide = Screen == ETTScreen::Ratings || Screen == ETTScreen::Controls || Screen == ETTScreen::Advice || Screen == ETTScreen::Credits;
@@ -766,8 +810,8 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	DrawRect(FLinearColor(0.008f, 0.01f, 0.016f, bTitle ? 0.62f : 0.85f), 0.f, 0.f, X + W, Canvas->ClipY);
 	DrawRect(Gold, X + W, 0.f, 3.f * UIScale, Canvas->ClipY);
 
-	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS")};
-	float Y = Canvas->ClipY * (bTitle ? 0.2f : 0.1f);
+	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT")};
+	float Y = Canvas->ClipY * (bTitle ? 0.07f : 0.1f);
 	const float TW = W - 70.f * UIScale;
 	Label(Names[static_cast<int32>(Screen)], X, Y, bTitle ? 84.f : 46.f, bTitle ? Gold : Pale, true);
 	Y += (bTitle ? 112.f : 80.f) * UIScale;
@@ -796,6 +840,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	{
 	case ETTScreen::Title:
 		Text(TEXT("Burn a little time. Bring the coin home."), Pale, 24.f);
+		Text(FString::Printf(TEXT("The torch is carried by %s."), *P->HeroName), Gold, 21.f);
 		if (P->VaultsCleared > 0)
 		{
 			Text(FString::Printf(TEXT("Vaults %d     Best rank on this level %s     Best score %d     Best time %s"), P->VaultsCleared,
@@ -805,6 +850,28 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	case ETTScreen::Age:
 		Text(TEXT("Please enter your year of birth. It decides which version of the game you see."), Pale);
 		Text(TEXT("The year is not stored or sent anywhere. The game only remembers the resulting age group on this computer."), Dim, 18.f);
+		break;
+	case ETTScreen::Share:
+		if (const FTTResult* R = GM->Story->GetShareable())
+		{
+			if (Canvas->ClipX - X - W > 680.f * UIScale) // a small window has no room beside the menu
+			{
+				DrawResult(*R, true);
+			}
+			if (TTShare::MayPost(P->GetAudience()))
+			{
+				Text(UTF8_TO_TCHAR(TTShare::Text(R->Vault, R->Level, FMath::RoundToDouble(R->Seconds), R->Rank, R->Score).c_str()), Pale, 23.f);
+				Text(TEXT("The game posts nothing by itself: it opens the page of the network, and you decide there. Save the picture first to add it to the post."), Dim, 19.f);
+			}
+			else
+			{
+				Text(TEXT("Keep a picture of your result."), Pale, 23.f);
+			}
+		}
+		break;
+	case ETTScreen::Hero:
+		Text(TEXT("Who carries the Time Torch?"), Pale, 24.f);
+		Text(FString::Printf(TEXT("Type a name of up to %d letters, or choose one with the arrows. A nickname is enough: it stays on this computer."), TTHero::LongestName), Dim, 19.f);
 		break;
 	case ETTScreen::Advice:
 		if (P->GetAudience() == TTStory::Audience::OldEnough)
@@ -866,7 +933,10 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	}
 
 	Y += 16.f * UIScale;
-	const float RowH = 50.f * UIScale * FMath::Min(TextScale, 1.2f);
+	// Long lists move together, so that the last line stays above the keys. The level needs two lines of text below the list.
+	const bool bLevel = Menu.Items.ContainsByPredicate([](const FTTMenuItem& I) { return I.Label == FTTMenu::DifficultyLabel(); });
+	const float Room = Canvas->ClipY - (bLevel ? 160.f : Screen == ETTScreen::Share ? 110.f : 68.f) * UIScale - Y;
+	const float RowH = FMath::Clamp(Room / FMath::Max(1, Menu.Items.Num()) - 4.f * UIScale, 24.f * UIScale, 50.f * UIScale * FMath::Min(TextScale, 1.2f));
 	for (int32 K = 0; K < Menu.Items.Num(); ++K)
 	{
 		FTTMenuItem& I = Menu.Items[K];
@@ -878,7 +948,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			DrawRect(FLinearColor(1.f, 0.62f, 0.16f, 0.16f), X - 18.f * UIScale, Y, IW, RowH);
 			DrawRect(Gold, X - 18.f * UIScale, Y, 4.f * UIScale, RowH);
 		}
-		const float S = 24.f * FMath::Min(TextScale, 1.2f);
+		const float S = FMath::Min(24.f * FMath::Min(TextScale, 1.2f), RowH / UIScale / 1.3f);
 		const float TY = Y + (RowH - S * 1.25f * UIScale) * 0.5f;
 		Label(I.Label, X, TY, S, bSel ? Gold : Pale, true);
 		if (I.bAdjustable)
@@ -901,7 +971,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		Label(Menu.Note, X, Y + 10.f * UIScale, 20.f, FLinearColor(1.f, 0.5f, 0.35f));
 	}
 	const FString Keys = bGamepad ? TEXT("D-pad: choose and change     A: confirm     B: back")
-		: Screen == ETTScreen::Age ? TEXT("Type the year or use the arrow keys     Enter: confirm") : TEXT("Arrow keys or mouse: choose and change     Enter: confirm     Esc: back");
+		: Screen == ETTScreen::Age ? TEXT("Type the year or use the arrow keys     Enter: confirm") : Screen == ETTScreen::Hero ? TEXT("Up, down: choose     Left, right: change     Letters: write the name     Enter: next") : TEXT("Arrow keys or mouse: choose and change     Enter: confirm     Esc: back");
 	Label(Keys, X, Canvas->ClipY - 58.f * UIScale, 17.f, Dim);
 
 	if (Menu.bPointerUsed)

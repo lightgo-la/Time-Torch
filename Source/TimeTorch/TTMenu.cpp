@@ -1,12 +1,17 @@
 #include "TTMenu.h"
 
+#include "HAL/PlatformApplicationMisc.h"
+#include "HAL/PlatformProcess.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/DateTime.h"
+#include "Misc/Paths.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
+#include "TTHUD.h"
 #include "TTMazeMission.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
+#include "TTShareLogic.h"
 #include "TTStoryDirector.h"
 
 namespace
@@ -59,6 +64,7 @@ void FTTMenu::Open(ETTScreen New)
 	Screen = New;
 	Selected = 0;
 	Note.Reset();
+	bNewName = true;
 	// Before the first start the city lives on behind the menu; later the game waits.
 	if (Story()->HasStarted())
 	{
@@ -82,11 +88,21 @@ void FTTMenu::Back()
 	{
 		return;
 	}
+	if (Screen == ETTScreen::Hero)
+	{
+		Profile()->SetHeroName(Profile()->HeroName);
+		Profile()->bHeroChosen = true;
+	}
 	if (Profile())
 	{
 		Profile()->Save();
 	}
-	if (!History.IsEmpty())
+	if (Screen == ETTScreen::Advice && !Profile()->bHeroChosen)
+	{
+		Screen = ETTScreen::Hero;
+		bNewName = true;
+	}
+	else if (!History.IsEmpty())
 	{
 		Screen = History.Pop();
 	}
@@ -168,6 +184,44 @@ void FTTMenu::Build()
 	case ETTScreen::Advice:
 		Button(TEXT("CONTINUE"), [this](int32) { Back(); });
 		break;
+	case ETTScreen::Hero:
+		// Enter goes on to the next line, the arrows change it.
+		Value(TEXT("CHARACTER"), P->bMan ? TEXT("MAN") : TEXT("WOMAN"), [this, P](int32 D)
+		{
+			if (D == 0)
+			{
+				Move(1);
+				return;
+			}
+			P->bMan = !P->bMan;
+			Story()->ApplyHero();
+		});
+		Value(TEXT("NAME"), P->HeroName + (Selected == 1 ? TEXT("_") : TEXT("")), [this, P](int32 D)
+		{
+			if (D == 0)
+			{
+				Move(1);
+				return;
+			}
+			int32 K = 0;
+			while (K < TTHero::NameCount && P->HeroName != TTHero::Names[K])
+			{
+				++K;
+			}
+			P->HeroName = TTHero::Names[K == TTHero::NameCount ? 0 : (K + (D < 0 ? TTHero::NameCount - 1 : 1)) % TTHero::NameCount];
+			bNewName = true;
+		});
+		Value(TEXT("LETTERS"), bKorean ? TEXT("\uD55C\uAE00") : TEXT("ABC"), [this](int32 D)
+		{
+			if (D == 0)
+			{
+				Move(1);
+				return;
+			}
+			bKorean = !bKorean;
+		});
+		Button(TEXT("CONTINUE"), [this](int32) { Back(); });
+		break;
 	case ETTScreen::Title:
 		Button(P->VaultsCleared > 0 ? TEXT("CONTINUE") : TEXT("START"), [this](int32)
 		{
@@ -175,6 +229,7 @@ void FTTMenu::Build()
 			Story()->StartGame();
 		});
 		Level();
+		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
 		Button(TEXT("HOW TO PLAY"), Go(ETTScreen::Controls));
 		Button(TEXT("SETTINGS"), Go(ETTScreen::Settings));
 		Button(TEXT("AGE AND CONTENT"), Go(ETTScreen::Ratings));
@@ -186,6 +241,10 @@ void FTTMenu::Build()
 		break;
 	case ETTScreen::Pause:
 		Button(TEXT("RESUME"), [this](int32) { Close(); });
+		if (Story()->GetShareable())
+		{
+			Button(TEXT("SHARE THE LAST RESULT"), Go(ETTScreen::Share));
+		}
 		Button(TEXT("RESTART THE VAULT"), [this](int32)
 		{
 			Close();
@@ -202,6 +261,7 @@ void FTTMenu::Build()
 		{
 			Button(TEXT("REPLAY THE TUTORIAL"), [this](int32) { Story()->RestartTutorial(); Close(); });
 		}
+		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
 		Button(TEXT("HOW TO PLAY"), Go(ETTScreen::Controls));
 		Button(TEXT("SETTINGS"), Go(ETTScreen::Settings));
 		Button(TEXT("AGE AND CONTENT"), Go(ETTScreen::Ratings));
@@ -210,6 +270,32 @@ void FTTMenu::Build()
 		{
 			Button(TEXT("QUIT"), Quit);
 		}
+		break;
+	case ETTScreen::Share:
+		if (const FTTResult* R = Story()->GetShareable())
+		{
+			const std::string Words = TTShare::Text(R->Vault, R->Level, FMath::RoundToDouble(R->Seconds), R->Rank, R->Score);
+			if (TTShare::MayPost(P->GetAudience()))
+			{
+				for (const TTShare::Site& Site : TTShare::Sites)
+				{
+					const FString Address = UTF8_TO_TCHAR(TTShare::Link(Site, Words).c_str());
+					Button(*(FString(TEXT("POST ON ")) + UTF8_TO_TCHAR(Site.Name)), [this, Address](int32) { OpenLink(Address); });
+				}
+				const FString Copy = UTF8_TO_TCHAR((Words + " " + TTShare::Page).c_str());
+				Button(TEXT("COPY THE TEXT"), [this, Copy](int32)
+				{
+					Shared = Copy;
+					if (!Profile()->bTemporary)
+					{
+						FPlatformApplicationMisc::ClipboardCopy(*Copy);
+					}
+					Note = TEXT("Copied, with the link to the game.");
+				});
+			}
+			Button(TEXT("SAVE THE PICTURE"), [this](int32) { SavePicture(); });
+		}
+		Button(TEXT("BACK"), [this](int32) { Back(); });
 		break;
 	case ETTScreen::Settings:
 		Value(TEXT("VOLUME"), Percent(P->Volume), [P](int32 D) { P->Volume = StepValue(P->Volume, D, 0.1f, 0.f, 1.f); });
@@ -297,6 +383,10 @@ void FTTMenu::Move(int32 Step)
 		Selected = (Selected + Step + Items.Num()) % Items.Num();
 		bPointerUsed = false;
 		Sound(TEXT("S_UIMove"));
+		if (Screen == ETTScreen::Hero)
+		{
+			Build(); // the name shows where the next letter goes
+		}
 	}
 }
 
@@ -320,6 +410,86 @@ void FTTMenu::Act(int32 Direction)
 			Story()->ApplySettings();
 		}
 	}
+}
+
+void FTTMenu::OpenLink(const FString& Address)
+{
+	Shared = Address;
+	if (!Profile()->bTemporary)
+	{
+		FString Error;
+		FPlatformProcess::LaunchURL(*Address, nullptr, &Error);
+		if (!Error.IsEmpty())
+		{
+			Note = TEXT("The browser did not open. COPY THE TEXT works as well.");
+			return;
+		}
+	}
+	Note = TEXT("Opened in your browser. You decide there what is posted.");
+}
+
+void FTTMenu::SavePicture()
+{
+	const FTTResult* R = Story()->GetShareable();
+	ATTHUD* HUD = Cast<ATTHUD>(Owner->GetHUD());
+	if (!R || !HUD)
+	{
+		return;
+	}
+	const FString Folder = FPaths::ConvertRelativePathToFull(Profile()->bTemporary ? FPaths::ProjectSavedDir() / TEXT("Share") : FPaths::Combine(FPlatformProcess::UserDir(), TEXT("Time Torch")));
+	Shared = Folder / FString::Printf(TEXT("TimeTorch_Vault%d_%s.png"), R->Vault, *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
+	HUD->SaveCard(Shared);
+	Note = Profile()->bTemporary ? Folder : FString(TEXT("Saved in your documents, folder Time Torch."));
+}
+
+bool FTTMenu::TypeName(const FKey& Key)
+{
+	const FString Letter = Key.GetFName().ToString();
+	const bool bLetter = Letter.Len() == 1 && FChar::IsAlpha(Letter[0]) && Letter[0] < 128;
+	const bool bHere = Selected == 1;
+	// W, A, S and D choose and change as everywhere else, unless the name is being written.
+	if (!bHere && (!bLetter || Key == EKeys::W || Key == EKeys::A || Key == EKeys::S || Key == EKeys::D))
+	{
+		return false;
+	}
+	static const FKey Digits[10] = {EKeys::Zero, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine};
+	char Char = bLetter ? static_cast<char>(FChar::ToLower(Letter[0])) : Key == EKeys::SpaceBar ? ' ' : Key == EKeys::Hyphen ? '-' : Key == EKeys::Apostrophe ? '\'' : '\0';
+	for (int32 K = 0; K < 10; ++K)
+	{
+		Char = Key == Digits[K] ? static_cast<char>('0' + K) : Char;
+	}
+	if (!Char && Key != EKeys::BackSpace)
+	{
+		return false;
+	}
+	UTTProfile* P = Profile();
+	std::u32string Name;
+	for (const TCHAR C : P->HeroName)
+	{
+		Name += static_cast<char32_t>(C);
+	}
+	if (Key == EKeys::BackSpace)
+	{
+		TTHero::Erase(Name);
+	}
+	else
+	{
+		if (bNewName)
+		{
+			Name.clear();
+		}
+		bKorean ? TTHero::TypeKorean(Name, Char, bShift) : TTHero::TypeLatin(Name, Char, bShift);
+	}
+	bNewName = false;
+	P->HeroName.Reset();
+	for (const char32_t C : Name)
+	{
+		P->HeroName += static_cast<TCHAR>(C);
+	}
+	Selected = 1;
+	bPointerUsed = false;
+	Build();
+	return true;
 }
 
 void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
@@ -365,7 +535,15 @@ void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
 		}
 		return;
 	}
+	if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
+	{
+		bShift = Event != IE_Released;
+	}
 	if (Event != IE_Pressed && Event != IE_Repeat)
+	{
+		return;
+	}
+	if (Screen == ETTScreen::Hero && TypeName(Key))
 	{
 		return;
 	}

@@ -3,9 +3,9 @@
 
 const FILES = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Reload', 'S_Pickup', 'S_SendHome', 'S_Skid', 'S_Crash', 'S_Step', 'S_Lesson', 'S_Win', 'S_TorchOn', 'S_TorchOff',
   'S_Rewind', 'S_Token', 'S_Unlock', 'S_BotAlert', 'S_BotDown', 'S_Engine', 'S_Siren', 'A_City', 'M_City', 'M_Vault', 'M_Chase', 'M_Escape',
-  'B_Seen1', 'B_Seen2', 'B_Seen3', 'B_Seen4', 'B_Lost1', 'B_Lost2', 'B_Down1', 'B_Down2', 'P_Halt1', 'P_Halt2', 'P_Halt3', 'C_Fear1', 'C_Fear2', 'C_Fear3', 'C_Fear4'];
+  'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault'];
 /** More takes of what is heard most often. */
-const TAKES = {S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3};
+const TAKES = {S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3, S_Horn: 2};
 for (const [name, count] of Object.entries(TAKES)) for (let k = 2; k <= count; ++k) FILES.push(name + k);
 /** The three pieces of the vault have one tempo and one length and play together: a change is only a change of volume. Name: loudness. */
 const TOGETHER = {vault: ['M_Vault', 0.34], chase: ['M_Chase', 0.52], escape: ['M_Escape', 0.52]};
@@ -13,9 +13,10 @@ const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle'];
 /** Event: recording, loudness, distance at which it has half of it (0: always at the ear). */
 const RECORDED = {down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
   pickup: ['S_Pickup', 0.5, 0], lesson: ['S_Lesson', 0.4, 0], token: ['S_Token', 0.5, 0], unlocked: ['S_Unlock', 0.6, 0], coin: ['S_Unlock', 0.7, 0], secured: ['S_Win', 0.7, 0],
-  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0]};
+  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], horn: ['S_Horn', 0.6, 14], click: ['S_UIPick', 0.35, 0]};
 /** Calls in the world: number of lines, seconds until the next one of the group. */
-const CALLS = {B_Seen: [4, 6], B_Lost: [2, 12], B_Down: [2, 15], P_Halt: [3, 9], C_Fear: [4, 7]};
+const CALLS = {B_Seen: [4, 6], B_Lost: [2, 12], B_Down: [2, 15], P_Halt: [10, 9], C_Fear: [16, 7]};
+for (const [group, [count]] of Object.entries(CALLS)) for (let k = 1; k <= count; ++k) { FILES.push(group + k); if (group.startsWith('B_')) FILES.push('BM' + group.slice(1) + k); }
 
 export class Sound {
   constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); this.files = new Map(); this.loops = new Map(); this.lastTake = {}; this.nextCall = 0; this.nextOf = {}; this.glow = 0; }
@@ -94,7 +95,8 @@ export class Sound {
     const now = this.context.currentTime, [count, gap] = CALLS[group];
     if (this.voice || now < this.nextCall || now < (this.nextOf[group] || 0) || Math.hypot(at.x - ear.x, at.y - ear.y) > 30) return;
     this.lastCall = ((this.lastCall || 0) + 1 + Math.floor(Math.random() * Math.max(1, count - 1))) % count;
-    const name = group + (this.lastCall + 1), rate = 1 - 0.3 * this.glow;
+    // The machines have the voice of the player.
+    const name = (this.man && group.startsWith('B_') ? 'BM' + group.slice(1) : group) + (this.lastCall + 1), rate = 1 - 0.3 * this.glow;
     if (!this.play(name, this.place(at, ear, 0.9, 12), rate)) return;
     this.nextCall = now + this.files.get(name).duration / rate + 0.5;
     this.nextOf[group] = now + gap;
@@ -215,6 +217,7 @@ export class Sound {
       case 'torchOff': this.hiss(own(0.3), t, 0.4, 0.5, 'bandpass', 1800, 300, 1.4); this.tone(own(0.25), t, 0.4, 0.5, 110, 260); break;
       case 'crash': { const to = this.place(e, ear, 0.75 * e.hard, 14); this.hiss(to, t, 0.35, 0.9, 'lowpass', 2600, 200); this.tone(to, t, 0.22, 0.9, 120, 45); this.hiss(to, t + 0.04, 0.3, 0.35, 'bandpass', 4200, 2600, 2); break; }
       case 'door': this.hiss(this.place(e, ear, 0.4, 7), t, 0.09, 0.9, 'lowpass', 900, 160); this.tone(this.place(e, ear, 0.4, 7), t + 0.02, 0.1, 0.8, 110, 60); break;
+      case 'horn': { const to = this.place(e, ear, 0.3, 14); this.tone(to, t, 0.4, 0.5, 420, 420, 'square'); this.tone(to, t, 0.4, 0.5, 510, 510, 'square'); break; }
       case 'skid': this.hiss(own(0.22), t, 0.55, 0.8, 'bandpass', 1700, 1250, 6); this.hiss(own(0.14), t, 0.5, 0.8, 'bandpass', 2500, 1900, 7); break;
       case 'wanted': for (let k = 0; k < e.level; ++k) { this.tone(own(0.2), t + k * 0.2, 0.09, 0.7, 880, 880, 'square'); this.tone(own(0.2), t + k * 0.2 + 0.09, 0.09, 0.7, 660, 660, 'square'); } break;
       case 'arrested': this.hiss(own(0.35), t, 0.05, 0.8, 'bandpass', 3200, 2200, 4); this.hiss(own(0.35), t + 0.16, 0.05, 0.8, 'bandpass', 3400, 2300, 4); this.chord([392, 330, 262], 0.16); break;
@@ -239,7 +242,8 @@ export class Sound {
       air.buffer = this.noise; air.loop = true; air.connect(low).connect(hum); air.start();
       this.engine = {loud, muffle, a: osc('sawtooth', muffle), b: osc('square', muffle), wail, way, level, s: osc('triangle', level), hum};
     }
-    const motor = this.loop('S_Engine', this.soft), horn = this.loop('S_Siren', this.engine.way), town = this.loop('A_City', this.soft);
+    const motor = this.loop('S_Engine', this.soft), horn = this.loop('S_Siren', this.engine.way), town = this.loop('A_City', this.soft), vault = this.loop('A_Vault', this.soft);
+    if (vault) vault.gain.setTargetAtTime((1 - city) * 0.35, c.currentTime, 0.5);
     const t = c.currentTime, e = this.engine, kmh = car ? car.fast * 3.6 : 0, pitch = 0.7 + Math.min(kmh, 159) / 40 % 1 * 0.65 + Math.min(kmh / 400, 0.4), to = (p, v, s = 0.05) => p.setTargetAtTime(v, t, s);
     const push = car ? 0.11 + 0.09 * Math.abs(car.throttle) : 0;
     to(e.loud.gain, motor ? 0 : push, 0.08);

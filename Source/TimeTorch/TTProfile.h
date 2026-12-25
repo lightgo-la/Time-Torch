@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/SaveGame.h"
+#include "TTHeroLogic.h"
 #include "TTStoryLogic.h"
 #include "TTProfile.generated.h"
 
@@ -19,6 +20,8 @@ public:
 	 */
 	static UTTProfile* LoadOrCreate();
 	void Save() const;
+	/** Shared screens: the next player is asked again. */
+	void ForgetPlayer();
 
 	TTStory::Audience GetAudience() const { return static_cast<TTStory::Audience>(Audience); }
 	void SetAudience(TTStory::Audience A) { Audience = static_cast<uint8>(A); }
@@ -30,6 +33,13 @@ public:
 	UPROPERTY() uint8 Audience = 0;
 	UPROPERTY() FString Country;
 	UPROPERTY() bool bExplorer = false;
+
+	/** The player: asked once, stays on this computer. */
+	UPROPERTY() bool bMan = false;
+	UPROPERTY() FString HeroName = TTHero::DefaultName;
+	UPROPERTY() bool bHeroChosen = false;
+	/** Takes out what does not belong in a name; an empty one becomes the default. */
+	void SetHeroName(const FString& Name);
 
 	UPROPERTY() float Volume = 0.8f;
 	UPROPERTY() float MusicVolume = 0.5f;

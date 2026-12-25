@@ -9,6 +9,7 @@
 #include "Sound/SoundBase.h"
 #include "TTArt.h"
 #include "TTGameMode.h"
+#include "TTPlayerCharacter.h"
 #include "TTProfile.h"
 #include "TTStoryDirector.h"
 
@@ -260,13 +261,29 @@ void ATTEffects::Call(const TCHAR* Group, int32 Count, const FVector& Where, flo
 	{
 		return;
 	}
+	// The machines have the voice of the player.
+	FString Voice = Group;
+	if (GM->GetPlayerCharacter() && GM->GetPlayerCharacter()->IsMan() && Voice.RemoveFromStart(TEXT("B_")))
+	{
+		Voice = TEXT("BM_") + Voice;
+	}
 	LastCall = (LastCall + FMath::RandRange(1, FMath::Max(1, Count - 1))) % Count;
-	if (USoundBase* S = Sound(*FString::Printf(TEXT("%s%d"), Group, LastCall + 1)))
+	if (USoundBase* S = Sound(*FString::Printf(TEXT("%s%d"), *Voice, LastCall + 1)))
 	{
 		const float Pitch = FMath::Lerp(1.f, 0.7f, GM->Story ? GM->Story->GetTorchGlow() : 0.f);
 		UGameplayStatics::PlaySoundAtLocation(this, S, Where, 1.f, Pitch * FMath::FRandRange(0.96f, 1.04f), 0.f, Attenuation);
 		NextCall = Time + S->GetDuration() / Pitch + 0.5;
 		Next = Time + Gap;
+	}
+}
+
+void ATTEffects::Honk(const FVector& Where)
+{
+	const double Time = GetWorld()->GetTimeSeconds();
+	if (Time >= NextHorn)
+	{
+		NextHorn = Time + 5.0;
+		Play(TEXT("S_Horn"), Where, 0.8f);
 	}
 }
 

@@ -16,7 +16,7 @@ the author's recommendation, and does not name the boards. The table below compa
 | Gambling | None. The Bitcoin is a prop, no real currency is involved | None |
 | Purchases, adverts, chat, user content | None | None |
 | Flashing lights | Muzzle flashes, police lights. A warning is shown after the age question; *Calm effects* switches both off | None |
-| Personal data | Only the resulting age group is saved, on this computer. The year of birth is forgotten at once. No network traffic | Same |
+| Personal data | Only the resulting age group and the name for the character (a nickname is enough) are saved, on this computer. The year of birth is forgotten at once. No network traffic | Same |
 
 ## Expected ages (full game)
 
@@ -43,7 +43,8 @@ killing, or violence towards defenceless characters. That is why passers-by and 
    Only the year is asked, so somebody counts as a year younger until the year is over.
 3. Younger players get explorer mode, and the setting to leave it is hidden.
 4. Everybody sees what the game contains before it starts, and again under *Age and content*.
-5. In the browser version every visitor gets a new game with the question (`Web/gate.mjs`, `-AskAge`), so nobody plays on
+5. Younger players can save a picture of their result, but see no links to social networks.
+6. In the browser version every visitor gets a new game with the question (`Web/gate.mjs`, `-AskAge`), so nobody plays on
    with the answer of somebody else.
 
 A question is not proof of age. It is the usual measure for a free download, not access control.

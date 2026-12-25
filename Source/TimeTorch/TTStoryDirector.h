@@ -59,6 +59,8 @@ public:
 	void ApplyMode();
 	/** Volume, frame rate and the other values of the profile. */
 	void ApplySettings();
+	/** Shows the player as chosen in the menu. */
+	void ApplyHero();
 
 	// ---- radio ----
 	void Say(TTStory::Moment Moment, bool bInterrupt = false);
@@ -67,6 +69,8 @@ public:
 
 	/** The piece of music that plays. */
 	TTStory::Track GetTrack() const { return Music.Now; }
+	/** Machines or the police are after the player. */
+	bool IsHunted() const;
 
 	// ---- torch ----
 	const TTStory::Torch& GetTorch() const { return Torch; }
@@ -96,6 +100,8 @@ public:
 	void ClearRewinds() { Rewinds = 0; }
 	int32 GetRewinds() const { return Rewinds; }
 	/** Result card while it is on the screen. */
+	/** The last vault of this session, to share it. Not on shared screens: links and pictures would end up on the machine that runs the game. */
+	const FTTResult* GetShareable() const;
 	const FTTResult* GetResult() const { return ResultLeft > 0.f ? &Result : nullptr; }
 
 protected:
@@ -122,6 +128,7 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> Ambience;
+	UPROPERTY() TObjectPtr<UAudioComponent> VaultAir;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> Voice;
@@ -150,11 +157,13 @@ private:
 	int32 Rewinds = 0;
 	FTTResult Result;
 	float ResultLeft = 0.f;
-	bool IsHunted() const;
 	TTStory::Music Music;
 	float Mix[static_cast<int32>(TTStory::Track::Count)] = {1.f};
 	float VaultMix = 0.f;
 	int32 Said[static_cast<int32>(TTStory::Moment::Count)] = {};
+	/** The step Wick still has to talk about. */
+	bool bLessonUnsaid = false;
+	float LessonAge = 0.f;
 	bool bGuardSpoke = false;
 	bool bGuardFell = false;
 	double Clock = 0.0;

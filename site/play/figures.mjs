@@ -142,11 +142,11 @@ const held = (props, f, j, gun) => { if (j.gun) props.put('gun' + gun, twist(til
 const fallen = (f, down) => down ? move(tilt(f, Math.min(1, down) * 1.5), 0.0, 0, 0.13 * Math.min(1, down)) : f;
 
 const EMBER = {shirt: [0.60, 0.145, 0.022], pants: [0.065, 0.12, 0.29], hair: [0.21, 0.045, 0.018], skin: [0.55, 0.31, 0.21]};
-/** Ember, the player. */
+/** The player, a woman or a man. */
 export function drawPlayer(s, crowd, props, f, o) {
   f = fallen(f, o.down);
   const j = pose(o), c = EMBER;
-  crowd.add('woman', o.far, f, j.bones, [...c.shirt, 5, ...c.pants, 0, ...c.hair, 0, ...c.skin, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  crowd.add(o.man ? 'man' : 'woman', o.far, f, j.bones, [...c.shirt, 5, ...c.pants, 0, ...c.hair, 0, ...c.skin, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   if (!o.down) held(props, f, j, o.gun);
   if (o.torch > 0.02) { // the burning hour glass in the left hand
     const g = o.torch * (o.calm ? 2 : 3), h = move(f, ...j.left);

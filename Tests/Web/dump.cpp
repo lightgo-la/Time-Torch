@@ -5,7 +5,9 @@
 // Usage: dump <data.mjs> <golden.json> <city.json>   (Tests\Web\run_dump.bat does it)
 #define _CRT_SECURE_NO_WARNINGS
 #include "../../Source/TimeTorch/TTCoreLogic.h"
+#include "../../Source/TimeTorch/TTHeroLogic.h"
 #include "../../Source/TimeTorch/TTQuestLogic.h"
+#include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 
 #include <cmath>
@@ -118,6 +120,15 @@ int main(int Argc, char** Argv)
 		std::fprintf(F, "],\n");
 	}
 	std::fprintf(F, "};\n// People on foot in the city: passers-by, officers on patrol\nexport const CROWD = {people: %d, patrol: %d};\n", TTLogic::People, TTLogic::Patrol);
+	std::fprintf(F, "// The player (TTHeroLogic.h): the first name is the one that was recorded\nexport const HERO = {longest: %d, names: [", TTHero::LongestName);
+	for (int K = 0; K < TTHero::NameCount; ++K) std::fprintf(F, "%s%s", K ? ", " : "", Q(TTHero::Names[K]).c_str());
+	std::fprintf(F, "]};\n");
+	std::fprintf(F, "// What Wick says to the steps of the tutorial (TTStory::SpokenFor), and after how many seconds\nexport const TEACH = [");
+	for (int K = 0; K < (int)Lesson::Done; ++K) { const Line& L = SpokenFor((Lesson)K); std::fprintf(F, "%s[%s, %s, %s]", K ? ", " : "", Q(L.Speaker).c_str(), Q(L.Text).c_str(), Q(L.Id).c_str()); }
+	std::fprintf(F, "], TEACH_AFTER = %s;\n", N(SpokenAfter).c_str());
+	std::fprintf(F, "// Sharing a result (TTShareLogic.h)\nexport const SHARE = {page: %s, sites: [", Q(TTShare::Page).c_str());
+	for (const TTShare::Site& S : TTShare::Sites) std::fprintf(F, "%s{name: %s, address: %s, text: %s, link: %s}", &S == TTShare::Sites ? "" : ", ", Q(S.Name).c_str(), Q(S.Address).c_str(), Q(S.TextKey ? S.TextKey : "").c_str(), Q(S.LinkKey).c_str());
+	std::fprintf(F, "]};\n");
 	std::fprintf(F, "// The side quest (TTQuestLogic.h): seconds and metres\nexport const HEIST = {first: %s, gap: %s, offer: %s, limit: %s, near: %s, far: %s, fight: %s, excuse: %s, accuracy: %s, weight: %s, officers: %d};\n", N(TTQuest::FirstWait).c_str(), N(TTQuest::Gap).c_str(),
 		N(TTQuest::OfferSeconds).c_str(), N(TTQuest::LimitSeconds).c_str(), N(TTQuest::Nearest / 100).c_str(), N(TTQuest::Farthest / 100).c_str(), N(TTQuest::FightRange / 100).c_str(), N(TTQuest::ExcuseRange / 100).c_str(), N(TTQuest::OfficerAccuracy).c_str(), N(TTQuest::PlayerWeight).c_str(), TTQuest::Officers);
 	std::fclose(F);
@@ -190,7 +201,19 @@ int main(int Argc, char** Argv)
 		Crimes.Add((uint32_t)City::QuotaFor(Level).Officers);
 		Crimes.Add((uint32_t)City::QuotaFor(Level).Cars);
 	}
-	Hash Spread, Heists;
+	Hash Spread, Heists, Heroes, Shares;
+	for (int L = 0; L < 25; ++L)
+		for (const TTShare::Site& S : TTShare::Sites)
+			for (const char C : TTShare::Link(S, TTShare::Text(L + 1, L, 37.6 * L, (TTStory::Rank)(L % 5), L * 777))) Shares.Add((uint32_t)(unsigned char)C);
+	for (int M = 0; M < (int)TTStory::Moment::Count; ++M)
+		for (int V = 1; V <= TTStory::Chapters + 1; ++V)
+			for (int T = 0; T < TTStory::Turns; ++T)
+				for (const TTStory::Line& L : TTStory::Lines((TTStory::Moment)M, V, false, T))
+					for (int K = 0; K < 4; ++K)
+					{
+						const TTHero::Spoken S = TTHero::Say(L, K & 1 ? "Zoe" : "Ember", K > 1);
+						for (const char C : S.Id + "|" + S.Speaker + "|" + S.Text) Heroes.Add((uint32_t)(unsigned char)C);
+					}
 	std::vector<int> Counts(City::Blocks * City::Blocks, 0);
 	for (uint32_t K = 0; K < 150; ++K)
 	{
@@ -214,7 +237,7 @@ int main(int Argc, char** Argv)
 		}
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
-	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H);
+	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H);
 	std::fclose(F);
 	return 0;
 }

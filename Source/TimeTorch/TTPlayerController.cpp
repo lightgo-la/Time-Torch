@@ -6,6 +6,7 @@
 #include "InputKeyEventArgs.h"
 #include "Engine/LocalPlayer.h"
 #include "InputAction.h"
+#include "TTStoryDirector.h"
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
@@ -176,6 +177,15 @@ bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Params)
 	{
 		Menu.Open(ETTScreen::Pause);
 		return true;
+	}
+	if (Params.Event == IE_Pressed && (Params.Key == EKeys::T || Params.Key == EKeys::Gamepad_DPad_Right))
+	{
+		const ATTGameMode* GM = ATTGameMode::Get(this);
+		if (GM && GM->Story && GM->Story->GetResult() && GM->Story->GetShareable())
+		{
+			Menu.Open(ETTScreen::Share);
+			return true;
+		}
 	}
 	if (ATTGameMode* GM = Params.Event == IE_Pressed ? ATTGameMode::Get(this) : nullptr; GM && GM->Heist && GM->Heist->IsOffered())
 	{

@@ -720,7 +720,7 @@ export class Renderer {
 
     if (!p.car && (look ? !look.empty : game.cam.distance > 0.75)) {
       const down = p.dead ? Math.min(1, (game.real - p.deadAt) * 2.2) : 0;
-      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {speed: p.speed, walked: p.walked, aim: p.combat || p.ready, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: game.glow, time: game.real, calm: this.calm, down});
+      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {speed: p.speed, walked: p.walked, aim: p.combat || p.ready, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: game.glow, time: game.real, calm: this.calm, down, man: game.man});
     }
     if (game.glow > 0.01) lamps.push({x: p.x + Math.cos(p.face) * 0.9, y: p.y + Math.sin(p.face) * 0.9, z: 1.9 + p.z, reach: 10, color: [1.1 * game.glow, 0.55 * game.glow, 0.14 * game.glow]});
     for (const q of this.flashes) {

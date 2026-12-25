@@ -62,6 +62,7 @@ void ATTStoryDirector::BeginPlay()
 		Tracks[I] = Loop(Names[I]);
 	}
 	Ambience = Loop(TEXT("A_City"));
+	VaultAir = Loop(TEXT("A_Vault"));
 	ApplySettings();
 }
 
@@ -135,6 +136,15 @@ void ATTStoryDirector::ApplyMode()
 	}
 }
 
+void ATTStoryDirector::ApplyHero()
+{
+	const ATTGameMode* GM = GameMode();
+	if (ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr)
+	{
+		Player->SetHero(Profile->bMan);
+	}
+}
+
 void ATTStoryDirector::ApplySettings()
 {
 	if (FAudioDevice* Audio = GetWorld()->GetAudioDeviceRaw())
@@ -163,7 +173,8 @@ void ATTStoryDirector::Say(TTStory::Moment Moment, bool bInterrupt)
 	}
 	for (const TTStory::Line& L : TTStory::Lines(Moment, GetVault(), IsExplorer(), Said[static_cast<int32>(Moment)]++))
 	{
-		Queue.Add({UTF8_TO_TCHAR(L.Id), UTF8_TO_TCHAR(L.Speaker), UTF8_TO_TCHAR(L.Text)});
+		const TTHero::Spoken S = TTHero::Say(L, TCHAR_TO_UTF8(*Profile->HeroName), Profile->bMan);
+		Queue.Add({UTF8_TO_TCHAR(S.Id.c_str()), UTF8_TO_TCHAR(S.Speaker.c_str()), UTF8_TO_TCHAR(S.Text.c_str())});
 	}
 }
 
@@ -202,7 +213,7 @@ void ATTStoryDirector::UpdateRadio(float RealSeconds)
 	else if (USoundBase* Murmur = ATTEffects::Sound(Line.Speaker == TEXT("WICK") ? TEXT("V_Wick") : TEXT("V_Ember")))
 	{
 		// A long recording, started somewhere in the middle and stopped with the line.
-		Voice = UGameplayStatics::SpawnSound2D(this, Murmur, 0.5f, 1.f, FMath::FRandRange(0.f, 6.f));
+		Voice = UGameplayStatics::SpawnSound2D(this, Murmur, 0.5f, Profile->bMan && Line.Speaker != TEXT("WICK") ? 0.7f : 1.f, FMath::FRandRange(0.f, 6.f));
 	}
 }
 
@@ -248,6 +259,8 @@ void ATTStoryDirector::StartLesson(TTStory::Lesson Next)
 	}
 	Lesson = Next;
 	Deeds = TTStory::Deeds();
+	bLessonUnsaid = *TTStory::SpokenFor(Next).Id != 0;
+	LessonAge = 0.f;
 }
 
 void ATTStoryDirector::RestartTutorial() { StartLesson(TTStory::Lesson::Look); }
@@ -289,6 +302,13 @@ void ATTStoryDirector::UpdateLesson(float RealSeconds)
 	if (!IsTeaching() || GM->IsPlayerRespawning())
 	{
 		return;
+	}
+	LessonAge += RealSeconds;
+	if (bLessonUnsaid && Queue.IsEmpty() && LineLeft < -0.6f && LessonAge > TTStory::SpokenAfter)
+	{
+		bLessonUnsaid = false;
+		const TTStory::Line& L = TTStory::SpokenFor(Lesson);
+		Queue.Add({UTF8_TO_TCHAR(L.Id), UTF8_TO_TCHAR(L.Speaker), UTF8_TO_TCHAR(L.Text)});
 	}
 	Deeds.TorchSeconds += Torch.bLit ? RealSeconds : 0.f;
 	Deeds.Aimed += Player->IsAiming() ? RealSeconds : 0.f;
@@ -437,6 +457,11 @@ void ATTStoryDirector::OnHeistWon()
 
 // ---- music -------------------------------------------------------------------------------------
 
+const FTTResult* ATTStoryDirector::GetShareable() const
+{
+	return Result.Vault > 0 && !Profile->bAskAge ? &Result : nullptr;
+}
+
 bool ATTStoryDirector::IsHunted() const
 {
 	const ATTGameMode* GM = GameMode();
@@ -484,7 +509,8 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 		Mix[I] = FMath::FInterpConstantTo(Mix[I], bOn ? 1.f : 0.f, RealSeconds, Now == TTStory::Track::Chase || Now == TTStory::Track::Escape ? 1.6f : 0.6f);
 		Set(Tracks[I], Profile->MusicVolume * Mix[I] * Duck * static_cast<float>(TTStory::LoudnessOf(T)));
 	}
-	Set(Ambience, 0.45f * (1.f - VaultMix * 0.6f));
+	Set(Ambience, 0.45f * (1.f - VaultMix * 0.8f));
+	Set(VaultAir, 0.5f * VaultMix);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -542,12 +568,24 @@ void ATTStoryDirector::Tick(float DeltaSeconds)
 		{
 			FindTitleHeights();
 		}
-		const float Degrees = FMath::Fmod(205.f + TitleTime * 1.1f, 360.f);
-		const float A = FMath::DegreesToRadians(Degrees);
-		const int32 Near = FMath::FloorToInt32(Degrees);
-		const FVector Eye(FMath::Cos(A) * TitleRadius, FMath::Sin(A) * TitleRadius,
-			FMath::Lerp(TitleHeights[Near % 360], TitleHeights[(Near + 1) % 360], Degrees - Near));
-		TitleCamera->SetActorLocationAndRotation(Eye, (FVector(0.f, 0.f, 3200.f) - Eye).Rotation());
+		const ATTGameMode* GM = GameMode();
+		const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+		const ATTPlayerController* PC = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController());
+		if (Player && PC && PC->Menu.GetScreen() == ETTScreen::Hero)
+		{
+			// Face to face with the player, who stands to the right of the menu.
+			const FRotator View((-Player->GetActorForwardVector()).Rotation());
+			TitleCamera->SetActorLocationAndRotation(Player->GetActorLocation() + Player->GetActorForwardVector() * 270.f - View.RotateVector(FVector::RightVector) * 78.f + FVector(0.f, 0.f, 22.f), View);
+		}
+		else
+		{
+			const float Degrees = FMath::Fmod(205.f + TitleTime * 1.1f, 360.f);
+			const float A = FMath::DegreesToRadians(Degrees);
+			const int32 Near = FMath::FloorToInt32(Degrees);
+			const FVector Eye(FMath::Cos(A) * TitleRadius, FMath::Sin(A) * TitleRadius,
+				FMath::Lerp(TitleHeights[Near % 360], TitleHeights[(Near + 1) % 360], Degrees - Near));
+			TitleCamera->SetActorLocationAndRotation(Eye, (FVector(0.f, 0.f, 3200.f) - Eye).Rotation());
+		}
 	}
 	ResultLeft -= RealSeconds;
 	UpdateTorch(RealSeconds);

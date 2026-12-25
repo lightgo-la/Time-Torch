@@ -61,7 +61,11 @@ void ATTHumanBase::BeginPlay()
 {
 	Super::BeginPlay();
 	Health = MaxHealth;
+	DressBody();
+}
 
+void ATTHumanBase::DressBody()
+{
 	const int32 Type = BodyType >= 0 ? BodyType : FMath::RandRange(0, 1);
 	const TCHAR* Path = Type == 1 ? TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple") : TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
 	USkeletalMesh* Body = UTTHumanAnim::LoadAnimations() ? LoadObject<USkeletalMesh>(nullptr, Path) : nullptr;

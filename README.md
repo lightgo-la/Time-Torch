@@ -41,6 +41,9 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
   three wanted levels. People and patrols are spread evenly over the map.
 - **A side quest**: machines rob a shop in the city. You are asked whether to help; say yes and you have two minutes to stop them
   together with the police. It refills health, torch and ammo.
+- **You choose who carries the torch**: a woman or a man, with a name of your own (Latin or Korean letters). Your friend in the clock tower
+  uses it in the subtitles, and the voices fit.
+- **Share a result**: after a vault, make a picture of it and open a post on X, Threads or Facebook with the text filled in. The game posts nothing by itself.
 - **Explorer mode** without weapons, guard machines or police. Younger players always get it ([age rating](docs/AGE_RATING.md)).
 
 > **Flashing lights:** muzzle flashes and police lights can trigger seizures in people with photosensitive epilepsy.
@@ -58,6 +61,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 | Aim, fire | Right, left mouse button | LT, RT |
 | Reload, weapon | R, 1-4 or mouse wheel | X, LB / RB |
 | Robbery: help, walk on | Y, N | D-pad up, down |
+| Share the result of a vault | T | D-pad right |
 | Menu | Esc or P | Start |
 
 The first vault is a tutorial that teaches one thing at a time. It can be skipped and replayed in the pause menu.
@@ -89,9 +93,9 @@ There is no Content folder in this repository. The build generates it, see below
 | Tool | Model | What it did |
 |---|---|---|
 | Claude Code | Claude Opus 5.5 and 5.6 (Anthropic) | Wrote the C++ code, the shaders, the Python that models every mesh and synthesises sounds, the story, the texts, the tests and these documents, following the author's directions. It ran the game without a window, looked at the screenshots and fixed what it saw. |
-| ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill and Sarah | Spoke the 58 lines of the story, once, before the build: Wick, Ember and the vault guard, who is Ember forty years older and has her voice. The game plays the recordings and never calls ElevenLabs. |
-| ElevenLabs | Eleven v4, voices Sarah, Adam, Jessica and Eric | 15 short calls of the guard machines, the police and passers-by. The machines have the voice of Ember, who built them. |
-| ElevenLabs | Music v2 (`music_v2`) and the sound effects model | Four pieces of music: the city, and three for the vaults (calm, chase, escape) that play in step, so the music changes with what happens. 36 sound effects; steps and shots have several takes. |
+| ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill, Sarah and Will | Spoke the 68 lines of the story and of the tutorial, once, before the build: Wick, the player and the vault guard, who is the player forty years older and has the same voice. 28 more takes are for a man as the player and for names other than Ember. The game plays the recordings and never calls ElevenLabs. |
+| ElevenLabs | Eleven v4, voices Sarah, Will, Adam, Jessica, Eric, Laura, Matilda, Liam and George | 34 short calls of the guard machines, the police and passers-by. The machines have the voice of the player, who built them: a woman's or a man's. |
+| ElevenLabs | Music v2 (`music_v2`) and the sound effects model | Four pieces of music: the city, and three for the vaults (calm, chase, escape) that play in step, so the music changes with what happens. 40 sound effects, from the clicks of the menu to car doors, horns and the air of the vault; steps and shots have several takes. |
 
 No image or 3D generator was used for the game. (The demo video is narrated by a synthetic Microsoft voice, en-US-BrianNeural.) Nothing was trained on or copied from another game.
 
@@ -100,7 +104,7 @@ No image or 3D generator was used for the game. (The demo video is narrated by a
 - `heads.py` sculpts the faces as distance fields: skull, jaw, lids, lips, ears, eight heads. No photo or scan was used.
 - `meshes.py` models cars, houses, trees, street furniture, props and the armour of the machines with Geometry Script.
 - `materials.py` writes the shaders. Windows have rooms behind them, shops have shelves, roads have puddles. There are no texture files.
-- `audio.py` synthesises 27 sounds, two pieces of music and a hum for the radio. The menu uses them; everywhere else they are heard only where a recording is missing.
+- `audio.py` synthesises 27 sounds, two pieces of music and a hum for the radio. They are heard only where a recording is missing.
 
 `Scripts/voices.py` lets ElevenLabs speak the radio lines, gives them the sound of a radio link and saves them in `Voices/` (Windows) and `site/play/voice/` (browser).
 `Scripts/sounds.py` does the same for effects, calls and music (`Sounds/`, `site/play/sound/`): it cuts them, sets their level and joins the loops on the beat.

@@ -18,7 +18,7 @@ import sys
 import urllib.error
 import urllib.request
 
-from voices import EMBER, ROOT, api_key
+from voices import EMBER, MAN, ROOT, api_key
 
 RAW, OUT, WEB = (os.path.join(ROOT, *p) for p in (('Sounds', 'raw'), ('Sounds',), ('site', 'play', 'sound')))
 
@@ -46,10 +46,15 @@ EFFECTS = {
     'S_Unlock': (1.3, 1.2, .7, False, 'Heavy electronic vault lock opens: solid mechanical clunk and an ascending bright chime'),
     'S_BotAlert': (.8, .7, .55, False, 'Combat robot alarm: three quick rising harsh digital chirps, menacing, starts at once'),
     'S_BotDown': (1.5, 1.3, .6, False, 'Large robot shuts down: electric motor winds down in pitch with a few sparks and a dull metal thud'),
+    'S_UIMove': (.5, .12, .25, False, 'One tiny soft wooden tick of a watch, very short, quiet, menu cursor moves'),
+    'S_UIPick': (.6, .3, .4, False, 'One small brass clockwork click with a short warm bell overtone, menu confirm'),
+    'S_Door': (1.2, .9, .6, False, 'A car door is pulled shut: latch click and one solid dull thud, close, dry, starts at once'),
+    'S_Horn': (1.0, .8, .6, False, 'One short car horn beep of an ordinary passenger car, two tones, close, starts at once'),
+    'A_Vault': (20.0, 0, .4, True, 'Inside a huge concrete maze: low airy room tone, faint distant ventilation, very soft electric hum, no voices, no music, no footsteps'),
     'A_City': (20.0, 0, .5, True, 'Calm city ambience by day: distant traffic, light wind, a few birds, no voices, no horns, no music'),
 }
 # More takes of what is heard most often: S_Step2, S_Step3... The game chooses one and never the same twice in a row.
-TAKES = {'S_Step': 4, 'S_Pistol': 3, 'S_SMG': 3, 'S_Shotgun': 3, 'S_Rifle': 3}
+TAKES = {'S_Step': 4, 'S_Pistol': 3, 'S_SMG': 3, 'S_Shotgun': 3, 'S_Rifle': 3, 'S_Horn': 2}
 EFFECTS.update({f'{name}{k}': EFFECTS[name] for name, count in TAKES.items() for k in range(2, count + 1)})
 for k in (2, 3):
     EFFECTS[f'S_SMG{k}'] = (.8, .4, .89, False, 'Single gunshot of a small calibre gun, close and loud, sharp punchy crack with a very short tail, one shot only, starts at once')
@@ -75,6 +80,7 @@ TOGETHER, TEMPO, BARS = {'M_Vault': 115, 'M_Chase': 116, 'M_Escape': 115}, 115, 
 MACHINE = 'asetrate=44100*0.82,aresample=44100,atempo=1.12,highpass=f=170,lowpass=f=5200,aecho=0.8:0.7:11|23:0.45|0.3,acompressor=threshold=-20dB:ratio=4'
 PERSON = 'highpass=f=110,acompressor=threshold=-18dB:ratio=3'
 ADAM, JESSICA, ERIC = 'pNInz6obpgDQGcFmaJgB', 'cgSgspJ2msm6clMCkdW9', 'cjVigY5qzO86Huf0OWal'
+LAURA, MATILDA, LIAM, GEORGE = 'FGY2WhTYpPnrIDTdsKH5', 'XrExE9yKIg1WjnnlVkGX', 'TX3LPaxmHKxFdv7VOQHJ', 'JBFqnCBsd6RMkjVDRZzb'
 SPEECH = {
     'B_Seen1': (EMBER, MACHINE, '[flat, cold] Intruder.'), 'B_Seen2': (EMBER, MACHINE, '[flat, cold] Target found.'),
     'B_Seen3': (EMBER, MACHINE, '[flat, cold] All units, converge.'), 'B_Seen4': (EMBER, MACHINE, '[flat, cold] You are out of time.'),
@@ -84,7 +90,19 @@ SPEECH = {
     'P_Halt3': (ADAM, PERSON, "[shouting] Don't move!"),
     'C_Fear1': (JESSICA, PERSON, '[scared, shouting] Look out!'), 'C_Fear2': (ERIC, PERSON, '[scared, shouting] Somebody call the police!'),
     'C_Fear3': (JESSICA, PERSON, '[scared, shouting] Run!'), 'C_Fear4': (ERIC, PERSON, '[scared, shouting] Hey! Watch out!'),
+    'P_Halt4': (MATILDA, PERSON, '[shouting] Police! Get down on the ground!'), 'P_Halt5': (MATILDA, PERSON, '[shouting] Stay where you are!'),
+    'P_Halt6': (MATILDA, PERSON, '[shouting] Suspect in sight!'), 'P_Halt7': (ADAM, PERSON, '[shouting] Drop it! Now!'),
+    'P_Halt8': (ADAM, PERSON, '[shouting] We need backup over here!'), 'P_Halt9': (MATILDA, PERSON, "[shouting] There's nowhere to run!"),
+    'P_Halt10': (ADAM, PERSON, "[shouting] You're under arrest!"),
+    'C_Fear5': (LAURA, PERSON, '[scared, shouting] What is happening?'), 'C_Fear6': (LAURA, PERSON, '[scared, shouting] Get away from me!'),
+    'C_Fear7': (LAURA, PERSON, '[scared, shouting] Oh no, oh no!'), 'C_Fear8': (LIAM, PERSON, '[scared, shouting] Get inside, quick!'),
+    'C_Fear9': (LIAM, PERSON, "[scared, shouting] They're shooting!"), 'C_Fear10': (LIAM, PERSON, '[scared, shouting] Go, go, go!'),
+    'C_Fear11': (GEORGE, PERSON, '[scared, shouting] Good heavens!'), 'C_Fear12': (GEORGE, PERSON, '[scared, shouting] Somebody do something!'),
+    'C_Fear13': (MATILDA, PERSON, '[scared, shouting] Help! Over here!'), 'C_Fear14': (JESSICA, PERSON, '[scared, shouting] I want to go home!'),
+    'C_Fear15': (ERIC, PERSON, '[scared, shouting] Is that a robot?'), 'C_Fear16': (GEORGE, PERSON, '[scared, shouting] Mind the road!'),
 }
+# The machines have the voice of the player: with a man as the player it is the voice of a man (BM_).
+SPEECH.update({'BM' + name[1:]: (MAN, *line[1:]) for name, line in [*SPEECH.items()] if name.startswith('B_')})
 
 
 def order(name):

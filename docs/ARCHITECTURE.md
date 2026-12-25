@@ -7,7 +7,9 @@
                   tyre physics         TTVehicle, TTWantedSystem                 Scripts/art/materials.py
  TTMazeLogic.h    maze, weapons,  ──►  TTMazeMission, TTRobber, TTPickup         Scripts/art/heads.py
                   guard machines                                                 Scripts/art/audio.py
+ TTHeroLogic.h    name, takes     ──►  TTProfile, TTMenu
  TTQuestLogic.h   side quest      ──►  TTHeistQuest, TTPoliceOfficer
+ TTShareLogic.h   text, links     ──►  TTMenu, TTHUD
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
                   ranks, lessons,      TTHUD
                   age regions
@@ -15,7 +17,7 @@
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of four headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of six headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
 **One game mode, no maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced

@@ -20,6 +20,8 @@ class TIMETORCH_API ATTHUD : public AHUD
 public:
 	ATTHUD();
 	virtual void DrawHUD() override;
+	/** Draws the result alone for some frames and saves that as a picture. */
+	void SaveCard(const FString& File) { CardFile = File; CardFrames = 0; }
 
 private:
 	// In the game
@@ -41,7 +43,12 @@ private:
 	void DrawWeapon(const ATTPlayerCharacter* Player);
 	void DrawLesson(const ATTGameMode* GM);
 	void DrawRadio(const ATTGameMode* GM);
-	void DrawResult(const FTTResult& R);
+	/** bInMenu: beside the menu instead of in the middle of the game. */
+	void DrawResult(const FTTResult& R, bool bInMenu = false);
+	/** The picture to share: the game, the result and where to find it, without menus and maps. */
+	void DrawCard(const FTTResult& R);
+	FString CardFile;
+	int32 CardFrames = 0;
 
 	void DrawMenu(const ATTGameMode* GM, FTTMenu& Menu);
 

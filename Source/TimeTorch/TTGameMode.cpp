@@ -197,11 +197,12 @@ void ATTGameMode::UpdateMenus()
 			return;
 		}
 		Story->ShowTitle();
-		Controls->Menu.Open(Profile->GetAudience() == TTStory::Audience::Unknown ? ETTScreen::Age : ETTScreen::Title);
+		Controls->Menu.Open(Profile->GetAudience() == TTStory::Audience::Unknown ? ETTScreen::Age : Profile->bHeroChosen ? ETTScreen::Title : ETTScreen::Hero);
 	}
 	else if (Profile->bAskAge && Profile->GetAudience() != TTStory::Audience::Unknown && Controls->GetIdleSeconds() > 180.0)
 	{
-		Profile->SetAudience(TTStory::Audience::Unknown);
+		Profile->ForgetPlayer();
+		Story->ApplyHero();
 		if (Controls->Menu.IsOpen())
 		{
 			Controls->Menu.Close();

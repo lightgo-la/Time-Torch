@@ -19,6 +19,7 @@ public class TimeTorch : ModuleRules
 			"AIModule",
 			"Slate",
 			"SlateCore",
+			"ApplicationCore", // clipboard
 			"RenderCore", // GWhiteTexture
 		});
 	}

@@ -92,5 +92,11 @@ export const MORE_LINES = {
 };
 // People on foot in the city: passers-by, officers on patrol
 export const CROWD = {people: 64, patrol: 4};
+// The player (TTHeroLogic.h): the first name is the one that was recorded
+export const HERO = {longest: 12, names: ["Ember", "Ash", "Robin", "Sol", "Flint", "Nova", "Kai", "Luna"]};
+// What Wick says to the steps of the tutorial (TTStory::SpokenFor), and after how many seconds
+export const TEACH = [["WICK", "Take a look around first. The gold marker is where you are going.", "Teach1"], ["WICK", "Now walk a few steps. Easy does it.", "Teach2"], ["WICK", "Faster. That hour will not wait for you.", "Teach3"], ["WICK", "Light the torch for a second. The world slows down, and you hardly do.", "Teach4"], ["WICK", "It is a long way north. Borrow one of the parked cars.", "Teach5"], ["WICK", "Nice and steady. And mind the people.", "Teach6"], ["WICK", "Follow the gold marker to the maze, and leave the car outside.", "Teach7"], ["WICK", "Those machines at the gate do not talk. Raise your weapon and take aim.", "Teach8"], ["WICK", "That is the gate. The clock starts when you walk in.", "Teach9"], ["WICK", "See the beam of light? The coin is right under it.", "Teach10"], ["", "", ""]], TEACH_AFTER = 0.8;
+// Sharing a result (TTShareLogic.h)
+export const SHARE = {page: "https://lightgo-la.github.io/Time-Torch/play/", sites: [{name: "X", address: "https://x.com/intent/post", text: "text", link: "url"}, {name: "THREADS", address: "https://www.threads.com/intent/post", text: "text", link: "url"}, {name: "FACEBOOK", address: "https://www.facebook.com/sharer/sharer.php", text: "", link: "u"}]};
 // The side quest (TTQuestLogic.h): seconds and metres
 export const HEIST = {first: 8, gap: 150, offer: 15, limit: 120, near: 60, far: 130, fight: 45, excuse: 70, accuracy: 0.15, weight: 0.6, officers: 2};

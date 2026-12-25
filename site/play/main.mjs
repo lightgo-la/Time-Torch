@@ -1,6 +1,7 @@
 // The browser edition of Time Torch: menus, input, display and the loop. The rules are in game.mjs, the picture in render.mjs.
-import {HEIST, REGIONS} from './data.mjs';
-import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, jobFor, linesFor} from './rules.mjs';
+import {HEIST, HERO, REGIONS, SHARE, TEACH, TEACH_AFTER} from './data.mjs';
+import {shareCard, shareLink, shareText} from './share.mjs';
+import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, cleanName, jobFor, linesFor, personal} from './rules.mjs';
 import {Game, LESSONS} from './game.mjs';
 import * as C from './city.mjs';
 import {Renderer} from './render.mjs';
@@ -16,8 +17,9 @@ const safe = t => String(t).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 // ---- what is remembered, on this device only ---------------------------------------------------
 
 const KEY = 'time-torch';
-const state = {audience: '', region: '', warned: false, level: 5, explorer: false, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, best: {}, cleared: 0, run: null};
+const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, best: {}, cleared: 0, run: null};
 try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* private window: nothing is remembered */ }
+state.name = cleanName(state.name);
 state.level = clamp(Math.trunc(Number(state.level) || 0), 0, LEVELS.length - 1);
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* as above */ } };
 const isExplorer = () => state.audience !== 'oldEnough' || state.explorer;
@@ -90,6 +92,23 @@ function advice() {
   [{label: 'CONTINUE', act: () => { state.warned = true; save(); title(); }}, value('CALM EFFECTS', onOff(state.calm), () => { state.calm = !state.calm; }, advice), {label: 'AGE AND CONTENT', act: () => ratings(advice)}].map((i, k) => k === 1 ? {...i, more: () => '<p class="dim">No muzzle flashes, no blinking police lights, a softer torch.</p>'} : i), {wide: true});
 }
 
+/** YOUR CHARACTER: woman or man, and the name. Before the first start, and later from the menus. */
+let posing = false;
+function hero(from, at = 0) {
+  const again = k => hero(from, k), name = () => $('heroName');
+  const done = () => { state.name = cleanName(name().value); state.chosen = true; posing = false; save(); from(); };
+  posing = mode === 'menu';
+  show('YOUR CHARACTER', `<p>Who carries the Time Torch?</p>
+    <form id="heroForm"><div class="field"><label for="heroName">NAME</label><input id="heroName" type="text" maxlength="${HERO.longest}" value="${safe(state.name)}" autocomplete="off" autocapitalize="words" spellcheck="false"></div></form>
+    <p class="dim">Up to ${HERO.longest} letters. A nickname is enough: it stays on this device.</p>`, [
+    value('CHARACTER', state.man ? 'MAN' : 'WOMAN', () => { state.man = !state.man; if (mode === 'pause') game.man = state.man; }, again),
+    {label: 'SUGGEST A NAME', act: by => { state.name = HERO.names[(HERO.names.indexOf(state.name) + (by || 1) + HERO.names.length) % HERO.names.length]; name().value = state.name; }},
+    {label: 'CONTINUE', act: done}], {big: mode === 'menu', escape: done, at});
+  name().oninput = () => { state.name = name().value; };
+  name().onfocus = () => name().select();
+  $('heroForm').onsubmit = e => { e.preventDefault(); sound.start(); done(); };
+}
+
 const levelItem = again => ({...value('DIFFICULTY', LEVELS[state.level].name, by => { state.level = (state.level + by + LEVELS.length) % LEVELS.length; }, again), more: () => {
   const b = state.best[state.level];
   return `<p>${isExplorer() ? `Level ${state.level + 1} of 25: a maze of ${LEVELS[state.level].cells} x ${LEVELS[state.level].cells}, against the clock.` : safe(LEVELS[state.level].text)}</p>${b ? `<p class="dim">Best result: rank ${RANKS[b.rank]}, ${b.score} points</p>` : ''}${mode === 'pause' && game.level !== state.level ? '<p class="gold">It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu.</p>' : ''}`;
@@ -100,17 +119,19 @@ const levelLink = again => { const i = levelItem(again), act = i.act; return {..
 function title(at = 0) {
   if (!state.audience) { agePage(); return; }
   if (!state.warned) { advice(); return; }
+  if (!state.chosen) { hero(() => title()); return; }
   mode = 'menu';
   hud.hidden = true;
   const run = state.run, best = state.best[state.level], again = k => title(typeof k === 'number' ? k : 0), city = run && run.place === 'gate' ? 'gate' : 'city';
   show('TIME TORCH', `<p class="sub">Burn a little time. Bring the coin home.</p>
+    <p class="gold">The torch is carried by ${safe(state.name)}.</p>
     <p id="turn" class="gold">Turn the phone sideways to play.</p>
     <p class="${isExplorer() ? 'gold' : 'dim'}">${isExplorer() ? `EXPLORER MODE: no weapons, no guard machines, no chases.${state.audience === 'oldEnough' ? '' : ' It follows from the year of birth. SETTINGS, DELETE SAVED DATA asks for it again.'}` : `FULL GAME: armed guard machines, weapons, cars and police.${state.cleared ? `<br>Vaults ${state.cleared}${best ? `, best rank on this level ${RANKS[best.rank]}, best score ${best.score}` : ''}` : ''}`}</p>`,
   [...(run ? [{label: `CONTINUE: VAULT ${run.vault}`, act: () => start(run, city)}] : []),
     {label: 'START AT THE VAULT GATE', act: () => start(null, 'gate'), more: () => `<p>Straight to the maze.${isExplorer() ? '' : ' Guard machines stand in front of you.'} The city lies behind you.</p>`},
     {label: 'START IN THE CITY', act: () => start(null, 'city'), more: () => `<p>Take a car, drive north and find the vault maze. The streets have traffic, people and police.${isExplorer() ? '' : ' The guard machines wait at the maze, 270 m away.'}</p>`},
     ...(isExplorer() && state.audience === 'oldEnough' ? [{label: 'SWITCH TO THE FULL GAME', act: () => { state.explorer = false; save(); title(); }, more: () => '<p>With weapons, guard machines and police.</p>'}] : []),
-    levelLink(again),
+    levelLink(again), {label: 'YOUR CHARACTER', act: () => hero(again)},
     {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)}], {big: true, at});
 }
 
@@ -186,12 +207,42 @@ function pause() {
   hud.hidden = true;
   pausePage();
 }
+/** SHARE YOUR RESULT: the last vault of this session. */
+let taught = {step: -1, since: 0, said: false}; // the step of the tutorial Wick talks about
+let won = null, cardUrl = '';
+async function sharePage(from) {
+  const r = won, words = shareText(r), old = state.audience === 'oldEnough', note = t => { if ($('note')) $('note').textContent = t; };
+  // The picture is only there until the browser shows it: draw and copy at once.
+  renderer.draw(game, 0);
+  const card = shareCard(canvas, r), name = `TimeTorch_Vault${r.vault}.png`, picture = new Promise(done => card.toBlob(done, 'image/png'));
+  let file = null;
+  const page = () => show('SHARE YOUR RESULT', `${old ? `<p>${safe(words)}</p>` : '<p>Keep a picture of your result.</p>'}<img id="card" alt="Vault ${r.vault} secured, rank ${RANKS[r.rank]}" src="${cardUrl}">
+    ${old ? '<p class="dim">The game posts nothing by itself: it opens the page of the network, and you decide there. Save the picture first to add it to the post.</p>' : ''}<p id="note" class="gold" role="status"></p>`, [
+    ...(old && navigator.canShare && navigator.canShare({files: [file]}) ? [{label: 'SHARE WITH THE PICTURE', act: () => navigator.share({files: [file], text: `${words} ${SHARE.page}`}).catch(e => { if (e.name !== 'AbortError') note('This device did not share it. SAVE THE PICTURE works as well.'); })}] : []),
+    ...(old ? SHARE.sites.map(s => ({label: 'POST ON ' + s.name, act: () => { window.open(shareLink(s, words), '_blank', 'noopener'); note('Opened in a new tab. You decide there what is posted.'); }})) : []),
+    ...(old ? [{label: 'COPY THE TEXT', act: async () => { try { await navigator.clipboard.writeText(`${words} ${SHARE.page}`); note('Copied, with the link to the game.'); } catch { note('The browser did not allow copying.'); } }}] : []),
+    {label: 'SAVE THE PICTURE', act: () => { const a = document.createElement('a'); a.href = cardUrl; a.download = name; a.click(); note('Saved with your downloads.'); }},
+    {label: 'BACK', act: from}], {escape: from});
+  const blob = await picture;
+  if (mode !== 'pause') return;
+  URL.revokeObjectURL(cardUrl);
+  cardUrl = URL.createObjectURL(blob);
+  file = new File([blob], name, {type: 'image/png'});
+  page();
+}
+function shareNow() {
+  if (mode !== 'play' || !won || game.real >= resultUntil) return;
+  pause();
+  sharePage(resume);
+}
 function pausePage(at = 0) {
   const again = () => pausePage(), teaching = game.lesson < LESSONS.length;
   show('PAUSED', `<p>Vault ${game.vault} - ${game.job.name}<br><span class="dim">${LEVELS[game.level].name}${game.explorer ? ', explorer mode' : ''}</span></p>`, [
     {label: 'RESUME', act: resume},
+    ...(won ? [{label: 'SHARE THE LAST RESULT', act: () => sharePage(again)}] : []),
     ...(game.state === 'complete' ? [] : [{label: 'RESTART THE VAULT', act: () => { game.restart(state.level); remember(); resume(); }}]),
     {label: teaching ? 'SKIP THE TUTORIAL' : 'REPLAY THE TUTORIAL', act: () => { game.lesson = teaching ? LESSONS.length : 0; game.deeds = {}; state.taught = teaching; save(); resume(); }},
+    {label: 'YOUR CHARACTER', act: () => hero(again)},
     {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)},
     {label: 'BACK TO THE TITLE', act: () => { release(); setStage(); title(); }}], {escape: resume, at});
 }
@@ -218,6 +269,8 @@ function start(run, place = 'city') {
   const explorer = isExplorer(), seed = run ? run.seed : (crypto.getRandomValues(new Uint32Array(1))[0] || 1);
   game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, lesson: state.taught ? LESSONS.length : 0, place});
   game.place = place;
+  game.man = state.man;
+  taught = {step: -1, since: 0, said: false};
   if (run) game.total = run.total || 0;
   remember();
   look.yaw = game.player.yaw; look.pitch = -0.08;
@@ -252,6 +305,17 @@ const eyeAt = (eye, yaw, pitch, fov, more) => { const c = Math.cos(yaw), s = Mat
 function stageLook(dt) {
   const t = stage.at += state.calm ? 0 : dt, wide = innerWidth / innerHeight, part = t % 36;
   for (const g of [stage.gate, stage.city]) { g.real += dt; g.glow = 0; }
+  if (posing) {
+    const p = stage.gate.player, c = Math.cos(p.face), s = Math.sin(p.face);
+    game = stage.gate;
+    game.man = state.man;
+    game.explorer = true; // no weapon and no machines while the player looks at the character
+    game.machines = [];
+    p.combat = false;
+    // On a phone held upright the body stands below the buttons.
+    const far = wide > 1.2 ? 2.7 : 4.6;
+    return eyeAt([p.x + c * far, p.y + s * far, 1.25], p.face + Math.PI - (wide > 1.2 ? 0.36 : 0), wide > 1.2 ? -0.06 : 0.13, 52);
+  }
   if (part > 14) {
     // Between the houses, above the traffic.
     const s = (part - 14) / 22, x = C.CX - 205 + 150 * s, ahead = {x: x + 60, y: 0};
@@ -264,6 +328,7 @@ function stageLook(dt) {
   }
   game = stage.gate;
   // Explorer mode shows neither weapons nor machines, also not here.
+  game.man = state.man;
   game.explorer = isExplorer();
   game.machines = game.explorer ? [] : stage.crew;
   game.player.combat = !game.explorer;
@@ -303,6 +368,7 @@ addEventListener('keydown', e => {
   keys.add(e.code);
   if (/^Digit[1-4]$/.test(e.code)) wantWeapon = Number(e.code[5]) - 1;
   if (e.code === 'KeyR') wantReload = true;
+  if (e.code === 'KeyT') shareNow();
   if (e.code === 'KeyY' || e.code === 'KeyN') game.heist.answer(e.code === 'KeyY');
   if (e.code === 'Escape' || e.code === 'KeyP') pause();
 });
@@ -373,6 +439,7 @@ for (const [id, name] of [['tTorch', 'torch'], ['tFire', 'fire'], ['tGun', 'gun'
   for (const type of ['touchend', 'touchcancel']) b.addEventListener(type, e => { e.preventDefault(); if (name !== 'gun' && name !== 'car') touch[name] = false; b.classList.remove('on'); }, {passive: false});
 }
 
+$('result').addEventListener('touchend', e => { if (e.target.closest('button')) { e.preventDefault(); shareNow(); } });
 for (const [id, yes] of [['offerYes', true], ['offerNo', false]]) $(id).addEventListener('touchstart', e => { e.preventDefault(); game.heist.answer(yes); }, {passive: false});
 
 /** Moves through the buttons of a page. */
@@ -400,6 +467,7 @@ function readPad(dt) {
     if (hit(4)) mouse.wheel = -1;
     if (hit(5)) mouse.wheel = 1;
     if (hit(12) || hit(13)) game.heist.answer(!!hit(12));
+    if (hit(15)) shareNow();
     if (hit(9)) pause();
   } else if (!menu.hidden) {
     if (hit(13)) step(1);
@@ -450,7 +518,7 @@ function readInput(dt) {
 const radio = {queue: [], until: 0};
 const VOICE_WAIT = 1.5; // seconds a line waits for its recording
 let messageUntil = 0, resultUntil = 0, hitUntil = 0, hurtUntil = 0, hurtFrom = 0;
-function say(lines, interrupt) { if (interrupt) { radio.queue = []; radio.until = game.real; sound.hush(); } for (const line of lines) sound.loadVoice(line[2]); radio.queue.push(...lines); }
+function say(lines, interrupt) { if (interrupt) { radio.queue = []; radio.until = game.real; sound.hush(); } lines = lines.map(l => personal(l, state.name, state.man)); for (const line of lines) sound.loadVoice(line[2]); radio.queue.push(...lines); }
 const write = (id, text) => { const e = typeof id === 'string' ? $(id) : id; if (e.textContent !== text) e.textContent = text; };
 
 function handle(e) {
@@ -471,7 +539,8 @@ function handle(e) {
       ++state.cleared;
       game.level = state.level; // a new choice counts from the next vault
       save();
-      $('result').innerHTML = `<span class="rank">${RANKS[e.rank]}</span><h2>Vault ${e.vault} secured</h2><p>${safe(jobFor(e.vault).name)}, ${LEVELS[e.level].name}</p><dl><dt>Time</dt><dd>${time(e.seconds)}</dd><dt>Good time</dt><dd>${time(e.par)}</dd>${e.crew ? `<dt>Machines down</dt><dd>${e.sent} of ${e.crew}</dd>` : ''}<dt>Rewinds</dt><dd>${e.rewinds}</dd>${e.vault > 1 ? `<dt>All vaults</dt><dd>${game.total}</dd>` : ''}</dl><p class="gold">${e.score} POINTS${isBest ? '   NEW BEST' : ''}</p>${e.vault === CHAPTERS ? '<p style="margin-top:.8em">You finished the story. The vaults keep opening.</p>' : ''}`;
+      won = {vault: e.vault, level: e.level, seconds: e.seconds, rank: e.rank, score: e.score};
+      $('result').innerHTML = `<span class="rank">${RANKS[e.rank]}</span><h2>Vault ${e.vault} secured</h2><p>${safe(jobFor(e.vault).name)}, ${LEVELS[e.level].name}</p><dl><dt>Time</dt><dd>${time(e.seconds)}</dd><dt>Good time</dt><dd>${time(e.par)}</dd>${e.crew ? `<dt>Machines down</dt><dd>${e.sent} of ${e.crew}</dd>` : ''}<dt>Rewinds</dt><dd>${e.rewinds}</dd>${e.vault > 1 ? `<dt>All vaults</dt><dd>${game.total}</dd>` : ''}</dl><p class="gold">${e.score} POINTS${isBest ? '   NEW BEST' : ''}</p>${e.vault === CHAPTERS ? '<p style="margin-top:.8em">You finished the story. The vaults keep opening.</p>' : ''}<button>${touch.used ? 'SHARE' : usingPad ? '[D-pad right]&nbsp; Share' : '[T]&nbsp; Share'}</button>`;
       resultUntil = game.real + 9;
       break;
     }
@@ -643,10 +712,16 @@ function drawHud() {
     write(head, `${L.title}   ${game.lesson + 1} / ${LESSONS.length}`);
     write(body, (game.explorer && L.plain) || (touch.used && L.touch) || (usingPad && L.pad) || L.keys);
   }
+  sound.man = state.man;
+  if (taught.step !== game.lesson) {
+    taught = {step: game.lesson, since: game.real, said: !TEACH[game.lesson] || !TEACH[game.lesson][2]};
+    if (!taught.said) sound.loadVoice(TEACH[game.lesson][2]);
+  }
+  if (!taught.said && !radio.queue.length && game.real > radio.until + 0.6 && game.real > taught.since + TEACH_AFTER) { taught.said = true; radio.queue.push(TEACH[game.lesson]); }
   if (game.real > radio.until && (!radio.queue.length || sound.voiceReady(radio.queue[0][2]) || game.real > radio.until + VOICE_WAIT)) {
     const next = radio.queue.shift();
     $('radio').classList.toggle('show', !!next && state.subtitles);
-    if (next) { $('radio').classList.remove('WICK', 'EMBER', 'ELDER'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0]); write($('radio').lastElementChild, next[1]); const spoken = sound.speak(next[2]); radio.until = game.real + (spoken ? spoken + 0.5 : 1.6 + next[1].length * 0.052); }
+    if (next) { $('radio').classList.remove('WICK', 'HERO', 'ELDER'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0] === 'HERO' ? state.name.toUpperCase() : next[0]); write($('radio').lastElementChild, next[1]); const spoken = sound.speak(next[2]); radio.until = game.real + (spoken ? spoken + 0.5 : 1.6 + next[1].length * 0.052); }
   }
   drawMap();
 }

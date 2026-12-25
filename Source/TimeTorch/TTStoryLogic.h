@@ -572,6 +572,27 @@ namespace TTStory
 		return T[(int)S];
 	}
 
+	/** What Wick says to a step, for every kind of control and with or without machines. Empty: another radio line covers it. */
+	inline const Line& SpokenFor(Lesson S)
+	{
+		static const Line L[(int)Lesson::Done + 1] = {
+			{"Teach1", "WICK", "Take a look around first. The gold marker is where you are going."},
+			{"Teach2", "WICK", "Now walk a few steps. Easy does it."},
+			{"Teach3", "WICK", "Faster. That hour will not wait for you."},
+			{"Teach4", "WICK", "Light the torch for a second. The world slows down, and you hardly do."},
+			{"Teach5", "WICK", "It is a long way north. Borrow one of the parked cars."},
+			{"Teach6", "WICK", "Nice and steady. And mind the people."},
+			{"Teach7", "WICK", "Follow the gold marker to the maze, and leave the car outside."},
+			{"Teach8", "WICK", "Those machines at the gate do not talk. Raise your weapon and take aim."},
+			{"Teach9", "WICK", "That is the gate. The clock starts when you walk in."},
+			{"Teach10", "WICK", "See the beam of light? The coin is right under it."},
+			{"", "", ""}, {"", "", ""}};
+		return L[(int)S];
+	}
+
+	/** Seconds a step has to last before Wick talks about it: what is done at once needs no words. */
+	constexpr double SpokenAfter = 0.8;
+
 	/** What the player did since the current step began (distances in cm, times in seconds). */
 	struct Deeds
 	{

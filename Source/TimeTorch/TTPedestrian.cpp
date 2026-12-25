@@ -107,7 +107,7 @@ void ATTPedestrian::Panic(const FVector& Source, float Seconds)
 	}
 	if (ATTEffects* FX = State != ETTPedState::Flee ? ATTEffects::Get(this) : nullptr)
 	{
-		FX->Call(TEXT("C_Fear"), 4, GetActorLocation(), 7.f);
+		FX->Call(TEXT("C_Fear"), 16, GetActorLocation(), 7.f);
 	}
 	FleeFrom = Source;
 	State = ETTPedState::Flee;

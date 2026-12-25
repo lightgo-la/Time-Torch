@@ -326,7 +326,9 @@ export class Traffic {
     if (hit) want = Math.min(want, Math.max(0, hit.d - 3));
     if (c.back > 0) { c.back -= dt; c.throttle = -0.8; c.wheel = -steer; return; }
     if (!c.waits && (want > 3 || hit) && Math.abs(speed) < 0.6) {
+      const p = this.game.player, before = c.stuck;
       c.stuck += dt;
+      if (before < 2 && c.stuck >= 2 && hit && !c.police && hit.who === (p.car || p) && this.time >= (this.nextHorn || 0)) { this.nextHorn = this.time + 5; this.game.tell('horn', {x: c.x, y: c.y}); }
       if ((!hit && c.stuck > 2.5) || c.stuck > 9) { c.back = 1.6; if (!hit) c.stuck = 0; }
     } else if (Math.abs(speed) > 2) c.stuck = 0;
     c.throttle = throttleFor(want, speed);

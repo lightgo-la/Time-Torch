@@ -18,6 +18,7 @@
 #include "TTGameMode.h"
 #include "TTMazeMission.h"
 #include "TTPlayerController.h"
+#include "TTProfile.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
 #include "TTTrafficManager.h"
@@ -73,7 +74,25 @@ ATTPlayerCharacter::ATTPlayerCharacter()
 void ATTPlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const UTTProfile* Profile = GM && GM->Story ? GM->Story->GetProfile() : nullptr;
+	SetHero(Profile && Profile->bMan);
 	UpdateGunVisual();
+}
+
+void ATTPlayerCharacter::SetHero(bool bMan)
+{
+	if (IsMan() == bMan)
+	{
+		return;
+	}
+	BodyType = bMan ? 0 : 1;
+	HeadName = bMan ? TEXT("M1") : TEXT("F1");
+	DressBody();
+	UpdateGunVisual();
+	// While the game waits behind the menu nothing else would move the new body out of its first pose.
+	GetMesh()->TickAnimation(0.f, false);
+	GetMesh()->RefreshBoneTransforms();
 }
 
 APlayerController* ATTPlayerCharacter::GetOwningPlayerController() const
@@ -561,6 +580,10 @@ void ATTPlayerCharacter::EnterVehicle(ATTVehicle* Vehicle)
 	AttachToActor(Vehicle, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 
 	Vehicle->SetPlayerDriver(this);
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(TEXT("S_Door"), Vehicle->GetActorLocation(), 0.7f);
+	}
 	PC->Possess(Vehicle);
 	PC->SetControlRotation(FRotator(-12.f, Vehicle->GetActorRotation().Yaw, 0.f));
 
@@ -593,6 +616,10 @@ void ATTPlayerCharacter::ExitVehicle()
 
 	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
 	Vehicle->SetPlayerDriver(nullptr);
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(TEXT("S_Door"), Vehicle->GetActorLocation(), 0.7f);
+	}
 	CurrentVehicle.Reset();
 	DrivingController.Reset();
 

@@ -34,14 +34,16 @@ UTTProfile* UTTProfile::LoadOrCreate()
 		const FCulturePtr System = FInternationalization::Get().GetCulture(FPlatformMisc::GetDefaultLocale());
 		P->Country = System.IsValid() ? System->GetRegion() : FString();
 	}
+	P->SetHeroName(P->HeroName);
 	if (bSkip)
 	{
+		P->bHeroChosen = true;
 		P->SetAudience(TTStory::Audience::OldEnough);
 		P->bTutorialDone = true;
 	}
 	else if (P->bAskAge)
 	{
-		P->SetAudience(TTStory::Audience::Unknown);
+		P->ForgetPlayer();
 	}
 	// A damaged or edited file must not break the game.
 	P->Audience = FMath::Min<uint8>(P->Audience, 2);
@@ -72,6 +74,27 @@ UTTProfile* UTTProfile::LoadOrCreate()
 		Best = FMath::Min<uint8>(Best, 4);
 	}
 	return P;
+}
+
+void UTTProfile::ForgetPlayer()
+{
+	SetAudience(TTStory::Audience::Unknown);
+	bMan = bHeroChosen = false;
+	HeroName = TTHero::DefaultName;
+}
+
+void UTTProfile::SetHeroName(const FString& Name)
+{
+	std::u32string Raw;
+	for (const TCHAR C : Name)
+	{
+		Raw += static_cast<char32_t>(C);
+	}
+	HeroName.Reset();
+	for (const char32_t C : TTHero::Clean(Raw))
+	{
+		HeroName += static_cast<TCHAR>(C);
+	}
 }
 
 void UTTProfile::Save() const

@@ -3,6 +3,8 @@
 #include "../../Source/TimeTorch/TTCoreLogic.h"
 #include "../../Source/TimeTorch/TTMazeLogic.h"
 #include "../../Source/TimeTorch/TTQuestLogic.h"
+#include "../../Source/TimeTorch/TTHeroLogic.h"
+#include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 
 #include <cstdio>
@@ -834,6 +836,92 @@ static void TestHeist()
 	CHECK(H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Answer(true) == Event::None && H.Leave() == Event::Lost, "going down loses it");
 }
 
+static void TestSpokenLessons()
+{
+	using namespace TTStory;
+	std::vector<std::string> Ids;
+	for (int K = 0; K <= (int)Lesson::Done; ++K)
+	{
+		const Line& L = SpokenFor((Lesson)K);
+		const std::string Id = L.Id, Text = L.Text;
+		CHECK(Id.empty() == Text.empty() && (Id.empty() || std::string(L.Speaker) == "WICK"), "Wick teaches");
+		CHECK(Text.find('[') == std::string::npos && Text.find("mouse") == std::string::npos && Text.find("Ember") == std::string::npos, "no keys and no name: right for everybody");
+		if (!Id.empty()) CHECK(std::find(Ids.begin(), Ids.end(), Id) == Ids.end(), "its own recording");
+		Ids.push_back(Id);
+	}
+	CHECK(Ids.back().empty() && !Ids.front().empty(), "from the first step on, and quiet at the end");
+}
+
+static void TestHero()
+{
+	using namespace TTHero;
+	auto Korean = [](const char* Keys) { std::u32string N; for (; *Keys; ++Keys) TypeKorean(N, (char)std::tolower(*Keys), std::isupper((unsigned char)*Keys) != 0); return N; };
+	CHECK(Korean("alswns") == U"\uBBFC\uC900", "syllables, a consonant that closes");
+	CHECK(Korean("wldnjs") == U"\uC9C0\uC6D0", "a joined vowel");
+	CHECK(Korean("rkqtdl") == U"\uAC12\uC774", "a joined ending");
+	CHECK(Korean("rkqtl") == U"\uAC11\uC2DC", "a joined ending opens again");
+	CHECK(Korean("Rkcl") == U"\uAE4C\uCE58" && Korean("dPfls") == U"\uC608\uB9B0" && Korean("dkEk") == U"\uC544\uB530", "keys with shift");
+	CHECK(Korean("rr") == U"\u3131\u3131" && Korean("kl") == U"\u314F\u3163" && Korean("hk") == U"\u3158", "letters without a syllable");
+	// Every syllable can be typed, and taken back key by key.
+	const char* Starts[19] = {"r", "R", "s", "e", "E", "f", "a", "q", "Q", "t", "T", "d", "w", "W", "c", "z", "x", "v", "g"};
+	const char* Vowels[21] = {"k", "o", "i", "O", "j", "p", "u", "P", "h", "hk", "ho", "hl", "y", "n", "nj", "np", "nl", "b", "m", "ml", "l"};
+	const char* Ends[28] = {"", "r", "R", "rt", "s", "sw", "sg", "e", "f", "fr", "fa", "fq", "ft", "fx", "fv", "fg", "a", "q", "qt", "t", "T", "d", "w", "c", "z", "x", "v", "g"};
+	for (int S = 0; S < 19; ++S)
+		for (int V = 0; V < 21; ++V)
+			for (int E = 0; E < 28; ++E)
+			{
+				const std::string Keys = std::string(Starts[S]) + Vowels[V] + Ends[E];
+				std::u32string N = Korean(Keys.c_str());
+				CHECK(N.size() == 1 && N[0] == 0xAC00 + (char32_t)((S * 21 + V) * 28 + E), Keys.c_str());
+				for (size_t K = 0; K < Keys.size(); ++K) Erase(N);
+				CHECK(N.empty(), "taken back");
+			}
+	std::u32string N;
+	for (const char C : std::string("anna-lee kim ok")) TypeLatin(N, C, false);
+	CHECK(N == U"Anna-Lee Kim", "capitals and the longest name");
+	for (int K = 0; K < 40; ++K) TypeKorean(N, "rksk"[K % 4], false);
+	CHECK((int)N.size() == LongestName, "Korean does not get longer either");
+	Erase(N); Erase(N); Erase(N); Erase(N);
+	CHECK(N == U"Anna-Lee", "erase");
+	Erase(N = U"");
+	CHECK(Clean(U"") == U"Ember" && Clean(U"  \u202E \n") == U"Ember" && Clean(U"  A   b ") == U"A b" && Clean(U"abcdefghijklmnop") == U"abcdefghijkl" && Clean(U"abcdefghijk mn") == U"abcdefghijk", "clean names");
+	for (const char* P : Names) CHECK(std::string(P).size() <= (size_t)LongestName, "suggested names");
+	CHECK(std::string(Names[0]) == DefaultName, "the default is suggested first");
+	int Named = 0;
+	for (int M = 0; M < (int)TTStory::Moment::Count; ++M)
+		for (int V = 1; V <= TTStory::Chapters + 1; ++V)
+			for (int T = 0; T < TTStory::Turns; ++T)
+				for (const TTStory::Line& L : TTStory::Lines((TTStory::Moment)M, V, false, T))
+				{
+					const std::string Text = L.Text, Who = L.Speaker;
+					const bool bNamed = Text.find("Ember") != std::string::npos;
+					Named += bNamed;
+					CHECK(Text.find("Ember") == Text.rfind("Ember"), "at most once in a line");
+					CHECK(Say(L, "Ember", false).Id == L.Id && Say(L, "Ember", false).Text == Text, "Ember is as recorded first");
+					CHECK(Say(L, "Ember", true).Id == std::string(L.Id) + (Who == "WICK" ? "" : "_M"), "a man speaks as a man");
+					const Spoken S = Say(L, "Zoe", true);
+					CHECK(S.Text.find("Ember") == std::string::npos && (S.Text.find("Zoe") != std::string::npos) == bNamed, "the subtitle has the name");
+					CHECK(S.Id == std::string(L.Id) + (Who == "WICK" ? (bNamed ? "_N" : "") : bNamed ? "_MN" : "_M"), "the take without the name");
+				}
+	CHECK(Named > 5, "somebody says the name");
+}
+
+static void TestShare()
+{
+	using namespace TTShare;
+	const std::string T = Text(3, 5, 102.9, TTStory::Rank::S, 2350);
+	CHECK(T == "I brought the coin out of vault 3 in 1:42 on NORMAL 1: rank S, 2350 points. Can you beat that? #TimeTorch", T.c_str());
+	CHECK(Text(999, 24, 3599.0, TTStory::Rank::S, 9999999).size() + 24 <= 280, "fits into one post, with the link");
+	CHECK(Encode("a b&c#d?=%/\xEA\xB0\x80") == "a%20b%26c%23d%3F%3D%25%2F%EA%B0%80", "nothing breaks the address");
+	for (const Site& S : Sites)
+	{
+		const std::string L = Link(S, T);
+		CHECK(L.rfind("https://", 0) == 0 && L.find(' ') == std::string::npos && L.find('#') == std::string::npos && L.find(Encode(Page)) != std::string::npos, "a safe address with the game in it");
+		CHECK((L.find(Encode(T)) != std::string::npos) == (S.TextKey != nullptr), "the text, where the network takes one");
+	}
+	CHECK(MayPost(TTStory::Audience::OldEnough) && !MayPost(TTStory::Audience::Unknown), "networks only for who is old enough");
+}
+
 int main()
 {
 	std::printf("Time Torch offline logic tests\n");
@@ -841,6 +929,9 @@ int main()
 	TestWanted();
 	TestSpread();
 	TestHeist();
+	TestSpokenLessons();
+	TestHero();
+	TestShare();
 	TestSteering();
 	TestMaze();
 	TestLevelMazes();

@@ -75,6 +75,8 @@ protected:
 	virtual bool IsProtected() const { return false; }
 	virtual void OnGotUp() {}
 
+	/** Body, clothes, head and gun; call it again after BodyType or HeadName changed. */
+	void DressBody();
 	void ApplyColors();
 	void SetGun(ETTGunLook Look);
 	/** Cap in the given colour; a negative alpha hides it. */
