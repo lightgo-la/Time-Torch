@@ -169,9 +169,9 @@ void FTTMenu::Build()
 			});
 			if (P->bRoyale)
 			{
-				Value(CrowdLabel(), FString::FromInt(P->RoyaleCrowd), [P](int32)
+				Value(CrowdLabel(), FString::FromInt(P->RoyaleCrowd), [P](int32 D)
 				{
-					P->RoyaleCrowd = P->RoyaleCrowd == TTRoyale::SmallCrowd ? TTRoyale::LargeCrowd : TTRoyale::SmallCrowd;
+					P->RoyaleCrowd = TTRoyale::NextCrowd(P->RoyaleCrowd, D);
 				});
 			}
 		}

@@ -47,7 +47,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 - **Share a result**: after a vault, make a picture of it and open a post on X, Threads or Facebook with the text filled in. The game posts nothing by itself.
 - **Three game modes**: the heist, and two more in the same city, each on all 25 levels.
   - **Zombies**: the clock has stopped and the city has fallen asleep on its feet. A horde without weapons comes to noise and to the light of the torch.
-  - **Battle royale**: you against 50 or 100 armed machines that also fight each other. A ring of light closes; one life, find better weapons, be the last one standing.
+  - **Battle royale**: you against 50 to 500 armed machines that also fight each other. A ring of light closes, and the higher the level, the more cleverly they play. One life, no Time Torch: find better weapons, be the last one standing.
 - **Explorer mode** without weapons, guard machines or police. Younger players always get it ([age rating](docs/AGE_RATING.md)).
 
 > **Flashing lights:** muzzle flashes and police lights can trigger seizures in people with photosensitive epilepsy.

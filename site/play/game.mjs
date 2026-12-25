@@ -7,6 +7,7 @@ import {Traffic} from './traffic.mjs';
 import {Heist} from './heist.mjs';
 import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
+import {ROYALE} from './data.mjs';
 import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt} from './city.mjs';
 
 const {WEAPONS, ROBBERS, ZOMBIES} = R;
@@ -199,7 +200,10 @@ export class Game {
     const p = this.player, playing = !p.dead && this.respawn <= 0;
     this.real += dt;
     this.torch.refillScale = R.LEVELS[this.level].refill;
-    if (this.torch.update(dt, !!input.torch && playing)) this.tell(this.torch.lit ? 'torchOn' : 'torchOff');
+    const burns = !this.royale || ROYALE.torch;
+    if (!burns && input.torch && !this.asked && playing) this.say('NO TIME TORCH IN BATTLE ROYALE', 1.5);
+    this.asked = !!input.torch;
+    if (this.torch.update(dt, !!input.torch && playing && burns)) this.tell(this.torch.lit ? 'torchOn' : 'torchOff');
     this.glow = this.torch.lit ? Math.min(1, this.glow + 5 * dt) : Math.max(0, this.glow - 5 * dt);
     const world = dt * (1 + (R.WORLD_LIT - 1) * this.glow), own = dt * (1 + (R.PLAYER_LIT - 1) * this.glow);
     this.time += world;

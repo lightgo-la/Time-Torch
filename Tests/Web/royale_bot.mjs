@@ -3,7 +3,7 @@ import {Game} from '../../site/play/game.mjs';
 import {cornerLine, nearestLine} from '../../site/play/royale.mjs';
 import {CX} from '../../site/play/city.mjs';
 
-/** skill 0 to 1: how fast and how well it aims, and if it uses the torch. Returns {game, events, seconds}. */
+/** skill 0 to 1: how fast and how well it aims. Returns {game, events, seconds}. */
 export function playRoyale({level, rivals, seed, skill = 0.6, limit = 900, each = null}) {
   const game = new Game({level, rivals, seed, place: 'city', lesson: 99}), p = game.player, events = [], dt = 1 / 40, at = k => cornerLine(k) / 100;
   const input = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1};
@@ -25,13 +25,12 @@ export function playRoyale({level, rivals, seed, skill = 0.6, limit = 900, each 
       if (late || inside(a, b)) { i = a; j = b; }
     }
     const walk = Math.atan2(at(j) - p.y, at(i) + CX - p.x);
-    input.fire = input.aim = input.torch = false;
+    input.fire = input.aim = false;
     if (foe && !foe.dead) {
       const c = game.cam, dx = foe.x - c.x, dy = foe.y - c.y;
       input.yaw = Math.atan2(dy, dx) + off[0];
       input.pitch = Math.atan2(1.1 * foe.size - c.z, Math.hypot(dx, dy)) + off[1];
       input.aim = t - since > 0.2;
-      input.torch = skill > 0.3 && foe.hunting;
       input.fire = t - since > 0.7 - 0.45 * skill && t * 10 % 2 < 1;
     } else { input.yaw = walk; input.pitch = -0.05; }
     input.sprint = !foe || late;

@@ -251,7 +251,12 @@ void ATTStoryDirector::UpdateTorch(float RealSeconds)
 	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
 	ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
 	const bool bCan = bStarted && PC && Player && !Player->IsDead() && !GM->IsPlayerRespawning();
-	const bool bWanted = bCan && (PC->IsInputKeyDown(EKeys::Q) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Right));
+	const bool bBurns = !IsRoyale() || TTRoyale::bTorchBurns;
+	if (bCan && !bBurns && (PC->WasInputKeyJustPressed(EKeys::Q) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Right)))
+	{
+		GM->ShowMessage(TEXT("NO TIME TORCH IN BATTLE ROYALE"), 1.5f);
+	}
+	const bool bWanted = bCan && bBurns && (PC->IsInputKeyDown(EKeys::Q) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Right));
 	Torch.RefillScale = GM && GM->Mission ? TTStory::LevelFor(GM->Mission->GetLevel()).Refill : 1.0;
 	if (Torch.Update(RealSeconds, bWanted) && GM && GM->Effects)
 	{
@@ -461,11 +466,11 @@ void ATTStoryDirector::OnMatchOver(int32 Place, int32 Crowd, int32 Out, int32 Le
 	Result.Score = TTRoyale::ScoreFor(Place, Crowd, Out, Level);
 	ResultLeft = 30.f; // until the menu opens
 	const int32 Slot = Profile->RoyaleSlot(Crowd, Level);
-	if (Profile->RoyaleScores.IsValidIndex(Slot) && Profile->RoyalePlaces.IsValidIndex(Slot))
+	if (Profile->RoyaleScores.IsValidIndex(Slot) && Profile->RoyaleBest.IsValidIndex(Slot))
 	{
 		Result.bBestScore = Result.Score > Profile->RoyaleScores[Slot];
 		Profile->RoyaleScores[Slot] = FMath::Max(Profile->RoyaleScores[Slot], Result.Score);
-		uint8& Best = Profile->RoyalePlaces[Slot];
+		int32& Best = Profile->RoyaleBest[Slot];
 		Best = static_cast<uint8>(Best == 0 ? Place : FMath::Min<int32>(Best, Place));
 	}
 	Profile->TotalScore += Result.Score;

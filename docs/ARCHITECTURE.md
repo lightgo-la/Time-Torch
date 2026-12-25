@@ -39,11 +39,11 @@ instead of behind them. Only a few may shoot at the same time (`TTMazeMission::C
 (`IsZombies()`, `IsRoyale()`, `IsCityEmpty()`) and clear or fill the streets; the vault stays shut during a battle royale.
 Explorer mode comes before all of them.
 
-**The battle royale is a simulation without the engine.** `TTRoyale::Match` moves all 50 or 100 rivals along the pavements, lets them see, choose
+**The battle royale is a simulation without the engine.** `TTRoyale::Match` moves all 50 to 500 rivals along the pavements, lets them see, choose
 a target, shoot and fall, and closes the ring, in steps of 0.1 s. `ATTRoyale` gives a body (`ATTRival`) only to the nearest 26 within
 110 m. A body walks by the physics of the engine and reports its place and what it really sees back to the rules; all the others exist as
 numbers. Shots between rivals are decided by the rules, shots at the player by the world. How fast the rivals beat each other follows a
-plan, so no match ends at once and none takes forever. The browser runs a port of the same class, and `Tests/Web/royale.test.mjs` compares 14 whole
+plan, so no match ends at once and none takes forever. The browser runs a port of the same class, and `Tests/Web/royale.test.mjs` compares 42 whole
 matches step by step.
 
 **The maze** is made by `TTMaze::Generate` from a seed, a size, the share of side ways and the share of walls opened again. The gate is

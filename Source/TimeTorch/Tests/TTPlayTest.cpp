@@ -1124,7 +1124,9 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("BATTLE ROYALE the third, without a crew in the vault"), Who->IsRoyale() && !Who->IsZombies() && Robbers() == 0 && PC->Menu.Items[0].Label == TEXT("START THE MATCH"), PC->Menu.Items[0].Label);
 		Choose(FTTMenu::CrowdLabel());
 		Tap(EKeys::Right);
-		S->Check(TEXT("50 or 100 rivals"), Who->RoyaleCrowd == 100, FString::FromInt(Who->RoyaleCrowd));
+		S->Check(TEXT("50, 100, 150, 200, 300 or 500 rivals"), Who->RoyaleCrowd == 100, FString::FromInt(Who->RoyaleCrowd));
+		for (int32 K = 0; K < 4; ++K) Tap(EKeys::Right);
+		S->Check(TEXT("500 is the most"), Who->RoyaleCrowd == 500, FString::FromInt(Who->RoyaleCrowd));
 	});
 	Shot(TEXT("r0_title"));
 	Do(TEXT("back to the heist"), 0.2f, nullptr, [=]()
@@ -1500,18 +1502,22 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 		const TTRoyale::Match& M = Royale->GetMatch();
 		S->Check(TEXT("100 rivals and nobody else"), Royale->IsRunning() && M.Alive == 100 && Others() == 0 && Driving() == 0 && S->CountPeds() == 0, FString::Printf(TEXT("%d left, %d machines, %d cars, %d people"), M.Alive, Others(), Driving(), S->CountPeds()));
 		S->Check(TEXT("daylight, no police, the vault is shut"), !S->GM->Environment->IsNight() && S->GM->Mission->GetGoals(FVector::ZeroVector).Num() <= 1 && !S->GM->Heist->IsOffered(), FString());
+		S->Check(TEXT("no Time Torch"), S->GM->Story->GetTorchGlow() == 0.f && !S->GM->Story->GetTorch().bLit, FString());
 		S->Check(TEXT("one pistol"), S->Player()->OwnsWeapon(TTWeapons::Weapon::Pistol) && !S->Player()->OwnsWeapon(TTWeapons::Weapon::SMG), FString());
 		S->Check(TEXT("on the ground at the start"), FVector::Dist2D(S->Player()->GetActorLocation(), TT::ToVector(M.PlayerAt)) < 200.f && S->Player()->GetActorLocation().Z < 160.f, S->Player()->GetActorLocation().ToString());
 		int32 Things = 0;
 		for (TActorIterator<ATTPickup> It(S->World); It; ++It) ++Things;
 		S->Check(TEXT("weapons lie around"), Things >= TTRoyale::SuppliesFor(M.Level, 100) - 3, FString::FromInt(Things));
 		S->Check(TEXT("who is near has a body"), Royale->CountBodies() > 0 && Royale->CountBodies() <= TTRoyale::MostBodies, FString::FromInt(Royale->CountBodies()));
+		S->Key(EKeys::Q, IE_Pressed); // held while they walk
 		N->At.Reset();
 		for (const TTRoyale::Rival& R : M.Rivals) N->At.Add(TT::ToVector(R.At));
 	});
 	Shot(TEXT("r1_start"));
 	Do(TEXT("they walk"), 9.f, nullptr, [=]()
 	{
+		S->Check(TEXT("the torch does not burn, the world runs on"), !S->GM->Story->GetTorch().bLit && S->GM->Story->GetTorchGlow() == 0.f && UGameplayStatics::GetGlobalTimeDilation(S->World) == 1.f, FString());
+		S->Key(EKeys::Q, IE_Released);
 		int32 Moved = 0, Bodies = 0, Gone = 0;
 		for (const TTRoyale::Rival& R : Royale->GetMatch().Rivals)
 		{
@@ -1602,7 +1608,7 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 		const FTTResult* R = S->GM->Story->GetResult();
 		S->Check(TEXT("the last one standing has won"), Royale->IsOver() && R && R->bRoyale && R->Place == 1 && R->Rank == TTStory::Rank::S && R->Score > 0, R ? R->Title() : FString());
 		const int32 Slot = Who->RoyaleSlot(100, Royale->GetMatch().Level);
-		S->Check(TEXT("the best result is kept, the heist is not touched"), Who->RoyalePlaces[Slot] == 1 && R && Who->RoyaleScores[Slot] == R->Score && Who->BestScore == 0, FString());
+		S->Check(TEXT("the best result is kept, the heist is not touched"), Who->RoyaleBest[Slot] == 1 && R && Who->RoyaleScores[Slot] == R->Score && Who->BestScore == 0, FString());
 		S->Check(TEXT("the result can be shared"), S->GM->Story->GetShareable() && FString(UTF8_TO_TCHAR(R->ShareWords().c_str())).StartsWith(TEXT("I was the last one standing out of 101 in the battle royale on ")), R ? FString(UTF8_TO_TCHAR(R->ShareWords().c_str())) : FString());
 	});
 	Shot(TEXT("r5_won"));

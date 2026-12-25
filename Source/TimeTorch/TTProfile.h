@@ -39,11 +39,12 @@ public:
 	bool IsZombies() const { return bZombies && !IsExplorer(); }
 	UPROPERTY() bool bRoyale = false;
 	bool IsRoyale() const { return bRoyale && !IsExplorer(); }
-	UPROPERTY() uint8 RoyaleCrowd = TTRoyale::SmallCrowd;
+	UPROPERTY() int32 RoyaleCrowd = TTRoyale::SmallCrowd;
 	/** Best results of the battle royale: every level with 50 rivals, then every level with 100. Place 0 = not played. */
-	UPROPERTY() TArray<uint8> RoyalePlaces;
+	UPROPERTY() TArray<int32> RoyaleBest;
+	UPROPERTY() TArray<uint8> RoyalePlaces; // of 1.0.7, when nobody could be 256th
 	UPROPERTY() TArray<int32> RoyaleScores;
-	int32 RoyaleSlot(int32 Crowd, int32 AtLevel) const { return (Crowd == TTRoyale::LargeCrowd ? TTStory::LevelCount : 0) + AtLevel; }
+	int32 RoyaleSlot(int32 Crowd, int32 AtLevel) const { return TTRoyale::CrowdIndex(Crowd) * TTStory::LevelCount + AtLevel; }
 
 	/** The player: asked once, stays on this computer. */
 	UPROPERTY() bool bMan = false;

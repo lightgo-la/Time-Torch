@@ -1,5 +1,5 @@
 // The mode BATTLE ROYALE: the whole match without Unreal, shared with the tests and ported to the browser (site/play/royale.mjs).
-// 50 or 100 machines in the city, each against all others and against the player. A ring of light closes; who stands last has won.
+// 50 to 500 machines in the city, each against all others and against the player. A ring of light closes; who stands last has won.
 // The rules move everybody. Whoever is near the player gets a body from the edition, which then reports its place back (Rival::bHeld).
 // Only sums, products and square roots, so that both editions play exactly the same match from the same seed.
 #pragma once
@@ -18,9 +18,17 @@ namespace TTRoyale
 	using TTWeapons::RobberType;
 	using TTWeapons::Weapon;
 
-	constexpr int SmallCrowd = 50, LargeCrowd = 100;
+	constexpr int CrowdCount = 6, Crowds[CrowdCount] = {50, 100, 150, 200, 300, 500};
+	constexpr int SmallCrowd = Crowds[0], LargestCrowd = Crowds[CrowdCount - 1];
+	constexpr int CrowdAt(int Index) { return Crowds[Index]; }
+	constexpr int CrowdIndex(int Crowd)
+	{
+		for (int K = 0; K < CrowdCount; ++K) if (Crowds[K] == Crowd) return K;
+		return 0;
+	}
 	/** What the menu stored; anything unknown is the small one. */
-	constexpr int CrowdFor(int Setting) { return Setting == LargeCrowd ? LargeCrowd : SmallCrowd; }
+	constexpr int CrowdFor(int Setting) { return Crowds[CrowdIndex(Setting)]; }
+	constexpr int NextCrowd(int Crowd, int By) { return CrowdAt((CrowdIndex(Crowd) + (By < 0 ? CrowdCount - 1 : 1)) % CrowdCount); }
 
 	constexpr int Nobody = -1, Player = -2, TheRing = -3;
 	constexpr double Beat = 0.1;       // seconds of one step of the match
@@ -87,7 +95,11 @@ namespace TTRoyale
 		return All[std::max(0, std::min(Stages - 1, K))];
 	}
 	/** A large crowd needs more time. */
-	constexpr double TimeScale(int Crowd) { return Crowd == LargeCrowd ? 1.3 : 1.0; }
+	inline double TimeScale(int Crowd)
+	{
+		constexpr double Longer[CrowdCount] = {1.0, 1.3, 1.5, 1.7, 2.0, 2.3};
+		return Longer[CrowdIndex(Crowd)];
+	}
 	inline double RingSeconds(int Crowd)
 	{
 		double Sum = 0.0;
@@ -143,13 +155,22 @@ namespace TTRoyale
 		double PlayerWeight; // distance to the player counts so much more (or less) than to another machine
 		double Truce;        // seconds at the start in which nobody shoots
 		double Hearing;      // cm, how far a shot of the player is heard
+		// How they behave. 0 = they do not do that yet.
+		double Stroll, Rest; // cm/s when nothing happens, and the longest stop at a corner in seconds
+		bool bEarly;         // leaves for the next circle at once, not only when the ring starts to close
+		double Dodge;        // cm/s to the side while it shoots
+		double Flee;         // share of its health below which it runs from a fight
+		double Follow;       // cm, how far the shots of the others bring it
+		double Weakest;      // how much it prefers whoever is hurt
 	};
-	/** How they shoot, see and take is what the level says everywhere. New is how much they mind the player. */
+	/** How they shoot, see and take is what the level says everywhere. New is how much they mind the player, and what they know about such a match. */
 	inline Skill SkillFor(int LevelIndex)
 	{
 		const int L = std::max(0, std::min(TTStory::LevelCount - 1, LevelIndex));
 		const TTStory::Difficulty D = TTStory::ForVault(1, L);
-		return {D.Accuracy, D.Reaction, D.Damage, D.Health, D.Speed, D.Cadence, D.Sight, D.Size, D.Shooters, 1.5 - 0.045 * L, 14.0 - 0.25 * L, 2000.0 + 75.0 * L};
+		return {D.Accuracy, D.Reaction, D.Damage, D.Health, D.Speed, D.Cadence, D.Sight, D.Size, D.Shooters, 1.5 - 0.045 * L, 14.0 - 0.25 * L, 2000.0 + 75.0 * L,
+			200.0 + 5.0 * L, 4.5 - 0.15 * L, L >= TTStory::StepsPerTier, L >= TTStory::StepsPerTier ? 120.0 + 8.0 * L : 0.0, L >= TTStory::StepsPerTier ? 0.15 + 0.01 * L : 0.0,
+			L >= 2 * TTStory::StepsPerTier ? 2500.0 + 120.0 * L : 0.0, L >= 3 * TTStory::StepsPerTier ? 0.02 * L - 0.1 : 0.0};
 	}
 
 	/** Guards with a crown first, then a mix. The higher the level, the more of them have a rifle. */
@@ -169,7 +190,7 @@ namespace TTRoyale
 		int Amount;
 	};
 	/** Fewer on the harder levels, more for the large crowd. The first two lie near the player. */
-	inline int SuppliesFor(int LevelIndex, int Crowd) { return (34 - LevelIndex / 2) * (Crowd == LargeCrowd ? 4 : 3) / 3; }
+	inline int SuppliesFor(int LevelIndex, int Crowd) { return (34 - LevelIndex / 2) * (3 + CrowdIndex(Crowd)) / 3; }
 
 	/** Where the player begins: a corner of a pavement, not at the edge of the city. */
 	inline Vec2 StartFor(uint32_t Seed)
@@ -206,6 +227,7 @@ namespace TTRoyale
 		int BackI = 0, BackJ = 0;
 		int Target = Nobody;
 		double Wait = 0.0, NextShot = 0.0, HurtAt = -99.0, HeardUntil = -1.0;
+		double FleeUntil = -1.0, BraveUntil = -1.0; // runs from Heard; stays in a fight after that
 		Vec2 Heard;
 		int Rounds = 0;
 		int Out = 0;           // how many it has beaten
@@ -247,6 +269,7 @@ namespace TTRoyale
 		// Told by the edition before every step.
 		Vec2 PlayerAt;
 		bool bPlayerThere = true;
+		double PlayerHealth = 1.0; // share
 
 		void Begin(uint32_t Seed, int InCrowd, int InLevel, const Vec2& Start)
 		{
@@ -263,17 +286,20 @@ namespace TTRoyale
 			PlayerOut = Place = 0;
 			PlayerAt = Start;
 			bPlayerThere = true;
+			PlayerHealth = 1.0;
 			Beats = 0;
 			LastStage = -1;
 			const int FinalI = Rng.Range(5), FinalJ = Rng.Range(5);
 			Final = Vec2((FinalI - 2) * TTLogic::Pitch, (FinalJ - 2) * TTLogic::Pitch);
 			Circle = RingAt(0.0, Crowd, Final);
 
-			// Everybody at another corner, none next to the player.
+			// Everybody at another corner, none next to the player. When all are taken, the next round begins.
+			std::vector<int> All;
+			for (int K = 0; K < Corners * Corners; ++K) if ((Corner(K / Corners, K % Corners) - Start).Length() > 7000.0) All.push_back(K);
 			std::vector<int> Free;
-			for (int K = 0; K < Corners * Corners; ++K) if ((Corner(K / Corners, K % Corners) - Start).Length() > 7000.0) Free.push_back(K);
 			for (int N = 0; N < Crowd; ++N)
 			{
+				if (Free.empty()) Free = All;
 				const int Pick = Rng.Range((int)Free.size()), C = Free[Pick];
 				Free[Pick] = Free.back();
 				Free.pop_back();
@@ -315,7 +341,7 @@ namespace TTRoyale
 			if (R.Health > 0.0)
 			{
 				// Turns on whoever hits it.
-				if (By != TheRing && R.Target != By && (R.Target == Nobody || By == Player))
+				if (By != TheRing && R.FleeUntil < Time && R.Target != By && (R.Target == Nobody || By == Player))
 				{
 					if (R.Target == Nobody) R.NextShot = std::max(R.NextShot, Time + 0.5 * TTWeapons::Robber(R.Type).ReactionSeconds * Ability.Reaction);
 					R.Target = By;
@@ -351,7 +377,7 @@ namespace TTRoyale
 		void Noise(const Vec2& Where)
 		{
 			for (Rival& R : Rivals)
-				if (!R.bDead && R.Target == Nobody && (R.At - Where).Length() < Ability.Hearing)
+				if (!R.bDead && R.Target == Nobody && R.FleeUntil < Time && (R.At - Where).Length() < Ability.Hearing)
 				{
 					R.Heard = Where;
 					R.HeardUntil = Time + 12.0;
@@ -365,7 +391,7 @@ namespace TTRoyale
 			R.I = NearestLine(R.At.X);
 			R.J = NearestLine(R.At.Y);
 			R.Goal = Spot(R, R.I, R.J);
-			R.HeardUntil = -1.0;
+			R.HeardUntil = R.FleeUntil = -1.0;
 		}
 
 		bool IsOutside(const Vec2& Where) const { return (Where - Circle.Middle).Length() > Circle.Radius; }
@@ -423,12 +449,16 @@ namespace TTRoyale
 			}
 		}
 
+		/** Time to go: beginners wait until the ring is on its way. */
+		bool MustGo(const Vec2& Where) const { return (Where - Circle.NextMiddle).Length() > Circle.NextRadius && (Ability.bEarly || Circle.bCloses || IsOutside(Where)); }
+		static double RunOf(const Rival& R, const Skill& A) { return std::min(760.0, TTWeapons::Robber(R.Type).RunSpeed * A.Speed); }
+		double HealthOf(int Who) const { return Who == Player ? PlayerHealth : Rivals[Who].Health / Rivals[Who].MaxHealth; }
 		const Vec2& PlaceOf(int Who) const { return Who == Player ? PlayerAt : Rivals[Who].At; }
 
 		/** Whom it fights: the nearest one it can see. It keeps its target while nobody is much nearer. */
 		void Look(Rival& R)
 		{
-			if (Time < Ability.Truce) return;
+			if (Time < Ability.Truce || R.FleeUntil > Time) return;
 			const double Range = TTWeapons::Robber(R.Type).SightRange * Ability.Sight;
 			const int Before = R.Target;
 			double Least = 1e12;
@@ -437,7 +467,7 @@ namespace TTRoyale
 			{
 				const Vec2 To = PlaceOf(Who) - R.At;
 				const double D = To.Length();
-				const double Counts = D * Weight * (Who == Before ? 0.7 : 1.0);
+				const double Counts = D * Weight * (Who == Before ? 0.7 : 1.0) * (1.0 - Ability.Weakest * (1.0 - HealthOf(Who)));
 				if (D > Range || Counts >= Least) return;
 				// Behind its back it notices only who is near.
 				if (Who != Before && D > 700.0 && To.Dot(R.Face) < 0.2 * D) return;
@@ -464,6 +494,19 @@ namespace TTRoyale
 			const Vec2 To = PlaceOf(R.Target) - R.At;
 			const double D = To.Length();
 			if (D > 1.0) R.Face = To * (1.0 / D);
+			// Badly hurt: away from here, around the next corners. Once, then it stands its ground for a while. Blades do not know fear.
+			if (W.MagSize > 0 && D > 500.0 && R.Health < Ability.Flee * R.MaxHealth && R.BraveUntil < Time && !IsOutside(R.At))
+			{
+				R.Heard = PlaceOf(R.Target);
+				R.HeardUntil = -1.0;
+				R.FleeUntil = Time + 5.0;
+				R.BraveUntil = Time + 20.0;
+				R.Target = Nobody;
+				R.I = NearestLine(R.At.X);
+				R.J = NearestLine(R.At.Y);
+				Next(R, true);
+				return;
+			}
 			// Blades and shotguns close in, the others only until they can shoot. Out of the ring everybody runs.
 			const double Wanted = W.MagSize == 0 ? 110.0 : R.Type == RobberType::Shotgunner ? 600.0 : S.FireRange * 0.8;
 			R.Speed = 0.0;
@@ -478,6 +521,17 @@ namespace TTRoyale
 				R.Speed = S.RunSpeed * Ability.Speed;
 				R.I = NearestLine(R.At.X);
 				R.J = NearestLine(R.At.Y);
+			}
+			else if (W.MagSize > 0 && Ability.Dodge > 0.0)
+			{
+				// From side to side, but not into a house or out of the city.
+				const double Side = (Beats / 12 + R.Number) % 2 ? 200.0 : -200.0;
+				const Vec2 Step = R.At + Vec2(-R.Face.Y * Side, R.Face.X * Side);
+				if (Sees(Step, Step) && std::fabs(Step.X) < TTLogic::HalfExtent && std::fabs(Step.Y) < TTLogic::HalfExtent)
+				{
+					R.Goal = Step;
+					R.Speed = Ability.Dodge;
+				}
 			}
 			if (Time < R.NextShot || Time < Ability.Truce || D > std::max(W.MagSize ? S.FireRange : W.Range, 0.0)) return;
 			if (R.Target == Player && W.MagSize > 0 && !MayShoot(R.Number)) return;
@@ -499,6 +553,14 @@ namespace TTRoyale
 			for (int P = 0; P < W.Pellets; ++P) if (Rng.Unit() < Chance) Damage += W.Damage * S.DamageScale * Ability.Damage * 1.5;
 			const int Whom = R.Target;
 			Events.push_back({Event::Shot, R.Number, Whom, Damage > 0.0});
+			// The better ones know that who fights does not look around: every third of them comes.
+			if (Ability.Follow > 0.0)
+				for (Rival& O : Rivals)
+					if (!O.bDead && O.Target == Nobody && O.HeardUntil < Time && O.FleeUntil < Time && (O.Number + R.Number) % 3 == 0 && O.Number != Whom && (O.At - R.At).Length() < Ability.Follow)
+					{
+						O.Heard = R.At;
+						O.HeardUntil = Time + 8.0;
+					}
 			if (Damage > 0.0) Hurt(Whom, Damage, R.Number);
 		}
 
@@ -514,7 +576,7 @@ namespace TTRoyale
 
 		void Walk(Rival& R)
 		{
-			const bool bHurry = (R.At - Circle.NextMiddle).Length() > Circle.NextRadius || R.HeardUntil > Time;
+			const bool bHurry = MustGo(R.At) || R.HeardUntil > Time || R.FleeUntil > Time;
 			if (R.Wait > 0.0 && !bHurry)
 			{
 				R.Wait -= Beat;
@@ -526,20 +588,36 @@ namespace TTRoyale
 			if (D < 80.0)
 			{
 				R.Speed = 0.0;
-				if (!bHurry && Rng.Unit() < 0.3) { R.Wait = 0.5 + Rng.Unit() * 3.0; return; }
+				if (!bHurry && Rng.Unit() < 0.3) { R.Wait = 0.3 + Rng.Unit() * Ability.Rest; return; }
 				Next(R, bHurry);
 				return;
 			}
 			R.Face = To * (1.0 / D);
-			R.Speed = bHurry ? std::min(760.0, TTWeapons::Robber(R.Type).RunSpeed * Ability.Speed) : 240.0;
+			R.Speed = bHurry ? RunOf(R, Ability) : Ability.Stroll;
 		}
 
-		/** The next corner: into the next circle, towards a noise, or anywhere inside but not back. */
+		/** The next corner: into the next circle, away from who hurt it, towards a noise, or anywhere inside but not back. */
 		void Next(Rival& R, bool bHurry)
 		{
-			const bool bOut = (R.At - Circle.NextMiddle).Length() > Circle.NextRadius;
+			const bool bOut = MustGo(R.At);
 			int I = R.I, J = R.J;
-			if (bOut || R.HeardUntil > Time)
+			if (!bOut && R.FleeUntil > Time)
+			{
+				double Most = -1.0;
+				for (int W = 0; W < 4; ++W)
+				{
+					const int A = R.I + (W == 0) - (W == 1), B = R.J + (W == 2) - (W == 3);
+					if (A < 0 || B < 0 || A >= Corners || B >= Corners) continue;
+					// Out of sight counts most.
+					const Vec2 C = Corner(A, B);
+					const double Far = (C - R.Heard).Length() * (Sees(C, R.Heard) ? 1.0 : 2.0);
+					if (Far <= Most || (C - Circle.NextMiddle).Length() > Circle.NextRadius) continue;
+					Most = Far;
+					I = A;
+					J = B;
+				}
+			}
+			else if (bOut || R.HeardUntil > Time)
 			{
 				const Vec2 To = (bOut ? Circle.NextMiddle : R.Heard) - Corner(I, J);
 				const bool bAlongX = std::fabs(To.X) > 1000.0 && (std::fabs(To.Y) <= 1000.0 || Rng.Range(2) == 0);
@@ -566,11 +644,13 @@ namespace TTRoyale
 			R.I = I;
 			R.J = J;
 			R.Goal = Spot(R, I, J);
-			R.Speed = bHurry ? std::min(760.0, TTWeapons::Robber(R.Type).RunSpeed * Ability.Speed) : 240.0;
+			R.Speed = bHurry ? RunOf(R, Ability) : Ability.Stroll;
 		}
 	};
 
 	// ---- the result ----------------------------------------------------------------------------------------------------------
+	/** Nobody holds back the clock here: with a slower world for one of them it would be no even match. */
+	constexpr bool bTorchBurns = false;
 	/** S = the last one standing, A = among the best tenth, B = among the best third. */
 	inline TTStory::Rank RankFor(int Place, int Crowd)
 	{
@@ -580,12 +660,25 @@ namespace TTRoyale
 	inline int ScoreFor(int Place, int Crowd, int Out, int LevelIndex)
 	{
 		const int Base = 2000 * (Crowd + 1 - std::max(1, Place)) / Crowd + 100 * Out + (Place == 1 ? 1000 : 0);
-		return (int)(TTStory::LevelFor(LevelIndex).Score * (Crowd == LargeCrowd ? 1.5 : 1.0) * Base);
+		return (int)(TTStory::LevelFor(LevelIndex).Score * (1.0 + 0.5 * CrowdIndex(Crowd)) * Base);
 	}
 	inline std::string ShareText(int Place, int Crowd, int LevelIndex, int Out, const std::string& Clock, int Points)
 	{
 		const std::string All = std::to_string(Crowd + 1), Rest = std::string(" on ") + TTStory::LevelFor(LevelIndex).Name + ": " + std::to_string(Out) + " switched off, " + Clock + ", " + std::to_string(Points) + " points. Can you beat that? #TimeTorch";
 		return (Place == 1 ? "I was the last one standing out of " + All : "I took place " + std::to_string(Place) + " out of " + All) + " in the battle royale" + Rest;
+	}
+
+	/** For the menu: what a level means here. The mazes and the torch play no part. */
+	inline std::string AboutLevel(int LevelIndex, int Crowd)
+	{
+		static const char* About[TTStory::TierCount] = {
+			"They aim badly, stand still to shoot, and leave late for the ring.",
+			"They step aside while they shoot, and run when they are badly hurt.",
+			"They come to every fight they hear, yours and those of the others.",
+			"Quick and tough. They pick whoever is hurt, and that may be you.",
+			"Giants that hardly rest, hear everything and prefer you to each other."};
+		const int L = std::max(0, std::min(TTStory::LevelCount - 1, LevelIndex));
+		return "Level " + std::to_string(L + 1) + " of " + std::to_string(TTStory::LevelCount) + ": you against " + std::to_string(Crowd) + ". " + About[L / TTStory::StepsPerTier];
 	}
 
 	// ---- what Wick says ------------------------------------------------------------------------------------------------------
@@ -605,13 +698,13 @@ namespace TTRoyale
 			if (T % 2 == 0) return {{"RoyRing1", "WICK", "The ring is closing. Outside of it time runs out, and so do you. Follow the gold marker."}};
 			return {{"RoyRing2", "WICK", "The light moves again. Get inside, and keep a wall at your back."}};
 		case Moment::Ten: return {{"RoyTen", "WICK", "Ten of them left. The loud ones are gone. These are the careful ones."}};
-		case Moment::Last: return {{"RoyLast", "WICK", "One more. Somewhere in this little circle. Breathe, burn the torch, and finish it."}};
+		case Moment::Last: return {{"RoyLast", "WICK", "One more. Somewhere in this little circle. Breathe, take your time, and finish it."}};
 		case Moment::Won:
 			return {{"RoyWon1", "WICK", "That's it. Nobody else is standing. The clock says the hour is yours."},
 			        {"RoyWon2", "EMBER", "Quiet, all of a sudden. Is it always this quiet when you win, Wick?"}};
 		case Moment::Out:
 			if (T % 2 == 0) return {{"RoyOut1", "WICK", "You're down. There is no rewind in this one. But there is always another round."}};
-			return {{"RoyOut2", "WICK", "So close. The torch brings you home. Catch your breath, and go again."}};
+			return {{"RoyOut2", "WICK", "So close. Come home. Catch your breath, and go again."}};
 		default: return {};
 		}
 	}

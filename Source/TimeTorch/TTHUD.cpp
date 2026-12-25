@@ -308,6 +308,10 @@ void ATTHUD::DrawVitals(const ATTGameMode* GM, const ATTPlayerCharacter* Player,
 	const float Health = Player->GetMaxHealth() > 0.f ? Player->GetHealth() / Player->GetMaxHealth() : 0.f;
 	Bar(X, Y, W, H, Health, Health < 0.35f ? FLinearColor(0.95f, 0.28f, 0.15f) : Pale);
 
+	if (GM->Story->IsRoyale() && !TTRoyale::bTorchBurns)
+	{
+		return;
+	}
 	const TTStory::Torch& Torch = GM->Story->GetTorch();
 	const float Fuel = static_cast<float>(Torch.Fuel);
 	const bool bReady = Fuel >= TTStory::MinFuelToLight;
@@ -933,8 +937,8 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		if (P->IsRoyale())
 		{
 			const int32 Slot = P->RoyaleSlot(P->RoyaleCrowd, P->Level);
-			Text(FString::Printf(TEXT("You against %d machines. The last one standing wins."), P->RoyaleCrowd) + (P->RoyalePlaces.IsValidIndex(Slot) && P->RoyalePlaces[Slot] > 0
-				? FString::Printf(TEXT(" Best here: place %d, %d points"), P->RoyalePlaces[Slot], P->RoyaleScores[Slot]) : FString()), Dim, 19.f);
+			Text(FString::Printf(TEXT("You against %d machines, without the Time Torch. The last one standing wins."), P->RoyaleCrowd) + (P->RoyaleBest.IsValidIndex(Slot) && P->RoyaleBest[Slot] > 0
+				? FString::Printf(TEXT(" Best here: place %d, %d points"), P->RoyaleBest[Slot], P->RoyaleScores[Slot]) : FString()), Dim, 19.f);
 		}
 		else if (P->VaultsCleared > 0)
 		{
@@ -996,7 +1000,10 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		Row(TEXT(""), TEXT("KEYBOARD AND MOUSE"), TEXT("GAMEPAD"), true);
 		Row(TEXT("Walk, look"), TEXT("W A S D, mouse"), TEXT("Left stick, right stick"));
 		Row(TEXT("Run, jump"), TEXT("Shift, Space"), TEXT("Click left stick, A"));
-		Row(TEXT("Time Torch"), TEXT("hold Q"), TEXT("hold B"), true);
+		if (!GM->Story->IsRoyale())
+		{
+			Row(TEXT("Time Torch"), TEXT("hold Q"), TEXT("hold B"), true);
+		}
 		Row(TEXT("Get in / out"), TEXT("F"), TEXT("Y"));
 		Row(TEXT("Drive"), TEXT("W S A D, Space handbrake"), TEXT("RT, LT, left stick, A"));
 		if (!GM->Story->IsExplorer())
@@ -1010,7 +1017,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		}
 		Row(TEXT("Menu"), TEXT("Esc or P"), TEXT("Start"));
 		Y += 14.f * UIScale;
-		Text(TEXT("The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank."), Pale, 20.f);
+		Text(GM->Story->IsRoyale() ? TEXT("The Time Torch does not burn in this mode: everybody has the same time.") : TEXT("The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank."), Pale, 20.f);
 		Text(GM->Story->IsRoyale() ? TEXT("Battle royale: one life, no rewind. Outside the ring of light your health runs out. Machines with red lights are after you; the others fight each other.")
 			: TEXT("If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank."), Dim, 19.f);
 		break;
@@ -1067,7 +1074,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	if (Menu.Items.IsValidIndex(Menu.Selected) && Menu.Items[Menu.Selected].Label == FTTMenu::DifficultyLabel())
 	{
 		Y += 10.f * UIScale;
-		Text(UTF8_TO_TCHAR(TTStory::LevelFor(P->Level).Text), Pale, 20.f);
+		Text(P->IsRoyale() ? FString(UTF8_TO_TCHAR(TTRoyale::AboutLevel(P->Level, P->RoyaleCrowd).c_str())) : FString(UTF8_TO_TCHAR(TTStory::LevelFor(P->Level).Text)), Pale, 20.f);
 		if (!bTitle && GM->Story->IsRoyale())
 		{
 			Text(TEXT("It counts from the next match."), Gold, 19.f);
@@ -1080,8 +1087,11 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	if (const FString Chosen = Menu.Items.IsValidIndex(Menu.Selected) ? Menu.Items[Menu.Selected].Label : FString(); Chosen == FTTMenu::ModeLabel() || Chosen == FTTMenu::CrowdLabel())
 	{
 		Y += 10.f * UIScale;
-		Text(Chosen == FTTMenu::CrowdLabel() ? P->RoyaleCrowd == TTRoyale::SmallCrowd ? TEXT("A match of about 4 minutes.") : TEXT("A crowded city, a match of about 6 minutes, and half as many points again.")
-			: P->bRoyale ? TEXT("You against 50 or 100 armed machines in the whole city. They also fight each other. Find weapons, stay inside the closing ring, and be the last one standing.")
+		static const TCHAR* Crowds[TTRoyale::CrowdCount] = {TEXT("A match of about 4 minutes."), TEXT("A crowded city, a match of about 6 minutes, and half as many points again."),
+			TEXT("Somebody at every second corner, a match of about 7 minutes, and twice the points."), TEXT("The whole city is full of them. A match of about 8 minutes, and two and a half times the points."),
+			TEXT("Three hundred. A match of about 9 minutes, and three times the points."), TEXT("Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points.")};
+		Text(Chosen == FTTMenu::CrowdLabel() ? Crowds[TTRoyale::CrowdIndex(P->RoyaleCrowd)]
+			: P->bRoyale ? TEXT("You against 50 to 500 armed machines in the whole city. They also fight each other. Find weapons, stay inside the closing ring, and be the last one standing.")
 			: P->bZombies ? TEXT("The city has fallen asleep on its feet. Weapons, cars, nobody to help.")
 			: TEXT("Bring the coin out of the vaults, past armed guard machines, through a living city."), Pale, 20.f);
 	}

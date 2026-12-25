@@ -173,8 +173,8 @@ int main(int Argc, char** Argv)
 	}
 	std::fprintf(F, "};\n");
 	// The mode BATTLE ROYALE
-	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, supplies come in this order, loot goes by kind.\nexport const ROYALE = {small: %d, large: %d, longer: %s, corners: %d, beat: %s, first: %s, body: %s, bodies: %d, blade: %s,\n  stages: [",
-		TTRoyale::SmallCrowd, TTRoyale::LargeCrowd, N(TTRoyale::TimeScale(TTRoyale::LargeCrowd)).c_str(), TTRoyale::Corners, N(TTRoyale::Beat).c_str(), N(TTRoyale::FirstRadius).c_str(), N(TTRoyale::BodyRange).c_str(), TTRoyale::MostBodies,
+	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, supplies come in this order, loot goes by kind.\nexport const ROYALE = {crowds: [50, 100, 150, 200, 300, 500], longer: [%s, %s, %s, %s, %s, %s], corners: %d, beat: %s, first: %s, body: %s, bodies: %d, blade: %s,\n  stages: [",
+		N(TTRoyale::TimeScale(50)).c_str(), N(TTRoyale::TimeScale(100)).c_str(), N(TTRoyale::TimeScale(150)).c_str(), N(TTRoyale::TimeScale(200)).c_str(), N(TTRoyale::TimeScale(300)).c_str(), N(TTRoyale::TimeScale(500)).c_str(), TTRoyale::Corners, N(TTRoyale::Beat).c_str(), N(TTRoyale::FirstRadius).c_str(), N(TTRoyale::BodyRange).c_str(), TTRoyale::MostBodies,
 		N(TTWeapons::Spec(TTWeapons::Weapon::Knife).Range).c_str());
 	for (int K = 0; K < TTRoyale::Stages; ++K)
 	{
@@ -193,6 +193,12 @@ int main(int Argc, char** Argv)
 	for (int K = 0; K < 5; ++K) Item(TTRoyale::KindFor(K), K == 0);
 	std::fprintf(F, "],\n  loot: [");
 	for (int R = 0; R < (int)TTWeapons::RobberType::Count; ++R) Item(TTRoyale::LootOf((TTWeapons::RobberType)R), R == 0);
+	std::fprintf(F, "],\n  torch: %s, about: [", TTRoyale::bTorchBurns ? "true" : "false");
+	for (int L = 0; L < LevelCount; L += StepsPerTier)
+	{
+		const std::string All = TTRoyale::AboutLevel(L, TTRoyale::SmallCrowd);
+		std::fprintf(F, "%s\"%s\"", L ? ", " : "", All.substr(All.find(". ") + 2).c_str());
+	}
 	std::fprintf(F, "]};\n// What Wick says there: [moment][turn]\nexport const ROYALE_LINES = {\n");
 	const char* RoyaleMoments[(int)TTRoyale::Moment::Count] = {"open", "ring", "ten", "last", "won", "out"};
 	for (int M = 0; M < (int)TTRoyale::Moment::Count; ++M)
@@ -333,7 +339,7 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "[\n");
 	bool bFirstMatch = true;
 	for (int L = 0; L < LevelCount; L += 4)
-		for (int Crowd : {TTRoyale::SmallCrowd, TTRoyale::LargeCrowd})
+		for (int Crowd : {50, 100, 150, 200, 300, 500})
 		{
 			const uint32_t Seed = 1000u + (uint32_t)(L * 77 + Crowd);
 			const TTLogic::Vec2 Start = TTRoyale::StartFor(Seed);
@@ -350,6 +356,7 @@ int main(int Argc, char** Argv)
 				for (const TTRoyale::Happening& E : M.Events) { Shots += E.What == TTRoyale::Event::Shot; Aimed += E.What == TTRoyale::Event::AtPlayer; }
 				M.Events.clear();
 				if (L % 8 == 0 && M.WayToRing(M.PlayerAt) > 0.0) M.PlayerAt = M.PlayerAt + (M.Circle.NextMiddle - M.PlayerAt).Normal() * 50.0;
+				M.PlayerHealth = 1.0 - (K % 100) * 0.01;
 				if (K % 5 == 0)
 				{
 					int Best = -1;

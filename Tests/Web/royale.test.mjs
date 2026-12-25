@@ -14,8 +14,8 @@ const hash = numbers => {
 };
 const whole = v => Math.floor(v + 0.5);
 
-test('whole matches with 50 and 100 rivals on many levels equal the C++ version', () => {
-  assert.equal(golden.length, 14);
+test('whole matches with 50 to 500 rivals on many levels equal the C++ version', () => {
+  assert.equal(golden.length, 42);
   for (const g of golden) {
     const at = `level ${g.level}, ${g.crowd} rivals`, start = startFor(g.seed), m = new Match(g.seed, g.crowd, g.level, start), steps = [];
     assert.deepEqual(start, g.start, at);
@@ -26,6 +26,7 @@ test('whole matches with 50 and 100 rivals on many levels equal the C++ version'
       for (const e of m.events.splice(0)) { shots += e.what === 'shot'; aimed += e.what === 'atPlayer'; }
       const p = m.player;
       if (g.level % 8 === 0 && m.wayToRing(p.x, p.y) > 0) { const dx = m.ring.nextMiddle[0] - p.x, dy = m.ring.nextMiddle[1] - p.y, l = Math.sqrt(dx * dx + dy * dy); m.player = {x: p.x + dx / l * 50, y: p.y + dy / l * 50}; }
+      m.playerHealth = 1 - (k % 100) * 0.01;
       if (k % 5 === 0) {
         let best = -1, least = 3000;
         for (const r of m.rivals) if (!r.dead) { const dx = r.x - m.player.x, dy = r.y - m.player.y, d = Math.sqrt(dx * dx + dy * dy); if (d < least) { least = d; best = r.number; } }
@@ -41,12 +42,12 @@ test('whole matches with 50 and 100 rivals on many levels equal the C++ version'
 
 test('BATTLE ROYALE in the browser: every match ends, the first levels can be won, a higher level is harder', () => {
   const places = {};
-  for (const [level, rivals] of [[0, 50], [0, 100], [5, 50], [12, 100], [24, 50], [24, 100]]) {
+  for (const [level, rivals] of [[0, 50], [0, 100], [5, 50], [12, 100], [24, 50], [24, 100], [5, 200], [24, 200], [5, 500]]) {
     let sum = 0;
     for (const seed of [11, 22, 33, 44]) {
       const {game, events, result: r} = playRoyale({level, rivals, seed, skill: 0.3}), at = `level ${level}, ${rivals} rivals, seed ${seed}`;
       assert.ok(r, `${at}: the match ends`);
-      assert.ok(r.place >= 1 && r.place <= rivals + 1 && r.seconds < 560, `${at}: place ${r.place} after ${r.seconds} s`);
+      assert.ok(r.place >= 1 && r.place <= rivals + 1 && r.seconds < 760, `${at}: place ${r.place} after ${r.seconds} s`);
       assert.equal(events.filter(e => e.type === 'royale').length, 1, `${at}: one result`);
       assert.ok(r.place > 1 === game.player.dead, `${at}: who stands has won`);
       assert.equal(game.royale.alive, r.place - 1, at);
@@ -69,6 +70,11 @@ test('BATTLE ROYALE: only rivals and parked cars, one pistol, no second try, the
   run(6);
   assert.equal(game.royale.alive, 100, 'the truce');
   assert.equal(p.health, p.maxHealth);
+  game.events.length = 0;
+  const from = game.time, real = game.real;
+  for (let t = 0; t < 2; t += 1 / 40) game.update(1 / 40, {...still, torch: true});
+  assert.ok(!game.torch.lit && game.glow === 0 && Math.abs(game.time - from - (game.real - real)) < 1e-9, 'the torch does not burn');
+  assert.equal(game.events.filter(e => e.type === 'message' && /NO TIME TORCH/.test(e.text)).length, 1, 'said once');
   Object.assign(p, {x: 60, y: 200, maxHealth: 1e6, health: 1e6}); // far outside
   run(60);
   assert.ok(p.health < 1e6 && /RING/.test(game.objective()), game.objective());

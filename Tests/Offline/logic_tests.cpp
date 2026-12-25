@@ -958,8 +958,17 @@ static void TestZombies()
 static void TestRoyale()
 {
 	using namespace TTRoyale;
-	CHECK(CrowdFor(100) == 100 && CrowdFor(50) == 50 && CrowdFor(0) == 50 && CrowdFor(77) == 50, "only 50 or 100");
-	for (int Crowd : {SmallCrowd, LargeCrowd})
+	CHECK(CrowdFor(100) == 100 && CrowdFor(50) == 50 && CrowdFor(0) == 50 && CrowdFor(77) == 50 && CrowdFor(150) == 150 && CrowdFor(200) == 200 && CrowdFor(300) == 300 && CrowdFor(500) == 500 && CrowdFor(250) == 50, "50 to 500");
+	CHECK(NextCrowd(500, 1) == 50 && NextCrowd(50, -1) == 500 && NextCrowd(200, 1) == 300 && NextCrowd(50, 1) == 100, "around");
+	CHECK(!bTorchBurns, "no Time Torch here");
+	for (int L = 0; L < TTStory::LevelCount; ++L)
+	{
+		const std::string About = AboutLevel(L, 100);
+		CHECK(About.find("against 100") != std::string::npos && About.find("torch") == std::string::npos && About.find("maze") == std::string::npos && About.size() < 150, "what a level means here");
+	}
+	for (int M = 0; M < (int)Moment::Count; ++M) for (int T = 0; T < TurnsOf((Moment)M); ++T) for (const TTStory::Line& X : LinesFor((Moment)M, T))
+		CHECK(std::string(X.Text).find("torch") == std::string::npos, "nobody speaks of the torch here");
+	for (int Crowd : {50, 100, 150, 200, 300, 500})
 	{
 		double Before = FirstRadius + 1.0;
 		const Vec2 Final(12000.0, -6000.0);
@@ -976,9 +985,9 @@ static void TestRoyale()
 	for (int L = 0; L < TTStory::LevelCount; ++L)
 	{
 		const Skill S = SkillFor(L);
-		CHECK(L == 0 || (S.PlayerWeight < Last.PlayerWeight && S.Truce < Last.Truce && S.Hearing > Last.Hearing), "every level is harder than the one before");
+		CHECK(L == 0 || (S.PlayerWeight < Last.PlayerWeight && S.Truce < Last.Truce && S.Hearing > Last.Hearing && S.Stroll > Last.Stroll && S.Rest < Last.Rest && S.Dodge >= Last.Dodge && S.Flee >= Last.Flee && S.Follow >= Last.Follow && S.Weakest >= Last.Weakest), "every level is harder than the one before");
 		Last = S;
-		for (int Crowd : {SmallCrowd, LargeCrowd})
+		for (int Crowd : {50, 100, 150, 200, 300, 500})
 		{
 			int Kings = 0, Rifles = 0;
 			for (int K = 0; K < Crowd; ++K) { Kings += TypeFor(K, Crowd, L) == RobberType::Boss; Rifles += TypeFor(K, Crowd, L) == RobberType::Rifleman; }

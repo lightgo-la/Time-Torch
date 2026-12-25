@@ -77,6 +77,7 @@ void ATTRival::Tick(float DeltaSeconds)
 	}
 
 	bWantsAimPose = false;
+	GetCharacterMovement()->bOrientRotationToMovement = R.Target == TTRoyale::Nobody; // steps aside with its eyes on the other one
 	if (R.Target != TTRoyale::Nobody)
 	{
 		const ATTRival* Other = R.Target >= 0 ? M->GetBody(R.Target) : nullptr;
@@ -197,6 +198,7 @@ void ATTRoyale::Tick(float DeltaSeconds)
 		Match.PlayerAt = TT::ToVec2(GM->GetPlayerPawn()->GetActorLocation());
 	}
 	Match.bPlayerThere = !bOver && !Player->IsDead();
+	Match.PlayerHealth = Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth());
 	ChooseTimer -= DeltaSeconds;
 	if (ChooseTimer <= 0.f)
 	{

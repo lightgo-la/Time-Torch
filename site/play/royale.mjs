@@ -9,7 +9,9 @@ export const NOBODY = -1, PLAYER = -2, RING = -3;
 const HALF = 24000, PITCH = 6000, WALL = 1100, EDGE = 900, BLOCKS = 8;
 const len = (x, y) => Math.sqrt(x * x + y * y);
 
-export const crowdFor = n => n === ROYALE.large ? ROYALE.large : ROYALE.small;
+export const crowdFor = n => ROYALE.crowds.includes(n) ? n : ROYALE.crowds[0];
+export const crowdIndex = n => ROYALE.crowds.indexOf(crowdFor(n));
+export const nextCrowd = (n, by) => ROYALE.crowds[(crowdIndex(n) + by + ROYALE.crowds.length) % ROYALE.crowds.length];
 export const cornerLine = k => -HALF + Math.trunc(k / 2) * PITCH + (k % 2 ? PITCH - EDGE : EDGE);
 export function nearestLine(v) {
   let best = 0;
@@ -34,7 +36,7 @@ export function sees(ax, ay, bx, by) {
   return true;
 }
 
-const timeScale = crowd => crowd === ROYALE.large ? ROYALE.longer : 1;
+const timeScale = crowd => ROYALE.longer[crowdIndex(crowd)];
 export const ringSeconds = crowd => STAGES.reduce((a, s) => a + (s.wait + s.close), 0) * timeScale(crowd);
 export function ringAt(time, crowd, [fx, fy]) {
   const middle = r => [fx * (1 - r / FIRST), fy * (1 - r / FIRST)], ring = (radius, next, hurt, left, stage, closes) => ({radius, next, hurt, left, stage, closes, middle: middle(radius), nextMiddle: middle(next)});
@@ -50,15 +52,16 @@ export function ringAt(time, crowd, [fx, fy]) {
 
 export function skillFor(level) {
   const l = Math.max(0, Math.min(LEVELS.length - 1, level)), d = forVault(1, l);
-  return {...d, weight: 1.5 - 0.045 * l, truce: 14 - 0.25 * l, hearing: 2000 + 75 * l};
+  return {...d, weight: 1.5 - 0.045 * l, truce: 14 - 0.25 * l, hearing: 2000 + 75 * l,
+    stroll: 200 + 5 * l, rest: 4.5 - 0.15 * l, early: l >= 5, dodge: l >= 5 ? 120 + 8 * l : 0, flee: l >= 5 ? 0.15 + 0.01 * l : 0, follow: l >= 10 ? 2500 + 120 * l : 0, weakest: l >= 15 ? 0.02 * l - 0.1 : 0};
 }
 const MIX = [0, 1, 0, 2, 3, 0, 1, 0, 2, 0];
 export function typeFor(number, crowd, level) {
-  if (number < Math.trunc(LEVELS[level].elites * crowd / ROYALE.small)) return 4;
+  if (number < Math.trunc(LEVELS[level].elites * crowd / ROYALE.crowds[0])) return 4;
   const t = MIX[number % 10];
   return t === 0 && number * 7 % 48 < level ? 2 : t;
 }
-export const suppliesFor = (level, crowd) => Math.trunc((34 - Math.trunc(level / 2)) * (crowd === ROYALE.large ? 4 : 3) / 3);
+export const suppliesFor = (level, crowd) => Math.trunc((34 - Math.trunc(level / 2)) * (3 + crowdIndex(crowd)) / 3);
 const seeded = seed => new Rng((Math.imul(seed, 2654435761) + 7) >>> 0);
 export function startFor(seed) {
   const r = seeded(seed);
@@ -75,19 +78,20 @@ export class Match {
   constructor(seed, crowd, level, [sx, sy]) {
     const r = this.rng = seeded(seed);
     for (let k = 0; k < 4; ++k) r.next();
-    Object.assign(this, {crowd: crowdFor(crowd), level: Math.max(0, Math.min(LEVELS.length - 1, level)), time: 0, carry: 0, beats: 0, lastStage: -1, rivals: [], supplies: [], events: [], turns: [], playerOut: 0, place: 0, player: {x: sx, y: sy}, playerThere: true});
+    Object.assign(this, {crowd: crowdFor(crowd), level: Math.max(0, Math.min(LEVELS.length - 1, level)), time: 0, carry: 0, beats: 0, lastStage: -1, rivals: [], supplies: [], events: [], turns: [], playerOut: 0, place: 0, player: {x: sx, y: sy}, playerThere: true, playerHealth: 1});
     this.skill = skillFor(this.level);
     const fi = r.range(5), fj = r.range(5);
     this.final = [(fi - 2) * PITCH, (fj - 2) * PITCH];
     this.ring = ringAt(0, this.crowd, this.final);
-    const free = [];
-    for (let k = 0; k < CORNERS * CORNERS; ++k) if (len(cornerLine(Math.trunc(k / CORNERS)) - sx, cornerLine(k % CORNERS) - sy) > 7000) free.push(k);
+    const all = []; let free = [];
+    for (let k = 0; k < CORNERS * CORNERS; ++k) if (len(cornerLine(Math.trunc(k / CORNERS)) - sx, cornerLine(k % CORNERS) - sy) > 7000) all.push(k);
     for (let n = 0; n < this.crowd; ++n) {
+      if (!free.length) free = [...all];
       const pick = r.range(free.length), c = free[pick];
       free[pick] = free[free.length - 1];
       free.pop();
       const type = typeFor(n, this.crowd, this.level), i = Math.trunc(c / CORNERS), j = c % CORNERS, [x, y] = this.spot(n, i, j), health = KINDS[type].health * this.skill.health;
-      this.rivals.push({number: n, type, x, y, gx: x, gy: y, fx: 1, fy: 0, speed: 0, health, maxHealth: health, i, j, backI: i, backJ: j, target: NOBODY, wait: r.unit() * 4, nextShot: 0, hurtAt: -99, heardUntil: -1, hx: 0, hy: 0,
+      this.rivals.push({number: n, type, x, y, gx: x, gy: y, fx: 1, fy: 0, speed: 0, health, maxHealth: health, i, j, backI: i, backJ: j, target: NOBODY, wait: r.unit() * 4, nextShot: 0, hurtAt: -99, heardUntil: -1, fleeUntil: -1, braveUntil: -1, hx: 0, hy: 0,
         rounds: WEAPONS[KINDS[type].gun].mag, out: 0, dead: false, held: false, seesPlayer: false});
     }
     this.alive = this.crowd;
@@ -107,7 +111,7 @@ export class Match {
     r.health -= damage;
     r.hurtAt = this.time;
     if (r.health > 0) {
-      if (by !== RING && r.target !== by && (r.target === NOBODY || by === PLAYER)) {
+      if (by !== RING && r.fleeUntil < this.time && r.target !== by && (r.target === NOBODY || by === PLAYER)) {
         if (r.target === NOBODY) r.nextShot = Math.max(r.nextShot, this.time + 0.5 * KINDS[r.type].reaction * this.skill.reaction);
         r.target = by;
       }
@@ -123,8 +127,8 @@ export class Match {
     return true;
   }
   playerFalls() { this.place ||= this.alive + 1; this.playerThere = false; }
-  noise(x, y) { for (const r of this.rivals) if (!r.dead && r.target === NOBODY && len(r.x - x, r.y - y) < this.skill.hearing) Object.assign(r, {hx: x, hy: y, heardUntil: this.time + 12}); }
-  stuck(who) { const r = this.rivals[who]; r.i = nearestLine(r.x); r.j = nearestLine(r.y); [r.gx, r.gy] = this.spot(who, r.i, r.j); r.heardUntil = -1; }
+  noise(x, y) { for (const r of this.rivals) if (!r.dead && r.target === NOBODY && r.fleeUntil < this.time && len(r.x - x, r.y - y) < this.skill.hearing) Object.assign(r, {hx: x, hy: y, heardUntil: this.time + 12}); }
+  stuck(who) { const r = this.rivals[who]; r.i = nearestLine(r.x); r.j = nearestLine(r.y); [r.gx, r.gy] = this.spot(who, r.i, r.j); r.heardUntil = r.fleeUntil = -1; }
   outside(x, y) { return len(x - this.ring.middle[0], y - this.ring.middle[1]) > this.ring.radius; }
   /** cm to the next circle, 0 = is inside. */
   wayToRing(x, y) { return Math.max(0, len(x - this.ring.nextMiddle[0], y - this.ring.nextMiddle[1]) - this.ring.next); }
@@ -149,13 +153,16 @@ export class Match {
       }
     });
   }
+  /** Time to go: beginners wait until the ring is on its way. */
+  mustGo(x, y) { return len(x - this.ring.nextMiddle[0], y - this.ring.nextMiddle[1]) > this.ring.next && (this.skill.early || this.ring.closes || this.outside(x, y)); }
+  healthOf(who) { return who === PLAYER ? this.playerHealth : this.rivals[who].health / this.rivals[who].maxHealth; }
   placeOf(who) { return who === PLAYER ? this.player : this.rivals[who]; }
   look(r) {
-    if (this.time < this.skill.truce) return;
+    if (this.time < this.skill.truce || r.fleeUntil > this.time) return;
     const range = KINDS[r.type].sight * this.skill.sight, before = r.target;
     let least = 1e12, best = NOBODY;
     const look = (who, weight) => {
-      const o = this.placeOf(who), dx = o.x - r.x, dy = o.y - r.y, d = len(dx, dy), counts = d * weight * (who === before ? 0.7 : 1);
+      const o = this.placeOf(who), dx = o.x - r.x, dy = o.y - r.y, d = len(dx, dy), counts = d * weight * (who === before ? 0.7 : 1) * (1 - this.skill.weakest * (1 - this.healthOf(who)));
       if (d > range || counts >= least) return;
       if (who !== before && d > 700 && dx * r.fx + dy * r.fy < 0.2 * d) return;
       if (who === PLAYER && r.held ? !r.seesPlayer : !sees(r.x, r.y, o.x, o.y)) return;
@@ -171,6 +178,12 @@ export class Match {
   fight(r, pace) {
     const s = KINDS[r.type], w = WEAPONS[s.gun], o = this.placeOf(r.target), dx = o.x - r.x, dy = o.y - r.y, d = len(dx, dy);
     if (d > 1) { r.fx = dx * (1 / d); r.fy = dy * (1 / d); }
+    // Badly hurt: away from here, around the next corners. Once, then it stands its ground for a while.
+    if (w.mag && d > 500 && r.health < this.skill.flee * r.maxHealth && r.braveUntil < this.time && !this.outside(r.x, r.y)) {
+      Object.assign(r, {hx: o.x, hy: o.y, heardUntil: -1, fleeUntil: this.time + 5, braveUntil: this.time + 20, target: NOBODY, i: nearestLine(r.x), j: nearestLine(r.y)});
+      this.next(r, true);
+      return;
+    }
     const wanted = !w.mag ? 110 : r.type === 1 ? 600 : s.range * 0.8;
     r.speed = 0;
     if (this.outside(r.x, r.y)) { [r.gx, r.gy] = this.spot(r.number, r.i, r.j); this.next(r, true); } else if (d > wanted) {
@@ -178,6 +191,9 @@ export class Match {
       r.speed = s.run * this.skill.speed;
       r.i = nearestLine(r.x);
       r.j = nearestLine(r.y);
+    } else if (w.mag && this.skill.dodge > 0) {
+      const side = (Math.trunc(this.beats / 12) + r.number) % 2 ? 200 : -200, x = r.x - r.fy * side, y = r.y + r.fx * side;
+      if (sees(x, y, x, y) && Math.abs(x) < HALF && Math.abs(y) < HALF) { r.gx = x; r.gy = y; r.speed = this.skill.dodge; }
     }
     if (this.time < r.nextShot || this.time < this.skill.truce || d > (w.mag ? s.range : ROYALE.blade)) return;
     if (r.target === PLAYER && w.mag && !this.mayShoot(r.number)) return;
@@ -189,6 +205,8 @@ export class Match {
     let damage = 0;
     for (let p = 0; p < w.pellets; ++p) if (this.rng.unit() < chance) damage += w.damage * s.damage * this.skill.damage * 1.5;
     this.events.push({what: 'shot', who: r.number, whom, hit: damage > 0});
+    // The better ones know that who fights does not look around: every third of them comes.
+    if (this.skill.follow > 0) for (const q of this.rivals) if (!q.dead && q.target === NOBODY && q.heardUntil < this.time && q.fleeUntil < this.time && (q.number + r.number) % 3 === 0 && q.number !== whom && len(q.x - r.x, q.y - r.y) < this.skill.follow) Object.assign(q, {hx: r.x, hy: r.y, heardUntil: this.time + 8});
     if (damage > 0) this.hurt(whom, damage, r.number);
   }
   mayShoot(who) {
@@ -200,23 +218,32 @@ export class Match {
   }
   hurrySpeed(r) { return Math.min(760, KINDS[r.type].run * this.skill.speed); }
   walk(r) {
-    const {nextMiddle: [mx, my], next} = this.ring, hurry = len(r.x - mx, r.y - my) > next || r.heardUntil > this.time;
+    const hurry = this.mustGo(r.x, r.y) || r.heardUntil > this.time || r.fleeUntil > this.time;
     if (r.wait > 0 && !hurry) { r.wait -= BEAT; r.speed = 0; return; }
     const dx = r.gx - r.x, dy = r.gy - r.y, d = len(dx, dy);
     if (d < 80) {
       r.speed = 0;
-      if (!hurry && this.rng.unit() < 0.3) { r.wait = 0.5 + this.rng.unit() * 3; return; }
+      if (!hurry && this.rng.unit() < 0.3) { r.wait = 0.3 + this.rng.unit() * this.skill.rest; return; }
       this.next(r, hurry);
       return;
     }
     r.fx = dx * (1 / d); r.fy = dy * (1 / d);
-    r.speed = hurry ? this.hurrySpeed(r) : 240;
+    r.speed = hurry ? this.hurrySpeed(r) : this.skill.stroll;
   }
   /** The next corner: into the next circle, towards a noise, or anywhere inside but not back. */
   next(r, hurry) {
-    const {nextMiddle: [mx, my], next} = this.ring, out = len(r.x - mx, r.y - my) > next;
+    const {nextMiddle: [mx, my], next} = this.ring, out = this.mustGo(r.x, r.y);
     let i = r.i, j = r.j;
-    if (out || r.heardUntil > this.time) {
+    if (!out && r.fleeUntil > this.time) {
+      let most = -1;
+      for (let w = 0; w < 4; ++w) {
+        const a = r.i + (w === 0) - (w === 1), b = r.j + (w === 2) - (w === 3);
+        if (a < 0 || b < 0 || a >= CORNERS || b >= CORNERS) continue;
+        const x = cornerLine(a), y = cornerLine(b), far = len(x - r.hx, y - r.hy) * (sees(x, y, r.hx, r.hy) ? 1 : 2);
+        if (far <= most || len(x - mx, y - my) > next) continue;
+        most = far; i = a; j = b;
+      }
+    } else if (out || r.heardUntil > this.time) {
       const tx = (out ? mx : r.hx) - cornerLine(i), ty = (out ? my : r.hy) - cornerLine(j);
       if (Math.abs(tx) > 1000 && (Math.abs(ty) <= 1000 || this.rng.range(2) === 0)) i += tx > 0 ? 1 : -1;
       else if (Math.abs(ty) > 1000) j += ty > 0 ? 1 : -1;
@@ -231,14 +258,14 @@ export class Match {
     j = Math.max(0, Math.min(CORNERS - 1, j));
     Object.assign(r, {backI: r.i, backJ: r.j, i, j});
     [r.gx, r.gy] = this.spot(r.number, i, j);
-    r.speed = hurry ? this.hurrySpeed(r) : 240;
+    r.speed = hurry ? this.hurrySpeed(r) : this.skill.stroll;
   }
 }
 
 // ---- the result --------------------------------------------------------------------------------
 
 export const rankFor = (place, crowd) => place <= 0 ? 0 : place === 1 ? 4 : place * 10 <= crowd ? 3 : place * 3 <= crowd ? 2 : 1;
-export const scoreFor = (place, crowd, out, level) => Math.trunc(LEVELS[level].score * (crowd === ROYALE.large ? 1.5 : 1) * (Math.trunc(2000 * (crowd + 1 - Math.max(1, place)) / crowd) + 100 * out + (place === 1 ? 1000 : 0)));
+export const scoreFor = (place, crowd, out, level) => Math.trunc(LEVELS[level].score * (1 + 0.5 * crowdIndex(crowd)) * (Math.trunc(2000 * (crowd + 1 - Math.max(1, place)) / crowd) + 100 * out + (place === 1 ? 1000 : 0)));
 export const royaleText = r => `${r.place === 1 ? `I was the last one standing out of ${r.crowd + 1}` : `I took place ${r.place} out of ${r.crowd + 1}`} in the battle royale on ${LEVELS[r.level].name}: ${r.out} switched off, ${clock(r.seconds)}, ${r.score} points. Can you beat that? #TimeTorch`;
 /** moment: open, ring, ten, last, won or out. */
 export const royaleLines = (moment, turn) => { const all = ROYALE_LINES[moment]; return all[turn % all.length]; };
@@ -275,7 +302,7 @@ export class Royale {
 
   update(dt) {
     const g = this.game, p = g.player, M = this.match;
-    if (!this.over) { M.player = {x: (p.x - CX) * 100, y: p.y * 100}; M.playerThere = !p.dead; }
+    if (!this.over) { M.player = {x: (p.x - CX) * 100, y: p.y * 100}; M.playerThere = !p.dead; M.playerHealth = p.health / p.maxHealth; }
     if ((this.choose -= dt) <= 0) {
       this.choose = 0.5;
       const range = ROYALE.body / 100, far = m => Math.hypot(m.x - p.x, m.y - p.y);
