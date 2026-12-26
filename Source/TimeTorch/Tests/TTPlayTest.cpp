@@ -394,11 +394,15 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 		{
 			if (!It->HasAIDriver() || It->IsPolice() || It->GetSpeedKmh() < 15.f) continue;
 			// On a straight piece of road, so that it really drives up to the player.
+			// Not while it drives round something: then it looks past the place where it is going.
+			const FVector Nose = It->GetActorForwardVector();
+			if (FMath::Max(FMath::Abs(Nose.X), FMath::Abs(Nose.Y)) < 0.999) continue;
 			const FVector Ahead = It->GetActorLocation() + It->GetActorForwardVector() * 1500.f;
 			const TTLogic::Vec2 Node = TTLogic::NodePos(TTLogic::NearestNode(TT::ToVec2(Ahead)));
 			const TTLogic::Vec2 NodeHere = TTLogic::NodePos(TTLogic::NearestNode(TT::ToVec2(It->GetActorLocation())));
 			if (FVector::Dist2D(Ahead, TT::ToVector(Node)) < 1300.f || FVector::Dist2D(It->GetActorLocation(), TT::ToVector(NodeHere)) < 1000.f) continue;
 			S->Car = *It;
+			UE_LOG(LogTemp, Display, TEXT("STOP A CAR: at %s, heading %s, %.0f km/h"), *It->GetActorLocation().ToCompactString(), *Nose.ToCompactString(), It->GetSpeedKmh());
 			S->Teleport(FVector(Ahead.X, Ahead.Y, 120.f), It->GetActorRotation().Yaw + 180.f);
 			S->Steps[S->Index].Seconds = 0.f;
 			break;
