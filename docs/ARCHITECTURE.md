@@ -33,7 +33,7 @@ meshes (about 70,000 instances in 37 layers). Rooms behind windows exist only in
 
 **The ground floors.** `TTHouse` decides from the number of a house where its doors are, what kind of rooms it has, what stands in them and where things lie. The city generator
 builds the walls with holes for the doors; each piece of the front carries the numbers of the whole house, so that `M_Facade` draws it as if it were one box. The rooms have light of
-their own in `M_Interior`, because 258 lit rooms would be too much for the graphics card. `ATTHouses` turns the doors and puts things only into the houses around the player.
+their own in `M_Interior`, because 202 lit rooms would be too much for the graphics card. `ATTHouses` turns the doors and puts things only into the houses around the player.
 Everybody who walks asks it for the next point of the way (`TTHouse::Room`: a grid of 25 cm with the distance to every door), so police, zombies and rivals come in through the door.
 Cars see every house as one closed box. The browser edition has the same rules in `houses.mjs`, and `Tests/Web/houses.test.mjs` walks to every place in every house.
 

@@ -145,6 +145,8 @@ void ATTHouses::SlideDoors(float DeltaSeconds)
 				continue;
 			}
 			const FVector Where = It->GetActorLocation();
+			const APlayerController* PC = *It == Player ? GetWorld()->GetFirstPlayerController() : nullptr;
+			const TTLogic::Vec2 Eye = TT::ToVec2(PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : Where);
 			const int32 Block = BlockAt(Where.X, Where.Y);
 			if (Block == INDEX_NONE)
 			{
@@ -156,6 +158,7 @@ void ATTHouses::SlideDoors(float DeltaSeconds)
 				for (int32 D = 0; D < static_cast<int32>(S.Doors.size()); ++D)
 				{
 					S.bWanted[D] |= FMath::Abs(Where.X - S.Doors[D].At.X) < DoorReach && FMath::Abs(Where.Y - S.Doors[D].At.Y) < DoorReach;
+					S.bWanted[D] |= PC && TTHouse::Between(S.Doors[D], TT::ToVec2(Where), Eye);
 				}
 			}
 		}
@@ -283,7 +286,7 @@ void ATTHouses::Tell(const FVector& Here)
 		return;
 	}
 	bTold = true;
-	GM->ShowMessage(GM->Story->IsExplorer() ? TEXT("THE HOUSES ARE OPEN: CLOTHES LIE INSIDE") : TEXT("THE HOUSES ARE OPEN: AMMO, MEDKITS AND CLOTHES INSIDE"), 3.f, FLinearColor(1.f, 0.85f, 0.55f));
+	GM->ShowMessage(GM->Story->IsExplorer() ? TEXT("THE HOUSES ARE OPEN: CLOTHES INSIDE") : TEXT("THE HOUSES ARE OPEN: SUPPLIES INSIDE"), 3.f, FLinearColor(1.f, 0.85f, 0.55f));
 }
 
 void ATTHouses::Tick(float DeltaSeconds)

@@ -1,7 +1,7 @@
 // The houses while somebody plays: who is in which one, the way through the doors, doors that open, and things to find inside.
 // As in TTHouses.cpp; the rules are in houses.mjs. Metres.
 import {CX, HALF, PITCH, BLOCKS, blockOf, cityPlan} from './city.mjs';
-import {REFILL, Room, lootAt} from './houses.mjs';
+import {REFILL, Room, between, lootAt} from './houses.mjs';
 
 const NEAR = 45, FAR = 62; // things lie in the houses around the player
 let byBlock = null;
@@ -71,7 +71,7 @@ export class Indoors {
     g.traffic.people.forEach(add);
     this.close = this.houses.filter(h => Math.abs(h.x - p.x) < 70 && Math.abs(h.y - p.y) < 70);
     for (const h of this.close) h.doors.forEach((d, k) => {
-      const s = this.state[h.n], x = d.x / 100, y = d.y / 100, was = s.doors[k], open = walkers.some(o => Math.abs(o.x - x) < 2.6 && Math.abs(o.y - y) < 2.6);
+      const s = this.state[h.n], x = d.x / 100, y = d.y / 100, was = s.doors[k], open = walkers.some(o => Math.abs(o.x - x) < 2.6 && Math.abs(o.y - y) < 2.6) || (!p.car && g.cam && between(d, [p.x * 100, p.y * 100], [g.cam.x * 100, g.cam.y * 100]));
       s.doors[k] = Math.max(0, Math.min(1, was + (open ? 3.2 : -1.6) * dt));
       if (open && !was) g.tell('shopDoor', {x, y});
     });
@@ -84,6 +84,6 @@ export class Indoors {
         if (far > FAR) { for (const t of s.things) if (t) t.gone = true; s.things = null; s.left = g.time; }
       } else if (far < NEAR) this.fill(h, s);
     }
-    if (!this.told && !p.car && !p.dead && this.at(p.x, p.y, 3.5)) { this.told = true; g.say(g.explorer ? 'THE HOUSES ARE OPEN: CLOTHES LIE INSIDE' : 'THE HOUSES ARE OPEN: AMMO, MEDKITS AND CLOTHES INSIDE', 3); }
+    if (!this.told && !p.car && !p.dead && this.at(p.x, p.y, 3.5)) { this.told = true; g.say(g.explorer ? 'THE HOUSES ARE OPEN: CLOTHES INSIDE' : 'THE HOUSES ARE OPEN: SUPPLIES INSIDE', 3); }
   }
 }

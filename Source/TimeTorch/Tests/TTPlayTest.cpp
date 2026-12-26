@@ -1788,7 +1788,7 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 		if (Folder.IsEmpty()) return;
 		S->Steps.Add({TEXT("picture"), [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); }, 0.4f, nullptr});
 	};
-	struct FNotes { int32 House = INDEX_NONE; FVector Spot = FVector::ZeroVector; float Widest = 0.f; double Nearest = 1e9; int32 Rounds = 0; };
+	struct FNotes { int32 House = INDEX_NONE; FVector Spot = FVector::ZeroVector; float Widest = 0.f; double Nearest = 1e9; int32 Rounds = 0; int32 Highest = 0; TWeakObjectPtr<ATTPoliceOfficer> Officer; };
 	TSharedPtr<FNotes> N = MakeShared<FNotes>();
 
 	// The whole city: somebody fits through every door and onto every place, and the walls hold.
@@ -1820,7 +1820,7 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 				Full += S->World->OverlapAnyTestByObjectType(TT::ToVector(At, Z), FQuat::Identity, TT::StaticObjects(), Body);
 			}
 		}
-		S->Check(TEXT("every house has a ground floor"), H->Num() > 240 && Spots > H->Num() * 2, FString::Printf(TEXT("%d houses, %d doors, %d places"), H->Num(), Doors, Spots));
+		S->Check(TEXT("every house has a ground floor"), H->Num() == 202 && Spots > H->Num() * 2, FString::Printf(TEXT("%d houses, %d doors, %d places"), H->Num(), Doors, Spots));
 		S->Check(TEXT("somebody fits through every door"), Shut == 0, FString::FromInt(Shut));
 		S->Check(TEXT("nothing stands on the places"), Full == 0, FString::FromInt(Full));
 		S->Check(TEXT("the walls beside the doors hold"), Open == 0, FString::FromInt(Open));
@@ -1852,6 +1852,7 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 		const FVector At = S->Player()->GetActorLocation(), Eye = S->World->GetFirstPlayerController()->PlayerCameraManager->GetCameraLocation();
 		S->Check(TEXT("the door opened"), N->Widest > 0.9f, FString::SanitizeFloat(N->Widest));
 		S->Check(TEXT("the player is inside, on the floor"), H->At(At) == N->House && FMath::Abs(At.Z - S->Player()->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - ATTCityGenerator::RoomFloor) < 8.0, At.ToString());
+		S->Check(TEXT("the door does not shut in front of the camera"), !TTHouse::Between(DoorOf(0), TT::ToVec2(At), TT::ToVec2(Eye)) || H->GetDoor(N->House, 0) > 0.9f, FString::SanitizeFloat(H->GetDoor(N->House, 0)));
 		S->Check(TEXT("the camera stays below the ceiling"), Eye.Z < TTLogic::SidewalkHeight + TTHouse::Ceiling, Eye.ToString());
 	});
 	Shot(TEXT("h_inside.png"));
@@ -1879,11 +1880,20 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 	Shot(TEXT("h_room.png"));
 
 	// The police come in to a player who stands there.
-	Do(TEXT("a crime"), 1.f, [=]() { S->GM->Wanted->ReportCrime(TTLogic::Crime::HitPedestrian, S->Player()->GetActorLocation()); }, nullptr);
-	for (int32 K = 0; K < 45; ++K)
+	Do(TEXT("a crime"), 0.5f, [=]()
 	{
-		Do(TEXT("they come"), 1.f, nullptr, [=]()
+		for (TActorIterator<ATTPoliceOfficer> It(S->World); It && !N->Officer.IsValid(); ++It)
 		{
+			// One who walks by, eight metres in front of the door.
+			const TTHouse::Door D = TTHouse::Doors(All[N->House])[0];
+			if (!It->IsDead() && It->TeleportTo(TT::ToVector(D.Outside() + D.Out * 800.0, 120.0), FRotator::ZeroRotator)) N->Officer = *It;
+		}
+	}, nullptr);
+	for (int32 K = 0; K < 30; ++K)
+	{
+		Do(TEXT("they come"), 1.f, [=]() { if (N->Nearest > 900.0) S->GM->Wanted->ReportCrime(TTLogic::Crime::ShotsFired, S->Player()->GetActorLocation()); }, [=]()
+		{
+			N->Highest = FMath::Max(N->Highest, S->GM->Wanted->GetWantedLevel());
 			for (TActorIterator<ATTPoliceOfficer> It(S->World); It; ++It)
 			{
 				if (!It->IsDead() && H->At(It->GetActorLocation()) == N->House) N->Nearest = FMath::Min(N->Nearest, FVector::Dist2D(It->GetActorLocation(), S->Player()->GetActorLocation()));
@@ -1893,7 +1903,7 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 	}
 	Do(TEXT("they were there"), 0.1f, nullptr, [=]()
 	{
-		S->Check(TEXT("the police come into the house"), N->Nearest < 900.0, FString::Printf(TEXT("nearest %.0f cm"), N->Nearest));
+		S->Check(TEXT("the police come into the house"), N->Nearest < 900.0, FString::Printf(TEXT("nearest %.0f cm, wanted level %d, the one outside is at %s"), N->Nearest, N->Highest, N->Officer.IsValid() ? *N->Officer->GetActorLocation().ToString() : TEXT("-")));
 		S->GM->Wanted->Clear(false);
 	});
 

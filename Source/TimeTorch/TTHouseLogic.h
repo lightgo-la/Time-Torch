@@ -286,6 +286,17 @@ namespace TTHouse
 
 	inline bool Contains(const House& H, const Vec2& P, double More = 0.0) { return std::fabs(P.X - H.At.X) < H.SizeX * 0.5 + More && std::fabs(P.Y - H.At.Y) < H.SizeY * 0.5 + More; }
 
+	/** A door between somebody and the eye that looks after them: it stays open, its dark glass would hide everything. */
+	inline bool Between(const Door& D, const Vec2& P, const Vec2& Eye)
+	{
+		auto Outwards = [&](const Vec2& V) { return (V.X - D.At.X) * D.Out.X + (V.Y - D.At.Y) * D.Out.Y; };
+		auto Sideways = [&](const Vec2& V) { return (V.Y - D.At.Y) * D.Out.X - (V.X - D.At.X) * D.Out.Y; };
+		const double A = Outwards(P), B = Outwards(Eye);
+		if (std::fabs(A) > 700.0 || std::fabs(B) > 700.0 || (A * B > 0.0 && std::fabs(B) > 50.0)) return false;
+		const double Share = A * B > 0.0 ? 1.0 : A / (A - B);
+		return std::fabs(Sideways(P) + (Sideways(Eye) - Sideways(P)) * Share) < 110.0;
+	}
+
 	/** Where a line enters a box, 0 to 1; 2 = not at all. */
 	inline double Enters(const Box& B, double More, const Vec2& P, const Vec2& Q)
 	{

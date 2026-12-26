@@ -133,6 +133,13 @@ export function lootAt(h, spot, round, armed, royale, level) {
 
 export const contains = (h, p) => Math.abs(p[0] - h.x) < h.sx * 0.5 && Math.abs(p[1] - h.y) < h.sy * 0.5;
 const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+/** A door between somebody and the eye that looks after them: it stays open, its dark glass would hide everything. */
+export function between(d, p, eye) {
+  const outwards = v => (v[0] - d.x) * d.ox + (v[1] - d.y) * d.oy, sideways = v => (v[1] - d.y) * d.ox - (v[0] - d.x) * d.oy, a = outwards(p), b = outwards(eye);
+  if (Math.abs(a) > 700 || Math.abs(b) > 700 || (a * b > 0 && Math.abs(b) > 50)) return false;
+  const share = a * b > 0 ? 1 : a / (a - b);
+  return Math.abs(sideways(p) + (sideways(eye) - sideways(p)) * share) < 110;
+}
 /** Where a line enters a box, 0 to 1; 2 = not at all. */
 function enters(b, more, p, q) {
   let a = 0, e = 1;

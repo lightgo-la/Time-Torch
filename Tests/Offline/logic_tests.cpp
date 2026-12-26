@@ -1089,6 +1089,10 @@ static void TestHouses()
 		{
 			CHECK((!Solid(D.At - D.Out * (Wall * 0.5), Body) && !Solid(D.Inside(), Body) && !Solid(D.Outside(), Body)), "a door is open");
 			CHECK((Contains(H, D.Inside()) && !Contains(H, D.Outside())), "sides of a door");
+			// It stays open as long as it is between the player and the camera, and only then.
+			const Vec2 Beside(-D.Out.Y * 200.0, D.Out.X * 200.0), In = D.At - D.Out * 330.0, Eye = D.At + D.Out * 60.0;
+			CHECK((Between(D, In, Eye) && Between(D, Eye, In) && Between(D, In, D.At - D.Out * 20.0) && !Between(D, In, D.At - D.Out * 90.0)), "a door between the player and the camera");
+			CHECK((!Between(D, In + Beside, Eye + Beside) && !Between(D, D.At + D.Out * 200.0, D.At + D.Out * 580.0)), "a door beside the player and the camera");
 		}
 		for (const Door& D : Open) CHECK((Floor.Steps(D.Inside(), Open[0].Inside()) >= 0), "one door leads to the other");
 		const std::vector<Vec2>& Lie = Floor.Lie;

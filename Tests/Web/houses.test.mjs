@@ -102,8 +102,16 @@ test('the player walks through the door, and it opens', () => {
   const g = game(), p = g.player, h = houses.find(q => q.doors.length === 2), d = h.doors[0];
   Object.assign(p, {x: cm(d.outside[0]) + d.ox * 1.2, y: cm(d.outside[1]) + d.oy * 1.2, yaw: Math.atan2(-d.oy, -d.ox)});
   g.streets.walkers.length = 0;
-  for (let n = 0; n < 90; ++n) g.update(1 / 30, {...STILL, forward: 1, yaw: p.yaw});
+  let behind = 0;
+  for (let n = 0; n < 90; ++n) {
+    g.update(1 / 30, {...STILL, forward: 1, yaw: p.yaw});
+    const out = o => (o.x - cm(d.x)) * d.ox + (o.y - cm(d.y)) * d.oy;
+    if (out(p) < -2.7 && out(g.cam) > 0.1) { ++behind; assert.ok(g.indoors.state[h.n].doors[0] > 0.95, 'the door does not shut in front of the camera'); }
+  }
+  assert.ok(behind > 0, 'the camera comes in after the player');
   assert.equal(g.indoors.at(p.x, p.y), h, 'inside');
+  for (let n = 0; n < 90; ++n) g.update(1 / 30, {...STILL, forward: n < 30 ? 1 : 0, yaw: p.yaw});
+  assert.equal(g.indoors.state[h.n].doors[0], 0, 'and shuts when both are in');
   assert.ok(g.cam.z < C.KERB + House.CEILING / 100, 'the camera stays below the ceiling');
   assert.ok(g.events.some(e => e.type === 'shopDoor' || e.name === 'shopDoor' || e[0] === 'shopDoor'), 'the door is heard');
 });
