@@ -478,6 +478,8 @@ function trouble(text) {
 // ---- a run -------------------------------------------------------------------------------------
 
 function start(run, place = 'city') {
+  // Asked for at once: a browser gives the mouse only within some seconds of the click, and a slow computer builds the city for longer.
+  if (!touch.used) lock();
   const explorer = isExplorer(), royale = isRoyale(), seed = run ? run.seed : (crypto.getRandomValues(new Uint32Array(1))[0] || 1);
   game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, zombies: isZombies(), lesson: state.taught || royale ? LESSONS.length : 0, place, rivals: royale ? state.rivals : 0, found: state.found});
   game.place = place;
@@ -575,7 +577,11 @@ function lock() {
 }
 const release = () => { clearInput(); if (locked()) document.exitPointerLock(); };
 let wasLocked = false;
-document.addEventListener('pointerlockchange', () => { if (wasLocked && !locked() && mode === 'play') pause(); wasLocked = locked(); });
+document.addEventListener('pointerlockchange', () => {
+  if (locked() && mode !== 'play') { document.exitPointerLock(); return; } // it came too late: a menu needs the mouse
+  if (wasLocked && !locked() && mode === 'play') pause();
+  wasLocked = locked();
+});
 const turnBy = (dx, dy) => { if (dx || dy) lookedAt = performance.now(); look.yaw += dx; look.pitch = clamp(look.pitch - dy * (state.invert ? -1 : 1), -1.2, 1.1); };
 
 addEventListener('keydown', e => {
