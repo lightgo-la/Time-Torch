@@ -14,8 +14,10 @@ export const weaponIcon = k => `--x:${k * 2};--y:3`;
 
 // house: the number of a house, side 0: the front along y, 1: the one along x, bay: the shop window.
 const sum = (house, side, bay, a, b) => (house + bay * a + side * b) >>> 0, third = (n, k) => Math.floor(n / k);
+/** The name over a door: every door has one. */
+export const shopIndex = (house, side, bay) => sum(third(house, 11), side, bay, 5, 7) % SHOPS;
 /** The shop over a window, -1 = no name there: every other window has one. */
-export const shopAt = (house, side, bay) => sum(house, side, bay, 1, 1) % 2 ? -1 : sum(third(house, 11), side, bay, 5, 7) % SHOPS;
+export const shopAt = (house, side, bay) => sum(house, side, bay, 1, 1) % 2 ? -1 : shopIndex(house, side, bay);
 /** The poster in a window without a name, -1 = none: two of three have one. */
 export const posterAt = (house, side, bay) => shopAt(house, side, bay) >= 0 || sum(third(house, 3), side, bay, 1, 1) % 3 === 0 ? -1 : sum(third(house, 5), side, bay, 7, 3) % POSTERS;
 /** The billboard on a roof, -1 = none. Only on low houses, where it can be read from the street. */

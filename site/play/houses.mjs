@@ -1,0 +1,243 @@
+// The ground floors of the houses: doors, furniture, things to find and the way in and out.
+// A port of Source/TimeTorch/TTHouseLogic.h, in cm like there; city.mjs and game.mjs turn the numbers into metres.
+import {Rng} from './rules.mjs';
+import {shopIndex} from './street.mjs';
+
+export const WALL = 30, DOOR = 170, DOOR_HIGH = 245, STOREY = 340, CEILING = 316, BODY = 42;
+export const KINDS = ['shop', 'cafe', 'lobby', 'store', 'hospital', 'station'];
+export const THINGS = ['shelf', 'island', 'counter', 'table', 'sofa', 'crates', 'plant', 'bed', 'locker'];
+/** Along the wall, deep, high. */
+export const SIZES = [[200, 45, 205], [200, 90, 145], [220, 70, 106], [190, 80, 76], [190, 85, 80], [150, 95, 150], [60, 60, 150], [205, 95, 78], [200, 50, 195]];
+const SHOP = 0, CAFE = 1, LOBBY = 2, STORE = 3, HOSPITAL = 4, STATION = 5;
+const BY_SHOP = [SHOP, CAFE, SHOP, CAFE, SHOP, STORE, CAFE, SHOP, CAFE, SHOP, CAFE, SHOP, CAFE, LOBBY, LOBBY, SHOP, STORE, SHOP];
+
+export const baysOf = wide => Math.max(1, Math.floor(wide / 480 + 0.5));
+/** A house: {x, y, sx, sy, signX, signY, pick, floors, hospital, station}. */
+export function doorBay(h, side) {
+  const bays = baysOf(side ? h.sx : h.sy);
+  if (h.hospital || h.station) return Math.floor(bays / 2);
+  return Math.floor(h.pick / (side ? 41 : 37)) % 2 ? bays - 1 : 0;
+}
+export const doorShop = (h, side) => shopIndex(h.pick, side, doorBay(h, side));
+
+/** The openings to the street: {side, along, x, y, ox, oy, outside, inside}. */
+export function doors(h) {
+  const all = [];
+  for (const side of [0, 1]) {
+    const sign = side ? h.signY : h.signX;
+    if (!sign) continue;
+    const wide = side ? h.sx : h.sy, bay = wide / baysOf(wide), along = (doorBay(h, side) + 0.5) * bay - wide * 0.5;
+    const ox = side ? 0 : sign, oy = side ? sign : 0, x = h.x + (side ? along : sign * h.sx * 0.5), y = h.y + (side ? sign * h.sy * 0.5 : along);
+    all.push({side, along, x, y, ox, oy, outside: [x + ox * 110, y + oy * 110], inside: [x - ox * (WALL + 80), y - oy * (WALL + 80)]});
+  }
+  return all;
+}
+export const kindOf = h => h.hospital ? HOSPITAL : h.station ? STATION : h.floors > 16 ? LOBBY : BY_SHOP[doorShop(h, 0)];
+
+/** The four walls between two depths below the outer face, with holes for the doors: {x0, x1, y0, y1, z0, z1, side, sign}. */
+export function walls(h, from, to, high) {
+  const all = [], open = doors(h), hx = h.sx * 0.5, hy = h.sy * 0.5;
+  for (const side of [0, 1]) for (const sign of [-1, 1]) {
+    const half = side ? hx - to : hy - from, near = (side ? hy : hx) - from, far = (side ? hy : hx) - to;
+    const add = (a0, a1, z0, z1) => {
+      if (a1 - a0 < 1e-6 || z1 - z0 < 1e-6) return;
+      const n0 = Math.min(sign * near, sign * far), n1 = Math.max(sign * near, sign * far);
+      all.push(side ? {x0: h.x + a0, x1: h.x + a1, y0: h.y + n0, y1: h.y + n1, z0, z1, side, sign} : {x0: h.x + n0, x1: h.x + n1, y0: h.y + a0, y1: h.y + a1, z0, z1, side, sign});
+    };
+    const hole = open.find(d => d.side === side && (side ? d.oy : d.ox) === sign);
+    if (!hole) { add(-half, half, 0, high); continue; }
+    add(-half, hole.along - DOOR * 0.5, 0, high);
+    add(hole.along + DOOR * 0.5, half, 0, high);
+    add(hole.along - DOOR * 0.5, hole.along + DOOR * 0.5, DOOR_HIGH, high);
+  }
+  return all;
+}
+
+const SHELF = 0, ISLAND = 1, COUNTER = 2, TABLE = 3, SOFA = 4, CRATES = 5, PLANT = 6, BED = 7, LOCKER = 8;
+const STYLES = [[[SHELF, SHELF, SHELF], ISLAND, 2], [[SOFA, SHELF, PLANT], TABLE, 3], [[SOFA, PLANT, SOFA], SOFA, 1], [[CRATES, SHELF, CRATES], CRATES, 2], [[BED, LOCKER, BED], SOFA, 2], [[LOCKER, LOCKER, SOFA], TABLE, 2]];
+/** The place a piece takes. */
+export function space(p) {
+  const [along, deep, high] = SIZES[p.what], x = (p.turn % 2 ? along : deep) * 0.5, y = (p.turn % 2 ? deep : along) * 0.5;
+  return {x0: p.x - x, x1: p.x + x, y0: p.y - y, y1: p.y + y, z0: 0, z1: high};
+}
+const cross = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+
+/** What stands on a ground floor: {what, x, y, turn}; with turn 0 its front looks to +X. */
+export function furniture(h) {
+  const all = [], kind = kindOf(h), [along, middle, rows] = STYLES[kind], open = doors(h), rx = h.sx * 0.5 - WALL, ry = h.sy * 0.5 - WALL;
+  const r = new Rng((Math.imul(h.pick, 2654435761) + 11) >>> 0);
+  for (let i = 0; i < 3; ++i) r.next();
+  const ways = open.map(d => {
+    const ex = d.x - d.ox * (WALL + 260), ey = d.y - d.oy * (WALL + 260), w = DOOR * 0.5 + 25;
+    return {x0: Math.min(d.x, ex) - (d.side ? w : 0), x1: Math.max(d.x, ex) + (d.side ? w : 0), y0: Math.min(d.y, ey) - (d.side ? 0 : w), y1: Math.max(d.y, ey) + (d.side ? 0 : w)};
+  });
+  const free = b => !ways.some(w => cross(b, w));
+  const back = h.signY ? 1 : 0, backSign = back ? -h.signY : h.signX ? -h.signX : 1, desk = (back ? ry : rx) - 45 - 85 - 35;
+  all.push({what: COUNTER, turn: back ? (backSign > 0 ? 3 : 1) : backSign > 0 ? 2 : 0, x: h.x + (back ? 0 : backSign * desk), y: h.y + (back ? backSign * desk : 0)});
+  for (const side of [0, 1]) for (const sign of [-1, 1]) {
+    const long = (side ? rx : ry) - (side ? 100 : 0), deep = side ? ry : rx;
+    let a = -long + 8;
+    while (a < long) {
+      const behind = side === back && sign === backSign && a < 160 && a > -330;
+      const what = behind ? (kind === HOSPITAL || kind === STATION ? LOCKER : SHELF) : along[r.range(3)], size = SIZES[what];
+      if (a + size[0] > long) break;
+      const m = a + size[0] * 0.5, n = sign * (deep - size[1] * 0.5 - 2), p = {what, turn: side ? (sign > 0 ? 3 : 1) : sign > 0 ? 2 : 0, x: h.x + (side ? m : n), y: h.y + (side ? n : m)};
+      if (free(space(p))) all.push(p);
+      a += size[0] + (what === SHELF || what === LOCKER ? 6 : 40 + 10 * r.range(6));
+    }
+  }
+  const size = SIZES[middle], stepA = size[0] + 150, stepD = size[1] + 190, roomA = rx - 210, roomD = ry - 210;
+  const na = Math.max(1, Math.min(4, Math.floor((2 * roomA + 150) / stepA))), nd = Math.max(1, Math.min(rows, Math.floor((2 * roomD + 190) / stepD)));
+  for (let i = 0; i < na; ++i) for (let j = 0; j < nd; ++j) {
+    const p = {what: middle, turn: 1, x: h.x + (i - (na - 1) * 0.5) * stepA, y: h.y + (j - (nd - 1) * 0.5) * stepD}, b = space(p);
+    const wide = {x0: b.x0 - 95, x1: b.x1 + 95, y0: b.y0 - 95, y1: b.y1 + 95};
+    if (free(b) && !all.some(o => cross(wide, space(o)))) all.push(p);
+  }
+  return all;
+}
+
+export const SPOTS = 3, REFILL = 240;
+/** Places on the floor where things lie. */
+export function spotsOf(h, inside) {
+  const good = [], out = [], open = doors(h), boxes = inside.map(space), rx = h.sx * 0.5 - WALL - 95, ry = h.sy * 0.5 - WALL - 95;
+  for (let x = -rx; x <= rx; x += 75) for (let y = -ry; y <= ry; y += 75) {
+    const px = h.x + x, py = h.y + y;
+    if (boxes.some(b => px > b.x0 - 60 && px < b.x1 + 60 && py > b.y0 - 60 && py < b.y1 + 60) || open.some(d => Math.hypot(px - d.x, py - d.y) < 380)) continue;
+    good.push([px, py]);
+  }
+  const r = new Rng((Math.imul(h.pick, 2654435761) + 23) >>> 0);
+  for (let i = 0; i < 3; ++i) r.next();
+  for (let t = 0; t < 60 && out.length < SPOTS && good.length; ++t) {
+    const p = good[r.range(good.length)], apart = t < 30 ? 420 : 250;
+    if (!out.some(o => Math.hypot(o[0] - p[0], o[1] - p[1]) < apart)) out.push(p);
+  }
+  return out;
+}
+/** What lies there: null, {what: 'health' | 'ammo' | 'clothes', gun, amount}. */
+export function lootAt(h, spot, round, armed, royale, level) {
+  const r = new Rng((Math.imul(h.pick, 2654435761) + spot * 977 + round * 7919 + 31) >>> 0);
+  for (let i = 0; i < 4; ++i) r.next();
+  const dice = r.range(100), which = r.range(100), kind = kindOf(h);
+  if (!armed) return dice < 34 ? {what: 'clothes', gun: 0, amount: 1} : null;
+  const empty = Math.max(0, Math.min(70, (royale ? 8 : 30) + level));
+  if (dice < empty) return null;
+  const share = Math.floor((dice - empty) * 100 / (100 - empty)), med = kind === HOSPITAL ? 80 : kind === CAFE ? 45 : kind === STATION ? 15 : 28, wear = kind === SHOP ? 14 : kind === LOBBY ? 12 : 5;
+  if (share < med) return {what: 'health', gun: 0, amount: kind === HOSPITAL ? 60 : 40};
+  if (share < med + wear) return {what: 'clothes', gun: 0, amount: 1};
+  if (which < 50) return {what: 'ammo', gun: 1, amount: 30};
+  if (which < 80) return {what: 'ammo', gun: 2, amount: 8};
+  return {what: 'ammo', gun: 3, amount: kind === STATION ? 30 : 20};
+}
+
+// ---- the way in and out --------------------------------------------------------------------------
+
+export const contains = (h, p) => Math.abs(p[0] - h.x) < h.sx * 0.5 && Math.abs(p[1] - h.y) < h.sy * 0.5;
+const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+/** Where a line enters a box, 0 to 1; 2 = not at all. */
+function enters(b, more, p, q) {
+  let a = 0, e = 1;
+  for (const [s, d, l, u] of [[p[0], q[0] - p[0], b.x0 - more, b.x1 + more], [p[1], q[1] - p[1], b.y0 - more, b.y1 + more]]) {
+    if (Math.abs(d) < 1e-9) { if (s <= l || s >= u) return 2; continue; }
+    const t0 = (l - s) / d, t1 = (u - s) / d;
+    a = Math.max(a, Math.min(t0, t1)); e = Math.min(e, Math.max(t0, t1));
+  }
+  return a < e ? a : 2;
+}
+function around(b, from, to) {
+  if (enters(b, BODY - 6, from, to) > 1.5) return to;
+  const m = BODY + 10, side = [from[0] - b.x0, b.x1 - from[0], from[1] - b.y0, b.y1 - from[1]], least = side.indexOf(Math.min(...side));
+  if (side[least] > 6 - BODY) return [[b.x0 - m, from[1]], [b.x1 + m, from[1]], [from[0], b.y0 - m], [from[0], b.y1 + m]][least];
+  let best = to, short = Infinity;
+  for (const c of [[b.x0 - m, b.y0 - m], [b.x1 + m, b.y0 - m], [b.x1 + m, b.y1 + m], [b.x0 - m, b.y1 + m]]) {
+    if (dist(c, from) < 12 || enters(b, BODY - 6, from, c) < 1.5) continue;
+    const way = dist(c, from) + dist(to, c);
+    if (way < short) { short = way; best = c; }
+  }
+  return best;
+}
+
+const CELL = 25;
+export class Room {
+  constructor(h) {
+    this.h = h;
+    this.inside = furniture(h);
+    this.blocks = this.inside.map(space);
+    this.open = doors(h);
+    this.lie = spotsOf(h, this.inside);
+    this.whole = {x0: h.x - h.sx * 0.5, x1: h.x + h.sx * 0.5, y0: h.y - h.sy * 0.5, y1: h.y + h.sy * 0.5};
+    this.nx = Math.ceil(h.sx / CELL);
+    this.ny = Math.ceil(h.sy / CELL);
+    this.full = new Uint8Array(this.nx * this.ny);
+    for (const b of [...this.blocks, ...walls(h, 0, WALL, STOREY).filter(w => w.z0 < 180)])
+      for (let i = Math.max(0, this.ci(b.x0 - BODY)); i <= Math.min(this.nx - 1, this.ci(b.x1 + BODY)); ++i)
+        for (let j = Math.max(0, this.cj(b.y0 - BODY)); j <= Math.min(this.ny - 1, this.cj(b.y1 + BODY)); ++j) {
+          const [x, y] = this.middle(i * this.ny + j);
+          if (x > b.x0 - BODY && x < b.x1 + BODY && y > b.y0 - BODY && y < b.y1 + BODY) this.full[i * this.ny + j] = 1;
+        }
+    this.toDoor = this.open.map(d => this.field(d.inside));
+    this.goal = -1;
+    this.toGoal = null;
+  }
+  ci(x) { return Math.floor((x - this.h.x + this.h.sx * 0.5) / CELL); }
+  cj(y) { return Math.floor((y - this.h.y + this.h.sy * 0.5) / CELL); }
+  middle(c) { return [this.h.x + (Math.floor(c / this.ny) + 0.5) * CELL - this.h.sx * 0.5, this.h.y + (c % this.ny + 0.5) * CELL - this.h.sy * 0.5]; }
+  near(p) {
+    const {nx, ny} = this, i = Math.max(0, Math.min(nx - 1, this.ci(p[0]))), j = Math.max(0, Math.min(ny - 1, this.cj(p[1])));
+    let best = i * ny + j, short = Infinity;
+    for (let r = 0; r < 8 && short === Infinity; ++r)
+      for (let a = Math.max(0, i - r); a <= Math.min(nx - 1, i + r); ++a) for (let b = Math.max(0, j - r); b <= Math.min(ny - 1, j + r); ++b) {
+        const c = a * ny + b, way = dist(this.middle(c), p);
+        if (!this.full[c] && way < short) { short = way; best = c; }
+      }
+    return best;
+  }
+  beside(c) { const {nx, ny} = this, i = Math.floor(c / ny), j = c % ny; return [i + 1 < nx ? c + ny : -1, j + 1 < ny ? c + 1 : -1, i > 0 ? c - ny : -1, j > 0 ? c - 1 : -1]; }
+  /** Steps to a place from every cell, -1 = no way. */
+  field(to) {
+    const far = new Int32Array(this.nx * this.ny).fill(-1), queue = [this.near(to)];
+    far[queue[0]] = 0;
+    for (let k = 0; k < queue.length; ++k) for (const n of this.beside(queue[k])) if (n >= 0 && !this.full[n] && far[n] < 0) { far[n] = far[queue[k]] + 1; queue.push(n); }
+    return far;
+  }
+  clear(p, q) { return this.blocks.every(b => enters(b, BODY - 6, p, q) > 1.5); }
+  follow(far, from, to) {
+    if (this.clear(from, to)) return to;
+    let c = this.near(from), best = this.middle(c);
+    for (let k = 0; k < 60 && far[c] > 0; ++k) {
+      const next = this.beside(c), n = [0, 1, 2, 3].map(q => next[(q + k) % 4]).find(q => q >= 0 && far[q] >= 0 && far[q] < far[c]);
+      if (n === undefined) break;
+      c = n;
+      const m = this.middle(c);
+      if (!this.clear(from, m)) break;
+      best = m;
+    }
+    return best;
+  }
+  outdoors(p, q) {
+    let way = 0;
+    for (let k = 0; k < 4; ++k) { const n = around(this.whole, p, q); way += dist(n, p); p = n; if (dist(p, q) < 1) break; }
+    return way;
+  }
+  /** Where somebody walks next who is at from and wants to go to to: through the doors, round the furniture and round the house. */
+  next(from, to) {
+    const {h, open} = this, here = contains(h, from), there = contains(h, to);
+    if (!open.length) return to;
+    if (!here && !there) return around(this.whole, from, to);
+    const depth = d => (d.x - from[0]) * d.ox + (d.y - from[1]) * d.oy, beside = d => Math.abs(d.side ? from[0] - d.x : from[1] - d.y);
+    if (here && there) {
+      for (const d of open) if (depth(d) < WALL + 45 && beside(d) < DOOR * 0.5) return d.inside;
+      const aim = this.near(to);
+      if (aim !== this.goal) { this.goal = aim; this.toGoal = this.field(to); }
+      return this.follow(this.toGoal, from, to);
+    }
+    let best = 0, short = Infinity;
+    open.forEach((d, k) => {
+      const steps = this.toDoor[k][this.near(here ? from : to)], way = (steps < 0 ? 1e9 : steps * CELL * 0.85) + this.outdoors(here ? to : from, d.outside);
+      if (way < short) { short = way; best = k; }
+    });
+    const d = open[best], front = beside(d) < DOOR * 0.5 - 30;
+    if (here) return front && depth(d) < WALL + 170 ? d.outside : this.follow(this.toDoor[best], from, d.inside);
+    if (front && depth(d) > -190) return d.inside;
+    return around(this.whole, from, d.outside);
+  }
+}

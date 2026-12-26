@@ -28,6 +28,7 @@
 #include "TTEnvironment.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
+#include "TTHouses.h"
 #include "TTHumanAnim.h"
 #include "TTMazeMission.h"
 #include "TTPedestrian.h"
@@ -1757,6 +1758,198 @@ bool FTTStreetTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("another message shows none"), S->GM->GetMessageThing() == INDEX_NONE && S->GM->GetMessageWeapon() == INDEX_NONE, S->GM->GetMessage());
 	}});
 	S->Steps.Add({TEXT("picture"), nullptr, 0.4f, nullptr});
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The ground floors of the houses: every door and every place can be walked to, doors open, things are found once,
+// the police come in, cars stay outside. -Shots=<folder>: also pictures of every kind of room.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTHouseTest, "TimeTorch.Houses.Inside",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTHouseTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	FPlay* S = P.Get();
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = false;
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	ATTHouses* H = S->GM->Houses;
+	const std::vector<TTHouse::House>& All = S->GM->City->GetHouses();
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [S, Folder](const TCHAR* Name)
+	{
+		if (Folder.IsEmpty()) return;
+		S->Steps.Add({TEXT("picture"), [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); }, 0.4f, nullptr});
+	};
+	struct FNotes { int32 House = INDEX_NONE; FVector Spot = FVector::ZeroVector; float Widest = 0.f; double Nearest = 1e9; int32 Rounds = 0; };
+	TSharedPtr<FNotes> N = MakeShared<FNotes>();
+
+	// The whole city: somebody fits through every door and onto every place, and the walls hold.
+	{
+		int32 Shut = 0, Full = 0, Open = 0, Doors = 0, Spots = 0;
+		const FCollisionShape Body = FCollisionShape::MakeCapsule(38.f, 88.f);
+		const double Z = ATTCityGenerator::RoomFloor + 92.0;
+		for (int32 K = 0; K < H->Num(); ++K)
+		{
+			FHitResult Hit;
+			for (const TTHouse::Door& D : TTHouse::Doors(All[K]))
+			{
+				++Doors;
+				if (S->World->SweepSingleByObjectType(Hit, TT::ToVector(D.Outside(), Z), TT::ToVector(D.Inside(), Z), FQuat::Identity, TT::StaticObjects(), Body))
+				{
+					++Shut;
+					UE_LOG(LogTemp, Display, TEXT("PLAYTEST shut: house %d, side %d, %s at %s"), K, D.Side, *GetNameSafe(Hit.GetComponent()), *Hit.ImpactPoint.ToString());
+				}
+				// Beside the door there is a wall, for bullets as well.
+				const TTLogic::Vec2 Along(-D.Out.Y, D.Out.X);
+				for (const double Side : {-130.0, 130.0})
+				{
+					Open += !S->World->LineTraceSingleByObjectType(Hit, TT::ToVector(D.Outside() + Along * Side, Z), TT::ToVector(D.Inside() + Along * Side, Z), TT::ShotObjects());
+				}
+			}
+			for (const TTLogic::Vec2& At : TTHouse::SpotsOf(All[K], TTHouse::Furniture(All[K])))
+			{
+				++Spots;
+				Full += S->World->OverlapAnyTestByObjectType(TT::ToVector(At, Z), FQuat::Identity, TT::StaticObjects(), Body);
+			}
+		}
+		S->Check(TEXT("every house has a ground floor"), H->Num() > 240 && Spots > H->Num() * 2, FString::Printf(TEXT("%d houses, %d doors, %d places"), H->Num(), Doors, Spots));
+		S->Check(TEXT("somebody fits through every door"), Shut == 0, FString::FromInt(Shut));
+		S->Check(TEXT("nothing stands on the places"), Full == 0, FString::FromInt(Full));
+		S->Check(TEXT("the walls beside the doors hold"), Open == 0, FString::FromInt(Open));
+	}
+
+	auto DoorOf = [N, S](int32 K) { return TTHouse::Doors(S->GM->City->GetHouses()[N->House])[K]; };
+	Do(TEXT("in front of a door"), 1.5f, [=]()
+	{
+		// The nearest house where something lies.
+		double Least = 1e12;
+		for (int32 K = 0; K < H->Num(); ++K)
+		{
+			const double Away = FVector::Dist2D(TT::ToVector(All[K].At), S->Player()->GetActorLocation());
+			if (Away < Least && (H->GetThing(K, 0) || H->GetThing(K, 1) || H->GetThing(K, 2))) { Least = Away; N->House = K; }
+		}
+		if (N->House == INDEX_NONE) N->House = 0;
+		const TTHouse::Door D = DoorOf(0);
+		S->Teleport(TT::ToVector(D.At + D.Out * 420.0, 115.0), static_cast<float>(TT::ToVector(D.Out * -1.0).Rotation().Yaw));
+	}, [=]()
+	{
+		S->Check(TEXT("the door is shut while nobody is there"), H->GetDoor(N->House, 0) == 0.f, FString::SanitizeFloat(H->GetDoor(N->House, 0)));
+	});
+	Shot(TEXT("h_door.png"));
+	Do(TEXT("walk in"), 1.15f, [=]() { S->Key(EKeys::W, IE_Pressed); }, [=]() { N->Widest = H->GetDoor(N->House, 0); });
+	Shot(TEXT("h_enter.png"));
+	Do(TEXT("walk in"), 0.7f, nullptr, [=]()
+	{
+		S->Key(EKeys::W, IE_Released);
+		const FVector At = S->Player()->GetActorLocation(), Eye = S->World->GetFirstPlayerController()->PlayerCameraManager->GetCameraLocation();
+		S->Check(TEXT("the door opened"), N->Widest > 0.9f, FString::SanitizeFloat(N->Widest));
+		S->Check(TEXT("the player is inside, on the floor"), H->At(At) == N->House && FMath::Abs(At.Z - S->Player()->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - ATTCityGenerator::RoomFloor) < 8.0, At.ToString());
+		S->Check(TEXT("the camera stays below the ceiling"), Eye.Z < TTLogic::SidewalkHeight + TTHouse::Ceiling, Eye.ToString());
+	});
+	Shot(TEXT("h_inside.png"));
+	Do(TEXT("take a thing"), 0.6f, [=]()
+	{
+		for (int32 K = 0; K < TTHouse::Spots; ++K)
+		{
+			if (const ATTPickup* Thing = H->GetThing(N->House, K))
+			{
+				N->Rounds = K;
+				N->Spot = Thing->GetActorLocation();
+				FDamageEvent Hurt;
+				S->Player()->SetCanBeDamaged(true);
+				S->Player()->TakeDamage(30.f, Hurt, nullptr, nullptr); // so that a medkit is used
+				S->Player()->SetCanBeDamaged(false);
+				S->Teleport(FVector(N->Spot.X, N->Spot.Y, 115.0), 0.f);
+				return;
+			}
+		}
+	}, [=]()
+	{
+		S->Check(TEXT("a thing in the house is taken"), !N->Spot.IsZero() && !H->GetThing(N->House, N->Rounds), N->Spot.ToString());
+	});
+	Do(TEXT("it stays away"), 1.5f, nullptr, [=]() { S->Check(TEXT("and does not come back at once"), !H->GetThing(N->House, N->Rounds), FString()); });
+	Shot(TEXT("h_room.png"));
+
+	// The police come in to a player who stands there.
+	Do(TEXT("a crime"), 1.f, [=]() { S->GM->Wanted->ReportCrime(TTLogic::Crime::HitPedestrian, S->Player()->GetActorLocation()); }, nullptr);
+	for (int32 K = 0; K < 45; ++K)
+	{
+		Do(TEXT("they come"), 1.f, nullptr, [=]()
+		{
+			for (TActorIterator<ATTPoliceOfficer> It(S->World); It; ++It)
+			{
+				if (!It->IsDead() && H->At(It->GetActorLocation()) == N->House) N->Nearest = FMath::Min(N->Nearest, FVector::Dist2D(It->GetActorLocation(), S->Player()->GetActorLocation()));
+			}
+			if (S->GM->IsPlayerRespawning()) N->Nearest = FMath::Min(N->Nearest, 100.0);
+		});
+	}
+	Do(TEXT("they were there"), 0.1f, nullptr, [=]()
+	{
+		S->Check(TEXT("the police come into the house"), N->Nearest < 900.0, FString::Printf(TEXT("nearest %.0f cm"), N->Nearest));
+		S->GM->Wanted->Clear(false);
+	});
+
+	// A fast car does not break in.
+	Do(TEXT("a car at the door"), 2.5f, [=]()
+	{
+		for (TActorIterator<ATTVehicle> It(S->World); It && !S->Car.IsValid(); ++It) if (!It->HasAIDriver() && !It->IsPolice() && !It->IsActorBeingDestroyed()) S->Car = *It;
+		if (!S->Car.IsValid()) return;
+		const TTHouse::Door D = DoorOf(0);
+		const FVector In = TT::ToVector(D.Out * -1.0);
+		S->Teleport(TT::ToVector(D.At + D.Out * 900.0 + TTLogic::Vec2(-D.Out.Y, D.Out.X) * 700.0, 115.0), static_cast<float>(In.Rotation().Yaw));
+		S->Car->SetActorLocationAndRotation(TT::ToVector(D.At + D.Out * 700.0, 110.0), In.Rotation(), false, nullptr, ETeleportType::TeleportPhysics);
+		Cast<UPrimitiveComponent>(S->Car->GetRootComponent())->SetPhysicsLinearVelocity(In * 3500.0);
+	}, [=]()
+	{
+		const FVector At = S->Car.IsValid() ? S->Car->GetActorLocation() : FVector::ZeroVector;
+		S->Check(TEXT("a car stays outside"), S->Car.IsValid() && H->At(At) == INDEX_NONE, At.ToString());
+	});
+	Shot(TEXT("h_car.png"));
+
+	Do(TEXT("far away"), 2.f, [=]() { S->Teleport(TT::ToVector(TTLogic::NodePos(TTLogic::Node(0, 0)) + TTLogic::Vec2(420.0, 420.0), 115.0), 45.f); }, [=]()
+	{
+		int32 Left = 0, Here = 0;
+		for (int32 K = 0; K < H->Num(); ++K) for (int32 Spot = 0; Spot < TTHouse::Spots; ++Spot) if (const ATTPickup* Thing = H->GetThing(K, Spot))
+		{
+			++Here;
+			Left += FVector::Dist2D(Thing->GetActorLocation(), S->Player()->GetActorLocation()) > 8000.0;
+		}
+		S->Check(TEXT("things lie only in the houses around the player"), Left == 0 && Here > 0, FString::Printf(TEXT("%d here, %d far away"), Here, Left));
+		S->Check(TEXT("the door shut again"), H->GetDoor(N->House, 0) == 0.f, FString::SanitizeFloat(H->GetDoor(N->House, 0)));
+	});
+
+	// Every kind of room, from beside its door.
+	if (!Folder.IsEmpty())
+	{
+		ACameraActor* Eye = S->World->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
+		Eye->GetCameraComponent()->SetConstraintAspectRatio(false);
+		static const TCHAR* Names[TTHouse::Kinds] = {TEXT("h_kind0.png"), TEXT("h_kind1.png"), TEXT("h_kind2.png"), TEXT("h_kind3.png"), TEXT("h_kind4.png"), TEXT("h_kind5.png")};
+		for (int32 Kind = 0; Kind < TTHouse::Kinds; ++Kind)
+		{
+			for (int32 K = 0; K < H->Num(); ++K)
+			{
+				if (static_cast<int32>(TTHouse::KindOf(All[K])) != Kind) continue;
+				Do(TEXT("view"), 2.5f, [=]()
+				{
+					const TTHouse::Door D = TTHouse::Doors(All[K])[0];
+					const FVector From = TT::ToVector(D.Inside() - D.Out * 10.0, 200.0);
+					S->Teleport(TT::ToVector(D.Outside() + D.Out * 200.0, 115.0), 0.f);
+					Eye->SetActorLocationAndRotation(From, (TT::ToVector(All[K].At, 120.0) - From).Rotation());
+					S->World->GetFirstPlayerController()->SetViewTarget(Eye);
+				}, nullptr);
+				Shot(Names[Kind]);
+				break;
+			}
+		}
+	}
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;
 }

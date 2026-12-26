@@ -341,6 +341,96 @@ def street():
     m.save('SM_Box', ('M_Solid',))
 
 
+TINT = .75   # in the colour of the house, see M_Interior
+
+
+def interior():
+    """Ground floors of the houses. The front looks to +X, long along Y; sizes as in SizeOf (TTHouseLogic.h). The same shapes as in site/play/shapes.mjs."""
+    wood, pale = (.36, .20, .09), (.62, .60, .55)
+    goods_colors = ((.5, .09, .06), (.75, .5, .08), (.08, .24, .36), (.68, .64, .55), (.1, .3, .14), (.36, .12, .3))
+    own = ('M_Interior',)
+
+    def goods(m, x, wide, z, high, seed):
+        y, k = -wide / 2 + 6, seed
+        while y < wide / 2 - 8:
+            w, h = 9 + k * 7 % 13, high * (.5 + (k * 5 % 9) / 20)
+            if k % 6 != 5:
+                m.box((20, w - 2, h), (x, y + w / 2, z + h / 2), goods_colors[(k * 7 + (k >> 2)) % 6], PAINTED if k % 3 else TINT)
+            y += w
+            k += 1
+
+    m = Model().box((3, 200, 205), (-21, 0, 102), wood)
+    for y in (-98.5, 98.5): m.box((45, 3, 205), (0, y, 102), wood)
+    for k, z in enumerate((4, 52, 100, 148, 203)):
+        m.box((42, 194, 3), (1, 0, z), wood)
+        if k < 4: goods(m, 4, 194, z + 1.5, 36, k * 11 + 3)
+    m.save('SM_InShelf', own)
+
+    m = Model().box((5, 200, 138), (0, 0, 76), pale).box((90, 200, 10), (0, 0, 5), DARK, METAL)
+    for y in (-98, 98): m.box((90, 4, 140), (0, y, 75), DARK, METAL)
+    for k, z in enumerate((10, 56, 102)):
+        for s in (-1, 1):
+            m.box((40, 192, 3), (s * 23, 0, z), pale, METAL)
+            goods(m, s * 25, 190, z + 1.5, 36, k * 17 + (5 if s > 0 else 9))
+    m.save('SM_InIsland', own)
+
+    m = Model().box((58, 210, 96), (-3, 0, 48), wood, bevel=1).box((70, 220, 6), (0, 0, 101), (.16, .15, .14), bevel=1.5).box((3, 200, 60), (27, 0, 50), (.45, .45, .45), TINT)
+    m.box((34, 30, 5), (-6, -62, 106), DARK, METAL).box((4, 34, 26), (2, -62, 122), DARK, rot=(0, 14, 0), bevel=1).box((1, 30, 21), (-1, -62, 122), (.25, .5, .55), LAMP, rot=(0, 14, 0))
+    m.cyl(7, 14, (0, 48, 104), (.6, .55, .4), steps=10).box((24, 34, 8), (2, 78, 108), goods_colors[0])
+    m.save('SM_InCounter', own)
+
+    m = Model().cyl(4, 70, (0, 0, 2), DARK, METAL, steps=8).cyl(26, 2, (0, 0, 0), DARK, METAL).cyl(40, 4, (0, 0, 72), wood)
+    m.cyl(4, 9, (12, 10, 76), pale, steps=8).cyl(4, 9, (-10, -14, 76), goods_colors[0], steps=8)
+    for s in (-1, 1):
+        m.cyl(19, 7, (0, s * 73, 43), (.4, .4, .4), TINT, steps=14).cyl(3, 43, (0, s * 73, 0), DARK, METAL, steps=6).cyl(17, 2, (0, s * 73, 0), DARK, METAL, steps=14)
+        m.box((4, 34, 30), (-17, s * 73, 66), (.4, .4, .4), TINT, bevel=1)
+    m.save('SM_InTable', own)
+
+    m = Model().box((80, 186, 26), (2, 0, 25), (.4, .4, .4), TINT, bevel=5).box((20, 186, 50), (-31, 0, 53), (.4, .4, .4), TINT, rot=(0, 8, 0), bevel=6).box((70, 170, 8), (0, 0, 8), DARK)
+    for s in (-1, 1): m.box((78, 20, 34), (2, s * 84, 44), (.4, .4, .4), TINT, bevel=5).box((58, 70, 12), (10, s * 36, 43), (.46, .46, .46), TINT, bevel=4)
+    m.save('SM_InSofa', own)
+
+    m = Model()
+    for x, y, z, s, c in ((0, -38, 0, 72, .9), (2, 39, 0, 70, 1.15), (-4, -30, 72, 66, 1.05), (8, 42, 70, 48, .8)):
+        m.box((s, s, s), (x, y, z + s / 2), tuple(q * c * 1.25 for q in wood))
+        for q in (-1, 1): m.box((s + 3, 7, s + 1), (x, y + q * (s / 2 - 3), z + s / 2), wood).box((s + 2, s + 2, 7), (x, y, z + s / 2 + q * (s / 2 - 4)), wood)
+    m.save('SM_InCrates', own)
+
+    m = Model().cyl(20, 44, (0, 0, 0), (.55, .52, .48), top=27).cyl(24, 2, (0, 0, 42), (.05, .035, .025)).cyl(2.5, 50, (0, 0, 44), (.12, .08, .04), steps=6)
+    rnd = random.Random(12)
+    for i in range(34):   # long leaves that bend outwards
+        a, up, ln = i * 2.4, rnd.uniform(15, 75), rnd.uniform(34, 60)
+        m.box((ln, 7, .8), (math.cos(a) * ln * .42 * math.cos(math.radians(up)), math.sin(a) * ln * .42 * math.cos(math.radians(up)), 84 + (i % 6) * 6 + ln * .4 * math.sin(math.radians(up))),
+              (.05, .15 + .08 * rnd.random(), .035), rot=(0, up, math.degrees(a)))
+    m.save('SM_InPlant', own)
+
+    m = Model().box((86, 196, 10), (0, 0, 42), (.5, .52, .54), METAL, bevel=1).box((82, 190, 16), (0, 0, 55), (.75, .77, .78), bevel=5).box((84, 120, 5), (0, 34, 64), (.22, .42, .45), bevel=2)
+    m.box((60, 36, 10), (0, -74, 67), (.8, .8, .8), bevel=4).box((88, 4, 42), (0, -99, 57), (.6, .62, .64), METAL, bevel=1).box((88, 4, 30), (0, 99, 50), (.6, .62, .64), METAL, bevel=1)
+    for x in (-36, 36):
+        for y in (-84, 84): m.cyl(3, 38, (x, y, 0), DARK, METAL, steps=6)
+    m.save('SM_InBed', own)
+
+    m = Model().box((48, 200, 190), (0, 0, 99), (.2, .26, .32), METAL).box((44, 196, 8), (0, 0, 4), DARK)
+    for i in range(5):
+        y = -80 + i * 40
+        m.box((3, 37, 182), (24, y, 99), (.26, .33, .4), METAL, bevel=1).box((4, 3, 14), (26, y + 13, 100), STEEL, METAL)
+        for z in (168, 173, 178): m.box((1, 20, 2), (26, y, z), DARK)
+    m.save('SM_InLocker', own)
+
+    m = Model().box((34, 150, 7), (0, 0, -4), (.6, .6, .6), METAL, bevel=1).box((27, 144, 2), (0, 0, -8), (1, .93, .8), LAMP)
+    m.save('SM_InLamp', own)
+
+    # Door: the frame covers the cut in the wall. X looks to the street, 0 is the outer face.
+    m = Model().box((42, 183, 9), (-15, 0, 249), DARK, METAL).box((44, 172, 3), (-14, 0, 1), (.1, .1, .1), METAL).box((14, 120, 5), (13, 0, 249), WARM, LAMP)
+    for s in (-1, 1): m.box((42, 9, 251), (-15, s * 87, 125), DARK, METAL)
+    m.save('SM_DoorFrame')
+    m = Model().box((2, 74, 226), (0, -41, 120), slot=1)      # one of two leaves; it slides along Y
+    for y in (-3, -79): m.box((5, 7, 238), (0, y, 120), DARK, METAL)
+    for z in (6, 235): m.box((5, 80, 10), (0, -41, z), DARK, METAL)
+    m.box((11, 4, 50), (0, -68, 112), STEEL, METAL)
+    m.save('SM_DoorLeaf', ('M_Prop', 'M_Glass'))
+
+
 def house(name, wall, roof, size, floors, garage):
     """Small house for the suburbs: gable roof along X, seen from a distance only."""
     w, d = size
@@ -650,7 +740,7 @@ def build_all():
     tree('SM_Tree1', 3, 720, 260, 7, 5200)
     tree('SM_Tree2', 11, 600, 215, 6, 4200)
     tree('SM_Tree3', 29, 840, 235, 8, 5600)
-    grass_tuft(); hedge(); street(); cars(); wheel(); people_props(); people_heads(); smg(); wear(); machines()
+    grass_tuft(); hedge(); street(); interior(); cars(); wheel(); people_props(); people_heads(); smg(); wear(); machines()
     house('SM_House1', (.62, .57, .48), (.24, .07, .045), (1000, 800), 1, True)
     house('SM_House2', (.50, .20, .13), (.09, .09, .10), (900, 760), 2, False)
     house('SM_House3', (.68, .68, .66), (.13, .15, .19), (1150, 820), 2, True)

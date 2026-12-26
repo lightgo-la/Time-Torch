@@ -33,6 +33,9 @@ public:
 	/** A clothing item (its number in TTWardrobeLogic.h). bPutDown: the player has just put it there and has to step away before it can be taken again. */
 	static ATTPickup* SpawnClothes(UWorld* World, const FVector& Location, int32 InItem, float LifeSeconds, bool bPutDown = false);
 
+	/** In a house: its light stays in the room and ends when nobody is near. */
+	void LiesIndoors();
+
 	virtual void Tick(float DeltaSeconds) override;
 
 	int32 GetItem() const { return Item; }

@@ -64,6 +64,18 @@ test('BATTLE ROYALE in the browser: every match ends, the first levels can be wo
   assert.ok(hits[24] / 3 > 2 * hits[0] / 2, `MASTER 5 is harder: hit ${hits[24] / 3} times instead of ${hits[0] / 2}`);
 });
 
+test('BATTLE ROYALE: who looks into the houses finds weapons there', () => {
+  let found = 0, inside = 0;
+  for (const seed of [3, 4, 5, 6]) {
+    const {game, events, result} = playRoyale({level: 5, rivals: 50, seed, skill: 0.5, farm: true, each: g => { inside += g.indoors.at(g.player.x, g.player.y) ? 1 / 40 : 0; }});
+    assert.ok(result, `seed ${seed}: the match ends`);
+    found += events.filter(e => e.type === 'pickup').length;
+    for (const v of [game.player.x, game.player.y]) assert.ok(Number.isFinite(v));
+  }
+  console.log(`  ${found} things in four matches, ${inside.toFixed(0)} s in houses`);
+  assert.ok(found > 12 && inside > 20, `${found} things, ${inside.toFixed(0)} s in houses`);
+});
+
 test('BATTLE ROYALE: only rivals and parked cars, one pistol, no second try, the ring hurts', () => {
   const game = new Game({level: 5, rivals: 100, seed: 5, place: 'city', lesson: 99}), p = game.player, still = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1}, run = s => { for (let t = 0; t < s; t += 1 / 40) game.update(1 / 40, still); };
   assert.ok(game.everyMachine.length === 100 && !game.machines.length && !game.traffic.people.length && game.traffic.cars.every(c => !c.driver));
@@ -93,6 +105,6 @@ test('BATTLE ROYALE: only rivals and parked cars, one pistol, no second try, the
 test('BATTLE ROYALE: nobody gets stuck: who has to go into the ring arrives there', () => {
   const game = new Game({level: 5, rivals: 100, seed: 8, place: 'city', lesson: 99}), p = game.player;
   Object.assign(p, {maxHealth: 1e9, health: 1e9});
-  for (let t = 0; t < 400; t += 1 / 40) { game.update(1 / 40, {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1}); for (const m of game.royale.bodies) if (!m.dead) for (const b of game.walls.near(m.x, m.y)) if (game.royale.match.rivals[m.rival].held) assert.ok(!(m.x > b.x0 && m.x < b.x1 && m.y > b.y0 && m.y < b.y1), 'nobody stands in a wall'); }
+  for (let t = 0; t < 400; t += 1 / 40) { game.update(1 / 40, {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1}); for (const m of game.royale.bodies) if (!m.dead) for (const b of game.walls.near(m.x, m.y)) if (game.royale.match.rivals[m.rival].held) assert.ok(b.low > 1.9 || !(m.x > b.x0 && m.x < b.x1 && m.y > b.y0 && m.y < b.y1), 'nobody stands in a wall'); }
   assert.ok(game.royale.alive <= 2, `${game.royale.alive} left`);
 });

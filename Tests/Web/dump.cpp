@@ -14,6 +14,7 @@
 #include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 #include "../../Source/TimeTorch/TTStreetLogic.h"
+#include "../../Source/TimeTorch/TTHouseLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 
 #include <cmath>
@@ -421,9 +422,43 @@ int main(int Argc, char** Argv)
 			for (int Floors : {3, 9, 10}) Hangs.Add((uint32_t)TTStreet::BoardAt(House, Floors));
 			Hangs.Add((uint32_t)TTStreet::BoardSide(House));
 		}
+	Hash Houses;
+	for (int I = 0; I < 16; ++I)
+		for (int J = 0; J < 16; ++J)
+		{
+			TTHouse::House H;
+			H.At = City::Vec2(I * 1900.0 - 9000.0, J * 1900.0);
+			H.SizeX = 1560.0 + I * 16.0;
+			H.SizeY = 1800.0 - J * 16.0;
+			H.SignX = I % 2 ? 1 : -1;
+			H.SignY = J % 2 ? 1 : -1;
+			H.Pick = City::Hash(I, J, 1337);
+			H.Floors = 2 + (I * J) % 30;
+			H.bHospital = I == 3 && J == 5;
+			H.bStation = I == 5 && J == 3;
+			TTHouse::Room R(H);
+			for (const TTHouse::Piece& P : R.Inside) { Houses.Add((uint32_t)P.What); Houses.Add((uint32_t)P.Turn); Houses.Add(P.At); }
+			for (const TTHouse::Box& B : TTHouse::Walls(H, 18.0, TTHouse::Wall, TTHouse::Ceiling)) { Houses.Add(City::Vec2(B.X0, B.Y0)); Houses.Add(City::Vec2(B.X1, B.Y1)); Houses.Add((uint32_t)B.Z1); }
+			for (int S = 0; S < (int)R.Lie.size(); ++S)
+			{
+				Houses.Add(R.Lie[S]);
+				for (int Round = 0; Round < 2; ++Round)
+					for (int Way = 0; Way < 3; ++Way)
+					{
+						const TTHouse::Loot L = TTHouse::LootAt(H, S, Round, Way > 0, Way > 1, Round * 25);
+						Houses.Add((uint32_t)L.What);
+						Houses.Add((uint32_t)L.Amount);
+					}
+				// The first steps from the street and back.
+				const City::Vec2 From = H.At + City::Vec2(H.SignX * (H.SizeX * 0.5 + 300.0), (S - 1) * H.SizeY * 0.6);
+				Houses.Add(R.Next(From, R.Lie[S]));
+				Houses.Add(R.Next(R.Lie[S], From));
+				Houses.Add(R.Next(R.Open[S % R.Open.size()].Inside(), R.Lie[S]));
+			}
+		}
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
-	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H);
+	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H);
 	std::fclose(F);
 	// Whole matches: the player stands at the start or runs into the ring, and hits whoever is nearest now and then.
 	F = std::fopen(Argv[4], "wb");

@@ -6,6 +6,7 @@
 
 class APlayerStart;
 class ATTCityGenerator;
+class ATTHouses;
 class ATTEffects;
 class ATTEnvironment;
 class ATTHeistQuest;
@@ -37,6 +38,10 @@ public:
 
 	UPROPERTY(Transient)
 	TObjectPtr<ATTCityGenerator> City;
+
+	/** Doors and things on the ground floors. */
+	UPROPERTY(Transient)
+	TObjectPtr<ATTHouses> Houses;
 
 	UPROPERTY(Transient)
 	TObjectPtr<ATTEnvironment> Environment;

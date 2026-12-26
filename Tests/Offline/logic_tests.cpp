@@ -9,6 +9,7 @@
 #include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 #include "../../Source/TimeTorch/TTStreetLogic.h"
+#include "../../Source/TimeTorch/TTHouseLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 
@@ -1031,6 +1032,114 @@ static void TestHero()
 }
 
 /** Signs, posters and billboards: everything drawn hangs somewhere, and no two drawings overlap on their picture. */
+/** Every house can be entered: doors in the walls, room to walk, things that can be reached, and a way in and out for everybody. */
+static void TestHouses()
+{
+	using namespace TTHouse;
+	std::vector<House> All;
+	TTMaze::Rng Rng(99);
+	for (int I = 0; I < 16; ++I)
+		for (int J = 0; J < 16; ++J)
+		{
+			House H;
+			H.At = Vec2(I * 1900.0 - 9000.0, J * 1900.0);
+			H.SizeX = 1560.0 + 240.0 * Rng.Unit();
+			H.SizeY = 1560.0 + 240.0 * Rng.Unit();
+			H.SignX = I % 2 ? 1 : -1;
+			H.SignY = J % 2 ? 1 : -1;
+			H.Pick = TTLogic::Hash(I, J, 1337);
+			H.Floors = 2 + Rng.Range(30);
+			All.push_back(H);
+		}
+	House Hospital, Station;
+	Hospital.SizeX = 3000; Hospital.SizeY = 2600; Hospital.SignX = 1; Hospital.SignY = 0; Hospital.Pick = 5; Hospital.bHospital = true; Hospital.At = Vec2(0, -9000);
+	Station.SizeX = 3200; Station.SizeY = 3000; Station.SignX = -1; Station.SignY = 0; Station.Pick = 6; Station.bStation = true; Station.At = Vec2(0, 40000);
+	All.push_back(Hospital);
+	All.push_back(Station);
+
+	std::set<int> SeenKinds, SeenThings;
+	int Places = 0, Full = 0, Pieces = 0;
+	double Longest = 0.0;
+	for (const House& H : All)
+	{
+		SeenKinds.insert(static_cast<int>(KindOf(H)));
+		const std::vector<Door> Open = Doors(H);
+		CHECK((Open.size() == (H.SignY ? 2u : 1u)), "doors");
+		Room Floor(H);
+		const std::vector<Piece>& Inside = Floor.Inside;
+		const std::vector<Box>& Solids = Floor.Blocks;
+		const std::vector<Box> Around4 = Walls(H, 0.0, Wall, Storey);
+		Pieces += (int)Inside.size();
+		CHECK((Inside.size() >= 6 && Inside.size() < 60), ("furniture " + std::to_string(Inside.size())).c_str());
+		for (size_t A = 0; A < Solids.size(); ++A)
+		{
+			const Box& B = Solids[A];
+			SeenThings.insert(static_cast<int>(Inside[A].What));
+			CHECK((B.X0 >= H.At.X - H.SizeX * 0.5 + Wall && B.X1 <= H.At.X + H.SizeX * 0.5 - Wall && B.Y0 >= H.At.Y - H.SizeY * 0.5 + Wall && B.Y1 <= H.At.Y + H.SizeY * 0.5 - Wall), "furniture stands in the room");
+			for (size_t C = A + 1; C < Solids.size(); ++C) CHECK((B.X0 >= Solids[C].X1 || B.X1 <= Solids[C].X0 || B.Y0 >= Solids[C].Y1 || B.Y1 <= Solids[C].Y0), "furniture overlaps");
+		}
+		// The walls close the house, but for the doors.
+		auto Solid = [&](const Vec2& P, double R)
+		{
+			for (const Box& B : Around4) if (B.Z0 < 180 && P.X > B.X0 - R && P.X < B.X1 + R && P.Y > B.Y0 - R && P.Y < B.Y1 + R) return true;
+			for (const Box& B : Solids) if (P.X > B.X0 - R && P.X < B.X1 + R && P.Y > B.Y0 - R && P.Y < B.Y1 + R) return true;
+			return false;
+		};
+		for (const Door& D : Open)
+		{
+			CHECK((!Solid(D.At - D.Out * (Wall * 0.5), Body) && !Solid(D.Inside(), Body) && !Solid(D.Outside(), Body)), "a door is open");
+			CHECK((Contains(H, D.Inside()) && !Contains(H, D.Outside())), "sides of a door");
+		}
+		for (const Door& D : Open) CHECK((Floor.Steps(D.Inside(), Open[0].Inside()) >= 0), "one door leads to the other");
+		const std::vector<Vec2>& Lie = Floor.Lie;
+		CHECK(((int)Lie.size() == Spots), ("places for things " + std::to_string(Lie.size())).c_str());
+		for (const Vec2& P : Lie) CHECK((!Solid(P, 40.0) && Floor.Steps(Open[0].Inside(), P) > 0), "a thing can be reached");
+		for (int S = 0; S < Spots; ++S)
+			for (int Round = 0; Round < 3; ++Round)
+			{
+				++Places;
+				Full += LootAt(H, S, Round, true, false, TTStory::NormalLevel).What != Find::Nothing;
+				CHECK((LootAt(H, S, Round, false, false, 0).What == Find::Nothing || LootAt(H, S, Round, false, false, 0).What == Find::Clothes), "explorer mode: only clothes");
+			}
+
+		// Somebody walks from the street to a thing and back out to the other side, by the rules for everybody.
+		auto Walk = [&](Vec2 P, const Vec2& Goal)
+		{
+			double Way = 0.0;
+			for (int Step = 0; Step < 1400; ++Step)
+			{
+				if ((P - Goal).Length() < 45.0) return Way;
+				const Vec2 Next = Floor.Next(P, Goal);
+				Vec2 Q = P + (Next - P).Normal() * 6.0;
+				// Slides along what is in the way, as the capsule does.
+				if (Solid(Q, Body - 8.0)) { const Vec2 A(Q.X, P.Y), B(P.X, Q.Y); Q = !Solid(A, Body - 8.0) ? A : !Solid(B, Body - 8.0) ? B : P; }
+				Way += (Q - P).Length();
+				P = Q;
+			}
+			return -1.0;
+		};
+		for (int K = 0; K < Spots; ++K)
+		{
+			const Vec2 From = H.At + Vec2(H.SignX * (H.SizeX * 0.5 + 300.0 + 100.0 * K), (K - 1) * H.SizeY * 0.6);
+			const double In = Walk(From, Lie[K]), Back = Walk(Lie[K], From);
+			CHECK((In > 0), ("the way in, house " + std::to_string(&H - &All[0]) + " place " + std::to_string(K)).c_str());
+			CHECK((Back > 0), ("the way out, house " + std::to_string(&H - &All[0]) + " place " + std::to_string(K)).c_str());
+			Longest = std::max(Longest, std::max(In, Back));
+		}
+	}
+	CHECK((SeenKinds.size() == Kinds && SeenThings.size() == Things), ("every kind of house and of furniture is used " + std::to_string(SeenKinds.size()) + " " + std::to_string(SeenThings.size())).c_str());
+	std::printf("Houses: %d, %.1f pieces of furniture, %.0f%% of the places hold something on NORMAL, longest way %.0f m\n", (int)All.size(), double(Pieces) / All.size(), 100.0 * Full / Places, Longest / 100.0);
+	int Before = 101;
+	for (int Level : {0, 20, 39})
+	{
+		int N = 0;
+		for (const House& H : All) for (int S = 0; S < Spots; ++S) N += LootAt(H, S, 0, true, false, Level).What != Find::Nothing;
+		const int Share = 100 * N / ((int)All.size() * Spots);
+		CHECK((Share < Before && Share > 15), ("harder levels find less " + std::to_string(Share)).c_str());
+		Before = Share;
+	}
+}
+
 static void TestStreet()
 {
 	using namespace TTStreet;
@@ -1333,6 +1442,7 @@ int main()
 	TestHero();
 	TestWardrobe();
 	TestStreet();
+	TestHouses();
 	TestShare();
 	TestPhoto();
 	TestZombies();

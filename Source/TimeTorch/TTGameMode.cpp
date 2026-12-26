@@ -9,6 +9,7 @@
 #include "TTEffects.h"
 #include "TTEnvironment.h"
 #include "TTHeistQuest.h"
+#include "TTHouses.h"
 #include "TTHUD.h"
 #include "TTMazeMission.h"
 #include "TTPlayerCharacter.h"
@@ -50,6 +51,8 @@ void ATTGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 	if (City)
 	{
 		City->Build();
+		Houses = World->SpawnActor<ATTHouses>(ATTHouses::StaticClass(), FTransform::Identity, Params);
+		Houses->Begin(City);
 		StartSpot = World->SpawnActor<APlayerStart>(APlayerStart::StaticClass(), City->GetPlayerStart(), Params);
 	}
 }

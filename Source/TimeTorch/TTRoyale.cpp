@@ -11,6 +11,7 @@
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
+#include "TTHouses.h"
 #include "TTPickup.h"
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
@@ -276,6 +277,7 @@ void ATTRoyale::Begin()
 	{
 		Things.Add(ATTPickup::SpawnPickup(GetWorld(), TT::ToVector(S.At, TTLogic::SidewalkHeight + 50.0), S.bHealth ? ETTPickupKind::Health : ETTPickupKind::Ammo, S.Gun, S.Amount, 0.f));
 	}
+	GM->Houses->Clear();
 	GM->Story->OnMatchBegins();
 	GM->ShowMessage(FString::Printf(TEXT("%d RIVALS - FIND A BETTER WEAPON BEFORE THEY FIND YOU"), Match.Crowd), 5.f, Warm);
 	Speak(TTRoyale::Moment::Open, true);

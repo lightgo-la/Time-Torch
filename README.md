@@ -41,6 +41,8 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 - **A map that remembers**: it shows your character from above, where you look and the corridors you have walked. The rest of the maze stays dark.
 - **A living city around it**: traffic that stops at red lights, pedestrians, cars to take and to dent, suburbs, and police with
   three wanted levels. People and patrols are spread evenly over the map.
+- **Every house is open**: all 258 houses of the city, also the hospital and the police station, have a ground floor to walk into through doors that open by themselves. Shops, cafes, lobbies and
+  storerooms are furnished, and ammo, medkits and clothes lie inside. What you take stays away for some minutes. On harder levels there is less to find, in the battle royale more. Who is after you comes in as well.
 - **A side quest that chance decides**: machines rob a shop, at any time, anywhere in the city, often on the way from one vault to the next, and each time with other machines.
   You are asked whether to help; say yes and you have two minutes to stop them together with the police. It refills health, torch and ammo, and they leave something to wear behind.
 - **You choose who carries the torch**: a woman or a man, with a name of your own (Latin or Korean letters). Your friend in the clock tower

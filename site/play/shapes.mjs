@@ -202,6 +202,50 @@ function street() {
   for (const y of [-330, 0, 330]) m.box([84, 5, 5], [42, y, 128], DARK, M).box([16, 40, 9], [82, y, 132], DARK, M).box([4, 34, 5], [73, y, 136], [1, 0.86, 0.62], OF.lamp);
   all.hedge = new Model();
   for (let i = 0; i < 3; ++i) all.hedge.ball([38, 40, 50], [(i - 1) * 62, 0, 42], [0.05, 0.13, 0.03], OF.leaf, {sides: 10, rings: 7, rough: 0.14, seed: i * 1.7});
+  // Ground floors of the houses (SIZES in houses.mjs): the front looks to +x, long along y.
+  const PALE = [0.62, 0.6, 0.55], GOODS = [[0.5, 0.09, 0.06], [0.75, 0.5, 0.08], [0.08, 0.24, 0.36], [0.68, 0.64, 0.55], [0.1, 0.3, 0.14], [0.36, 0.12, 0.3]];
+  const goods = (m, x, wide, z, high, turn, seed) => {
+    for (let y = -wide / 2 + 6, k = seed; y < wide / 2 - 8; ++k) {
+      const w = 9 + k * 7 % 13, h = high * (0.5 + (k * 5 % 9) / 20), c = GOODS[(k * 7 + (k >> 2)) % 6];
+      if (k % 6 !== 5) m.box([20, w - 2, h], [x, y + w / 2, z + h / 2], c, k % 3 ? 0 : OF.tint);
+      y += w;
+    }
+  };
+  m = all.shelf = new Model().box([3, 200, 205], [-21, 0, 102], WOOD, OF.wood);
+  for (const y of [-98.5, 98.5]) m.box([45, 3, 205], [0, y, 102], WOOD, OF.wood);
+  for (const [k, z] of [4, 52, 100, 148, 203].entries()) { m.box([42, 194, 3], [1, 0, z], WOOD, OF.wood); if (k < 4) goods(m, 4, 194, z + 1.5, 36, 0, k * 11 + 3); }
+  m = all.island = new Model().box([5, 200, 138], [0, 0, 76], PALE);
+  for (const y of [-98, 98]) m.box([90, 4, 140], [0, y, 75], DARK, M);
+  m.box([90, 200, 10], [0, 0, 5], DARK, M);
+  for (const [k, z] of [10, 56, 102].entries()) for (const s of [-1, 1]) { m.box([40, 192, 3], [s * 23, 0, z], PALE, M); goods(m, s * 25, 190, z + 1.5, 36, 0, k * 17 + (s > 0 ? 5 : 9)); }
+  m = all.counter = new Model().box([58, 210, 96], [-3, 0, 48], WOOD, OF.wood, ZERO, 1).box([70, 220, 6], [0, 0, 101], [0.16, 0.15, 0.14], 0, ZERO, 1.5).box([3, 200, 60], [27, 0, 50], [0.45, 0.45, 0.45], OF.tint);
+  m.box([34, 30, 5], [-6, -62, 106], DARK, M).box([4, 34, 26], [2, -62, 122], DARK, 0, [0, -14, 0], 1).box([1, 30, 21], [-1, -62, 122], [0.25, 0.5, 0.55], OF.lamp, [0, -14, 0]).cyl(7, 14, [0, 48, 104], [0.6, 0.55, 0.4], 0, {steps: 10}).box([24, 34, 8], [2, 78, 108], GOODS[0]);
+  m = all.table = new Model().cyl(4, 70, [0, 0, 2], DARK, M, {steps: 8}).cyl(26, 2, [0, 0, 0], DARK, M).cyl(40, 4, [0, 0, 72], WOOD, OF.wood, {steps: 18}).cyl(4, 9, [12, 10, 76], PALE, 0, {steps: 8}).cyl(4, 9, [-10, -14, 76], GOODS[0], 0, {steps: 8});
+  for (const s of [-1, 1]) m.cyl(19, 7, [0, s * 73, 43], [0.4, 0.4, 0.4], OF.tint, {steps: 12}).cyl(3, 43, [0, s * 73, 0], DARK, M, {steps: 6}).cyl(17, 2, [0, s * 73, 0], DARK, M, {steps: 12}).box([4, 34, 30], [-17, s * 73, 66], [0.4, 0.4, 0.4], OF.tint, ZERO, 1);
+  m = all.sofa = new Model().box([80, 186, 26], [2, 0, 25], [0.4, 0.4, 0.4], OF.tint, ZERO, 5).box([20, 186, 50], [-31, 0, 53], [0.4, 0.4, 0.4], OF.tint, [0, -8, 0], 6);
+  for (const s of [-1, 1]) m.box([78, 20, 34], [2, s * 84, 44], [0.4, 0.4, 0.4], OF.tint, ZERO, 5).box([58, 70, 12], [10, s * 36, 43], [0.46, 0.46, 0.46], OF.tint, ZERO, 4);
+  m.box([70, 170, 8], [0, 0, 8], DARK);
+  m = all.crates = new Model();
+  for (const [x, y, z, s, c] of [[0, -38, 0, 72, 0.9], [2, 39, 0, 70, 1.15], [-4, -30, 72, 66, 1.05], [8, 42, 70, 48, 0.8]]) {
+    const t = WOOD.map(v => v * c * 1.25);
+    m.box([s, s, s], [x, y, z + s / 2], t, OF.wood);
+    for (const q of [-1, 1]) m.box([s + 3, 7, s + 1], [x, y + q * (s / 2 - 3), z + s / 2], WOOD, OF.wood).box([s + 2, s + 2, 7], [x, y, z + s / 2 + q * (s / 2 - 4)], WOOD, OF.wood);
+  }
+  m = all.plant = new Model().cyl(20, 44, [0, 0, 0], [0.55, 0.52, 0.48], 0, {top: 27}).cyl(24, 2, [0, 0, 42], [0.05, 0.035, 0.025]).cyl(2.5, 50, [0, 0, 44], [0.12, 0.08, 0.04], OF.bark, {steps: 6});
+  for (let i = 0; i < 6; ++i) m.ball([20, 20, 24], [Math.cos(i * 2.4) * (i ? 12 : 0), Math.sin(i * 2.4) * (i ? 12 : 0), 92 + i * 7], [0.05, 0.15, 0.04], OF.leaf, {sides: 8, rings: 6, rough: 0.2, seed: i});
+  m = all.bed = new Model().box([86, 196, 10], [0, 0, 42], [0.5, 0.52, 0.54], M, ZERO, 1).box([82, 190, 16], [0, 0, 55], [0.75, 0.77, 0.78], 0, ZERO, 5).box([84, 120, 5], [0, 34, 64], [0.22, 0.42, 0.45], 0, ZERO, 2).box([60, 36, 10], [0, -74, 67], [0.8, 0.8, 0.8], 0, ZERO, 4).box([88, 4, 42], [0, -99, 57], [0.6, 0.62, 0.64], M, ZERO, 1).box([88, 4, 26], [0, 99, 49], [0.6, 0.62, 0.64], M, ZERO, 1);
+  for (const x of [-36, 36]) for (const y of [-84, 84]) m.cyl(3, 38, [x, y, 0], DARK, M, {steps: 6});
+  m = all.locker = new Model().box([48, 200, 190], [0, 0, 99], [0.2, 0.26, 0.32], M).box([44, 196, 8], [0, 0, 4], DARK);
+  for (let i = 0; i < 5; ++i) { const y = -80 + i * 40; m.box([3, 37, 182], [24, y, 99], [0.26, 0.33, 0.4], M, ZERO, 1).box([4, 3, 14], [26, y + 13, 100], STEEL, M); for (const z of [168, 173, 178]) m.box([1, 20, 2], [26, y, z], DARK); }
+  // Door: the frame covers the cut in the wall, two leaves of glass slide into the wall. x looks to the street, 0 is the outer face.
+  m = all.doorframe = new Model();
+  for (const s of [-1, 1]) m.box([42, 9, 251], [-15, s * 87, 125], DARK, M);
+  m.box([42, 183, 9], [-15, 0, 249], DARK, M).box([44, 172, 3], [-14, 0, 1], [0.1, 0.1, 0.1], M).box([14, 120, 5], [13, 0, 249], [1, 0.8, 0.5], OF.lamp);
+  m = all.doorleaf = new Model().box([3, 78, 226], [0, -40, 120], [0.1, 0.13, 0.14], OF.glass);
+  for (const y of [-3, -79]) m.box([5, 7, 238], [0, y, 120], DARK, M);
+  for (const z of [6, 235]) m.box([5, 80, 10], [0, -41, z], DARK, M);
+  m.box([11, 4, 50], [0, -68, 112], STEEL, M);
+  m = all.ceilinglamp = new Model().box([34, 150, 7], [0, 0, -4], [0.6, 0.6, 0.6], M, ZERO, 1).box([27, 144, 2], [0, 0, -8], [1, 0.93, 0.8], OF.lamp);
   const cross = [0.8, 0.03, 0.03];
   all.cross = new Model().box([10, 300, 100], [4, 0, 0], cross, OF.lamp, ZERO, 2).box([10, 100, 300], [5, 0, 0], cross, OF.lamp, ZERO, 2);
   all.canopy = new Model().box([240, 900, 24], [0, 0, 0], [0.6, 0.6, 0.58], 0, ZERO, 3).box([6, 900, 10], [118, 0, -8], DARK, M);

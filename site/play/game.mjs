@@ -8,6 +8,7 @@ import {Heist} from './heist.mjs';
 import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
 import {Clothes} from './clothes.mjs';
+import {Indoors} from './indoors.mjs';
 import {ROYALE} from './data.mjs';
 import {weaponIcon} from './street.mjs';
 import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt} from './city.mjs';
@@ -57,6 +58,7 @@ export class Game {
       weapon: 0, owned: [true, true, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
       arm: 3.8, side: 0.55, zoom: 1};
     this.clothes = new Clothes(this, found);
+    this.indoors = new Indoors(this);
     this.open();
     // The machines of a robbery in the city stand outside the maze and have no cell.
     this.heist = new Heist(this, (px, py, k, type) => new Machine({x: () => px, y: () => py}, k, type, 0, R.forVault(this.vault, this.level)));
@@ -115,6 +117,7 @@ export class Game {
     this.gateEnd = 0;
     this.gateTotal = 1;
     const tokens = R.placeTokens(m, this.tokensTotal);
+    this.indoors.refresh();
     this.things = tokens.map(c => ({kind: job.keys ? 'key' : 'piece', x: m.x(c), y: m.y(c)}));
     const crew = this.explorer || this.rivals ? [] : this.zombies ? R.hordeFor(this.vault, this.level) : R.crewFor(this.vault, this.level), spots = R.placeRobbers(m, crew.length, this.seed);
     this.crewSize = spots.length;
@@ -250,6 +253,7 @@ export class Game {
     });
     for (const t of this.things) if (t.until && this.time > t.until) t.gone = true;
     if (playing && !p.car) this.collect();
+    this.indoors.update(dt);
     this.clothes.step(dt, playing && !p.car);
     if (this.things.some(t => t.gone)) this.things = this.things.filter(t => !t.gone);
     if (playing) this.mission();
@@ -525,9 +529,10 @@ export class Game {
     return false;
   }
   walk(m, x, y, dt, speed, face) {
+    if (Math.hypot(x - m.x, y - m.y) < 0.05) return;
+    [x, y] = this.indoors.way(m.x, m.y, x, y);
     let dx = x - m.x, dy = y - m.y;
-    const d = Math.hypot(dx, dy);
-    if (d < 0.05) return;
+    const d = Math.hypot(dx, dy) || 1;
     dx /= d; dy /= d;
     if (face) m.yaw = turn(m.yaw, Math.atan2(dy, dx), 10 * dt);
     // Keeps a little distance to the others.

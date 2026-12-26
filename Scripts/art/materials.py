@@ -446,6 +446,71 @@ def facade():
     return b.done()
 
 
+INTERIOR = """
+// Ground floors of the houses. They have light of their own: four lamps below the ceiling and what the walls give back.
+float3 q = P - D0; float2 H = D1.xy; int surf = (int)(D1.z + .5), house = (int)(D2.x + .5); float seed = D2.y;
+float3 n = normalize(Nv), v = V;
+float aa = max(fwidth(P.x) + fwidth(P.y), fwidth(P.z)) + .001, nearF = saturate(1.2 - aa / 5);
+float f = N_.fbm(P.xy * .011 + P.z * .007 + seed), g = N_.vn(float2(P.x + P.y, P.z) * .13);
+float3 c = C.rgb, glow = 0; float rough = .6, metal = 0;
+if (surf == 0)
+{
+    // Furniture: the vertex alpha says painted (1), cloth or label in the colour of the house (.75), metal (.5) or light (0).
+    int k = (int)fmod(seed, 6);
+    float3 tone = k == 0 ? float3(.9, .35, .25) : k == 1 ? float3(.35, .6, .75) : k == 2 ? float3(.85, .65, .3) : k == 3 ? float3(.45, .6, .4) : k == 4 ? float3(.75, .72, .66) : float3(.5, .4, .6);
+    float lamp = step(A, .25); metal = step(.25, A) * step(A, .62); float tint = step(.62, A) * step(A, .87);
+    c *= lerp(float3(1, 1, 1), tone, tint) * (.86 + .28 * f); rough = lerp(rough, .35, metal); glow = c * lamp * 1.6;
+}
+else if (surf == 1)
+{
+    c = house == 0 ? float3(.62, .56, .45) : house == 1 ? float3(.50, .30, .19) : house == 2 ? float3(.55, .55, .56) : house == 3 ? float3(.42, .41, .39) : house == 4 ? float3(.66, .72, .68) : float3(.48, .54, .62);
+    float3 base = house == 1 ? float3(.17, .095, .05) : house == 3 ? c * .8 : c * float3(.50, .56, .58);
+    if (house == 1) { float w = frac((P.x + P.y) / 13); base *= 1 - .5 * smoothstep(.06 + aa / 13, .03, min(w, 1 - w)) * nearF; }
+    c = lerp(c, base, smoothstep(109, 108.4, q.z)) * (.88 + .16 * f + .08 * g);
+    if (house != 3) c *= 1 - .5 * smoothstep(3, 1.6, abs(q.z - 110)) * nearF;
+    c = lerp(c, float3(.10, .09, .08), step(q.z, 14)); rough = .85;
+}
+else if (surf == 2)
+{
+    if (house < 2)
+    {
+        float2 b = P.yx / float2(17, 190); b.y += N_.h1(float2(floor(b.x), 3)); float2 id = floor(b), e = min(frac(b), 1 - frac(b)) * float2(17, 190);
+        c = (house == 0 ? float3(.34, .22, .12) : float3(.22, .13, .075)) * (.75 + .5 * N_.h1(id)) * (.85 + .3 * N_.fbm(P.xy * float2(.02, .35) + id.x * 3));
+        c *= 1 - .6 * smoothstep(.7, .25, min(e.x, e.y)) * nearF; rough = .5;
+    }
+    else if (house == 3) { c = float3(.32, .315, .30) * (.7 + .5 * f) * (.9 + .2 * g); rough = .7; }
+    else
+    {
+        float2 b = P.xy / 60, id = floor(b), e = min(frac(b), 1 - frac(b)) * 60;
+        c = lerp(float3(.60, .59, .56), float3(.40, .42, .44), house == 5 ? .9 : fmod(abs(id.x + id.y), 2) * .55) * (.92 + .12 * f);
+        c *= 1 - .5 * smoothstep(.7, .25, min(e.x, e.y)) * nearF; rough = .3;
+    }
+}
+else { float2 e = min(frac(P.xy / 60), 1 - frac(P.xy / 60)) * 60; c = float3(.68, .67, .64) * (1 - .35 * smoothstep(1, .4, min(e.x, e.y)) * nearF); rough = .9; }
+float3 warm = house == 0 ? float3(1, .88, .70) : house == 1 ? float3(1, .74, .48) : house == 2 ? float3(.95, .93, .88) : house == 3 ? float3(.92, .84, .68) : house == 4 ? float3(.90, 1, .98) : float3(.86, .94, 1.05);
+float2 wall = H - abs(q.xy); float upright = step(abs(n.z), .5);
+float3 sum = c * (.30 + .07 * n.z) * lerp(.72, 1, smoothstep(0, 90, min(wall.x, wall.y) + upright * 90)) * lerp(.75, 1, smoothstep(10, 110, q.z));
+for (int i = 0; i < 4; ++i)
+{
+    float3 to = (float3((float2(i & 1, i >> 1) - .5) * H, 312) - q) * .01; float l2 = dot(to, to); float3 b = to / sqrt(l2 + 1e-4);
+    sum += (c * saturate(dot(n, b)) * 1.7 + .04 * pow(saturate(dot(n, normalize(v + b))), lerp(60, 12, rough)) * 1.4) / (1.4 + l2 * .42);
+}
+Rough = rough; Metal = metal * .6; Glow = sum * warm * Light + glow;
+return c * .7;"""
+
+
+def interior():
+    """Ground floors of the houses. Custom data per instance: middle of the room x/y and its floor, half size x/y, surface (0 furniture, 1 wall, 2 floor, 3 ceiling), kind of house, number of the house."""
+    b = Builder('M_Interior')
+    zero = unreal.LinearColor(0, 0, 0, 1)
+    d = [b.node('PerInstanceCustomData3Vector', data_index=i * 3, const_default_value=zero) for i in range(3)]
+    v = b.node('VertexColor')
+    c = b.custom(INTERIOR, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'C': v, 'A': (v, 'A'), 'Light': b.num('Light', .5)},
+                 [('Rough', 1), ('Metal', 1), ('Glow', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'METALLIC', 'Metal'); b.out(c, 'EMISSIVE_COLOR', 'Glow')
+    return b.done()
+
+
 def leaf():
     b = Builder('M_Leaf', shading='MSM_TWO_SIDED_FOLIAGE', two_sided=True)
     v = b.node('VertexColor')
@@ -717,7 +782,7 @@ return col;""", inputs, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
 
 
 def build_all(textures):
-    for f in (solid, prop, paint, glass, road, marking, paving, grass, sand, water, field, concrete, walls, drawn, facade, leaf, face, signal):
+    for f in (solid, prop, paint, glass, road, marking, paving, grass, sand, water, field, concrete, walls, drawn, facade, interior, leaf, face, signal):
         f()
         unreal.log(f'TTART material {f.__name__}')
     particles()

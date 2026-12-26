@@ -15,6 +15,7 @@
 #include "Misc/Paths.h"
 #include "TTArt.h"
 #include "TTEffects.h"
+#include "TTHouses.h"
 #include "TTHumanAnim.h"
 #include "TTPhotoLogic.h"
 #include "TTShared.h"
@@ -657,6 +658,16 @@ float ATTHumanBase::MoveTowards(const FVector& Target, float DeltaSeconds)
 		return Dist;
 	}
 	FVector Dir = To / Dist;
+	if (ATTHouses* Houses = ATTHouses::Get(this))
+	{
+		// Into a house, out of it and round it.
+		FVector Step = Houses->Way(GetActorLocation(), Target) - GetActorLocation();
+		Step.Z = 0.f;
+		if (Step.SizeSquared() > 1.0)
+		{
+			Dir = Step.GetUnsafeNormal();
+		}
+	}
 	if (AvoidTime > 0.f)
 	{
 		AvoidTime -= DeltaSeconds;

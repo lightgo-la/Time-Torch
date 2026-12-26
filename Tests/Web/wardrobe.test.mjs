@@ -126,7 +126,7 @@ test('items lie in the streets and in the maze, are taken by walking over them a
     assert.equal(street.length, ITEMS.city);
     assert.ok(street.filter(c => Math.hypot(c.x - g.player.x, c.y - g.player.y) < 91).length >= 3, 'some are near');
     assert.equal(g.clothes.list.filter(c => c.maze).length, options.rivals ? 0 : 1);
-    assert.equal(new Set(g.clothes.list.map(c => c.id)).size, g.clothes.list.length);
+    assert.equal(new Set(g.clothes.list.map(c => c.id)).size, Math.min(ITEMS.count, g.clothes.list.length), 'nothing twice, as long as there is something else');
     if (options.rivals) continue; // somebody may shoot
     const c = street[0], near = {x: c.x, y: c.y};
     Object.assign(g.player, near); g.events.length = 0;
