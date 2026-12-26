@@ -1793,7 +1793,7 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 	// -Crowd=500: the same with another number of rivals.
 	int32 Crowd = 100;
 	FParse::Value(FCommandLine::Get(), TEXT("Crowd="), Crowd);
-	struct FNotes { TArray<FVector> At; int32 Alive = 0, Moved = 0, Wrong = 0, Most = 0; float Health = 0.f; double Frame = 0.0; int32 Frames = 0; };
+	struct FNotes { TArray<FVector> At; int32 Alive = 0, Moved = 0, Wrong = 0, Most = 0; float Health = 0.f; double Frame = 0.0; int32 Frames = 0; bool bFollows = false; FString Told; };
 	TSharedPtr<FNotes> N = MakeShared<FNotes>();
 	auto Face = [S, Royale](float Distance)
 	{
@@ -1861,12 +1861,27 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("who is hit turns on the player"), R && Royale->GetMatch().Rivals[N->Moved].Target == TTRoyale::Player, FString());
 	}, [=]()
 	{
-		// A moment later it may have seen another one who is nearer, or lost the player around a corner and searches there. The body does what the rules say.
-		const TTRoyale::Rival& R = Royale->GetMatch().Rivals[N->Moved];
-		const bool bPlayer = R.Target == TTRoyale::Player;
-		const double Far = (Royale->GetMatch().PlayerAt - R.At).Length(), Other = R.Target >= 0 ? (Royale->GetMatch().Rivals[R.Target].At - R.At).Length() : -1.0;
-		S->Check(TEXT("and fights the player or somebody nearer"), R.bDead || (R.Target == TTRoyale::Nobody && !R.bSeesPlayer && (R.HeardUntil > Royale->GetMatch().Time || R.FleeUntil > Royale->GetMatch().Time)) || (Royale->GetBody(N->Moved) && Royale->GetBody(N->Moved)->IsHunting() == bPlayer && (bPlayer || (Other >= 0.0 && Other < Far * 1.5))),
-			FString::Printf(TEXT("target %d, player %.0f cm, other %.0f cm, sees the player %d"), R.Target, Far, Other, R.bSeesPlayer ? 1 : 0));
+		N->bFollows = false;
+	});
+	// By the rules it fights whom it sees: the player, or somebody else when that one is nearer or the player is behind a corner. Without anybody it searches where
+	// it saw the player last, and when it is badly hurt it runs away. The rules decide a few times a second, so it is asked more than once.
+	for (int32 K = 0; K < 4; ++K)
+	{
+		Do(TEXT("whom it fights"), 0.3f, nullptr, [=]()
+		{
+			const TTRoyale::Match& M = Royale->GetMatch();
+			const TTRoyale::Rival& R = M.Rivals[N->Moved];
+			const ATTRival* Body = Royale->GetBody(N->Moved);
+			const bool bPlayer = R.Target == TTRoyale::Player, bBody = Body && Body->IsHunting() == bPlayer;
+			const double Far = (M.PlayerAt - R.At).Length(), Other = R.Target >= 0 ? (M.Rivals[R.Target].At - R.At).Length() : -1.0;
+			N->bFollows |= R.bDead || (bBody && (bPlayer || (R.Target >= 0 ? !R.bSeesPlayer || Other < Far * 1.5 : R.HeardUntil > M.Time || R.FleeUntil > M.Time)));
+			N->Told = FString::Printf(TEXT("target %d, player %.0f cm, other %.0f cm, sees the player %d, searches %.1f s, runs away %.1f s, health %.0f of %.0f"), R.Target, Far, Other,
+				R.bSeesPlayer ? 1 : 0, R.HeardUntil - M.Time, R.FleeUntil - M.Time, R.Health, R.MaxHealth);
+		});
+	}
+	Do(TEXT("whom it fights"), 0.f, nullptr, [=]()
+	{
+		S->Check(TEXT("and fights the player or somebody else it sees, searches or runs away"), N->bFollows, N->Told);
 	});
 	Shot(TEXT("r2_near"));
 	Do(TEXT("it goes down"), 0.5f, [=]()
