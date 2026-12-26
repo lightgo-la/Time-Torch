@@ -22,6 +22,7 @@ protected:
 	virtual void BeginPlay() override;
 	virtual const TTWeapons::RobberSpec& GetSpec() const override;
 	virtual bool IsGuard() const override { return false; }
+	virtual bool HoldsGate() const override { return false; }
 	virtual float GetPatrolSpeed() const override { return 95.f; }
 	virtual void UpdateLights() override;
 	virtual void OnSeen() override;

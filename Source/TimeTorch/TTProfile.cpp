@@ -8,7 +8,12 @@
 
 namespace
 {
-	const TCHAR* SlotName = TEXT("TimeTorch");
+	/** Shared screens keep their own file: the results of the owner of the computer stay as they are. */
+	const TCHAR* SlotName()
+	{
+		static const bool bShared = FParse::Param(FCommandLine::Get(), TEXT("AskAge"));
+		return bShared ? TEXT("TimeTorchShared") : TEXT("TimeTorch");
+	}
 }
 
 UTTProfile* UTTProfile::LoadOrCreate()
@@ -16,9 +21,9 @@ UTTProfile* UTTProfile::LoadOrCreate()
 	const bool bSkip = FParse::Param(FCommandLine::Get(), TEXT("SkipIntro"));
 	const bool bTemp = bSkip || FParse::Param(FCommandLine::Get(), TEXT("NewProfile"));
 	UTTProfile* P = nullptr;
-	if (!bTemp && UGameplayStatics::DoesSaveGameExist(SlotName, 0))
+	if (!bTemp && UGameplayStatics::DoesSaveGameExist(SlotName(), 0))
 	{
-		P = Cast<UTTProfile>(UGameplayStatics::LoadGameFromSlot(SlotName, 0));
+		P = Cast<UTTProfile>(UGameplayStatics::LoadGameFromSlot(SlotName(), 0));
 	}
 	if (!P)
 	{
@@ -79,6 +84,15 @@ UTTProfile* UTTProfile::LoadOrCreate()
 	{
 		Best = FMath::Min<uint8>(Best, 4);
 	}
+	const auto Points = [](int32 Value) { return FMath::Clamp(Value, 0, 1000000000); };
+	P->TotalScore = Points(P->TotalScore);
+	P->BestScore = Points(P->BestScore);
+	P->BestSeconds = FMath::IsFinite(P->BestSeconds) ? FMath::Clamp(P->BestSeconds, 0.f, 360000.f) : 0.f;
+	for (int32 K = 0; K < P->RoyaleBest.Num(); ++K)
+	{
+		P->RoyaleBest[K] = FMath::Clamp(P->RoyaleBest[K], 0, TTRoyale::Crowds[K / TTStory::LevelCount] + 1);
+		P->RoyaleScores[K] = Points(P->RoyaleScores[K]);
+	}
 	P->FoundItems &= (1 << TTWardrobe::ItemCount) - 1;
 	P->CheckLook();
 	return P;
@@ -89,8 +103,19 @@ void UTTProfile::ForgetPlayer()
 	SetAudience(TTStory::Audience::Unknown);
 	bMan = bHeroChosen = false;
 	HeroName = TTHero::DefaultName;
+	// The next one starts from the beginning, in the normal game.
+	bExplorer = bZombies = bRoyale = bTutorialDone = false;
+	RoyaleCrowd = TTRoyale::SmallCrowd;
+	Level = TTStory::NormalLevel;
+	VaultsCleared = TotalScore = BestScore = FoundItems = 0;
+	BestSeconds = 0.f;
+	BestRank = 0;
+	LevelRanks.Init(0, TTStory::LevelCount);
+	RoyaleBest.Init(0, TTRoyale::CrowdCount * TTStory::LevelCount);
+	RoyaleScores.Init(0, TTRoyale::CrowdCount * TTStory::LevelCount);
 	Look.Reset();
 	CheckLook();
+	Worn = Look;
 }
 
 TTWardrobe::Progress UTTProfile::GetProgress() const
@@ -140,7 +165,12 @@ void UTTProfile::Save() const
 {
 	if (!bTemporary)
 	{
-		UGameplayStatics::SaveGameToSlot(const_cast<UTTProfile*>(this), SlotName, 0);
+		// What is only tried on at this moment must not get into the file.
+		UTTProfile* Me = const_cast<UTTProfile*>(this);
+		const TArray<uint8> Shown = Look;
+		Me->CheckLook(Worn);
+		UGameplayStatics::SaveGameToSlot(Me, SlotName(), 0);
+		Me->Look = Shown;
 	}
 }
 

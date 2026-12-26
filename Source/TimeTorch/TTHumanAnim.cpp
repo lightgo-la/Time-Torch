@@ -5,6 +5,7 @@
 #include "AnimationRuntime.h"
 #include "BonePose.h"
 #include "Misc/PackageName.h"
+#include "TTPhotoLogic.h"
 #include "TimeTorch.h"
 #include "TwoBoneIK.h"
 
@@ -40,6 +41,34 @@ bool UTTHumanAnim::LoadAnimations()
 void UTTHumanAnim::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
+	UTTHumanAnim* All = GetMutableDefault<UTTHumanAnim>();
+	if (!All->bReady)
+	{
+		All->Load();
+	}
+	for (int32 K = 0; K < 3; ++K)
+	{
+		Sets[K] = All->Sets[K];
+	}
+	for (int32 K = 0; K < 2; ++K)
+	{
+		Reloads[K] = All->Reloads[K];
+		Fires[K] = All->Fires[K];
+	}
+	Fall = All->Fall;
+	Downs = All->Downs;
+	Jump = All->Jump;
+	Land = All->Land;
+	Strikes = All->Strikes;
+	Hits = All->Hits;
+	bReady = All->bReady;
+	// People must not walk in step.
+	Phase = FMath::FRand();
+	IdleTime = FMath::FRand() * 5.f;
+}
+
+void UTTHumanAnim::Load()
+{
 	const TCHAR* Names[3] = {TEXT("Unarmed"), TEXT("Pistol"), TEXT("Rifle")};
 	const TCHAR* Idles[3] = {TEXT("Unarmed/MM_Idle"), TEXT("Pistol/MF_Pistol_Idle_ADS"), TEXT("Rifle/MF_Rifle_Idle_ADS")};
 	const TCHAR* Dirs[4] = {TEXT("Fwd"), TEXT("Bwd"), TEXT("Left"), TEXT("Right")};
@@ -78,9 +107,6 @@ void UTTHumanAnim::NativeInitializeAnimation()
 	Strikes = {LoadSequence(TEXT("Unarmed/Attack/MM_Attack_01")), LoadSequence(TEXT("Unarmed/Attack/MM_Attack_02"))};
 	Hits = {LoadSequence(TEXT("Rifle/HitReact/MM_HitReact_Front_Lgt_01")), LoadSequence(TEXT("Rifle/HitReact/MM_HitReact_Front_Lgt_02")),
 		LoadSequence(TEXT("Rifle/HitReact/MM_HitReact_Front_Med_01")), LoadSequence(TEXT("Rifle/HitReact/MM_HitReact_Back_Med_01"))};
-	// People must not walk in step.
-	Phase = FMath::FRand();
-	IdleTime = FMath::FRand() * 5.f;
 }
 
 void UTTHumanAnim::Play(ETTAction Action, float Seconds)
@@ -248,6 +274,11 @@ void UTTHumanAnim::Advance(float Dt, FTTHumanAnimProxy& Proxy)
 	}
 	Proxy.FootLeft = Pose.FootLeft * Upright * Ground;
 	Proxy.FootRight = Pose.FootRight * Upright * Ground;
+	Proxy.Arms[0] = Pose.Arms[0];
+	Proxy.Arms[1] = Pose.Arms[1];
+	Proxy.HeadTilt = Pose.HeadTilt;
+	Proxy.HeadTurn = Pose.HeadTurn;
+	Proxy.HeadLift = Pose.HeadLift;
 }
 
 void FTTHumanAnimProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
@@ -358,7 +389,60 @@ bool FTTHumanAnimProxy::Evaluate(FPoseContext& Output)
 	{
 		PlantFeet(Output);
 	}
+	if (Arms[0] || Arms[1] || HeadTilt != 0.f || HeadTurn != 0.f || HeadLift != 0.f)
+	{
+		PlaceArms(Output);
+	}
 	return true;
+}
+
+void FTTHumanAnimProxy::PlaceArms(FPoseContext& Output) const
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	auto Find = [&Bones](const TCHAR* Name)
+	{
+		const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Name);
+		return PoseIndex != INDEX_NONE ? Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex)) : FCompactPoseBoneIndex(INDEX_NONE);
+	};
+	FCSPose<FCompactPose> Component;
+	Component.InitPose(Output.Pose);
+	// The mannequin faces +Y in component space, its left hand is at +X.
+	const FCompactPoseBoneIndex Heads[2] = {Find(TEXT("neck_01")), Find(TEXT("head"))};
+	for (const FCompactPoseBoneIndex Bone : Heads)
+	{
+		if (Bone.IsValid())
+		{
+			// Half in the neck, half in the head.
+			FTransform T = Component.GetComponentSpaceTransform(Bone);
+			T.SetRotation(FQuat(FVector::UpVector, FMath::DegreesToRadians(HeadTurn * 0.5f)) * FQuat(FVector::RightVector, FMath::DegreesToRadians(HeadTilt * -0.5f)) * FQuat(FVector::ForwardVector, FMath::DegreesToRadians(HeadLift * 0.5f)) * T.GetRotation());
+			const FBoneTransform Change(Bone, T);
+			Component.LocalBlendCSBoneTransforms(MakeArrayView(&Change, 1), 1.f);
+		}
+	}
+	const FCompactPoseBoneIndex Limbs[2][3] = {{Find(TEXT("upperarm_l")), Find(TEXT("lowerarm_l")), Find(TEXT("hand_l"))}, {Find(TEXT("upperarm_r")), Find(TEXT("lowerarm_r")), Find(TEXT("hand_r"))}};
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const TTPhoto::Arm* A = Arms[Side];
+		if (!A || !Limbs[Side][0].IsValid() || !Limbs[Side][1].IsValid() || !Limbs[Side][2].IsValid())
+		{
+			continue;
+		}
+		const double Out = Side == 0 ? 1.0 : -1.0;
+		FTransform UpperArm = Component.GetComponentSpaceTransform(Limbs[Side][0]);
+		FTransform LowerArm = Component.GetComponentSpaceTransform(Limbs[Side][1]);
+		FTransform Hand = Component.GetComponentSpaceTransform(Limbs[Side][2]);
+		const FQuat Held = LowerArm.GetRotation().Inverse() * Hand.GetRotation();
+		const FVector Shoulder = UpperArm.GetLocation();
+		AnimationCore::SolveTwoBoneIK(UpperArm, LowerArm, Hand, Shoulder + FVector(A->ElbowOut * Out, A->ElbowAhead, A->ElbowUp) * 100.0, Shoulder + FVector(A->Out * Out, A->Ahead, A->Up) * 100.0, false, 1.0, 1.0);
+		// The hand goes with the lower arm, and both turn about it: more at the wrist than at the elbow.
+		const FVector Along = (Hand.GetLocation() - LowerArm.GetLocation()).GetSafeNormal();
+		const double Twist = FMath::DegreesToRadians(A->Twist) * Out;
+		LowerArm.SetRotation(FQuat(Along, Twist * 0.5) * LowerArm.GetRotation());
+		Hand.SetRotation(FQuat(Along, Twist * 0.5) * LowerArm.GetRotation() * Held);
+		const FBoneTransform Changes[3] = {FBoneTransform(Limbs[Side][0], UpperArm), FBoneTransform(Limbs[Side][1], LowerArm), FBoneTransform(Limbs[Side][2], Hand)};
+		Component.LocalBlendCSBoneTransforms(MakeArrayView(Changes, 3), 1.f);
+	}
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Component), Output.Pose);
 }
 
 void FTTHumanAnimProxy::PlantFeet(FPoseContext& Output) const

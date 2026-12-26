@@ -483,7 +483,7 @@ export class Traffic {
   }
   panicAround(x, y, radius) { for (const o of this.people) if (!o.down && !o.cop && Math.hypot(o.x - x, o.y - y) < radius) this.panic(o, x, y, 8); }
   hurt(o, damage, x, y, byPlayer, byCar) {
-    if (o.down || (o.heist && byPlayer && !byCar)) return; // a stray bullet at a robbery does not hit the officers
+    if (o.down || (byPlayer && !byCar && o.cop && !o.engaged && (o.heist || this.game.heist.excuses('copAssault', o.x, o.y)))) return; // a stray bullet at a robbery does not hit the officers
     if (this.game.explorer) { this.panic(o, x, y, 6); return; }
     o.health -= damage;
     const out = o.health <= 0;

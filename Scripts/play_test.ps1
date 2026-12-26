@@ -1,4 +1,5 @@
-# Plays the game automatically (no window) and checks traffic, driving, the maze mission, robbers and police.
+# Plays the game automatically (no window) and checks everything: the city, the menus, the radio, zombies, walls, battle royale, movements
+# and the character window. One group after the other.
 # Usage:  powershell -ExecutionPolicy Bypass -File Scripts\play_test.ps1 [-EngineDir path] [-NoBuild]
 param(
     [string]$EngineDir = '',
@@ -14,7 +15,10 @@ if ($Root -match '\\OneDrive') { $Root = $WorkDir }
 
 # The world test starts right in the game, the menu test like a new player. The voice test plays the radio aloud and records it.
 foreach ($Run in @{ Test = 'TimeTorch.Play'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Menu'; Profile = '-NewProfile', '-nosound' },
-    @{ Test = 'TimeTorch.Voice'; Profile = '-SkipIntro', "-RadioWav=`"$Root\Saved\Radio.wav`"" }) {
+    @{ Test = 'TimeTorch.Voice'; Profile = '-SkipIntro', "-RadioWav=`"$Root\Saved\Radio.wav`"" }, @{ Test = 'TimeTorch.Repairs'; Profile = '-SkipIntro', '-nosound' },
+    @{ Test = 'TimeTorch.Motion'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Character'; Profile = '-SkipIntro', '-nosound' },
+    @{ Test = 'TimeTorch.Zombies'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Walls'; Profile = '-SkipIntro', '-nosound' },
+    @{ Test = 'TimeTorch.Royale'; Profile = '-SkipIntro', '-nosound' }) {
 $Log = Join-Path $Root "Saved\Logs\PlayTest-$($Run.Test).log"
 Remove-Item $Log -ErrorAction SilentlyContinue
 
@@ -26,7 +30,7 @@ if (-not $Game.WaitForExit(900000)) { Stop-Process -Id $Game.Id -Force; throw "T
 $Lines = @(Select-String -Path $Log -Pattern 'PLAYTEST (ok  |FAIL): .*' | Where-Object { $_.Line -notmatch '\[log\]' } | ForEach-Object { $_.Matches[0].Value })
 $Lines | Write-Host
 $Failed = @($Lines -match 'PLAYTEST FAIL').Count
-if (-not (Select-String -Path $Log -Pattern 'Test Completed\. Result=\{Success\}.*TimeTorch\.(Play|Menu|Voice)\.' -Quiet) -or $Failed -gt 0) {
+if (-not (Select-String -Path $Log -Pattern ('Test Completed\. Result=\{Success\}.*' + [regex]::Escape($Run.Test) + '\.') -Quiet) -or $Failed -gt 0 -or $Lines.Count -eq 0) {
     throw "Play test failed ($Failed of $($Lines.Count) checks). See $Log"
 }
 Write-Host "$($Run.Test) passed: $($Lines.Count) checks."

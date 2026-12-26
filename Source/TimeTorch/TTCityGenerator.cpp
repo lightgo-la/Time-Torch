@@ -8,6 +8,7 @@
 #include "TTArt.h"
 #include "TTMazeLogic.h"
 #include "TTShared.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -28,6 +29,9 @@ ATTCityGenerator::ATTCityGenerator()
 	USceneComponent* Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	Root->SetMobility(EComponentMobility::Movable);
 	SetRootComponent(Root);
+	// Looked for here, so that the packaged game contains it.
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Letters(TT::SignMaterialPath());
+	SignMaterial = Letters.Object;
 }
 
 bool ATTCityGenerator::IsParkBlock(int32 BI, int32 BJ)
@@ -100,7 +104,10 @@ void ATTCityGenerator::AddSign(const FVector& Where, float Yaw, const TCHAR* Tex
 	Sign->SetWorldSize(Size);
 	Sign->SetText(FText::FromString(Text));
 	Sign->SetTextRenderColor(Color);
-	Sign->SetTextMaterial(LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/UnlitText.UnlitText")));
+	if (SignMaterial)
+	{
+		Sign->SetTextMaterial(SignMaterial);
+	}
 	Sign->SetCullDistance(VisibleTo);
 	Sign->SetCastShadow(false);
 	Sign->RegisterComponent();

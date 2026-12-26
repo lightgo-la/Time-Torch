@@ -8,6 +8,9 @@ Packaged/
 .vs/
 .idea/
 *.sln
+*.slnx
+*.DotSettings.user
+.vsconfig
 *.VC.db
 *.opensdf
 *.sdf
@@ -32,3 +35,8 @@ Submission/
 # Answers of ElevenLabs before they are cut (Scripts/sounds.py)
 Sounds/raw/
 Textures/raw/
+
+# Mac app (Mac/build.mjs)
+/Mac/node_modules/
+/Mac/work/
+/Mac/out/

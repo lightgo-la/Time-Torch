@@ -98,7 +98,7 @@ private:
 
 	FString MessageText;
 	FLinearColor MessageColor = FLinearColor::White;
-	float MessageStart = -100.f;
+	double MessageStart = -100.0;
 	float MessageDuration = 0.f;
 
 	float RespawnTimer = 0.f;

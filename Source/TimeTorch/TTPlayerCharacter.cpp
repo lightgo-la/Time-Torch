@@ -17,6 +17,8 @@
 #include "TTEffects.h"
 #include "TTGameMode.h"
 #include "TTMazeMission.h"
+#include "TTArt.h"
+#include "TTPhotoLogic.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
 #include "TTRoyale.h"
@@ -166,6 +168,7 @@ void ATTPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	Input->BindAction(PC->AimAction, ETriggerEvent::Completed, this, &ATTPlayerCharacter::OnAimCompleted);
 	Input->BindAction(PC->FireAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnFireStarted);
 	Input->BindAction(PC->FireAction, ETriggerEvent::Triggered, this, &ATTPlayerCharacter::OnFire);
+	Input->BindAction(PC->FireAction, ETriggerEvent::Completed, this, &ATTPlayerCharacter::OnFireCompleted);
 	Input->BindAction(PC->ReloadAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnReload);
 	Input->BindAction(PC->Weapon1Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon1);
 	Input->BindAction(PC->Weapon2Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon2);
@@ -223,15 +226,18 @@ void ATTPlayerCharacter::OnSprintCompleted(const FInputActionValue& Value) { bSp
 void ATTPlayerCharacter::OnAimStarted(const FInputActionValue& Value) { bAiming = true; }
 void ATTPlayerCharacter::OnAimCompleted(const FInputActionValue& Value) { bAiming = false; }
 
+void ATTPlayerCharacter::OnFireCompleted(const FInputActionValue& Value) { bTrigger = false; }
+
 void ATTPlayerCharacter::OnFireStarted(const FInputActionValue& Value)
 {
+	bTrigger = true;
 	TryShoot();
 }
 
 void ATTPlayerCharacter::OnFire(const FInputActionValue& Value)
 {
 	// Held trigger: only automatic weapons keep firing.
-	if (TTWeapons::Spec(CurrentWeapon).bAutomatic)
+	if (bTrigger && TTWeapons::Spec(CurrentWeapon).bAutomatic)
 	{
 		TryShoot();
 	}
@@ -311,7 +317,7 @@ void ATTPlayerCharacter::SelectWeapon(TTWeapons::Weapon W)
 	CurrentWeapon = W;
 	ReloadEndTime = 0.f;
 	PlayAction(ETTAction::None);
-	NextShotTime = OwnTime() + 0.25f;
+	NextShotTime = FMath::Max(NextShotTime, OwnTime() + 0.25f); // a change does not shorten the pause after a shot
 	UpdateGunVisual();
 }
 
@@ -348,6 +354,35 @@ void ATTPlayerCharacter::SetTorch(float Glow)
 	TorchLight->SetIntensity(2400.f * Glow);
 }
 
+void ATTPlayerCharacter::SetPhotoPose(int32 Pose, int32 View)
+{
+	Super::SetPhotoPose(Pose, View);
+	const bool bTorch = Pose >= 0 && TTPhoto::Poses[Pose].bTorch;
+	if (bTorch && !HeldTorch)
+	{
+		// It goes with the hand, but stays upright however the hand is turned.
+		HeldTorch = NewObject<USceneComponent>(this);
+		HeldTorch->SetupAttachment(GetMesh(), TEXT("hand_l"));
+		HeldTorch->SetUsingAbsoluteRotation(true);
+		HeldTorch->SetRelativeLocation(FVector(9.f, 2.f, 0.f));
+		HeldTorch->RegisterComponent();
+		UStaticMeshComponent* Stick = NewObject<UStaticMeshComponent>(this);
+		Stick->SetupAttachment(HeldTorch);
+		Stick->SetRelativeLocation(FVector(0.f, 0.f, -2.f));
+		Stick->SetRelativeScale3D(FVector(0.62f)); // in full size it would hide the face
+		Stick->SetStaticMesh(TTArt::Mesh(TEXT("SM_Torch")));
+		Stick->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Stick->RegisterComponent();
+	}
+	if (HeldTorch)
+	{
+		HeldTorch->SetVisibility(bTorch, true);
+	}
+	const float Glow = bTorch ? 0.6f : TorchGlow;
+	TorchLight->SetVisibility(Glow > 0.01f);
+	TorchLight->SetIntensity(2400.f * Glow);
+}
+
 float ATTPlayerCharacter::GetAimPitch() const
 {
 	return Controller ? static_cast<float>(FRotator::NormalizeAxis(Controller->GetControlRotation().Pitch)) : 0.f;
@@ -361,6 +396,10 @@ bool ATTPlayerCharacter::GiveAmmo(TTWeapons::Weapon W, int32 Rounds)
 	}
 	const int32 Slot = SlotOf(W);
 	const bool bNew = !bOwned[Slot];
+	if (!bNew && AmmoState[Slot].Reserve < 0)
+	{
+		return false; // it never runs out
+	}
 	bOwned[Slot] = true;
 	TTWeapons::AddReserve(AmmoState[Slot], Rounds);
 	if (ATTGameMode* GM = ATTGameMode::Get(this))
@@ -660,6 +699,7 @@ void ATTPlayerCharacter::EnterVehicle(ATTVehicle* Vehicle)
 	bAiming = false;
 	bSprinting = false;
 	bWantsAimPose = false;
+	bTrigger = false;
 	CurrentVehicle = Vehicle;
 	DrivingController = PC;
 
@@ -714,6 +754,11 @@ void ATTPlayerCharacter::ExitVehicle()
 	CurrentVehicle.Reset();
 	DrivingController.Reset();
 
+	// First the player is this person again, then the person can touch things: something to wear may lie next to the car.
+	if (PC)
+	{
+		PC->Possess(this);
+	}
 	SetActorEnableCollision(true);
 	SetActorHiddenInGame(false);
 	const FRotator Rot(0.f, Vehicle->GetActorRotation().Yaw, 0.f);
@@ -737,7 +782,6 @@ void ATTPlayerCharacter::ExitVehicle()
 
 	if (PC)
 	{
-		PC->Possess(this);
 		PC->SetControlRotation(FRotator(-10.f, Rot.Yaw, 0.f));
 	}
 }
@@ -753,6 +797,8 @@ void ATTPlayerCharacter::Die(AController* Killer)
 		ExitVehicle();
 	}
 	Super::Die(Killer);
+	bUseControllerRotationYaw = false; // the body stays as it fell while the player looks around
+	bTrigger = false;
 	if (ATTGameMode* GM = ATTGameMode::Get(this))
 	{
 		GM->OnPlayerDown(this);

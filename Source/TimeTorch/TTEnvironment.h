@@ -51,6 +51,9 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Environment")
 	TObjectPtr<UVolumetricCloudComponent> Clouds;
 
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> CloudMaterial;
+
 	UPROPERTY(VisibleAnywhere, Category = "Environment")
 	TObjectPtr<UPostProcessComponent> PostProcess;
 };

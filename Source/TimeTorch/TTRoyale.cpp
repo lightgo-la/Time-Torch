@@ -23,6 +23,7 @@ namespace
 {
 	constexpr double StandingHeight = TTLogic::SidewalkHeight + 96.0;
 	const FLinearColor Good(0.6f, 1.f, 0.6f), Bad(1.f, 0.35f, 0.2f), Warm(1.f, 0.7f, 0.25f), News(1.f, 0.75f, 0.2f);
+	const FLinearColor RingRests(0.1f, 0.45f, 1.f);
 	const TCHAR* ShotOf(TTWeapons::Weapon W)
 	{
 		static const TCHAR* Shots[] = {TEXT("S_Pistol"), TEXT("S_SMG"), TEXT("S_Shotgun"), TEXT("S_Rifle")};
@@ -204,7 +205,7 @@ void ATTRoyale::Tick(float DeltaSeconds)
 	ChooseTimer -= DeltaSeconds;
 	if (ChooseTimer <= 0.f)
 	{
-		ChooseTimer = 0.5f;
+		ChooseTimer = 0.2f;
 		ChooseBodies();
 	}
 	Match.Update(DeltaSeconds);
@@ -257,6 +258,10 @@ void ATTRoyale::Begin()
 	GM->CancelRespawn(); // somebody who had just gone down in the other mode
 	bOn = true;
 	bOver = bMenuShown = bClosing = false;
+	if (Light)
+	{
+		Light->SetVectorParameterValue(TT::ColorParam(), RingRests); // the last match ended while it closed
+	}
 	ChooseTimer = Burn = WarnAfter = 0.f;
 
 	const uint32 Seed = static_cast<uint32>(FMath::Rand()) * 32768u + static_cast<uint32>(FMath::Rand());
@@ -334,11 +339,14 @@ void ATTRoyale::ChooseBodies()
 		}
 	}
 	const TTStory::Difficulty Skill = TTStory::ForVault(1, Match.Level);
+	int32 New = 0;
 	for (const FNear& N : Near)
 	{
 		TTRoyale::Rival& R = Match.Rivals[N.Who];
-		if (!Bodies[N.Who].IsValid())
+		// A few at a time, the nearest first: a whole street full of new bodies would stop the picture.
+		if (!Bodies[N.Who].IsValid() && New < 4)
 		{
+			++New;
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
 			const FRotator Look(0.f, FMath::RadiansToDegrees(FMath::Atan2(R.Face.Y, R.Face.X)), 0.f);
@@ -456,7 +464,7 @@ void ATTRoyale::DistantShot(const TTRoyale::Rival& R)
 	const TTWeapons::Weapon W = TTWeapons::Robber(R.Type).Gun;
 	if (GM->Effects && W != TTWeapons::Weapon::Knife && (R.At - TT::ToVec2(GM->GetPlayerPawn()->GetActorLocation())).Length() < 16000.0)
 	{
-		GM->Effects->Play(ShotOf(W), TT::ToVector(R.At, StandingHeight), 0.7f, 0.92f);
+		GM->Effects->Play(ShotOf(W), TT::ToVector(R.At, StandingHeight), 0.7f, 0.92f, true);
 	}
 }
 
@@ -594,14 +602,14 @@ void ATTRoyale::UpdateRing()
 	}
 	if (!Fence)
 	{
-		Light = TTArt::Make(this, TEXT("M_Solid"), FLinearColor(0.1f, 0.45f, 1.f), {0.4f, 0.f, 9.f});
+		Light = TTArt::Make(this, TEXT("M_Solid"), RingRests, {0.4f, 0.f, 9.f});
 		Fence = TTArt::Layer(this, TEXT("Ring"), LoadObject<UStaticMesh>(nullptr, TT::CylinderPath()), Light, false);
 		Fence->SetCastShadow(false);
 	}
 	if (Match.Circle.bCloses != bClosing)
 	{
 		bClosing = Match.Circle.bCloses;
-		Light->SetVectorParameterValue(TT::ColorParam(), bClosing ? FLinearColor(1.f, 0.24f, 0.05f) : FLinearColor(0.1f, 0.45f, 1.f));
+		Light->SetVectorParameterValue(TT::ColorParam(), bClosing ? FLinearColor(1.f, 0.24f, 0.05f) : RingRests);
 	}
 	constexpr int32 NearCount = 60, FarCount = 72;
 	const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();

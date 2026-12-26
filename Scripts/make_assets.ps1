@@ -36,6 +36,8 @@ foreach ($Pair in @(
 
 $Log = Join-Path $Root 'Saved\Logs\MakeAssets.log'
 Write-Host 'Generating meshes, materials and sounds (some minutes)...'
+# The generator starts by deleting the old files: from now on nothing is up to date until it is done.
+Remove-Item -LiteralPath $StampFile -ErrorAction SilentlyContinue
 $Cmd = Join-Path $EngineDir 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
 & $Cmd (Join-Path $Root 'TimeTorch.uproject') -run=pythonscript "-script=$(Join-Path $Art 'make_assets.py')" -unattended -nosplash -nopause -AllowCommandletRendering "-abslog=$Log" | Out-Null
 if ($LASTEXITCODE -ne 0 -or -not (Select-String -Path $Log -Pattern 'TTART done' -Quiet)) { throw "Asset generation failed. See $Log" }

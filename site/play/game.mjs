@@ -95,6 +95,11 @@ export class Game {
     this.seen = new Uint8Array(this.maze.open.length);
     this.sentHome = new Set();
     this.rewinds = 0;
+    const p = this.player;
+    if (p && !p.dead && this.respawn <= 0 && this.maze.inside(p.x, p.y, 1.5)) { // a larger maze may reach to where the player stands
+      if (p.car) this.traffic.leave();
+      Object.assign(p, {x: -2.5, y: 0, z: groundAt(-2.5, 0), vx: 0, vy: 0});
+    }
     this.guardSpoke = this.guardFell = false;
     this.populate();
     this.tell('maze');
@@ -144,6 +149,7 @@ export class Game {
   /** From the menu: the other game mode, or explorer mode. The vault starts again. */
   setMode(explorer, zombies) {
     if (this.player.car) this.traffic.leave();
+    this.heist.stop();
     this.explorer = explorer;
     this.zombies = zombies && !explorer;
     this.streets.walkers = [];
@@ -358,7 +364,7 @@ export class Game {
     const p = this.player;
     p.weapon = k;
     p.reloadEnd = 0;
-    p.nextShot = p.own + 0.25;
+    p.nextShot = Math.max(p.nextShot, p.own + 0.25); // a change does not shorten the pause after a shot
     this.tell('select');
   }
   fire(w) {
@@ -416,6 +422,7 @@ export class Game {
     m.health -= damage;
     m.hitAt = this.time;
     if (byPlayer) this.tell('hit', {killed: m.health <= 0});
+    if (byPlayer && m.street) m.provoked = this.time + 6; // knows where the shots come from, also from far away
     if (m.health > 0 && m.street) { if (m.wild) this.streets.notice(m, this.player.x, this.player.y); return; }
     if (m.health > 0) { this.alert(m, this.player.x, this.player.y, true); return; }
     m.dead = true;
@@ -427,7 +434,9 @@ export class Game {
     const g = m.spec.gun, boss = m.type === 4, until = this.time + 120;
     if (m.zombie) { const l = R.zombieLoot(m.number, m.type); if (l.amount) this.things.push({...l, x: m.x, y: m.y, until}); }
     else if (g === 4) this.things.push({kind: 'health', weapon: 0, amount: 40, x: m.x, y: m.y, until});
-    else this.things.push({kind: 'ammo', weapon: g, amount: WEAPONS[g].mag * (boss ? 3 : 1), x: m.x, y: m.y, until});
+    else if (g === 0) { // rounds for the pistol are of no use: it never runs out
+      if (this.player.owned[1]) this.things.push({kind: 'ammo', weapon: 1, amount: 15, x: m.x, y: m.y, until});
+    } else this.things.push({kind: 'ammo', weapon: g, amount: WEAPONS[g].mag * (boss ? 3 : 1), x: m.x, y: m.y, until});
     if (boss) this.things.push({kind: 'health', weapon: 0, amount: 60, x: m.x + 0.5, y: m.y, until});
     this.clothes.maybe(m.x, m.y);
     if (boss && !m.zombie) this.guard(true);
@@ -549,20 +558,25 @@ export class Game {
       m.pitch = Math.atan2(1.2 - 1.4 * m.size, d);
       m.yaw = turn(m.yaw, Math.atan2(dy, dx), 12 * dt);
       // Blades and shotguns keep closing in; the others hold their place, on the hardest levels they come closer as well.
-      if ((m.blade && d > 1) || (m.type === 1 && d > 5) || (m.skill.tactics > 1 && d > 9)) this.walk(m, p.x, p.y, dt, run, false);
+      if ((m.blade && d > 1) || (m.type === 1 && d > 5) || (m.skill.tactics > 1 && d > 9)) {
+        // Guard machines hold the gate: they come as far as the ground in front of it.
+        if (m.zombie || m.rival !== undefined || this.maze.at(p.x, p.y) >= 0 || Math.hypot(p.x - DOORSTEP[0], p.y - DOORSTEP[1]) < 12) this.walk(m, p.x, p.y, dt, run, false);
+      }
       if (this.time >= m.nextShot && this.respawn <= 0 && (m.blade || this.mayShoot(m))) this.attack(m, d);
       m.path = [];
+      m.repath = 0;
       return;
     }
     m.aiming = false;
     m.repath -= dt;
-    if (m.repath <= 0 || !m.path.length) {
+    if (m.repath <= 0) {
       m.repath = 0.8;
       let goal = m.known;
       if (m.skill.tactics > 0 && m.number % 2 === 1 && m.type !== 3) goal = this.ambush(m.known, 4 + m.number % 5) || goal;
       this.pathTo(m, goal.x, goal.y);
     }
-    if (this.follow(m, dt, run) && this.time - m.lastSeen > 10) { this.calm(m); m.wait = 1; if (!m.zombie) this.tell('call', {group: 'B_Lost', x: m.x, y: m.y}); }
+    // In a crowd not everybody gets to the place where the player was.
+    if ((this.follow(m, dt, run) && this.time - m.lastSeen > 10) || this.time - m.lastSeen > 30) { this.calm(m); m.wait = 1; if (!m.zombie) this.tell('call', {group: 'B_Lost', x: m.x, y: m.y}); }
   }
   /** Only a few shoot at the same time; a turn lasts a moment. */
   mayShoot(m) {
@@ -661,7 +675,9 @@ export class Game {
   }
   /** From the menu: the same maze from the start, or another one for a new level; the rewinds are forgotten. */
   restart(level = this.level) {
-    if (this.state === 'complete' || this.respawn > 0) return;
+    if (this.state === 'complete') return;
+    this.respawn = 0; // also while time rewinds, or on the way out of the hospital: then the vault begins again right now
+    this.wake = null;
     if (level !== this.level) { this.level = level; this.open(); }
     this.rewinds = 0;
     this.sentHome.clear();

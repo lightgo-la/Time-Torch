@@ -45,8 +45,10 @@ void ATTPoliceOfficer::JoinHeist(ATTHeistQuest* InHeist)
 
 float ATTPoliceOfficer::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	// A stray bullet of the player who helps does not hit the officers.
-	if (Heist.IsValid() && !bEngaged && DamageCauser && DamageCauser->IsA<ATTPlayerCharacter>())
+	// A stray bullet of the player who helps does not hit the officers, also right after the last machine is out.
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const bool bHelps = Heist.IsValid() || (GM && GM->Heist && GM->Heist->Excuses(TTLogic::Crime::CopAssault, GetActorLocation()));
+	if (bHelps && !bEngaged && DamageCauser && DamageCauser->IsA<ATTPlayerCharacter>())
 	{
 		return 0.f;
 	}

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "InputCoreTypes.h"
+#include "TTPhotoLogic.h"
 
 class ATTPlayerController;
 class ATTStoryDirector;
@@ -22,7 +23,19 @@ enum class ETTScreen : uint8
 	Share,     // the last result for social networks
 	Match,     // a battle royale is over
 	Wardrobe,  // face, clothes and the colour of the weapons
-	Things,    // hats, bags and whatever else lies around in the city
+	Things,    // the character window: hats, bags and whatever else lies around in the city, to put on, take off and put down
+	Photo,     // the player looks into the camera: view, pose, background, stamp
+	Shot,      // the photo that has just been taken
+};
+
+/** How the next photo looks. View, pose and stamp stay for the one after it. */
+struct FTTPhoto
+{
+	int32 View = TTPhoto::Selfie;
+	int32 Pose = 0;
+	/** In steps of a full turn (TTPhoto::Turns). */
+	int32 Turn = 0;
+	bool bStamp = true;
 };
 
 struct FTTMenuItem
@@ -32,6 +45,12 @@ struct FTTMenuItem
 	/** 0 = pressed, -1 / +1 = changed with left / right. */
 	TFunction<void(int32)> Act;
 	bool bAdjustable = false;
+	/** A tile of the character window: the place on the body and the choice for it. */
+	int32 Slot = -1;
+	int32 Choice = 0;
+	bool bOwned = false;
+	bool bWorn = false;
+	bool IsTile() const { return Slot >= 0; }
 	/** Written by the HUD, used for the mouse. */
 	FBox2D Rect = FBox2D(ForceInit);
 };
@@ -49,7 +68,7 @@ public:
 	static const TCHAR* ModeLabel() { return TEXT("GAME MODE"); }
 	static const TCHAR* CrowdLabel() { return TEXT("RIVALS"); }
 	static const TCHAR* ThingsLabel() { return TEXT("HATS, BAGS AND MORE"); }
-	/** The line for what is worn on the back is chosen. */
+	/** Something for the back is chosen. */
 	bool ShowsBack() const;
 	static const TCHAR* WardrobeLabel() { return TEXT("WARDROBE"); }
 	/** How to earn the choice shown in a line of the wardrobe; empty when it is free. */
@@ -62,11 +81,20 @@ public:
 
 	void HandleKey(const FKey& Key, EInputEvent Event, float Amount);
 
+	FTTPhoto Photo;
+	static const TCHAR* PhotoLabel() { return TEXT("TAKE A PHOTO"); }
+	/** Not on a computer that many people play on: the photo of one would stay for the next. */
+	bool MayTakePhoto() const;
+
 	TArray<FTTMenuItem> Items;
 	int32 Selected = 0;
 	FVector2D Pointer = FVector2D(-1.0, -1.0);
 	FVector2D ViewSize = FVector2D(1920.0, 1080.0);
 	bool bPointerUsed = false;
+	/** How much of the width the page covers; the HUD writes it down. */
+	float PanelShare = 0.45f;
+	/** In a game the player turns to the camera while something can be changed. */
+	void Frame();
 
 	/** Digits of the year typed so far. Cleared as soon as the age group is known. */
 	FString Year;
@@ -78,11 +106,21 @@ public:
 
 private:
 	void Build();
+	void ShowMode();
 	void Move(int32 Step);
+	/** To the next tile in the same row. */
+	void MoveAside(int32 Step);
+	/** Puts the chosen thing on the ground. */
+	void LayDown();
 	void Act(int32 Direction);
 	void ConfirmAge();
 	void OpenLink(const FString& Address);
 	void SavePicture();
+	void TakePhoto();
+	/** Where pictures go. */
+	FString Folder() const;
+	/** Lines to post Words, for who is old enough. */
+	void AddPosts(const std::string& Words);
 	/** A letter key on the page with the name. False = the key does something else. */
 	bool TypeName(const FKey& Key);
 	void ChangeYear(int32 Step);
@@ -94,10 +132,9 @@ private:
 	ETTScreen Screen = ETTScreen::None;
 	TArray<ETTScreen> History;
 	bool bStickReady = true;
+	bool bSideReady = true;
 	/** The next letter starts a new name instead of going on with the old one. */
 	bool bNewName = true;
 	bool bShift = false;
-	/** What was worn before the wardrobe was opened: comes back for everything that is only tried on. */
-	TArray<uint8> WornBefore;
 	void LeaveWardrobe();
 };

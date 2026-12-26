@@ -9,7 +9,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 ![JetBrains Rider](https://img.shields.io/badge/JetBrains_Rider-000000.svg?style=for-the-badge&logo=rider&logoColor=white)
 ![JetBrains Air](https://img.shields.io/badge/JetBrains_Air-000000.svg?style=for-the-badge&logo=jetbrains&logoColor=white)
 
-**[Play in the browser](https://lightgo-la.github.io/Time-Torch/play/)** | **[Website](https://lightgo-la.github.io/Time-Torch/)** | **[Download for Windows](https://github.com/lightgo-la/Time-Torch/releases/latest)**
+**[Play in the browser](https://lightgo-la.github.io/Time-Torch/play/)** | **[Website](https://lightgo-la.github.io/Time-Torch/)** | **[Download for Windows or Mac](https://github.com/lightgo-la/Time-Torch/releases/latest)**
 
 ![Gameplay](docs/img/gameplay.jpg)
 
@@ -46,6 +46,8 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
   uses it in the subtitles, and the voices fit.
 - **A wardrobe**: face, hair, skin, eight outfits, colours for clothes and weapons. Four outfits and three weapon colours are earned: vaults, ranks and the battle royale open them.
 - **Clothes lie around**: 22 hats, glasses, scarves, bags, vests, gloves and shoes in the streets, in the vaults and on some machines. Walk over one to put it on, press G to put it down again.
+- **A character window**: press C in the street or in the maze. The game waits, the player turns to you, and every item is one click: on, off, or on the ground. What is not found yet can be tried on.
+- **Take a photo**: press V anywhere on foot, also in the maze or with the coin in your hands. A selfie, the whole body or the place around you, seven poses, and a stamp that proves it: vault, level, date and time. Your name is not on it.
 - **Share a result**: after a vault or a battle royale, make a picture of it and open a post on X, Threads or Facebook with the text filled in. The game posts nothing by itself.
 - **Three game modes**: the heist, and two more in the same city, each on all 25 levels.
   - **Zombies**: the clock has stopped and the city has fallen asleep on its feet. A horde without weapons comes to noise and to the light of the torch.
@@ -67,7 +69,9 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 | Aim, fire | Right, left mouse button | LT, RT |
 | Reload, weapon | R, 1-4 or mouse wheel | X, LB / RB |
 | Robbery: help, walk on | Y, N | D-pad up, down |
+| Character: clothes and bags | C | View |
 | Put down a clothing item | G | D-pad left |
+| Take a photo | V | Click right stick |
 | Share the last result | T | D-pad right |
 | Menu | Esc or P | Start |
 
@@ -83,6 +87,9 @@ and nothing from Unreal Engine; its only picture files are the five wall surface
 graphics card with DirectX 12. The full lighting needs Shader Model 6;
 older cards fall back to a simpler picture. Tested on an RTX 4060 Ti only. No account, no payment, no internet connection.
 The program is not signed, so Windows may show "Windows protected your PC" at the first start: choose *More info*, then *Run anyway*.
+
+**On a Mac:** `TimeTorch-...-Mac.zip` on the same page is the browser edition in an app of its own, for Apple and Intel processors with macOS 13 or newer. It plays without a network. It is not the Unreal version, whose build needs
+a Mac with Xcode. The app is not registered with Apple: open it once, then choose *Open Anyway* under *System Settings > Privacy & Security*. GitHub builds it for every release and plays both halves of it, the one for Intel processors through Rosetta (`Mac/`, `.github/workflows/mac.yml`).
 
 **Build it yourself:** you need Windows, Unreal Engine 5.9 from the Epic Games Launcher (with the option *Templates and
 Feature Packs*) and Visual Studio with the workload *Game development with C++*.
@@ -108,7 +115,7 @@ No image or 3D generator was used for the game. (The demo video is narrated by a
 
 **The asset pipeline is code.** `Scripts/art` holds about 1,900 lines of Python that build everything the game shows or plays:
 
-- `heads.py` sculpts the faces as distance fields: skull, jaw, lids, lips, ears, eight heads. No photo or scan was used.
+- `heads.py` sculpts the faces as distance fields: skull, jaw, lids, lips, ears, six heads. No photo or scan was used.
 - `meshes.py` models cars, houses, trees, street furniture, props and the armour of the machines with Geometry Script.
 - `materials.py` writes the shaders. Windows have rooms behind them, shops have shelves, roads have puddles. Only the walls of the maze use texture files.
 - `Scripts/walls_drawn.py` calculates those five surfaces: some thousand leaves painted one over the other, bricks, stones, rivets and rust. `Scripts/walls.py` cuts them so that they repeat, makes the relief,

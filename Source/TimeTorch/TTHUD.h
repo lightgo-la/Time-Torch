@@ -11,6 +11,8 @@ class ATTRoyale;
 class FTTMenu;
 class UFont;
 struct FTTResult;
+class UTexture2D;
+namespace TTPhoto { struct Moment; }
 
 /** Canvas HUD and menus. Sizes are given for a 1080 pixel high view and scale with it. */
 UCLASS()
@@ -22,7 +24,9 @@ public:
 	ATTHUD();
 	virtual void DrawHUD() override;
 	/** Draws the result alone for some frames and saves that as a picture. */
-	void SaveCard(const FString& File) { CardFile = File; CardFrames = 0; }
+	void SaveCard(const FString& File) { CardFile = File; CardFrames = 0; bPhoto = false; }
+	/** The same with what the camera sees, and with the stamp that tells where and when. */
+	void SavePhoto(const FString& File, bool bStamp) { SaveCard(File); bPhoto = true; bStamped = bStamp; }
 
 private:
 	// In the game
@@ -51,8 +55,20 @@ private:
 	void DrawCard(const FTTResult& R);
 	FString CardFile;
 	int32 CardFrames = 0;
+	bool bPhoto = false;
+	bool bStamped = false;
+	void DrawStamp(const TTPhoto::Moment& M);
+	/** The light of the camera. */
+	double FlashAt = -10.0;
+	/** The photo that has just been saved, for its page. */
+	FString ShotFile;
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> ShotPicture;
+	void DrawShot(float Left);
 
 	void DrawMenu(const ATTGameMode* GM, FTTMenu& Menu);
+	/** The things of the character window, a row for each place on the body. Returns where the rows end. */
+	float DrawTiles(FTTMenu& Menu, float X, float Y, float W, float Bottom);
 
 	// Drawing
 	FSlateFontInfo FontFor(float Size, bool bBold) const;

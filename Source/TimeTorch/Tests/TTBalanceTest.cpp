@@ -311,7 +311,8 @@ namespace
 					Release();
 					UE_LOG(LogTemp, Display, TEXT("BALANCE result %s: cleared %d of %d, first try %d, %.1f tries on average, %.2f of the good time; failed: %d before the coin, %d with it, %d gate shut"), UTF8_TO_TCHAR(TTStory::LevelFor(Level).Name), Cleared, Played, FirstTry,
 						static_cast<double>(SumTries) / Played, SumShare / FMath::Max(1, Cleared), AllBefore, AllAfter, AllShut);
-					Test->TestTrue(TEXT("the level can be played"), Played == (Only > 0 ? 1 : TTStory::Chapters) * Runs);
+					Test->TestTrue(TEXT("every vault was played"), Played == (Only > 0 ? 1 : TTStory::Chapters) * Runs);
+					Test->TestTrue(TEXT("at least half of the vaults can be cleared"), Cleared * 2 >= Played);
 					return true;
 				}
 				return false;

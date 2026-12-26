@@ -12,6 +12,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
 
 ATTEnvironment::ATTEnvironment()
 {
@@ -55,6 +56,9 @@ ATTEnvironment::ATTEnvironment()
 
 	Clouds = CreateDefaultSubobject<UVolumetricCloudComponent>(TEXT("Clouds"));
 	Clouds->SetupAttachment(Root);
+	// Looked for here, so that the packaged game contains it.
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Sky(TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
+	CloudMaterial = Sky.Object;
 
 	// Keep auto exposure in a narrow band (EV100): otherwise standing in a building's shade
 	// brightens the view until every sunlit wall is plain white.
@@ -95,9 +99,9 @@ void ATTEnvironment::BeginPlay()
 	Super::BeginPlay();
 	Sun->SetAtmosphereSunLight(true);
 
-	if (UMaterialInterface* Cloud = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst")))
+	if (CloudMaterial)
 	{
-		Clouds->SetMaterial(Cloud);
+		Clouds->SetMaterial(CloudMaterial);
 	}
 }
 

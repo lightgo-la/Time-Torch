@@ -64,6 +64,9 @@ ATTPickup::ATTPickup()
 	Glow->SetIntensity(1500.f);
 	Glow->SetAttenuationRadius(300.f);
 	Glow->SetCastShadows(false);
+	// A match has hundreds of them.
+	Glow->MaxDrawDistance = 7000.f;
+	Glow->MaxDistanceFadeRange = 1500.f;
 }
 
 ATTPickup* ATTPickup::SpawnPickup(UWorld* World, const FVector& Location, ETTPickupKind InKind, TTWeapons::Weapon InWeapon, int32 InAmount, float LifeSeconds)
@@ -99,15 +102,19 @@ ATTPickup* ATTPickup::SpawnPickup(UWorld* World, const FVector& Location, ETTPic
 		P->Crate->SetRelativeScale3D(FVector(1.5f));
 	}
 	P->Trigger->OnComponentBeginOverlap.AddDynamic(P, &ATTPickup::OnOverlap);
+	P->CollectAtOnce();
+	return P;
+}
 
-	// The player may already be standing on it.
+/** The player may already be standing on it. */
+void ATTPickup::CollectAtOnce()
+{
 	TArray<AActor*> Overlapping;
-	P->GetOverlappingActors(Overlapping, ATTPlayerCharacter::StaticClass());
+	GetOverlappingActors(Overlapping, ATTPlayerCharacter::StaticClass());
 	for (AActor* A : Overlapping)
 	{
-		P->TryCollect(A);
+		TryCollect(A);
 	}
-	return P;
 }
 
 ATTPickup* ATTPickup::SpawnClothes(UWorld* World, const FVector& Location, int32 InItem, float LifeSeconds, bool bPutDown)
@@ -146,6 +153,7 @@ ATTPickup* ATTPickup::SpawnClothes(UWorld* World, const FVector& Location, int32
 	P->Glow->SetIntensity(3000.f);
 	P->Glow->SetAttenuationRadius(420.f);
 	P->Trigger->OnComponentBeginOverlap.AddDynamic(P, &ATTPickup::OnOverlap);
+	P->CollectAtOnce();
 	return P;
 }
 

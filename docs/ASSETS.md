@@ -10,6 +10,8 @@
 | 41 sound effects, 9 sounds of zombies, 5 pieces of music (`Sounds/` and `site/play/sound/`: `S_`, `A_`, `Z_`, `M_`) | Made with ElevenLabs from the descriptions in `Scripts/sounds.py` | ElevenLabs terms (Creator plan); not Apache 2.0 |
 | 34 calls of machines, police and passers-by in 42 recordings (same folders: `B_`, `BM_`, `P_`, `C_`) | Text from this game, spoken by the ElevenLabs premade voices Sarah, Will, Adam, Jessica, Eric, Laura, Matilda, Liam and George; `Scripts/sounds.py` | ElevenLabs terms (Creator plan); not Apache 2.0 |
 | Browser edition (`site/play`): city, cars, people, machines, weapons, surfaces, and the sounds used while a recording loads | Calculated by its own JavaScript and shaders, except the wall surfaces above; nothing from Unreal Engine | Apache 2.0 |
+| Mac app (`Mac/`): its icon | Drawn by code from the shape of the icon of the website | Apache 2.0 |
+| Mac app: the frame that shows the browser edition | Electron 45.8.2 with Chromium, added when GitHub builds the app | MIT, BSD and others; the licence files lie beside the app. Not in the repository |
 | Voices of Wick, the player and the vault guard (93 lines, 124 recordings, `Voices/` and `site/play/voice/`) | Text from this game, spoken by the ElevenLabs premade voices Bill, Sarah and Will; made by `Scripts/voices.py` | ElevenLabs terms (Creator plan); not Apache 2.0 |
 | Story, radio lines, shop names and all other texts | Written for this game | Apache 2.0 |
 | Body (mannequin without its head) and its animations | Unreal Engine 5.9, `TemplateResources/High/Characters` | Unreal Engine EULA; copied at build time, not in the repository |

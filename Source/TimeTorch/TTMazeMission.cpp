@@ -22,6 +22,7 @@
 #include "TTShared.h"
 #include "TTStoryDirector.h"
 #include "TTVehicle.h"
+#include "UObject/ConstructorHelpers.h"
 
 ATTMazeMission::ATTMazeMission()
 {
@@ -42,6 +43,12 @@ ATTMazeMission::ATTMazeMission()
 	Sign->SetWorldSize(90.f);
 	Sign->SetText(FText::FromString(TEXT("VAULT MAZE")));
 	Sign->SetTextRenderColor(FColor(255, 190, 40));
+	// Looked for here, so that the packaged game contains it.
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Letters(TT::SignMaterialPath());
+	if (Letters.Succeeded())
+	{
+		Sign->SetTextMaterial(Letters.Object);
+	}
 	Sign->SetVerticalAlignment(EVRTA_TextCenter);
 }
 
@@ -54,7 +61,6 @@ void ATTMazeMission::BeginPlay()
 {
 	Super::BeginPlay();
 	BuildStaticGeometry();
-	Sign->SetTextMaterial(LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/UnlitText.UnlitText")));
 	const uint32 Seed = static_cast<uint32>(FDateTime::Now().GetTicks() & 0x7fffffff) | 1u;
 	StartRun(Seed);
 }
@@ -391,6 +397,15 @@ void ATTMazeMission::StartRun(uint32 Seed)
 	Maze = TTStory::MazeFor(Seed, Level);
 	SeenCells.Init(false, Maze.W * Maze.H);
 	SentHome.Reset();
+	// A larger maze may reach to where the player stands.
+	if (const ATTGameMode* GM = ATTGameMode::Get(this))
+	{
+		ATTPlayerCharacter* Player = GM->GetPlayerCharacter();
+		if (Player && !Player->IsDead() && !GM->IsPlayerRespawning() && IsInMaze(GM->GetPlayerPawn()->GetActorLocation(), 150.f))
+		{
+			Player->RespawnAt(GetEntranceLocation(), 0.f);
+		}
+	}
 	DressWalls();
 	BuildWalls();
 	BuildGarden();

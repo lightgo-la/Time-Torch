@@ -46,7 +46,7 @@ int32 ATTHeistQuest::GetMachinesLeft() const
 
 bool ATTHeistQuest::Excuses(TTLogic::Crime Crime, const FVector& Where) const
 {
-	return Quest.Now != TTQuest::Phase::Quiet && FVector::Dist2D(Where, Spot) < TTQuest::ExcuseRange
+	return (Quest.Now != TTQuest::Phase::Quiet || GetWorld()->GetTimeSeconds() < ExcusedUntil) && FVector::Dist2D(Where, Spot) < TTQuest::ExcuseRange
 		&& (Crime == TTLogic::Crime::ShotsFired || Crime == TTLogic::Crime::Assault || Crime == TTLogic::Crime::CopAssault);
 }
 
@@ -218,6 +218,7 @@ void ATTHeistQuest::Finish(TTQuest::Event Event)
 	}
 	Officers.Reset();
 	bFiring = false;
+	ExcusedUntil = GetWorld()->GetTimeSeconds() + 5.0;
 	if (Event == TTQuest::Event::Won)
 	{
 		if (ATTPlayerCharacter* Player = GM->GetPlayerCharacter())

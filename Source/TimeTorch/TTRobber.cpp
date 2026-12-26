@@ -22,6 +22,9 @@
 
 namespace
 {
+	/** So far from the gate the guards still come out. */
+	constexpr float GateGround = 1400.f;
+
 	/** The colour of the lights tells the weapon. Red is kept for "it has seen you". */
 	FLinearColor GlowFor(TTWeapons::RobberType Type)
 	{
@@ -169,7 +172,14 @@ APawn* ATTRobber::FindPrey(float& OutDistance) const
 	const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
 	if (Player && !Player->IsDead() && Heist->IsFiring() && !GM->IsPlayerRespawning())
 	{
-		Try(GM->GetPlayerPawn(), static_cast<float>(TTQuest::PlayerWeight));
+		APawn* Pawn = GM->GetPlayerPawn();
+		Try(Pawn, static_cast<float>(TTQuest::PlayerWeight));
+		if (Best != Pawn && Now() < ShooterKnownUntil)
+		{
+			// Hit from beyond its sight: it goes for the shooter.
+			OutDistance = static_cast<float>(FVector::Dist(GetActorLocation(), Pawn->GetActorLocation()));
+			return Pawn;
+		}
 	}
 	for (const TWeakObjectPtr<ATTPoliceOfficer>& O : Heist->GetOfficers())
 	{
@@ -207,7 +217,7 @@ void ATTRobber::TickCity(float DeltaSeconds)
 	{
 		return;
 	}
-	const bool bCloser = Type == TTWeapons::RobberType::Rusher || (Type == TTWeapons::RobberType::Shotgunner && TargetDistance > 600.f);
+	const bool bCloser = Type == TTWeapons::RobberType::Rusher || (Type == TTWeapons::RobberType::Shotgunner && TargetDistance > 600.f) || TargetDistance > Spec.FireRange;
 	if (bCloser && FVector::Dist2D(Target->GetActorLocation(), Post) < 2600.f)
 	{
 		MoveTowards(Target->GetActorLocation(), DeltaSeconds);
@@ -364,8 +374,20 @@ void ATTRobber::SetPathTo(const FVector& Goal)
 	const bool bToInside = M->CellAt(Goal, To);
 	if (!bFromInside)
 	{
-		PathPoints.Add(Goal);
-		return;
+		const FVector Door = M->GetEntranceLocation();
+		if (!bToInside)
+		{
+			// The guards stay on the ground in front of the gate.
+			PathPoints.Add(HoldsGate() && FVector::Dist2D(Goal, Door) > GateGround ? Door : Goal);
+			return;
+		}
+		// Back through the gate, not against the wall.
+		if (FMath::Abs(GetActorLocation().Y - Door.Y) > 120.0)
+		{
+			PathPoints.Add(Door);
+		}
+		From = M->GetMaze().Entrance;
+		PathPoints.Add(M->CellWorld(From));
 	}
 	if (!bToInside)
 	{
@@ -461,7 +483,9 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 		AimPitch = static_cast<float>((Target->GetActorLocation() - GetActorLocation()).Rotation().Pitch);
 		FaceTowards(Target->GetActorLocation(), DeltaSeconds);
 		// Shotgunners and rushers keep closing in; shooters hold position, on the hardest levels they come closer as well.
-		if (Type == TTWeapons::RobberType::Rusher || (Type == TTWeapons::RobberType::Shotgunner && TargetDistance > 500.f) || (Skill.Tactics > 1 && TargetDistance > 900.f))
+		const FVector There = Target->GetActorLocation();
+		const bool bMayFollow = !HoldsGate() || !Mission.IsValid() || Mission->IsInMaze(There) || FVector::Dist2D(There, Mission->GetEntranceLocation()) < GateGround;
+		if (bMayFollow && (Type == TTWeapons::RobberType::Rusher || (Type == TTWeapons::RobberType::Shotgunner && TargetDistance > 500.f) || (Skill.Tactics > 1 && TargetDistance > 900.f)))
 		{
 			MoveTowards(Target->GetActorLocation(), DeltaSeconds);
 		}
@@ -470,12 +494,13 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 			Attack(Target, Reach);
 		}
 		PathPoints.Reset();
+		RepathTimer = 0.f;
 		return;
 	}
 
 	bWantsAimPose = false;
 	RepathTimer -= DeltaSeconds;
-	if (RepathTimer <= 0.f || PathPoints.IsEmpty())
+	if (RepathTimer <= 0.f)
 	{
 		RepathTimer = 0.8f;
 		FVector Goal = LastKnown;
@@ -486,7 +511,9 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 		SetPathTo(Goal);
 	}
 	const bool bArrived = FollowPath(DeltaSeconds);
-	if (bArrived && Now() - LastSeenTime > 10.f)
+	const float Unseen = Now() - LastSeenTime;
+	// In a crowd not everybody gets to the place where the player was.
+	if ((bArrived && Unseen > 10.f) || Unseen > 30.f)
 	{
 		// Lost them: go back to patrolling around home.
 		OnLost();
@@ -582,6 +609,11 @@ void ATTRobber::OnDamaged(float Amount, AController* EventInstigator, AActor* Da
 		return;
 	}
 	const APawn* Shooter = EventInstigator ? EventInstigator->GetPawn() : nullptr;
+	if (Heist.IsValid() && Shooter && Shooter->IsPlayerControlled())
+	{
+		ShooterKnownUntil = Now() + 6.f;
+		SightTimer = 0.f;
+	}
 	Alert(Shooter ? Shooter->GetActorLocation() : GetActorLocation(), true);
 }
 
@@ -664,6 +696,16 @@ void ATTRobber::DropLoot()
 	if (W == TTWeapons::Weapon::Knife)
 	{
 		ATTPickup::SpawnPickup(GetWorld(), Drop, ETTPickupKind::Health, W, 40, 120.f);
+	}
+	else if (W == TTWeapons::Weapon::Pistol)
+	{
+		// Its rounds are of no use, the pistol never runs out: something for the next weapon, once the player has it.
+		const ATTGameMode* GM = ATTGameMode::Get(this);
+		const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+		if (Player && Player->OwnsWeapon(TTWeapons::Weapon::SMG))
+		{
+			ATTPickup::SpawnPickup(GetWorld(), Drop, ETTPickupKind::Ammo, TTWeapons::Weapon::SMG, 15, 120.f);
+		}
 	}
 	else
 	{

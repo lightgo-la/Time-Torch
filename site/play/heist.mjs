@@ -78,13 +78,13 @@ const rand = (a, b) => a + Math.random() * (b - a);
 
 export class Heist {
   constructor(game, makeMachine) {
-    Object.assign(this, {game, makeMachine, quest: new Quest().shuffle(Math.floor(Math.random() * 2 ** 32)), crew: [], cops: [], spot: null, fire: false});
+    Object.assign(this, {game, makeMachine, quest: new Quest().shuffle(Math.floor(Math.random() * 2 ** 32)), crew: [], cops: [], spot: null, fire: false, excusedUntil: 0});
   }
   get standing() { return this.crew.reduce((n, m) => n + !m.dead, 0); }
   get offered() { return this.quest.now === 'offered'; }
   get active() { return this.quest.now === 'active'; }
-  /** Who helps may shoot around the shop. */
-  excuses(crime, x, y) { return this.quest.now !== 'quiet' && ['shots', 'assault', 'copAssault'].includes(crime) && Math.hypot(x - this.spot.x, y - this.spot.y) < HEIST.excuse; }
+  /** Who helps may shoot around the shop, and a moment longer: nobody stops firing at once. */
+  excuses(crime, x, y) { return (this.quest.now !== 'quiet' || this.game.time < this.excusedUntil) && ['shots', 'assault', 'copAssault'].includes(crime) && Math.hypot(x - this.spot.x, y - this.spot.y) < HEIST.excuse; }
 
   /** In the city; between two vaults also right in front of the gate, where the player comes out. */
   get near() { return this.quest.between ? !this.game.inMaze() : this.game.player.x < -40; }
@@ -137,9 +137,12 @@ export class Heist {
     g.radio('heist');
     g.tell('heist', {x: s.x, y: s.y});
   }
+  /** Another mode: the robbery is over without a word. */
+  stop() { if (this.quest.leave()) this.finish('stopped'); }
   finish(event) {
     if (!event) return;
     const g = this.game, p = g.player;
+    this.excusedUntil = g.time + 5;
     for (const m of this.crew) if (!m.dead) g.tell('sentHome', {x: m.x, y: m.y, size: m.size});
     this.crew = this.crew.filter(m => m.dead);
     for (const o of this.cops) { o.heist = null; o.aiming = false; if (!o.down) g.traffic.settle(o); }
@@ -169,6 +172,8 @@ export class Heist {
       let least = Infinity;
       for (const o of [p, ...this.cops]) {
         const away = Math.hypot(o.x - m.x, o.y - m.y), d = away * (o === p ? HEIST.weight : 1);
+        const known = o === p && this.fire && g.time < (m.provoked || 0);
+        if (known) { m.prey = p; break; }
         if (o.dead || o.down > 0 || d >= least || away > m.spec.sight * m.skill.sight || (o === p && !this.fire) || !g.walls.sees(m.x, m.y, 1.5 * m.size, o.x, o.y, 1.2)) continue;
         least = d;
         m.prey = o;
@@ -181,7 +186,7 @@ export class Heist {
     m.pitch = Math.atan2(1.2 - 1.4 * m.size, d);
     m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt);
     if (!this.fire) return;
-    if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6)) { if (home < 26) g.walk(m, o.x, o.y, dt, run, false); }
+    if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6) || d > Math.max(m.spec.range, 2)) { if (home < 26) g.walk(m, o.x, o.y, dt, run, false); }
     if (g.time >= m.nextShot && g.respawn <= 0 && d <= Math.max(m.spec.range, 2) && (m.type === 3 || g.mayShoot(m))) g.attack(m, d, o); // as in the maze, only some shoot at a time
   }
   /** An officer at the shop. */

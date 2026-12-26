@@ -31,6 +31,6 @@ if ($LASTEXITCODE -ge 8) { throw "robocopy Textures failed ($LASTEXITCODE)" }
 # Web holds the cloned signalling server in the work folder, so never delete extras there.
 robocopy (Join-Path $Root 'Web') (Join-Path $WorkDir 'Web') /E /XD PixelStreamingInfrastructure /NJH /NJS /NDL /NP
 if ($LASTEXITCODE -ge 8) { throw "robocopy Web failed ($LASTEXITCODE)" }
-Copy-Item (Join-Path $Root 'TimeTorch.uproject'), (Join-Path $Root 'README.md') $WorkDir -Force
+Copy-Item (Join-Path $Root 'TimeTorch.uproject'), (Join-Path $Root 'README.md'), (Join-Path $Root 'LICENSE') $WorkDir -Force
 Write-Host "Work folder ready: $WorkDir"
 exit 0

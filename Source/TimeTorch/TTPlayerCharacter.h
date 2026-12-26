@@ -39,6 +39,8 @@ public:
 	bool IsSprinting() const { return bSprinting; }
 	/** Glow of the Time Torch, 0..1. */
 	void SetTorch(float Glow);
+	/** In a photo the torch itself can be seen, in the left hand. */
+	virtual void SetPhotoPose(int32 Pose, int32 View) override;
 	/** Explorer mode: empty hands. */
 	bool IsUnarmed() const;
 	/** Shows the current weapon. */
@@ -88,6 +90,7 @@ protected:
 	void OnAimCompleted(const FInputActionValue& Value);
 	void OnFire(const FInputActionValue& Value);
 	void OnFireStarted(const FInputActionValue& Value);
+	void OnFireCompleted(const FInputActionValue& Value);
 	void OnReload(const FInputActionValue& Value);
 	void OnWeapon1(const FInputActionValue& Value);
 	void OnWeapon2(const FInputActionValue& Value);
@@ -132,6 +135,8 @@ protected:
 	float Clock = 0.f;
 	float LastStep = 0.f;
 	float TorchGlow = 0.f;
+	UPROPERTY(Transient)
+	TObjectPtr<USceneComponent> HeldTorch;
 	/** The camera answers to shots, blows and running. It rolls and zooms only, so that the point it looks at never moves. */
 	void Jolt(float Roll, float Zoom);
 	void MoveCamera(float DeltaSeconds);
@@ -144,6 +149,8 @@ protected:
 	bool bAiming = false;
 	bool bSprinting = false;
 	float NextShotTime = 0.f;
+	/** The trigger was pulled on foot, not in the car that the player just left. */
+	bool bTrigger = false;
 	float LastShotTime = -100.f;
 	float HealthRegenDelay = 0.f;
 

@@ -1,0 +1,56 @@
+# Puts the browser edition into a Mac app (Mac/build.mjs), plays both halves of it, for Apple and for Intel processors, and adds it to a new release.
+name: mac
+on:
+  release:
+    types: [published]
+  push:
+    paths: ['Mac/**', '.github/workflows/mac.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build
+        working-directory: Mac
+        run: npm ci --ignore-scripts && npm run build
+      - name: Play
+        working-directory: Mac
+        run: npm test
+      # The Intel machines of GitHub have no graphics processor, and the game needs one. Rosetta runs the same program here.
+      - name: Play the half for Intel processors
+        working-directory: Mac
+        env:
+          HALF: x86_64
+        run: |
+          rm -rf "$HOME/Library/Application Support/Time Torch" "$HOME/Library/Application Support/time-torch"
+          npm test -- "" out/pictures-intel
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac
+          path: |
+            Mac/out/*.zip
+            Mac/out/*.sha256
+            Mac/out/pictures*
+  attach:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" ./*-Mac.zip ./*-Mac.zip.sha256 --clobber --repo "$GITHUB_REPOSITORY"

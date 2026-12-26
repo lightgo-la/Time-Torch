@@ -12,6 +12,7 @@
  TTWardrobeLogic.h  clothes       ──►  TTProfile, TTStoryDirector, TTPickup
  TTRoyaleLogic.h  battle royale   ──►  TTRoyale
  TTShareLogic.h   text, links     ──►  TTMenu, TTHUD
+ TTPhotoLogic.h   poses, stamp    ──►  TTMenu, TTHUD, TTHumanAnim, TTStoryDirector
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
                   ranks, lessons,      TTHUD
                   age regions
@@ -20,7 +21,7 @@
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of eight headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of ten headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
 **No maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
@@ -59,7 +60,7 @@ spread out. A beam of light over the box, a marker and the map tell where things
 only corridors the player has walked (`TTMazeMission::WasSeen`).
 
 **Balance is measured.** `Tests/TTBalanceTest.cpp` is an automatic player with a reaction time and an unsteady hand that plays all vaults
-on all levels with key presses. `Scripts/balance_test.ps1` prints how often it gets out.
+on 6 of the 25 levels with key presses. `Scripts/balance_test.ps1` prints how often it gets out.
 It showed that nobody beats forty machines in one go, so on Very Hard and Master a machine that was switched off stays off after a
 rewind (`Level::bStaysHome`, `TTMazeMission::SentHome`). A restarted vault has its whole crew again.
 

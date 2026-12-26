@@ -45,7 +45,6 @@ public:
 	/** Another machine sees the player. */
 	void Inform(const FVector& Where);
 
-	TTWeapons::RobberType GetRobberType() const { return Type; }
 	/** Place in the crew of this maze. */
 	int32 GetNumber() const { return Number; }
 	bool IsHunting() const { return State == ETTRobberState::Hunt; }
@@ -56,6 +55,8 @@ protected:
 	virtual void OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled) override;
 
 	virtual const TTWeapons::RobberSpec& GetSpec() const { return TTWeapons::Robber(Type); }
+	/** Guard machines hold the gate and do not follow into the city. */
+	virtual bool HoldsGate() const { return true; }
 	/** The one that knows the player and speaks. */
 	virtual bool IsGuard() const { return Type == TTWeapons::RobberType::Boss; }
 	virtual float GetPatrolSpeed() const { return 170.f; }
@@ -105,6 +106,8 @@ protected:
 	int32 PathIndex = 0;
 	FVector LastKnown = FVector::ZeroVector;
 	float LastSeenTime = -1000.f;
+	/** In a robbery: until then this machine knows where the shots come from, also from far away. */
+	float ShooterKnownUntil = -1000.f;
 	bool bTargetVisible = false;
 	float TargetDistance = 0.f;
 	float SightTimer = 0.f;

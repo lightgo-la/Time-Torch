@@ -61,6 +61,9 @@ void ATTEffects::BeginPlay()
 	S.AttenuationShapeExtents = FVector(350.f);
 	S.FalloffDistance = 5200.f;
 	S.DistanceAlgorithm = EAttenuationDistanceModel::NaturalSound;
+	FarAttenuation = NewObject<USoundAttenuation>(this);
+	FarAttenuation->Attenuation = S;
+	FarAttenuation->Attenuation.FalloffDistance = 17000.f;
 }
 
 void ATTEffects::AddSpark(const FVector& Where, const FVector& Velocity, float Life, float Size, float Length, float Gravity)
@@ -238,13 +241,22 @@ USoundBase* ATTEffects::Sound(const TCHAR* Name)
 	return FPackageName::DoesPackageExist(Package) ? LoadObject<USoundBase>(nullptr, *Path) : nullptr;
 }
 
+USoundBase* ATTEffects::Kept(const TCHAR* Name)
+{
+	if (const TObjectPtr<USoundBase>* Known = KnownSounds.Find(Name))
+	{
+		return *Known;
+	}
+	return KnownSounds.Add(Name, Sound(Name));
+}
+
 USoundBase* ATTEffects::Take(const TCHAR* Name)
 {
 	FIntPoint* Known = Takes.Find(Name); // number of takes, the last one played
 	if (!Known)
 	{
 		int32 Count = 1;
-		while (Count < 9 && Sound(*FString::Printf(TEXT("%s%d"), Name, Count + 1)))
+		while (Count < 9 && Kept(*FString::Printf(TEXT("%s%d"), Name, Count + 1)))
 		{
 			++Count;
 		}
@@ -254,14 +266,14 @@ USoundBase* ATTEffects::Take(const TCHAR* Name)
 	{
 		Known->Y = (Known->Y + FMath::RandRange(1, Known->X - 1)) % Known->X;
 	}
-	return Known->Y ? Sound(*FString::Printf(TEXT("%s%d"), Name, Known->Y + 1)) : Sound(Name);
+	return Known->Y ? Kept(*FString::Printf(TEXT("%s%d"), Name, Known->Y + 1)) : Kept(Name);
 }
 
-void ATTEffects::Play(const TCHAR* Name, const FVector& Where, float Volume, float Pitch)
+void ATTEffects::Play(const TCHAR* Name, const FVector& Where, float Volume, float Pitch, bool bFar)
 {
 	if (USoundBase* S = Take(Name))
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, S, Where, Volume, Pitch * FMath::FRandRange(0.96f, 1.04f), 0.f, Attenuation);
+		UGameplayStatics::PlaySoundAtLocation(this, S, Where, Volume, Pitch * FMath::FRandRange(0.96f, 1.04f), 0.f, bFar ? FarAttenuation : Attenuation);
 	}
 }
 

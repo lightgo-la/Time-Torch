@@ -55,6 +55,8 @@ public:
 	UPROPERTY() int32 FoundItems = 0;
 	/** What the player wears: a choice for each TTWardrobe::Slot. */
 	UPROPERTY() TArray<uint8> Look;
+	/** What the player really wears while something is only tried on. Never saved itself: Save() uses it. */
+	TArray<uint8> Worn;
 	int32 GetLook(int32 Slot) const { return Look.IsValidIndex(Slot) ? Look[Slot] : 0; }
 	TTWardrobe::Progress GetProgress() const;
 	/** Puts back what is not earned yet or unknown: to Before, or to the first choice. */

@@ -221,7 +221,9 @@ def main():
     parser.add_argument('--only', nargs='*', help='names; default: all')
     args = parser.parse_args()
     names = args.only or [*EFFECTS, *SPEECH, *MUSIC]
-    missing = [n for n in names if not os.path.exists(raw(n))]
+    # The raw recordings are not in the repository. What was cut already is there and is only ordered again when it is named.
+    done = lambda n: os.path.exists(os.path.join(OUT, n + '.wav')) and os.path.exists(os.path.join(WEB, n + '.mp3'))
+    missing = [n for n in names if not os.path.exists(raw(n)) and (args.only or not done(n))]
     print(f'{len(missing)} of {len(names)} recordings are missing: {" ".join(missing)}')
     if not args.go and not args.cut:
         return

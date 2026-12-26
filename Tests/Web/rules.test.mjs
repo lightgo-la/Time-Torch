@@ -33,7 +33,7 @@ test('100 mazes with crews, supplies, key cards and results equal the C++ versio
     near(R.coinAlarm(g.vault, g.level) * 100, g.alarm, `${at}: alarm of the coin`);
     for (const key of ['accuracy', 'reaction', 'damage']) near(d[key], g[key], `${at}: ${key}`);
     assert.equal(R.rankFor(seconds, par, k % 3), g.rank, `${at}: rank`);
-    assert.ok(Math.abs(R.scoreFor(g.vault, seconds, par, k, k % 3, g.level) - g.score) <= 1, `${at}: score`);
+    assert.equal(R.scoreFor(g.vault, seconds, par, k, k % 3, g.level), g.score, `${at}: score`);
     near(R.hitChance(k % 4, 3 * (k + 1)) * R.evadeScale(1.5 * k), g.hit, `${at}: hit chance`);
   }
 });
@@ -48,6 +48,10 @@ test('the torch burns 5 seconds, goes out by itself and needs the key released',
   t.update(0.01, false);
   t.update(0.01, true);
   assert.ok(t.lit);
+});
+
+test('the suggested region follows the language', () => {
+  for (const [language, code] of [['en-US', 'US'], ['en-CA', 'US'], ['fr-CA', 'US'], ['en-NZ', 'AU'], ['en-AU', 'AU'], ['ja', 'JP'], ['ko', 'KR'], ['ko-KR', 'KR'], ['de', 'DE'], ['de-AT', 'EU'], ['fr', 'EU'], ['en-GB', 'EU'], ['pt-BR', 'BR'], ['pt-PT', 'EU'], ['zh-Hant-TW', '*'], ['', '*'], [undefined, '*'], ['x!', '*']]) assert.equal(R.regionFor(language).code, code, String(language));
 });
 
 test('ages', () => {

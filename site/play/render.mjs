@@ -502,7 +502,7 @@ export class Renderer {
     }
     this.main = {frame: f, buffers: [color, depth], w, h};
     this.bloom = [];
-    for (let k2 = 1; k2 <= 5 && (h >> k2) > 8; ++k2) this.bloom.push(target(Math.max(1, w >> k2), Math.max(1, h >> k2)));
+    for (let k2 = 1; k2 <= 5 && (k2 === 1 || (h >> k2) > 8); ++k2) this.bloom.push(target(Math.max(1, w >> k2), Math.max(1, h >> k2)));
     this.targets = [this.main, this.picture, ...(this.corners ? [this.corners] : []), ...this.bloom];
   }
   /** Fewer dots while the pictures come too slowly. seconds: time since the last picture. */
@@ -555,6 +555,7 @@ export class Renderer {
     const gl = this.gl;
     if (gl.isContextLost()) return;
     if (this.maze !== game.maze) this.setMaze(game);
+    this.passed = dt;
     this.resize();
     this.moveEffects(dt * (1 - 0.68 * game.glow), game);
     const p = game.player, cam = look || {eye: [game.cam.x, game.cam.y, game.cam.z], forward: game.cam.forward, right: game.cam.right, up: game.cam.up, fov: p.car ? 66 + Math.min(12, p.car.fast * 0.35) : 68 - 14 * (3.8 - p.arm) / 1.9 + (p.sprinting ? this.calm ? 3 : 6 : 0)};
@@ -801,10 +802,14 @@ export class Renderer {
 
     if (!p.car && (look ? !look.empty : game.cam.distance > 0.75)) {
       const down = p.dead ? Math.min(1, (game.real - p.deadAt) * 2.2) : 0;
-      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {speed: p.speed, walked: p.walked, aim: p.combat || p.ready || p.reloadEnd > 0, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: game.glow, time: game.real, calm: this.calm, down, man: game.man, look: game.outfit || PLAIN,
+      const shows = p.shows; // the pose for a photo
+      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {...(shows ? {arms: shows.arms, tilt: shows.tilt, turn: -shows.turn} : {}), speed: p.speed, walked: p.walked, aim: p.combat || p.ready || p.reloadEnd > 0, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer || (shows && !shows.weapon) ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: shows ? shows.torch : game.glow, time: game.real, calm: this.calm, down, man: game.man, look: game.outfit || PLAIN,
         load: p.reloadEnd ? Math.min(1, Math.max(0.001, 1 - (p.reloadEnd - p.own) / WEAPONS[p.weapon].reload)) : 0, flinch: Math.max(0, 1 - (game.real - p.hurtAt) * 4)});
     }
-    if (game.glow > 0.01) lamps.push({x: p.x + Math.cos(p.face) * 0.9, y: p.y + Math.sin(p.face) * 0.9, z: 1.9 + p.z, reach: 10, color: [1.1 * game.glow, 0.55 * game.glow, 0.14 * game.glow]});
+    const torch = p.shows ? p.shows.torch * 0.8 : game.glow;
+    // The camera of a photo gives a little light, for the shadows below the eyes.
+    if (p.shows) lamps.push({x: p.x + Math.cos(p.face - p.shows.turn) * 0.9, y: p.y + Math.sin(p.face - p.shows.turn) * 0.9, z: 1.62 + p.z, reach: 2.6, color: [0.3, 0.29, 0.27]});
+    if (torch > 0.01) lamps.push({x: p.x + Math.cos(p.face) * 0.9, y: p.y + Math.sin(p.face) * 0.9, z: 1.9 + p.z, reach: 10, color: [1.1 * torch, 0.55 * torch, 0.14 * torch]});
     for (const q of this.flashes) {
       // A small hot core and tongues of fire, another star for every shot.
       const big = q.size * Math.min(1, Math.hypot(q.x - game.cam.x, q.y - game.cam.y, q.z - game.cam.z) / 2); // small when it is right before the camera
@@ -812,13 +817,15 @@ export class Renderer {
       for (const [a, b, c] of q.rays) s.line([q.x, q.y, q.z], [q.x + a * big, q.y + b * big, q.z + c * big], 0.013 * big, gold, [16, 7, 1.8]);
       lamps.push({x: q.x, y: q.y, z: q.z, reach: 6, color: [1.7, 1, 0.38]});
     }
-    for (const m of game.everyMachine) {
-      const d = Math.hypot(m.x - eye[0], m.y - eye[1]);
-      if (d > 110) continue;
+    // A picture has room for a limited number of bodies: the nearest first.
+    const machines = game.everyMachine.map(m => ({m, d: Math.hypot(m.x - eye[0], m.y - eye[1])})).filter(o => o.d <= 110);
+    if (machines.length > 60) machines.sort((a, b) => a.d - b.d);
+    for (const {m, d} of machines) {
+      if (crowd.full) break;
       if (d > 11 && !seen(m.x, m.y, 1.4) && !seen(m.x, m.y, m.height)) continue;
       if (d > 11 && (m.x - eye[0]) * f[0] + (m.y - eye[1]) * f[1] < 0) continue;
       if (m.zombie) {
-        m.arms = (m.arms || 0) + ((m.reach ? 1 : 0) - (m.arms || 0)) * 0.12;
+        m.arms = (m.arms || 0) + ((m.reach ? 1 : 0) - (m.arms || 0)) * (1 - Math.exp(-7.7 * this.passed));
         drawZombie(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {look: m.look, speed: m.speed / m.size, walked: m.walked / m.size, hunting: m.hunting, reach: m.arms, time, far: d > 18, kick: Math.max(0, 1 - (time - m.shotAt) * 3), flinch: Math.max(0, 1 - (time - m.hitAt) * 4), off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0});
         continue;
       }

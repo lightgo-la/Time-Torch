@@ -16,6 +16,7 @@
 #include "TTArt.h"
 #include "TTEffects.h"
 #include "TTHumanAnim.h"
+#include "TTPhotoLogic.h"
 #include "TTShared.h"
 #include "TTVehicle.h"
 
@@ -450,6 +451,17 @@ void ATTHumanBase::Tick(float DeltaSeconds)
 		{
 			DownTimer = 0.f;
 			Health = MaxHealth;
+			RiseTimer = 2.5f;
+		}
+	}
+	else if (RiseTimer > 0.f && !bDead)
+	{
+		// Nobody slides through the street while still getting up.
+		RiseTimer -= DeltaSeconds;
+		const UTTHumanAnim* Anim = Cast<UTTHumanAnim>(GetMesh()->GetAnimInstance());
+		if (RiseTimer <= 0.f || !Anim || Anim->IsUpright())
+		{
+			RiseTimer = 0.f;
 			GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 			GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 			OnGotUp();
@@ -473,8 +485,37 @@ void ATTHumanBase::Tick(float DeltaSeconds)
 		FeelGround(DeltaSeconds);
 		Pose.FootLeft = Feet.X;
 		Pose.FootRight = Feet.Y;
-		Pose.bDown = bDead || IsDown();
+		Pose.bDown = bDead || DownTimer > 0.f;
 		Pose.DownVariant = DownVariant;
+	}
+}
+
+void ATTHumanBase::SetPosing(bool bOn)
+{
+	GetMesh()->SetTickableWhenPaused(bOn);
+	if (UTTHumanAnim* Anim = Cast<UTTHumanAnim>(GetMesh()->GetAnimInstance()); Anim && bOn)
+	{
+		// The next frame of the game fills it again.
+		Anim->Pose = FTTHumanPose();
+		Anim->Pose.bLongGun = IsLongGun();
+	}
+}
+
+void ATTHumanBase::SetPhotoPose(int32 Pose, int32 View)
+{
+	const TTPhoto::Pose* P = Pose >= 0 ? &TTPhoto::Poses[Pose] : nullptr;
+	Gun->SetVisibility(Gun->GetStaticMesh() && (!P || P->bWeapon));
+	if (UTTHumanAnim* Anim = Cast<UTTHumanAnim>(GetMesh()->GetAnimInstance()))
+	{
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const TTPhoto::Arm* Arm = P ? &TTPhoto::ArmFor(Pose, View, Side == 0) : nullptr;
+			Anim->Pose.Arms[Side] = Arm && TTPhoto::IsUsed(*Arm) ? Arm : nullptr;
+		}
+		Anim->Pose.HeadTilt = P ? static_cast<float>(P->Tilt) : 0.f;
+		Anim->Pose.HeadTurn = P ? static_cast<float>(-P->Turn) : 0.f;
+		Anim->Pose.HeadLift = P && View == TTPhoto::Selfie ? 13.f : 0.f; // the camera is held a little higher
+		Anim->Pose.bAiming = P && P->bWeapon;
 	}
 }
 
@@ -599,7 +640,11 @@ void ATTHumanBase::Revive()
 	Health = MaxHealth;
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-	DownTimer = 0.f;
+	DownTimer = RiseTimer = 0.f;
+	if (UTTHumanAnim* Anim = Cast<UTTHumanAnim>(GetMesh()->GetAnimInstance()))
+	{
+		Anim->StandUp();
+	}
 }
 
 float ATTHumanBase::MoveTowards(const FVector& Target, float DeltaSeconds)

@@ -6,7 +6,7 @@ import {Game} from '../../site/play/game.mjs';
 import {WEAR} from '../../site/play/wear.mjs';
 import {wearSize} from '../../site/play/shapes.mjs';
 import {nextItem, placeOf} from '../../site/play/clothes.mjs';
-import {FACE, OUTFIT, GUNS, NECK, SHOES, checkFound, isThing, slotToEmpty, checkLook, dress, earned, isOpen, nextChoice, slots} from '../../site/play/wardrobe.mjs';
+import {CAP, FACE, OUTFIT, GUNS, NECK, SHOES, THINGS, checkFound, isThing, slotToEmpty, checkLook, dress, earned, isOpen, nextChoice, opened, slots, tiles, toggled} from '../../site/play/wardrobe.mjs';
 
 const none = {vaults: 0, ranks: {}, place: 0}, start = WARDROBE.map(() => 0);
 
@@ -55,9 +55,12 @@ test('every look gives numbers for the picture', () => {
   }));
 });
 
-test('results are noted in both places of the page', () => {
-  const page = readFileSync(new URL('../../site/play/main.mjs', import.meta.url), 'utf8');
-  assert.equal(page.match(/earned\(before, progress\(\)\)/g).length, 2);
+test('a result opens something once', () => {
+  const state = {cleared: 2, ranks: {}, place: 0}, progress = () => ({vaults: state.cleared, ranks: {...state.ranks}, place: state.place, found: []});
+  assert.deepEqual(opened(progress, () => { ++state.cleared; }), ['COURIER']);
+  assert.deepEqual(opened(progress, () => { ++state.cleared; }), []);
+  assert.deepEqual(opened(progress, () => { state.place = 10; }), ['EMBER WEAPONS']);
+  assert.deepEqual(opened(progress, () => { state.place = 9; }), []);
 });
 
 // ---- things that lie around ----------------------------------------------------------------------
@@ -93,6 +96,26 @@ test('the key takes off what was put on last, then from the outside to the insid
   look[NECK] = 1; look[SHOES] = 2;
   assert.equal(slotToEmpty(look, SHOES), SHOES);
   assert.equal(slotToEmpty(look, -1), NECK);
+});
+
+test('the character window has a tile for every item, row by row from head to foot', () => {
+  const all = tiles();
+  assert.deepEqual(all.map(k => k.id).sort((a, b) => a - b), [...Array(ITEMS.count).keys()]);
+  assert.deepEqual([...new Set(all.map(k => k.slot))], THINGS);
+  for (const s of THINGS) { const row = all.filter(k => k.slot === s); assert.ok(isThing(s) && row.length >= 3 && row.length <= 4, 'the page has four columns'); }
+  for (const k of all) { assert.deepEqual(placeOf(k.id), {slot: k.slot, choice: k.choice}); assert.equal(toggled(toggled(0, k.choice), k.choice), 0); }
+  assert.equal(toggled(all[0].choice, all[1].choice), all[1].choice);
+  assert.equal(all[0].slot, CAP);
+});
+
+test('things put down in a row do not lie in each other', () => {
+  const g = new Game({level: 5, seed: 7, place: 'city', lesson: 99});
+  run(g, 0.2);
+  g.clothes.list.length = 0;
+  for (const id of [0, 4, 7, 10, 13]) g.clothes.putDown(id);
+  const at = g.clothes.list;
+  assert.equal(at.length, 5);
+  for (const a of at) for (const b of at) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 0.5, `${a.id} and ${b.id} lie apart`);
 });
 
 test('items lie in the streets and in the maze, are taken by walking over them and can be put down', () => {

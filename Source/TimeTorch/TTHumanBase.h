@@ -56,7 +56,12 @@ public:
 	/** The ground under the feet of a standing person in cm (left, right). */
 	FVector2f GetFeet() const { return Feet; }
 
-	bool IsDown() const { return DownTimer > 0.f; }
+	/** Knocked down or on the way up again. */
+	bool IsDown() const { return DownTimer > 0.f || RiseTimer > 0.f; }
+	/** Stands and breathes while the game waits: for the menu that shows the player. */
+	void SetPosing(bool bOn);
+	/** What the body does in a photo (TTPhoto::Poses), while it is posing; a negative one ends it. */
+	virtual void SetPhotoPose(int32 Pose, int32 View);
 	void KnockDown(const FVector& From, float Seconds);
 
 	/** Tip of the barrel (where tracers start), or the chest without a gun. */
@@ -164,6 +169,8 @@ protected:
 
 	bool bDead = false;
 	float DownTimer = 0.f;
+	/** Longest time for getting up: a body that nobody sees does not play the movement. */
+	float RiseTimer = 0.f;
 	int32 DownVariant = 0;
 	float Recoil = 0.f;
 	ETTGunLook GunLook = ETTGunLook::None;

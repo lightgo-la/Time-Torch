@@ -154,6 +154,12 @@ namespace TTWardrobe
 			if (S >= 0 && S < SlotCount && Look[S] < CountOf(S) && Choices(S)[Look[S]].What == Need::Found) return S;
 		return -1;
 	}
+	/** The rows of the character window, from head to foot. */
+	inline const std::vector<int>& ThingSlots() { static const std::vector<int> All = {Cap, Glasses, Neck, Back, Vest, Gloves, Shoes}; return All; }
+	/** Choosing a thing puts it on, choosing it again takes it off. */
+	inline int Toggled(int At, int Chosen) { return At == Chosen ? 0 : Chosen; }
+	/** How many of the things the player owns. */
+	inline int CountFound(unsigned Found) { int N = 0; for (int K = 0; K < ItemCount; ++K) N += static_cast<int>(Found >> K & 1u); return N; }
 	/** The wardrobe has two pages: the body and its clothes, and things to put on. */
 	inline bool IsThing(int S) { return S == Cap || S > Gun; }
 

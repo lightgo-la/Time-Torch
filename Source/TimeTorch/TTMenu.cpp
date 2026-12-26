@@ -63,10 +63,14 @@ void FTTMenu::Open(ETTScreen New)
 		History.Add(Screen);
 	}
 	LeaveWardrobe();
-	WornBefore = Profile()->Look;
+	Profile()->Worn = Profile()->Look;
 	Screen = New;
 	Selected = 0;
 	Note.Reset();
+	if (Screen == ETTScreen::Photo)
+	{
+		Photo.Turn = 0;
+	}
 	bNewName = true;
 	// Before the first start the city lives on behind the menu; later the game waits.
 	if (Story()->HasStarted())
@@ -76,19 +80,24 @@ void FTTMenu::Open(ETTScreen New)
 	Build();
 }
 
+bool FTTMenu::MayTakePhoto() const
+{
+	return Story() && Story()->CanChange() && !Profile()->bAskAge;
+}
+
 void FTTMenu::LeaveWardrobe()
 {
 	if ((Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things) && Profile())
 	{
-		Profile()->CheckLook(WornBefore);
-		WornBefore = Profile()->Look;
+		Profile()->CheckLook(Profile()->Worn);
+		Profile()->Worn = Profile()->Look;
 		Story()->ApplyHero();
 	}
 }
 
 bool FTTMenu::ShowsBack() const
 {
-	return Screen == ETTScreen::Things && Items.IsValidIndex(Selected) && Items[Selected].Label == UTF8_TO_TCHAR(TTWardrobe::SlotName(TTWardrobe::Back));
+	return Screen == ETTScreen::Things && Items.IsValidIndex(Selected) && Items[Selected].Slot == TTWardrobe::Back;
 }
 
 FString FTTMenu::HowToEarn(const FString& Label, bool& bOpen) const
@@ -107,6 +116,15 @@ FString FTTMenu::HowToEarn(const FString& Label, bool& bOpen) const
 	return FString();
 }
 
+/** Behind the title the picture changes at once. In a running game the new mode counts when the menu closes: who only looks through the modes loses nothing. */
+void FTTMenu::ShowMode()
+{
+	if (!Story()->HasStarted())
+	{
+		Story()->ApplyMode();
+	}
+}
+
 void FTTMenu::Close()
 {
 	LeaveWardrobe();
@@ -117,6 +135,11 @@ void FTTMenu::Close()
 	Screen = ETTScreen::None;
 	Items.Reset();
 	History.Reset();
+	Frame();
+	if (Story())
+	{
+		Story()->ApplyModeIfChanged();
+	}
 	Owner->SetPause(false);
 	Owner->FlushPressedKeys();
 }
@@ -204,7 +227,7 @@ void FTTMenu::Build()
 				const int32 Next = ((P->bRoyale ? 2 : P->bZombies ? 1 : 0) + (D < 0 ? 2 : 1)) % 3;
 				P->bZombies = Next == 1;
 				P->bRoyale = Next == 2;
-				Story()->ApplyMode();
+				ShowMode();
 			});
 			if (P->bRoyale)
 			{
@@ -220,6 +243,31 @@ void FTTMenu::Build()
 
 	switch (Screen)
 	{
+	case ETTScreen::Photo:
+	{
+		auto Next = [this](int32 Step) { Photo.Pose = TTPhoto::NextPose(Photo.Pose, Step, Photo.View, Story()->IsExplorer(), Story()->IsRoyale()); };
+		Next(0);
+		Button(TEXT("TAKE THE PHOTO"), [this](int32) { TakePhoto(); });
+		Value(TEXT("VIEW"), UTF8_TO_TCHAR(TTPhoto::ViewNames[Photo.View]), [this](int32 D) { Photo.View = (Photo.View + (D < 0 ? TTPhoto::ViewCount - 1 : 1)) % TTPhoto::ViewCount; });
+		Value(TEXT("POSE"), UTF8_TO_TCHAR(TTPhoto::Poses[Photo.Pose].Name), [Next](int32 D) { Next(D < 0 ? -1 : 1); });
+		Value(TEXT("TURN"), FString::Printf(TEXT("%d\u00B0"), Photo.Turn * 360 / TTPhoto::Turns), [this](int32 D) { Photo.Turn = (Photo.Turn + (D < 0 ? TTPhoto::Turns - 1 : 1)) % TTPhoto::Turns; });
+		Value(TEXT("STAMP"), OnOff(Photo.bStamp), [this](int32) { Photo.bStamp = !Photo.bStamp; });
+		Button(TEXT("BACK"), [this](int32) { Back(); });
+		break;
+	}
+	case ETTScreen::Shot:
+		AddPosts(TTPhoto::Words(Story()->GetMoment()));
+		Button(TEXT("OPEN THE FOLDER"), [this](int32)
+		{
+			if (!Profile()->bTemporary)
+			{
+				FPlatformProcess::ExploreFolder(*Folder());
+			}
+			Note = TEXT("The folder with your pictures is open.");
+		});
+		Button(TEXT("TAKE ANOTHER ONE"), [this](int32) { Back(); });
+		Button(TEXT("DONE"), [this](int32) { Back(); Back(); });
+		break;
 	case ETTScreen::Age:
 		Value(TEXT("YEAR OF BIRTH"), (Year + TEXT("____")).Left(4), [this](int32 D) { ChangeYear(D); });
 		Value(TEXT("REGION"), UTF8_TO_TCHAR(P->GetRegion().Name), [this, P](int32 D)
@@ -284,13 +332,60 @@ void FTTMenu::Build()
 		Button(WardrobeLabel(), Go(ETTScreen::Wardrobe));
 		Button(TEXT("CONTINUE"), [this](int32) { Back(); });
 		break;
-	case ETTScreen::Wardrobe:
 	case ETTScreen::Things:
+		for (const int32 S : TTWardrobe::ThingSlots())
+		{
+			for (int32 K = 0; K < TTWardrobe::CountOf(S); ++K)
+			{
+				const TTWardrobe::Choice& C = TTWardrobe::Choices(S)[K];
+				if (C.What != TTWardrobe::Need::Found)
+				{
+					continue;
+				}
+				FTTMenuItem& I = Items.AddDefaulted_GetRef();
+				I.Label = UTF8_TO_TCHAR(C.Name);
+				I.Slot = S;
+				I.Choice = K;
+				I.bOwned = TTWardrobe::IsOpen(C, P->GetProgress());
+				I.bWorn = P->GetLook(S) == K;
+				I.Act = [this, P, S, K, bOwned = I.bOwned](int32)
+				{
+					// What is only tried on gives way to the player's own thing again.
+					const int32 Own = P->Worn.IsValidIndex(S) ? P->Worn[S] : 0;
+					Story()->Wear(S, !bOwned && P->GetLook(S) == K ? Own : TTWardrobe::Toggled(P->GetLook(S), K));
+					if (bOwned && P->Worn.IsValidIndex(S))
+					{
+						P->Worn[S] = P->Look[S];
+					}
+				};
+			}
+		}
+		Button(TEXT("TAKE EVERYTHING OFF"), [this, P](int32)
+		{
+			for (const int32 S : TTWardrobe::ThingSlots())
+			{
+				// What is only tried on goes away as well, but an earned cap below it stays.
+				const int32 Own = P->Worn.IsValidIndex(S) ? P->Worn[S] : 0;
+				const bool bThing = TTWardrobe::Choices(S)[Own].What == TTWardrobe::Need::Found;
+				Story()->Wear(S, bThing ? 0 : Own);
+				if (bThing)
+				{
+					P->Worn[S] = 0;
+				}
+			}
+		});
+		if (!History.Contains(ETTScreen::Wardrobe))
+		{
+			Button(WardrobeLabel(), Go(ETTScreen::Wardrobe));
+		}
+		Button(TEXT("DONE"), [this](int32) { Back(); });
+		break;
+	case ETTScreen::Wardrobe:
 		for (int32 S = 0; S < TTWardrobe::SlotCount; ++S)
 		{
-			if (TTWardrobe::IsThing(S) != (Screen == ETTScreen::Things) || (S == TTWardrobe::Gun && Story()->IsExplorer()))
+			if ((TTWardrobe::IsThing(S) && S != TTWardrobe::Cap) || (S == TTWardrobe::Gun && Story()->IsExplorer()))
 			{
-				continue; // the other page, or no weapons in this mode
+				continue; // things have a window of their own, and there are no weapons in this mode
 			}
 			const TTWardrobe::Choice& C = TTWardrobe::Choices(S)[P->GetLook(S)];
 			const bool bOpen = TTWardrobe::IsOpen(C, P->GetProgress());
@@ -300,7 +395,7 @@ void FTTMenu::Build()
 				Story()->ApplyHero();
 			});
 		}
-		if (Screen == ETTScreen::Wardrobe)
+		if (!History.Contains(ETTScreen::Things))
 		{
 			Button(ThingsLabel(), Go(ETTScreen::Things));
 		}
@@ -326,6 +421,10 @@ void FTTMenu::Build()
 		break;
 	case ETTScreen::Pause:
 		Button(TEXT("RESUME"), [this](int32) { Close(); });
+		if (MayTakePhoto())
+		{
+			Button(PhotoLabel(), Go(ETTScreen::Photo));
+		}
 		if (Story()->GetShareable())
 		{
 			Button(TEXT("SHARE THE LAST RESULT"), Go(ETTScreen::Share));
@@ -365,6 +464,10 @@ void FTTMenu::Build()
 			Button(TEXT("REPLAY THE TUTORIAL"), [this](int32) { Story()->RestartTutorial(); Close(); });
 		}
 		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
+		if (Story()->CanChange())
+		{
+			Button(ThingsLabel(), Go(ETTScreen::Things));
+		}
 		Button(TEXT("HOW TO PLAY"), Go(ETTScreen::Controls));
 		Button(TEXT("SETTINGS"), Go(ETTScreen::Settings));
 		Button(TEXT("AGE AND CONTENT"), Go(ETTScreen::Ratings));
@@ -380,6 +483,10 @@ void FTTMenu::Build()
 		{
 			Button(TEXT("SHARE YOUR RESULT"), Go(ETTScreen::Share));
 		}
+		if (const FTTResult* R = Story()->GetLast(); R && R->bRoyale && R->Place == 1 && MayTakePhoto())
+		{
+			Button(PhotoLabel(), Go(ETTScreen::Photo));
+		}
 		Mode();
 		Level();
 		Button(TEXT("SETTINGS"), Go(ETTScreen::Settings));
@@ -391,25 +498,7 @@ void FTTMenu::Build()
 	case ETTScreen::Share:
 		if (const FTTResult* R = Story()->GetShareable())
 		{
-			const std::string Words = R->ShareWords();
-			if (TTShare::MayPost(P->GetAudience()))
-			{
-				for (const TTShare::Site& Site : TTShare::Sites)
-				{
-					const FString Address = UTF8_TO_TCHAR(TTShare::Link(Site, Words).c_str());
-					Button(*(FString(TEXT("POST ON ")) + UTF8_TO_TCHAR(Site.Name)), [this, Address](int32) { OpenLink(Address); });
-				}
-				const FString Copy = UTF8_TO_TCHAR((Words + " " + TTShare::Page).c_str());
-				Button(TEXT("COPY THE TEXT"), [this, Copy](int32)
-				{
-					Shared = Copy;
-					if (!Profile()->bTemporary)
-					{
-						FPlatformApplicationMisc::ClipboardCopy(*Copy);
-					}
-					Note = TEXT("Copied, with the link to the game.");
-				});
-			}
+			AddPosts(R->ShareWords());
 			Button(TEXT("SAVE THE PICTURE"), [this](int32) { SavePicture(); });
 		}
 		Button(TEXT("BACK"), [this](int32) { Back(); });
@@ -440,7 +529,7 @@ void FTTMenu::Build()
 			Value(TEXT("EXPLORER MODE (NO WEAPONS)"), OnOff(P->bExplorer), [this, P](int32)
 			{
 				P->bExplorer = !P->bExplorer;
-				Story()->ApplyMode();
+				ShowMode();
 			});
 		}
 		Button(TEXT("BACK"), [this](int32) { Back(); });
@@ -458,6 +547,7 @@ void FTTMenu::Build()
 		Items[K].Rect = Rects[K];
 	}
 	Selected = FMath::Clamp(Selected, 0, FMath::Max(0, Items.Num() - 1));
+	Frame();
 }
 
 void FTTMenu::ChangeYear(int32 Step)
@@ -498,9 +588,22 @@ void FTTMenu::Move(int32 Step)
 {
 	if (Items.Num() > 0)
 	{
-		Selected = (Selected + Step + Items.Num()) % Items.Num();
+		// Tiles for the same place on the body stand in one row; everything else is a row by itself.
+		TArray<int32> Rows;
+		int32 Row = 0;
+		for (int32 K = 0; K < Items.Num(); ++K)
+		{
+			if (K == 0 || !Items[K].IsTile() || Items[K].Slot != Items[K - 1].Slot)
+			{
+				Rows.Add(K);
+			}
+			Row = K == Selected ? Rows.Num() - 1 : Row;
+		}
+		const int32 Next = (Row + Step + Rows.Num()) % Rows.Num(), End = Next + 1 < Rows.Num() ? Rows[Next + 1] : Items.Num();
+		Selected = FMath::Min(Rows[Next] + FMath::Max(0, Selected - Rows[Row]), End - 1);
 		bPointerUsed = false;
 		Sound(TEXT("S_UIMove"));
+		Frame();
 		if (Screen == ETTScreen::Hero)
 		{
 			Build(); // the name shows where the next letter goes
@@ -508,8 +611,60 @@ void FTTMenu::Move(int32 Step)
 	}
 }
 
+void FTTMenu::MoveAside(int32 Step)
+{
+	int32 First = Selected, Count = 0;
+	while (First > 0 && Items[First - 1].Slot == Items[Selected].Slot) --First;
+	while (First + Count < Items.Num() && Items[First + Count].Slot == Items[Selected].Slot) ++Count;
+	Selected = First + (Selected - First + Step + Count) % Count;
+	bPointerUsed = false;
+	Sound(TEXT("S_UIMove"));
+	Frame();
+}
+
+void FTTMenu::LayDown()
+{
+	if (Screen != ETTScreen::Things || !Items.IsValidIndex(Selected) || !Items[Selected].IsTile())
+	{
+		return;
+	}
+	const FTTMenuItem I = Items[Selected];
+	if (!I.bOwned)
+	{
+		Note = TEXT("You do not have this yet.");
+	}
+	else if (Story()->PutDown(TTWardrobe::Choices(I.Slot)[I.Choice].A))
+	{
+		if (TArray<uint8>& Worn = Profile()->Worn; Worn.IsValidIndex(I.Slot) && Worn[I.Slot] == I.Choice)
+		{
+			Worn[I.Slot] = 0; // it cannot come back any more
+		}
+		Note = TEXT("Put down: ") + I.Label + TEXT(". Walk over it to take it again.");
+	}
+	else
+	{
+		Note = TEXT("Things can be put down while you are on foot in the game.");
+	}
+	Sound(TEXT("S_UIPick"));
+	Build();
+}
+
+void FTTMenu::Frame()
+{
+	if (Story() && Story()->HasStarted())
+	{
+		const bool bPhoto = Screen == ETTScreen::Photo || Screen == ETTScreen::Shot;
+		Story()->FrameHero(bPhoto || Screen == ETTScreen::Hero || Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things, ShowsBack(), bPhoto ? &Photo : nullptr);
+	}
+}
+
 void FTTMenu::Act(int32 Direction)
 {
+	if (Direction != 0 && Items.IsValidIndex(Selected) && Items[Selected].IsTile())
+	{
+		MoveAside(Direction);
+		return;
+	}
 	if (!Items.IsValidIndex(Selected) || (Direction != 0 && !Items[Selected].bAdjustable))
 	{
 		return;
@@ -518,7 +673,8 @@ void FTTMenu::Act(int32 Direction)
 	// The action may rebuild the list, so nothing of the item is used afterwards.
 	const TFunction<void(int32)> Action = Items[Selected].Act;
 	const ETTScreen Before = Screen;
-	const bool bToggle = Direction == 0 && Items[Selected].bAdjustable && Screen == ETTScreen::Settings;
+	const bool bToggle = Direction == 0 && Items[Selected].bAdjustable && (Screen == ETTScreen::Settings || Screen == ETTScreen::Photo);
+	Note = Screen == ETTScreen::Things ? FString() : Note;
 	Action(bToggle ? 1 : Direction);
 	if (IsOpen())
 	{
@@ -554,10 +710,53 @@ void FTTMenu::SavePicture()
 	{
 		return;
 	}
-	const FString Folder = FPaths::ConvertRelativePathToFull(Profile()->bTemporary ? FPaths::ProjectSavedDir() / TEXT("Share") : FPaths::Combine(FPlatformProcess::UserDir(), TEXT("Time Torch")));
-	Shared = Folder / FString::Printf(TEXT("TimeTorch_%s%d_%s.png"), R->bRoyale ? TEXT("Place") : TEXT("Vault"), R->bRoyale ? R->Place : R->Vault, *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
+	Shared = Folder() / FString::Printf(TEXT("TimeTorch_%s%d_%s.png"), R->bRoyale ? TEXT("Place") : TEXT("Vault"), R->bRoyale ? R->Place : R->Vault, *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
 	HUD->SaveCard(Shared);
-	Note = Profile()->bTemporary ? Folder : FString(TEXT("Saved in your documents, folder Time Torch."));
+	Note = Profile()->bTemporary ? Folder() : FString(TEXT("Saved in your documents, folder Time Torch."));
+}
+
+FString FTTMenu::Folder() const
+{
+	return FPaths::ConvertRelativePathToFull(Profile()->bTemporary ? FPaths::ProjectSavedDir() / TEXT("Share") : FPaths::Combine(FPlatformProcess::UserDir(), TEXT("Time Torch")));
+}
+
+void FTTMenu::TakePhoto()
+{
+	if (ATTHUD* HUD = Cast<ATTHUD>(Owner->GetHUD()))
+	{
+		Shared = Folder() / FString::Printf(TEXT("TimeTorch_Photo_%s.png"), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
+		HUD->SavePhoto(Shared, Photo.bStamp);
+		Open(ETTScreen::Shot);
+	}
+}
+
+void FTTMenu::AddPosts(const std::string& Words)
+{
+	if (!TTShare::MayPost(Profile()->GetAudience()))
+	{
+		return;
+	}
+	auto Add = [this](const FString& Label, TFunction<void(int32)> Action)
+	{
+		FTTMenuItem& I = Items.AddDefaulted_GetRef();
+		I.Label = Label;
+		I.Act = MoveTemp(Action);
+	};
+	for (const TTShare::Site& Site : TTShare::Sites)
+	{
+		const FString Address = UTF8_TO_TCHAR(TTShare::Link(Site, Words).c_str());
+		Add(FString(TEXT("POST ON ")) + UTF8_TO_TCHAR(Site.Name), [this, Address](int32) { OpenLink(Address); });
+	}
+	const FString Copy = UTF8_TO_TCHAR((Words + " " + TTShare::Page).c_str());
+	Add(TEXT("COPY THE TEXT"), [this, Copy](int32)
+	{
+		Shared = Copy;
+		if (!Profile()->bTemporary)
+		{
+			FPlatformApplicationMisc::ClipboardCopy(*Copy);
+		}
+		Note = TEXT("Copied, with the link to the game.");
+	});
 }
 
 bool FTTMenu::TypeName(const FKey& Key)
@@ -636,6 +835,7 @@ void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
 				{
 					Selected = K;
 					Sound(TEXT("S_UIMove"));
+					Frame();
 				}
 			}
 		}
@@ -649,6 +849,18 @@ void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
 			{
 				bStickReady = false;
 				Move(Amount > 0.f ? -1 : 1);
+			}
+		}
+		else if (Key == EKeys::Gamepad_LeftX && Items.IsValidIndex(Selected) && Items[Selected].IsTile())
+		{
+			if (FMath::Abs(Amount) < 0.3f)
+			{
+				bSideReady = true;
+			}
+			else if (FMath::Abs(Amount) > 0.6f && bSideReady)
+			{
+				bSideReady = false;
+				MoveAside(Amount > 0.f ? 1 : -1);
 			}
 		}
 		return;
@@ -705,6 +917,18 @@ void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
 			const double Middle = I->Rect.Min.X + I->Rect.GetSize().X * 0.75;
 			Act(I->bAdjustable ? (Pointer.X < Middle ? -1 : 1) : 0);
 		}
+	}
+	else if (Screen == ETTScreen::Things && (Key == EKeys::G || Key == EKeys::Gamepad_FaceButton_Left))
+	{
+		LayDown();
+	}
+	else if (Screen == ETTScreen::Things && (Key == EKeys::C || Key == EKeys::I || Key == EKeys::Gamepad_Special_Left))
+	{
+		Back(); // the key that opened it
+	}
+	else if (Screen == ETTScreen::Photo && (Key == EKeys::V || Key == EKeys::Gamepad_RightThumbstick))
+	{
+		Back();
 	}
 	else if (Key == EKeys::Escape || Key == EKeys::P || Key == EKeys::Gamepad_FaceButton_Right || Key == EKeys::Gamepad_Special_Right)
 	{

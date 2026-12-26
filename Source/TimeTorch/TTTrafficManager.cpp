@@ -145,6 +145,11 @@ ATTVehicle* ATTTrafficManager::SpawnCarOnLane(bool bPolice, ETTDriveMode Mode, f
 		{
 			continue;
 		}
+		// Not out of nothing before the eyes of the player, as long as there is another place.
+		if (Attempt < 30 && Dist < 12000.f && CanPlayerSee(Loc))
+		{
+			continue;
+		}
 		if (ATTVehicle* V = SpawnCarAt(Loc, static_cast<float>(TTLogic::DirYaw(D)), bPolice))
 		{
 			V->StartLaneDriving(Mode, A, B);
@@ -196,7 +201,7 @@ ATTPedestrian* ATTTrafficManager::SpawnPedestrian(TSubclassOf<ATTPedestrian> Cla
 		const TTLogic::Vec2 Spot = Loop[C] + (Loop[(C + 1) % 4] - Loop[C]) * Rng.FRandRange(0.1f, 0.9f);
 		const FVector Loc = TT::ToVector(Spot, TTLogic::SidewalkHeight + 96.0);
 		const float Dist = FVector::Dist2D(Loc, P);
-		if (Dist < MinDist || Dist > MaxDist)
+		if (Dist < MinDist || Dist > MaxDist || (Attempt < 30 && Dist < 8000.f && CanPlayerSee(Loc)))
 		{
 			continue;
 		}
@@ -356,8 +361,12 @@ void ATTTrafficManager::SetEmpty(bool bOn)
 			Cars.RemoveAtSwap(K);
 		}
 	}
-	// Cars that were left where they stopped.
+	// Cars that were left where they stopped, with those that are parked anyway.
 	int32 Left = 0;
+	for (const TWeakObjectPtr<ATTVehicle>& W : Cars)
+	{
+		Left += W.IsValid() && !W->HasPlayerDriver() ? 1 : 0;
+	}
 	for (int32 Attempt = 0; Attempt < 80 && Left < MaxParkedCars; ++Attempt)
 	{
 		const TTLogic::Node A(Rng.RandRange(0, TTLogic::GridLines - 1), Rng.RandRange(0, TTLogic::GridLines - 1));
@@ -393,7 +402,7 @@ void ATTTrafficManager::MaintainZombies()
 	{
 		return;
 	}
-	const TTStory::Difficulty Skill = TTZombie::SkillFor(GM->Story->GetVault(), GM->Story->GetProfile()->Level);
+	const TTStory::Difficulty Skill = TTZombie::SkillFor(GM->Story->GetVault(), GM->Mission ? GM->Mission->GetLevel() : GM->Story->GetProfile()->Level);
 	for (int32 Attempt = 0, New = 0; Attempt < 60 && New < 3 && Walkers.Num() < TTZombie::InTheStreets; ++Attempt)
 	{
 		const std::vector<TTLogic::Vec2> Loop = TTLogic::BlockLoop(Rng.RandRange(0, TTLogic::Blocks - 1), Rng.RandRange(0, TTLogic::Blocks - 1));

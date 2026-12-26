@@ -3,15 +3,20 @@
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Font.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
+#include "ImageUtils.h"
+#include "Misc/DateTime.h"
+#include "Misc/Paths.h"
 #include "TTCityGenerator.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
 #include "TTRobber.h"
 #include "TTMazeMission.h"
+#include "TTPhotoLogic.h"
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
@@ -19,6 +24,7 @@
 #include "TTShared.h"
 #include "TTStoryDirector.h"
 #include "TTVehicle.h"
+#include "TTWardrobeLogic.h"
 #include "TTWantedSystem.h"
 #include "TTShareLogic.h"
 #include "UnrealClient.h"
@@ -142,14 +148,29 @@ void ATTHUD::DrawHUD()
 	{
 		// The picture is taken at the end of a frame; the first one is only there to be sure that no menu is left.
 		const FTTResult* Last = GM->Story->GetShareable();
-		if (Last && CardFrames < 4)
+		// A photo comes later: the picture gets sharp in the frames after the camera has moved.
+		const int32 Shoot = bPhoto ? 8 : 1;
+		if ((bPhoto || Last) && CardFrames < Shoot + 3)
 		{
-			DrawCard(*Last);
-			if (CardFrames++ == 1)
+			if (!bPhoto)
+			{
+				DrawCard(*Last);
+			}
+			else if (bStamped)
+			{
+				DrawStamp(GM->Story->GetMoment());
+			}
+			if (CardFrames++ == Shoot)
 			{
 				FScreenshotRequest::RequestScreenshot(CardFile, false, false);
 			}
 			return;
+		}
+		if (bPhoto)
+		{
+			ShotFile = CardFile;
+			ShotPicture = nullptr;
+			FlashAt = GetWorld()->GetRealTimeSeconds();
 		}
 		CardFile.Reset();
 	}
@@ -195,6 +216,15 @@ void ATTHUD::DrawHUD()
 	if (PC->Menu.IsOpen())
 	{
 		DrawMenu(GM, PC->Menu);
+	}
+	if (PC->Menu.GetScreen() != ETTScreen::Shot)
+	{
+		ShotPicture = nullptr;
+		ShotFile.Reset();
+	}
+	if (const float Light = 0.75f * (1.f - static_cast<float>(GetWorld()->GetRealTimeSeconds() - FlashAt) / 0.4f); Light > 0.f && !GM->Story->GetProfile()->bCalmEffects)
+	{
+		DrawRect(FLinearColor(1.f, 1.f, 1.f, Light), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
 	}
 }
 
@@ -706,7 +736,13 @@ void ATTHUD::DrawMessage(const ATTGameMode* GM)
 	const float Alpha = GM->GetMessageAlpha();
 	if (Alpha > 0.f)
 	{
-		Label(GM->GetMessage(), Canvas->ClipX * 0.5f, Canvas->ClipY * 0.25f, 40.f, Fade(GM->GetMessageColor(), Alpha), true, 0.5f);
+		const float Size = 40.f * TextScale;
+		float Y = Canvas->ClipY * 0.25f;
+		for (const FString& Row : Wrap(GM->GetMessage(), Size, Canvas->ClipX * 0.86f, true))
+		{
+			Label(Row, Canvas->ClipX * 0.5f, Y, Size, Fade(GM->GetMessageColor(), Alpha), true, 0.5f);
+			Y += Size * 1.2f * UIScale;
+		}
 	}
 }
 
@@ -867,6 +903,71 @@ void ATTHUD::DrawCard(const FTTResult& R)
 	DrawRect(Gold, 0.f, Y, CX * 2.f, 5.f * UIScale);
 }
 
+void ATTHUD::DrawStamp(const TTPhoto::Moment& M)
+{
+	TGuardValue<float> Scale(UIScale, FMath::Min(Canvas->ClipX / 1620.f, Canvas->ClipY / 1080.f));
+	const float X = 60.f * UIScale, Bottom = Canvas->ClipY;
+	// Dark only behind the words, so that it does not lie on the face: a quarter of an ellipse that fades out.
+	const FVector2D Corner(0.0, Bottom), Reach(1240.0 * UIScale, 360.0 * UIScale);
+	TArray<FCanvasUVTri> Fan;
+	for (int32 Ring = 0; Ring < 2; ++Ring)
+	{
+		for (int32 K = 0; K < 12; ++K)
+		{
+			auto At = [&](int32 Step, double Part) { const double A = HALF_PI * Step / 12.0; return Corner + FVector2D(FMath::Cos(A) * Reach.X, -FMath::Sin(A) * Reach.Y) * Part; };
+			const FLinearColor Deep(0.008f, 0.01f, 0.016f, 0.9f), Half(0.008f, 0.01f, 0.016f, 0.62f), None(0.008f, 0.01f, 0.016f, 0.f);
+			auto Add = [&Fan](const FVector2D& A, const FLinearColor& CA, const FVector2D& B, const FLinearColor& CB, const FVector2D& C, const FLinearColor& CC)
+			{
+				FCanvasUVTri& T = Fan.AddDefaulted_GetRef();
+				T.V0_Pos = A; T.V1_Pos = B; T.V2_Pos = C;
+				T.V0_Color = CA; T.V1_Color = CB; T.V2_Color = CC;
+			};
+			if (Ring == 0)
+			{
+				Add(Corner, Deep, At(K, 0.5), Half, At(K + 1, 0.5), Half);
+			}
+			else
+			{
+				Add(At(K, 0.5), Half, At(K, 1.0), None, At(K + 1, 0.5), Half);
+				Add(At(K, 1.0), None, At(K + 1, 1.0), None, At(K + 1, 0.5), Half);
+			}
+		}
+	}
+	FCanvasTriangleItem Shade(Fan, GWhiteTexture);
+	Shade.BlendMode = SE_BLEND_Translucent;
+	Canvas->DrawItem(Shade);
+	DrawRect(Gold, 0.f, Bottom - 6.f * UIScale, Canvas->ClipX, 6.f * UIScale);
+	auto Line = [&](const FString& Words, float Y, float Size, const FLinearColor& Color, bool bBold)
+	{
+		const float Wide = Measure(Words, Size, bBold).X, Most = Canvas->ClipX - 2.f * X;
+		Label(Words, X, Y, Wide > Most ? Size * Most / Wide : Size, Color, bBold);
+	};
+	const FDateTime Now = FDateTime::Now();
+	Line(TEXT("TIME TORCH"), 36.f * UIScale, 48.f, Gold, true);
+	Line(UTF8_TO_TCHAR(TTPhoto::Title(M).c_str()), Bottom - 206.f * UIScale, 60.f, Gold, true);
+	Line(UTF8_TO_TCHAR(TTPhoto::Under(M).c_str()), Bottom - 122.f * UIScale, 32.f, Pale, false);
+	Line(FString(UTF8_TO_TCHAR(TTPhoto::Date(Now.GetYear(), Now.GetMonth(), Now.GetDay(), Now.GetHour(), Now.GetMinute()).c_str())) + TEXT("     ") + FString(UTF8_TO_TCHAR(TTShare::Page)).Replace(TEXT("https://"), TEXT("")).LeftChop(1), Bottom - 68.f * UIScale, 26.f, Pale, false);
+}
+
+void ATTHUD::DrawShot(float Left)
+{
+	const float Free = Canvas->ClipX - Left;
+	if (!ShotPicture && FPaths::FileExists(ShotFile))
+	{
+		ShotPicture = FImageUtils::ImportFileAsTexture2D(ShotFile);
+	}
+	if (!ShotPicture || !ShotPicture->GetResource() || Free < 300.f * UIScale)
+	{
+		return;
+	}
+	const float Shape = static_cast<float>(ShotPicture->GetSizeY()) / FMath::Max(1, ShotPicture->GetSizeX());
+	const float W = FMath::Min(Free * 0.88f, Canvas->ClipY * 0.7f / Shape), H = W * Shape, X = Left + (Free - W) * 0.5f, Y = (Canvas->ClipY - H) * 0.5f, Rim = 10.f * UIScale;
+	DrawRect(FLinearColor(0.9f, 0.88f, 0.83f), X - Rim, Y - Rim, W + 2.f * Rim, H + 2.f * Rim);
+	FCanvasTileItem Tile(FVector2D(X, Y), ShotPicture->GetResource(), FVector2D(W, H), FLinearColor::White);
+	Tile.BlendMode = SE_BLEND_Opaque;
+	Canvas->DrawItem(Tile);
+}
+
 void ATTHUD::DrawResult(const FTTResult& R, bool bInMenu)
 {
 	const float W = 640.f * UIScale, H = 290.f * UIScale;
@@ -900,32 +1001,109 @@ void ATTHUD::DrawResult(const FTTResult& R, bool bInMenu)
 	}
 	if (!R.NewClothes.IsEmpty() && !bInMenu)
 	{
-		Panel(X, Y + H + 8.f * UIScale, W, 52.f * UIScale, 1.25f);
-		Label(TEXT("NEW IN YOUR WARDROBE:  ") + R.NewClothes, L, Y + H + 21.f * UIScale, 20.f, Gold, true);
+		const TArray<FString> Rows = Wrap(TEXT("NEW IN YOUR WARDROBE:  ") + R.NewClothes, 20.f, W - 72.f * UIScale, true);
+		Panel(X, Y + H + 8.f * UIScale, W, (26.f + 26.f * Rows.Num()) * UIScale, 1.25f);
+		for (int32 K = 0; K < Rows.Num(); ++K)
+		{
+			Label(Rows[K], L, Y + H + (21.f + 26.f * K) * UIScale, 20.f, Gold, true);
+		}
 	}
 	Label(FString::Printf(TEXT("%d POINTS%s"), R.Score, R.bBestScore ? TEXT("   NEW BEST") : TEXT("")), L, Y + H - 58.f * UIScale, 28.f, R.bBestScore ? Gold : Pale, true);
 	if (!bInMenu && ATTGameMode::Get(this)->Story->GetShareable())
 	{
-		Label(bGamepad ? TEXT("[D-pad right]  Share") : TEXT("[T]  Share"), X + W - 40.f * UIScale, Y + H - 52.f * UIScale, 21.f, Gold, true, 1.f);
+		const FString Share = bGamepad ? TEXT("[D-pad right]  Share") : TEXT("[T]  Share");
+		Label(Share, X + W - 40.f * UIScale, Y + H - 52.f * UIScale, 21.f, Gold, true, 1.f);
+		if (const ATTPlayerController* PC = Cast<ATTPlayerController>(PlayerOwner); PC && PC->Menu.MayTakePhoto())
+		{
+			Label(bGamepad ? TEXT("[Right stick]  Photo") : TEXT("[V]  Photo"), X + W - 40.f * UIScale, Y + H - 82.f * UIScale, 21.f, Gold, true, 1.f);
+		}
 	}
 }
 
 // ---- menus -------------------------------------------------------------------------------------
+
+float ATTHUD::DrawTiles(FTTMenu& Menu, float X, float Y, float W, float Bottom)
+{
+	const float Gap = 6.f * UIScale, Head = 104.f * UIScale, Left = X - 18.f * UIScale;
+	int32 Most = 1;
+	for (const int32 S : TTWardrobe::ThingSlots())
+	{
+		int32 Count = 0;
+		for (const FTTMenuItem& I : Menu.Items) Count += I.Slot == S ? 1 : 0;
+		Most = FMath::Max(Most, Count);
+	}
+	const float H = FMath::Clamp((Bottom - Y) / TTWardrobe::ThingSlots().size() - Gap, 34.f * UIScale, 62.f * UIScale);
+	const float TW = (W + 18.f * UIScale - Head) / Most - Gap;
+	for (const int32 S : TTWardrobe::ThingSlots())
+	{
+		Label(UTF8_TO_TCHAR(TTWardrobe::SlotName(S)), X, Y + H * 0.5f - 11.f * UIScale, 18.f, Dim, true);
+		float TX = Left + Head;
+		for (int32 K = 0; K < Menu.Items.Num(); ++K)
+		{
+			FTTMenuItem& I = Menu.Items[K];
+			if (I.Slot != S)
+			{
+				continue;
+			}
+			const bool bSel = K == Menu.Selected;
+			const TTWardrobe::Choice& C = TTWardrobe::Choices(S)[I.Choice];
+			I.Rect = FBox2D(FVector2D(TX, Y), FVector2D(TX + TW, Y + H));
+			DrawRect(I.bWorn ? FLinearColor(1.f, 0.62f, 0.16f, 0.30f) : FLinearColor(1.f, 1.f, 1.f, I.bOwned ? 0.09f : 0.03f), TX, Y, TW, H);
+			// Its colour, with a frame so that black things can be told from the background.
+			const float Q = FMath::Min(H - 16.f * UIScale, 30.f * UIScale), QY = Y + (H - Q) * 0.5f, QX = TX + 9.f * UIScale;
+			DrawRect(FLinearColor(0.35f, 0.35f, 0.37f, I.bOwned ? 1.f : 0.35f), QX - UIScale, QY - UIScale, Q + 2.f * UIScale, Q + 2.f * UIScale);
+			DrawRect(FLinearColor(C.R, C.G, C.B, I.bOwned ? 1.f : 0.25f), QX, QY, Q, Q);
+			if (!I.bOwned)
+			{
+				Label(TEXT("?"), QX + Q * 0.5f, QY + Q * 0.5f - 12.f * UIScale, 19.f, Dim, true, 0.5f);
+			}
+			const float NX = QX + Q + 8.f * UIScale, Size = 15.f;
+			const TArray<FString> Name = Wrap(I.Label, Size, TX + TW - NX - 4.f * UIScale, true);
+			float NY = Y + (H - Name.Num() * Size * 1.25f * UIScale) * 0.5f;
+			for (const FString& Part : Name)
+			{
+				Label(Part, NX, NY, Size, I.bWorn ? Gold : I.bOwned ? Pale : Dim, true);
+				NY += Size * 1.25f * UIScale;
+			}
+			if (I.bWorn)
+			{
+				DrawRect(Gold, TX, Y + H - 4.f * UIScale, TW, 4.f * UIScale);
+			}
+			if (bSel)
+			{
+				const float T = 2.5f * UIScale;
+				DrawRect(Pale, TX - T, Y - T, TW + 2.f * T, T);
+				DrawRect(Pale, TX - T, Y + H, TW + 2.f * T, T);
+				DrawRect(Pale, TX - T, Y, T, H);
+				DrawRect(Pale, TX + TW, Y, T, H);
+			}
+			TX += TW + Gap;
+		}
+		Y += H + Gap;
+	}
+	return Y + 8.f * UIScale;
+}
 
 void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 {
 	const UTTProfile* P = GM->Story->GetProfile();
 	const ETTScreen Screen = Menu.GetScreen();
 	const bool bTitle = Screen == ETTScreen::Title;
-	DrawRect(FLinearColor(0.f, 0.f, 0.f, bTitle ? 0.12f : Screen == ETTScreen::Hero || Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things ? 0.f : 0.6f), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, bTitle ? 0.12f : Screen == ETTScreen::Hero || Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things || Screen == ETTScreen::Photo ? 0.f : 0.6f), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
 
 	const float X = Canvas->ClipX * 0.085f;
 	const bool bWide = Screen == ETTScreen::Ratings || Screen == ETTScreen::Controls || Screen == ETTScreen::Advice || Screen == ETTScreen::Credits;
-	const float W = (bWide ? 1120.f : 700.f) * UIScale;
+	const bool bThings = Screen == ETTScreen::Things;
+	const float W = (bWide ? 1120.f : bThings ? 740.f : 700.f) * UIScale;
+	if (!FMath::IsNearlyEqual(Menu.PanelShare, (X + W) / Canvas->ClipX, 0.002f))
+	{
+		Menu.PanelShare = (X + W) / Canvas->ClipX;
+		Menu.Frame();
+	}
 	DrawRect(FLinearColor(0.008f, 0.01f, 0.016f, bTitle ? 0.62f : 0.85f), 0.f, 0.f, X + W, Canvas->ClipY);
 	DrawRect(Gold, X + W, 0.f, 3.f * UIScale, Canvas->ClipY);
 
-	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("EXTRAS")};
+	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("CHARACTER"), TEXT("TAKE A PHOTO"), TEXT("YOUR PHOTO")};
 	float Y = Canvas->ClipY * (bTitle ? 0.07f : 0.1f);
 	const float TW = W - 70.f * UIScale;
 	Label(Names[static_cast<int32>(Screen)], X, Y, bTitle ? 84.f : 46.f, bTitle ? Gold : Pale, true);
@@ -1005,8 +1183,20 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			}
 		}
 		break;
+	case ETTScreen::Photo:
+		Text(TEXT("The game waits. Choose how the picture looks."), Dim, 19.f);
+		break;
+	case ETTScreen::Shot:
+		DrawShot(X + W);
+		Text(P->bTemporary ? FString(TEXT("Saved.")) : FString(TEXT("Saved in your documents, folder Time Torch.")), Pale, 23.f);
+		if (TTShare::MayPost(P->GetAudience()))
+		{
+			Text(UTF8_TO_TCHAR(TTPhoto::Words(GM->Story->GetMoment()).c_str()), Gold, 21.f);
+			Text(TEXT("The game posts nothing by itself: it opens the page of the network, and you decide there. The picture can be added from the folder."), Dim, 19.f);
+		}
+		break;
 	case ETTScreen::Things:
-		Text(TEXT("These things lie around in the city and in the vaults. In the game, take them off with G: they fall to the ground and can be picked up again."), Dim, 19.f);
+		Text(FString::Printf(TEXT("%s has found %d of %d things. Choose one to put it on or take it off."), *P->HeroName, TTWardrobe::CountFound(static_cast<unsigned>(P->FoundItems)), TTWardrobe::ItemCount), Dim, 19.f);
 		break;
 	case ETTScreen::Wardrobe:
 		Text(TEXT("Everything can be tried on. What is locked has to be earned first."), Dim, 19.f);
@@ -1050,7 +1240,12 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 				Row(TEXT("Robbery: help, walk on"), TEXT("Y, N"), TEXT("D-pad up, down"));
 			}
 		}
+		Row(TEXT("Character: clothes and bags"), TEXT("C"), TEXT("View"));
 		Row(TEXT("Put down a clothing item"), TEXT("G"), TEXT("D-pad left"));
+		if (!P->bAskAge)
+		{
+			Row(TEXT("Take a photo"), TEXT("V"), TEXT("Click right stick"));
+		}
 		Row(TEXT("Menu"), TEXT("Esc or P"), TEXT("Start"));
 		Y += 14.f * UIScale;
 		Text(GM->Story->IsRoyale() ? TEXT("The Time Torch does not burn in this mode: everybody has the same time.") : TEXT("The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank."), Pale, 20.f);
@@ -1088,13 +1283,36 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	auto About = [&](const FString& Item)
 	{
 		TArray<FWords> Out;
-		if (Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things)
+		if (bThings)
+		{
+			const FTTMenuItem* I = Menu.Items.FindByPredicate([&Item](const FTTMenuItem& T) { return T.IsTile() && T.Label == Item; });
+			if (I && I->bOwned)
+			{
+				const TCHAR* Key = bGamepad ? TEXT("X") : TEXT("G");
+				Out.Add({FString::Printf(TEXT("%s: %s.%s"), *I->Label, I->bWorn ? TEXT("you wear it") : TEXT("yours"), GM->Story->HasStarted() ? *FString::Printf(TEXT(" %s puts it on the ground."), Key) : TEXT("")), Pale, 20.f});
+			}
+			else if (I)
+			{
+				Out.Add({(I->bWorn ? TEXT("Only tried on. ") : TEXT("Not found yet. ")) + FString(UTF8_TO_TCHAR(TTWardrobe::HowTo(TTWardrobe::Choices(I->Slot)[I->Choice]).c_str())), Gold, 20.f});
+			}
+		}
+		else if (Screen == ETTScreen::Wardrobe)
 		{
 			bool bOpen = true;
 			const FString How = Menu.HowToEarn(Item, bOpen);
 			if (!How.IsEmpty())
 			{
 				Out.Add({(bOpen ? TEXT("Earned: ") : TEXT("Locked. ")) + How, bOpen ? Pale : Gold, 20.f});
+			}
+		}
+		else if (Screen == ETTScreen::Photo)
+		{
+			const TCHAR* Words = Item == TEXT("VIEW") ? TEXT("Your own arm, the whole body, or the street and the maze around you.")
+				: Item == TEXT("TURN") ? TEXT("Turns you and the camera, to choose what is behind you.")
+				: Item == TEXT("STAMP") ? TEXT("The proof: vault, level, date and time below the picture. Your name is not on it.") : nullptr;
+			if (Words)
+			{
+				Out.Add({Words, Pale, 20.f});
 			}
 		}
 		else if (Item == FTTMenu::DifficultyLabel())
@@ -1124,10 +1342,19 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		}
 		return Out;
 	};
+	int32 Lines = 0;
+	for (const FTTMenuItem& I : Menu.Items)
+	{
+		Lines += I.IsTile() ? 0 : 1;
+	}
+	if (bThings)
+	{
+		Y = DrawTiles(Menu, X, Y, W - 30.f * UIScale, Canvas->ClipY - (90.f + 60.f * TextScale + 46.f * Lines) * UIScale);
+	}
 	// Long lists move together, so that the last line stays above the keys. The longest text below decides, so that nothing jumps.
 	// Where even the lowest rows leave too little room, it is written smaller.
 	float Below = 0.f, Small = 1.f;
-	const float Most = (Canvas->ClipY - Y) / UIScale - 25.f * Menu.Items.Num() - 86.f;
+	const float Most = (Canvas->ClipY - Y) / UIScale - 25.f * Lines - 86.f;
 	for (int32 Try = 0; Try < 12; ++Try, Small *= 0.95f)
 	{
 		Below = 0.f;
@@ -1145,11 +1372,15 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			break;
 		}
 	}
-	const float Room = Canvas->ClipY - (Below > 0.f ? FMath::Max(160.f, Below + 76.f) : Screen == ETTScreen::Share ? 110.f : 68.f) * UIScale - Y;
-	const float RowH = FMath::Clamp(Room / FMath::Max(1, Menu.Items.Num()) - 4.f * UIScale, 21.f * UIScale, 50.f * UIScale * FMath::Min(TextScale, 1.2f));
+	const float Room = Canvas->ClipY - (Below > 0.f ? FMath::Max(bThings ? 110.f : 160.f, Below + 76.f) : Screen == ETTScreen::Share || Screen == ETTScreen::Shot ? 110.f : 68.f) * UIScale - Y;
+	const float RowH = FMath::Clamp(Room / FMath::Max(1, Lines) - 4.f * UIScale, 21.f * UIScale, 50.f * UIScale * FMath::Min(TextScale, 1.2f));
 	for (int32 K = 0; K < Menu.Items.Num(); ++K)
 	{
 		FTTMenuItem& I = Menu.Items[K];
+		if (I.IsTile())
+		{
+			continue;
+		}
 		const bool bSel = K == Menu.Selected;
 		const float IW = 630.f * UIScale;
 		I.Rect = FBox2D(FVector2D(X - 18.f * UIScale, Y), FVector2D(X - 18.f * UIScale + IW, Y + RowH));
@@ -1179,7 +1410,8 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	{
 		Label(Menu.Note, X, Y + 10.f * UIScale, 20.f, FLinearColor(1.f, 0.5f, 0.35f));
 	}
-	const FString Keys = bGamepad ? TEXT("D-pad: choose and change     A: confirm     B: back")
+	const FString Keys = bThings ? (bGamepad ? TEXT("D-pad: choose     A: put on, take off     X: put on the ground     B: back") : TEXT("Arrow keys or mouse: choose     Enter: put on, take off     G: put on the ground     Esc: back"))
+		: bGamepad ? TEXT("D-pad: choose and change     A: confirm     B: back")
 		: Screen == ETTScreen::Age ? TEXT("Type the year or use the arrow keys     Enter: confirm") : Screen == ETTScreen::Hero ? TEXT("Up, down: choose     Left, right: change     Letters: write the name     Enter: next") : TEXT("Arrow keys or mouse: choose and change     Enter: confirm     Esc: back");
 	Label(Keys, X, Canvas->ClipY - 58.f * UIScale, 17.f, Dim);
 

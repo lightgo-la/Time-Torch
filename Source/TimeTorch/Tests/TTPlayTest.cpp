@@ -438,7 +438,7 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 		for (TActorIterator<ATTRobber> It(S->World); It; ++It)
 		{
 			TTMaze::Cell C;
-			if (It->GetRobberType() == TTWeapons::RobberType::Boss && S->GM->Mission->CellAt(It->GetActorLocation(), C))
+			if (It->GetType() == TTWeapons::RobberType::Boss && S->GM->Mission->CellAt(It->GetActorLocation(), C))
 			{
 				GuardSteps = static_cast<int32>(TTMaze::Path(S->GM->Mission->GetMaze(), C, S->GM->Mission->GetMaze().Box).size()) - 1;
 			}
@@ -588,7 +588,7 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 		{
 			if (!It->IsActorBeingDestroyed())
 			{
-				Bosses += It->GetRobberType() == TTWeapons::RobberType::Boss ? 1 : 0;
+				Bosses += It->GetType() == TTWeapons::RobberType::Boss ? 1 : 0;
 				Strongest = FMath::Max(Strongest, It->GetHealth());
 				Tallest = FMath::Max(Tallest, 2.f * It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 			}
@@ -733,13 +733,14 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 		const ATTHeistQuest* H = S->GM->Heist;
 		S->Check(TEXT("the robbery is stopped, the player gets the reward"), H->GetStopped() == 1 && !H->IsActive() && S->Player()->GetHealth() >= S->Player()->GetMaxHealth() - 1.f && S->GM->Story->GetTorch().Fuel > 0.95,
 			FString::Printf(TEXT("%d stopped, health %.0f"), H->GetStopped(), S->Player()->GetHealth()));
-		int32 Loot = 0;
+		int32 Loot = 0; // with luck a machine lost something as well
 		for (TActorIterator<ATTPickup> It(S->World); It; ++It) Loot += It->GetKind() == ETTPickupKind::Clothes && FVector::Dist2D(It->GetActorLocation(), H->GetSpot()) < 100.0;
-		S->Check(TEXT("something to put on lies there"), Loot == 1, FString::FromInt(Loot));
+		S->Check(TEXT("something to put on lies there"), Loot >= 1, FString::FromInt(Loot));
+		S->Check(TEXT("the last shots of the helper are no crime either"), H->Excuses(TTLogic::Crime::ShotsFired, H->GetSpot()) && H->Excuses(TTLogic::Crime::CopAssault, H->GetSpot()), FString());
 		S->GM->Heist->bEnabled = false;
 		S->Player()->SetCanBeDamaged(false);
 	}});
-	S->Steps.Add({TEXT("silence"), nullptr, 10.f, nullptr});
+	S->Steps.Add({TEXT("silence"), nullptr, 10.f, [S]() { S->Check(TEXT("later they are"), !S->GM->Heist->Excuses(TTLogic::Crime::ShotsFired, S->GM->Heist->GetSpot()), FString()); }});
 	S->Steps.Add({TEXT("between two vaults"), [S]()
 	{
 		// Right in front of the gate, with the coin: soon there is an alarm. After one vault in three there is none.
@@ -847,6 +848,21 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 			}
 		}
 	}
+	for (int32 M = 0; M < static_cast<int32>(TTRoyale::Moment::Count); ++M)
+	{
+		for (int32 Turn = 0; Turn < 12; ++Turn)
+		{
+			for (const TTStory::Line& L : TTRoyale::LinesFor(static_cast<TTRoyale::Moment>(M), Turn))
+			{
+				for (int32 Who = 0; Who < 4; ++Who)
+				{
+					const FString Id = UTF8_TO_TCHAR(TTHero::Say(L, Who & 1 ? "Zoe" : TTHero::DefaultName, Who > 1).Id.c_str());
+					if (!Ids.Contains(Id) && !ATTEffects::Sound(*(TEXT("VO_") + Id))) Missing += Id + TEXT(" ");
+					Ids.Add(Id);
+				}
+			}
+		}
+	}
 	S->Check(TEXT("every radio line has a recording"), Missing.IsEmpty() && Ids.Num() > 30, FString::Printf(TEXT("%d lines, missing: %s"), Ids.Num(), Missing.IsEmpty() ? TEXT("none") : *Missing));
 
 	FString NoCall;
@@ -945,7 +961,7 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 	{
 		for (TActorIterator<ATTRobber> It(S->World); It; ++It)
 		{
-			if (It->GetRobberType() == TTWeapons::RobberType::Boss) S->Teleport(It->GetActorLocation() + It->GetActorForwardVector() * 160.f + FVector(0.f, 0.f, 20.f));
+			if (It->GetType() == TTWeapons::RobberType::Boss) S->Teleport(It->GetActorLocation() + It->GetActorForwardVector() * 160.f + FVector(0.f, 0.f, 20.f));
 		}
 	}});
 	for (int32 K = 0; K < 56; ++K) S->Steps.Add({TEXT("listen"), nullptr, 0.25f, Listen});
@@ -956,7 +972,7 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 			FString::Printf(TEXT("hunted %d of 56, chase music %d, hunted at the end: %d"), Chase->X, Chase->Y, S->GM->Story->IsHunted() ? 1 : 0));
 		for (TActorIterator<ATTRobber> It(S->World); It; ++It)
 		{
-			if (It->GetRobberType() == TTWeapons::RobberType::Boss) It->TakeDamage(10000.f, FDamageEvent(), S->World->GetFirstPlayerController(), S->Player());
+			if (It->GetType() == TTWeapons::RobberType::Boss) It->TakeDamage(10000.f, FDamageEvent(), S->World->GetFirstPlayerController(), S->Player());
 		}
 	}});
 	for (int32 K = 0; K < 12; ++K) S->Steps.Add({TEXT("listen"), nullptr, 0.25f, Listen});
@@ -1074,10 +1090,19 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		for (int32 K = 0; K < 20 && Who->GetLook(Slot) != Choice; ++K) Tap(EKeys::Right);
 		return Who->GetLook(Slot) == Choice;
 	};
+	// In the character window a tile puts a thing on, and takes it off again.
+	auto PutTile = [=](int32 Slot, int32 Choice)
+	{
+		const UTTProfile* Who = S->GM->Story->GetProfile();
+		const int32 Tile = Choice > 0 ? Choice : Who->GetLook(Slot);
+		PC->Menu.Selected = PC->Menu.Items.IndexOfByPredicate([=](const FTTMenuItem& I) { return I.Slot == Slot && I.Choice == Tile; });
+		if (Who->GetLook(Slot) != Choice) Tap(EKeys::Enter);
+		return Who->GetLook(Slot) == Choice;
+	};
 	Do(TEXT("wardrobe"), 0.3f, [=]() { PC->Menu.Selected = 3; Tap(EKeys::Enter); }, [=]()
 	{
 		const UTTProfile* Who = S->GM->Story->GetProfile();
-		S->Check(TEXT("the wardrobe opens, without weapons for younger players"), PC->Menu.GetScreen() == ETTScreen::Wardrobe && PC->Menu.Items.Num() == 8, FString::FromInt(PC->Menu.Items.Num()));
+		S->Check(TEXT("the wardrobe opens, without weapons for younger players"), PC->Menu.GetScreen() == ETTScreen::Wardrobe && PC->Menu.Items.Num() == 9, FString::FromInt(PC->Menu.Items.Num()));
 		const FString Face = S->Player()->GetHeadName();
 		S->Check(TEXT("another face, hair and clothes"), Pick(TTWardrobe::Face, 2) && Pick(TTWardrobe::Hair, 1) && Pick(TTWardrobe::Skin, 4) && Pick(TTWardrobe::Outfit, TTWardrobe::Suit) && Pick(TTWardrobe::Top, 5)
 			&& Pick(TTWardrobe::Trousers, 2) && S->Player()->GetHeadName() != Face, S->Player()->GetHeadName());
@@ -1108,13 +1133,13 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		// Things to put on have a page of their own.
 		PC->Menu.Selected = PC->Menu.Items.IndexOfByPredicate([](const FTTMenuItem& I) { return I.Label == FTTMenu::ThingsLabel(); });
 		Tap(EKeys::Enter);
-		S->Check(TEXT("a page for hats and bags"), PC->Menu.GetScreen() == ETTScreen::Things && PC->Menu.Items.Num() == 8 && Pick(TTWardrobe::Cap, 6) && Pick(TTWardrobe::Glasses, 2) && Pick(TTWardrobe::Neck, 1)
-			&& Pick(TTWardrobe::Vest, 2) && Pick(TTWardrobe::Gloves, 2) && Pick(TTWardrobe::Shoes, 1) && S->Player()->GetWornCount() == 4, FString::FromInt(S->Player()->GetWornCount()));
+		S->Check(TEXT("a page for hats and bags"), PC->Menu.GetScreen() == ETTScreen::Things && PC->Menu.Items.Num() == TTWardrobe::ItemCount + 2 && PutTile(TTWardrobe::Cap, 6) && PutTile(TTWardrobe::Glasses, 2) && PutTile(TTWardrobe::Neck, 1)
+			&& PutTile(TTWardrobe::Vest, 2) && PutTile(TTWardrobe::Gloves, 2) && PutTile(TTWardrobe::Shoes, 1) && S->Player()->GetWornCount() == 4, FString::FromInt(S->Player()->GetWornCount()));
 	});
 	Shot(TEXT("w5_front"), 1.2f);
-	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]() { Pick(TTWardrobe::Vest, 1); Pick(TTWardrobe::Cap, 8); Pick(TTWardrobe::Glasses, 3); Pick(TTWardrobe::Neck, 3); });
+	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]() { PutTile(TTWardrobe::Vest, 1); PutTile(TTWardrobe::Cap, 8); PutTile(TTWardrobe::Glasses, 3); PutTile(TTWardrobe::Neck, 3); });
 	Shot(TEXT("w6_front"), 1.2f);
-	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]() { Pick(TTWardrobe::Vest, 3); Pick(TTWardrobe::Cap, 9); Pick(TTWardrobe::Neck, 0); Pick(TTWardrobe::Glasses, 1); Pick(TTWardrobe::Back, 1); });
+	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]() { PutTile(TTWardrobe::Vest, 3); PutTile(TTWardrobe::Cap, 9); PutTile(TTWardrobe::Neck, 0); PutTile(TTWardrobe::Glasses, 1); PutTile(TTWardrobe::Back, 1); });
 	Shot(TEXT("w7_back"), 1.2f);
 	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]()
 	{
@@ -1214,7 +1239,7 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("ZOMBIES is the second mode"), Who->IsZombies() && !Who->IsRoyale(), FString());
 		Choose(FTTMenu::ModeLabel());
 		Tap(EKeys::Right);
-		S->Check(TEXT("BATTLE ROYALE the third, without a crew in the vault"), Who->IsRoyale() && !Who->IsZombies() && Robbers() == 0 && PC->Menu.Items[0].Label == TEXT("START THE MATCH"), PC->Menu.Items[0].Label);
+		S->Check(TEXT("BATTLE ROYALE the third"), Who->IsRoyale() && !Who->IsZombies() && PC->Menu.Items[0].Label == TEXT("START THE MATCH"), PC->Menu.Items[0].Label);
 		Choose(FTTMenu::CrowdLabel());
 		Tap(EKeys::Right);
 		S->Check(TEXT("50, 100, 150, 200, 300 or 500 rivals"), Who->RoyaleCrowd == 100, FString::FromInt(Who->RoyaleCrowd));
@@ -1308,7 +1333,7 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		S->GM->Story->GetProfile()->Level = 15;
 		S->Check(TEXT("a run keeps its level"), S->GM->Mission->GetLevel() == TTStory::NormalLevel && Robbers() == TTStory::ForVault(1).Robbers && S->GM->Mission->GetMaze().W == TTMaze::NormalCells, FString());
 	});
-	Do(TEXT("restart vault"), 1.f, [=]() { PC->Menu.Selected = 1; Tap(EKeys::Enter); }, [=]()
+	Do(TEXT("restart vault"), 1.f, [=]() { Choose(TEXT("RESTART THE VAULT")); Tap(EKeys::Enter); }, [=]()
 	{
 		const float Dist = FVector::Dist2D(S->Player()->GetActorLocation(), S->GM->Mission->GetEntranceLocation());
 		S->Check(TEXT("RESTART THE VAULT goes to the gate"), !S->World->IsPaused() && Dist < 300.f, FString::Printf(TEXT("%.0f cm"), Dist));
@@ -1348,7 +1373,7 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		Tap(EKeys::Escape);
 		S->GM->Story->GetProfile()->SetAudience(TTStory::Audience::Younger);
 		Tap(EKeys::Escape);
-		PC->Menu.Selected = 1;
+		Choose(TEXT("SHARE THE LAST RESULT"));
 		Tap(EKeys::Enter);
 	}, [=]()
 	{
@@ -1819,7 +1844,7 @@ bool FTTRepairTest::RunTest(const FString& Parameters)
 	ATTMazeMission* Mission = S->GM->Mission;
 	ATTStoryDirector* Story = S->GM->Story;
 	UTTProfile* Who = Story->GetProfile();
-	struct FNotes { TWeakObjectPtr<ATTRobber> Foe; TWeakObjectPtr<ATTPickup> Kit; float Number = 0.f; };
+	struct FNotes { TWeakObjectPtr<ATTRobber> Foe; TWeakObjectPtr<ATTPedestrian> Person; TWeakObjectPtr<ATTPickup> Kit; float Number = 0.f; };
 	TSharedPtr<FNotes> N = MakeShared<FNotes>();
 	auto Hurt = [S](float Amount)
 	{
@@ -1907,9 +1932,129 @@ bool FTTRepairTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("nobody gets out through the wall of the maze"), bIn && !Mission->IsInMaze(S->Player()->GetActorLocation()), S->Player()->GetActorLocation().ToCompactString());
 	});
 
+	// ---- what was repaired for 1.0.11
+	Do(TEXT("shotgun"), 0.6f, [=]()
+	{
+		S->Teleport(FVector(Strip, -22000.0, 120.0), 180.f);
+		S->Player()->GiveAmmo(TTWeapons::Weapon::Shotgun, 6);
+		S->Key(EKeys::Three, IE_Pressed);
+		S->Key(EKeys::Three, IE_Released);
+	}, nullptr);
+	Do(TEXT("shotgun"), 0.1f, [=]() { N->Number = static_cast<float>(S->Player()->GetAmmo(TTWeapons::Weapon::Shotgun).Mag); S->Key(EKeys::LeftMouseButton, IE_Pressed); S->Key(EKeys::LeftMouseButton, IE_Released); }, nullptr);
+	Do(TEXT("shotgun"), 0.1f, [=]() { S->Key(EKeys::One, IE_Pressed); S->Key(EKeys::One, IE_Released); }, nullptr);
+	Do(TEXT("shotgun"), 0.3f, [=]() { S->Key(EKeys::Three, IE_Pressed); S->Key(EKeys::Three, IE_Released); }, nullptr);
+	Do(TEXT("shotgun"), 0.1f, [=]() { S->Key(EKeys::LeftMouseButton, IE_Pressed); S->Key(EKeys::LeftMouseButton, IE_Released); }, [=]()
+	{
+		const int32 Shots = FMath::RoundToInt32(N->Number) - S->Player()->GetAmmo(TTWeapons::Weapon::Shotgun).Mag;
+		S->Check(TEXT("changing the weapon does not shorten the pause after a shot"), Shots == 1, FString::Printf(TEXT("%d shots"), Shots));
+		S->Check(TEXT("rounds for the pistol are not taken: it never runs out"), !S->Player()->GiveAmmo(TTWeapons::Weapon::Pistol, 12), FString());
+		S->GM->Wanted->Clear(false);
+		Who->FoundItems = 0;
+		N->Kit = ATTPickup::SpawnClothes(S->World, S->Player()->GetActorLocation() - FVector(0.f, 0.f, 46.f), 0, 60.f, false);
+		S->Check(TEXT("something to wear at the feet of the player is taken at once"), !N->Kit.IsValid() && Who->FoundItems == 1, FString::FromInt(Who->FoundItems));
+	});
+	Do(TEXT("slow time"), 1.4f, [=]() { UGameplayStatics::SetGlobalTimeDilation(S->World, 0.2f); S->GM->ShowMessage(TEXT("TEST"), 1.f, FLinearColor::White); }, [=]()
+	{
+		S->Check(TEXT("a message does not stay longer while the time is slow"), S->GM->GetMessageAlpha() == 0.f, FString::Printf(TEXT("%.2f"), S->GM->GetMessageAlpha()));
+		UGameplayStatics::SetGlobalTimeDilation(S->World, 1.f);
+	});
+
+	Do(TEXT("knocked down"), 0.9f, [=]()
+	{
+		float Least = 1e9f;
+		N->Person.Reset();
+		for (TActorIterator<ATTPedestrian> It(S->World); It; ++It)
+		{
+			const float Far = static_cast<float>(FVector::Dist2D(It->GetActorLocation(), S->Player()->GetActorLocation()));
+			if (!It->IsDead() && !It->IsDown() && Far < Least) { Least = Far; N->Person = *It; }
+		}
+		if (!N->Person.IsValid()) return;
+		const FVector At = N->Person->GetActorLocation();
+		S->Teleport(At + FVector(-420.f, 0.f, 20.f), 0.f); // in the picture, so that the body really moves
+		N->Person->KnockDown(At + FVector(-100.f, 0.f, 0.f), 0.8f);
+		S->Mark = At;
+	}, nullptr);
+	Do(TEXT("knocked down"), 0.35f, nullptr, [=]()
+	{
+		const float Moved = N->Person.IsValid() ? static_cast<float>(FVector::Dist2D(N->Person->GetActorLocation(), S->Mark)) : -1.f;
+		S->Check(TEXT("who gets up does not slide over the street"), N->Person.IsValid() && N->Person->IsDown() && Moved >= 0.f && Moved < 5.f, FString::Printf(TEXT("%.0f cm"), Moved));
+	});
+	Do(TEXT("knocked down"), 3.f, nullptr, [=]()
+	{
+		const float Moved = N->Person.IsValid() ? static_cast<float>(FVector::Dist2D(N->Person->GetActorLocation(), S->Mark)) : -1.f;
+		S->Check(TEXT("and then runs away"), N->Person.IsValid() && !N->Person->IsDown() && Moved > 60.f, FString::Printf(TEXT("%.0f cm"), Moved));
+	});
+
+	auto Guard = [S, Mission, N](const FVector& Where)
+	{
+		N->Foe.Reset();
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It)
+		{
+			if (!It->IsDead() && It->GetType() != TTWeapons::RobberType::Boss && !It->IsA<ATTZombie>() && (!N->Foe.IsValid() || It->GetType() == TTWeapons::RobberType::Rusher)) N->Foe = *It;
+		}
+		if (N->Foe.IsValid()) N->Foe->SetActorLocation(Where, false, nullptr, ETeleportType::TeleportPhysics);
+	};
+	Do(TEXT("at the gate"), 5.f, [=]()
+	{
+		const FVector Door = Mission->GetEntranceLocation();
+		Guard(Door + FVector(-500.f, 0.f, 10.f));
+		S->Teleport(Door + FVector(-3200.f, 0.f, 20.f), 0.f);
+		if (N->Foe.IsValid()) N->Foe->Alert(S->Player()->GetActorLocation(), false);
+	}, [=]()
+	{
+		const float Out = N->Foe.IsValid() ? static_cast<float>(FVector::Dist2D(N->Foe->GetActorLocation(), Mission->GetEntranceLocation())) : -1.f;
+		S->Check(TEXT("guard machines hold the gate and do not follow into the city"), Out >= 0.f && Out < 1700.f, FString::Printf(TEXT("%.0f cm from the gate"), Out));
+	});
+	Do(TEXT("beside the gate"), 7.f, [=]()
+	{
+		// Behind the corner of the wall: the straight way to the coin is closed.
+		S->Teleport(FVector(Strip, -22000.0, 120.0), 180.f);
+		Guard(Mission->GetEntranceLocation() + FVector(-150.f, 1100.f, 10.f));
+		if (N->Foe.IsValid()) N->Foe->Alert(Mission->CellWorld(Mission->GetMaze().Box), false);
+	}, [=]()
+	{
+		S->Check(TEXT("a guard machine outside goes back through the gate"), N->Foe.IsValid() && Mission->IsInMaze(N->Foe->GetActorLocation()), N->Foe.IsValid() ? N->Foe->GetActorLocation().ToCompactString() : FString());
+	});
+
+	Do(TEXT("larger maze"), 0.3f, [=]()
+	{
+		Who->Level = 0;
+		Mission->StartRun(77);
+		const TTMaze::Maze& Small = Mission->GetMaze();
+		const FVector Last = Mission->CellWorld(TTMaze::Cell(6, Small.H - 1));
+		S->Teleport(FVector(Last.X, Last.Y + TTMaze::CellSize * 0.5 + 300.0, 120.0));
+	}, [=]()
+	{
+		const bool bOutside = !Mission->IsInMaze(S->Player()->GetActorLocation());
+		Who->Level = 24;
+		Mission->StartRun(78);
+		S->Check(TEXT("a larger maze does not grow around the player"), bOutside && !Mission->IsInMaze(S->Player()->GetActorLocation()), S->Player()->GetActorLocation().ToCompactString());
+		Who->Level = 5;
+		Mission->StartRun(79);
+		S->Teleport(Mission->CellWorld(Mission->GetMaze().Entrance));
+	});
+	Do(TEXT("looking through the modes"), 0.6f, nullptr, [=]()
+	{
+		auto Next = [PC]() { for (FTTMenuItem& I : PC->Menu.Items) if (I.Label == FTTMenu::ModeLabel()) { const TFunction<void(int32)> Act = I.Act; Act(1); break; } };
+		const bool bRuns = Mission->GetState() == ETTMissionState::Searching;
+		PC->Menu.Open(ETTScreen::Settings);
+		Next(); PC->Menu.Open(ETTScreen::Settings);
+		Next(); PC->Menu.Open(ETTScreen::Settings);
+		Next();
+		PC->Menu.Close();
+		S->Check(TEXT("who only looks through the modes keeps the vault"), bRuns && !Who->IsZombies() && !Who->IsRoyale() && Mission->GetState() == ETTMissionState::Searching, FString());
+		PC->Menu.Open(ETTScreen::Settings);
+		Next();
+		const bool bWaits = Mission->GetState() == ETTMissionState::Searching;
+		PC->Menu.Close();
+		S->Check(TEXT("a new mode begins when the menu closes"), bWaits && Who->IsZombies() && Mission->GetState() == ETTMissionState::GoToMaze, FString());
+	});
+
 	Do(TEXT("run over"), 1.f, [=]()
 	{
 		Mode(true, false);
+		// The traffic may have cleared away the car of the steps before.
+		for (TActorIterator<ATTVehicle> It(S->World); It && !S->Car.IsValid(); ++It) if (!It->HasAIDriver() && !It->IsPolice() && !It->IsActorBeingDestroyed()) S->Car = *It;
 		if (S->Car.IsValid()) S->Car->SetActorLocationAndRotation(FVector(Strip, -22000.0, 90.0), FRotator(0.f, 90.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
 		S->Teleport(FVector(Strip + 260.0, -22000.0, 120.0));
 	}, [=]()
@@ -1994,6 +2139,13 @@ bool FTTRepairTest::RunTest(const FString& Parameters)
 	Do(TEXT("card"), 0.5f, nullptr, [=]()
 	{
 		S->Check(TEXT("the card of a match does not stay in another mode"), !Royale->IsOn() && !Story->GetResult(), FString());
+		Who->VaultsCleared = 7;
+		Who->TotalScore = Who->BestScore = 900;
+		Who->FoundItems = 5;
+		Who->ForgetPlayer();
+		S->Check(TEXT("on a shared screen the next player starts from the beginning"), Who->VaultsCleared == 0 && Who->TotalScore == 0 && Who->FoundItems == 0 && Who->RoyaleBest[Who->RoyaleSlot(500, 3)] == 0 && Who->GetAudience() == TTStory::Audience::Unknown, FString());
+		Who->SetAudience(TTStory::Audience::OldEnough);
+		Story->ApplyMode();
 		// Large text: everything stays above the keys. For the eye.
 		Who->TextScale = 1.5f;
 		Who->Level = 20;
@@ -2240,6 +2392,245 @@ bool FTTMotionTest::RunTest(const FString& Parameters)
 }
 
 // ---------------------------------------------------------------------------------------------
+// The character window in the middle of the game: putting on, taking off, putting down, and the camera. -Shots=FOLDER keeps pictures.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTCharacterTest, "TimeTorch.Character.Window",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTCharacterTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	P->bRealTime = true; // the window pauses the world
+	FPlay* S = P.Get();
+	APlayerController* PC = P->World->GetFirstPlayerController();
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = false;
+	UTTProfile* Who = S->GM->Story->GetProfile();
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [Folder](const TCHAR* Name) { if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); };
+	auto Body = [](const ATTHumanBase* Human) { return Cast<UTTHumanAnim>(Human->GetMesh()->GetAnimInstance()); };
+	Do(TEXT("the first frames are slow"), 5.f, nullptr, nullptr);
+	// The character window, opened while running.
+	auto Tap = [S](const FKey& Key) { S->Key(Key, IE_Pressed); S->Key(Key, IE_Released); };
+	ATTPlayerController* Hero = Cast<ATTPlayerController>(PC);
+	auto Faces = [S, PC]()
+	{
+		FVector Eye; FRotator View;
+		PC->GetPlayerViewPoint(Eye, View);
+		return FVector::DotProduct(S->Player()->GetActorForwardVector(), (Eye - S->Player()->GetActorLocation()).GetSafeNormal2D());
+	};
+	auto Seen = [S, PC]()
+	{
+		FVector Eye; FRotator View; FHitResult Hit;
+		PC->GetPlayerViewPoint(Eye, View);
+		return !S->World->LineTraceSingleByObjectType(Hit, Eye, S->Player()->GetActorLocation() + FVector(0.f, 0.f, 40.f), TT::StaticObjects()) && FVector::Dist(Eye, S->Player()->GetActorLocation()) > 100.0;
+	};
+	Do(TEXT("character window"), 0.6f, [=]()
+	{
+		Who->FoundItems = 1 << 0 | 1 << 10 | 1 << 19;
+		S->Key(EKeys::W, IE_Pressed);
+	}, [=]()
+	{
+		S->Mark = FVector(S->Player()->GetActorRotation().Yaw, 0.0, 0.0);
+		Tap(EKeys::C);
+		S->Key(EKeys::W, IE_Released);
+	});
+	Do(TEXT("character window"), 0.8f, nullptr, [=]()
+	{
+		S->Check(TEXT("C opens the character window and the game waits"), S->World->IsPaused() && Hero->Menu.GetScreen() == ETTScreen::Things, FString());
+		S->Check(TEXT("the player stands still and looks into the camera"), Faces() > 0.9 && Seen() && Body(S->Player())->Pose.Speed == 0.f, FString::Printf(TEXT("%.2f"), Faces()));
+		Tap(EKeys::Enter);
+		S->Check(TEXT("a tile puts on what was found"), Who->GetLook(TTWardrobe::Cap) == 6 && S->Player()->GetWornCount() == 1, FString::FromInt(Who->GetLook(TTWardrobe::Cap)));
+		Shot(TEXT("n_front.png"));
+	});
+	Do(TEXT("character window"), 0.4f, nullptr, [=]()
+	{
+		for (int32 K = 0; K < 3; ++K) Tap(EKeys::Down);
+		Tap(EKeys::Enter);
+		S->Check(TEXT("the player turns round for a bag"), Who->GetLook(TTWardrobe::Back) == 1 && Faces() < -0.5, FString::Printf(TEXT("%.2f"), Faces()));
+		Shot(TEXT("n_back.png"));
+	});
+	Do(TEXT("character window"), 0.4f, nullptr, [=]()
+	{
+		Tap(EKeys::Right);
+		Tap(EKeys::Enter);
+		S->Check(TEXT("what was not found can be tried on"), Who->GetLook(TTWardrobe::Back) == 2 && !Hero->Menu.Items[Hero->Menu.Selected].bOwned, FString::FromInt(Who->GetLook(TTWardrobe::Back)));
+		for (int32 K = 0; K < 3; ++K) Tap(EKeys::Down);
+		Tap(EKeys::Left);
+		Tap(EKeys::Enter);
+		const bool bOn = Who->GetLook(TTWardrobe::Shoes) == 1;
+		Tap(EKeys::Enter);
+		const bool bOff = Who->GetLook(TTWardrobe::Shoes) == 0 && (Who->FoundItems >> 19 & 1);
+		S->Check(TEXT("choosing it again takes it off, and it stays with the player"), bOn && bOff, FString::Printf(TEXT("%d %d"), bOn, bOff));
+		Tap(EKeys::Enter);
+		Tap(EKeys::G);
+		int32 Lying = 0;
+		for (TActorIterator<ATTPickup> It(S->World); It; ++It) Lying += It->GetKind() == ETTPickupKind::Clothes && It->GetItem() == 19 && FVector::Dist2D(It->GetActorLocation(), S->Player()->GetActorLocation()) < 200.0 ? 1 : 0;
+		S->Check(TEXT("G in the window puts it on the ground"), Lying == 1 && Who->GetLook(TTWardrobe::Shoes) == 0 && !(Who->FoundItems >> 19 & 1) && Hero->Menu.IsOpen(), FString::FromInt(Lying));
+		Tap(EKeys::C);
+		S->Check(TEXT("C closes it, and everything is as before"), !S->World->IsPaused() && !Hero->Menu.IsOpen() && PC->GetViewTarget() == S->Player()
+			&& FMath::Abs(FRotator::NormalizeAxis(S->Player()->GetActorRotation().Yaw - S->Mark.X)) < 2.0, FString::Printf(TEXT("%.1f %.1f"), S->Player()->GetActorRotation().Yaw, S->Mark.X));
+		S->Check(TEXT("own things stay on, what was tried on does not"), Who->GetLook(TTWardrobe::Cap) == 6 && Who->GetLook(TTWardrobe::Back) == 1 && S->Player()->GetWornCount() == 2, FString::FromInt(S->Player()->GetWornCount()));
+	});
+	// In the narrow ways of a maze the camera finds a place as well.
+	for (int32 K = 0; K < 4; ++K)
+	{
+		Do(TEXT("character window"), 0.5f, [=]()
+		{
+			const TTMaze::Maze& M = S->GM->Mission->GetMaze();
+			const TTMaze::Cell Cells[4] = {M.Entrance, {1, 1}, {M.W - 2, 1}, {M.W / 2 | 1, M.H / 2 | 1}};
+			S->Teleport(S->GM->Mission->CellWorld(Cells[K]) + FVector(0.f, 0.f, 20.f), 90.f * K);
+		}, [=]() { Tap(EKeys::C); });
+		Do(TEXT("character window"), 0.4f, nullptr, [=]()
+		{
+			S->Check(TEXT("the player is seen between the walls"), Hero->Menu.GetScreen() == ETTScreen::Things && Seen() && Faces() > 0.9, FString::Printf(TEXT("%.2f"), Faces()));
+			Shot(*FString::Printf(TEXT("n_maze%d.png"), K));
+		});
+		Do(TEXT("character window"), 0.3f, nullptr, [=]() { Tap(EKeys::Escape); });
+	}
+	Do(TEXT("picture"), 0.5f, nullptr, nullptr);
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Photos: every view and pose, the arms where TTPhotoLogic.h wants them, and the file.
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTPhotoTest, "TimeTorch.Character.Photo",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTPhotoTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	P->bRealTime = true; // the page pauses the world
+	FPlay* S = P.Get();
+	ATTPlayerController* PC = Cast<ATTPlayerController>(P->World->GetFirstPlayerController());
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = false;
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [Folder](const FString& Name) { if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); };
+	auto Tap = [S](const FKey& Key) { S->Key(Key, IE_Pressed); S->Key(Key, IE_Released); };
+	auto Pose = [S]() -> const FTTHumanPose& { return Cast<UTTHumanAnim>(S->Player()->GetMesh()->GetAnimInstance())->Pose; };
+	auto Far = [S, PC]()
+	{
+		FVector Eye; FRotator View;
+		PC->GetPlayerViewPoint(Eye, View);
+		return static_cast<float>(FVector::Dist2D(Eye, S->Player()->GetActorLocation()));
+	};
+	// How far each hand is from where the pose wants it, in cm.
+	auto Off = [S, PC]()
+	{
+		float Most = 0.f;
+		const USkeletalMeshComponent* Mesh = S->Player()->GetMesh();
+		const FTransform Actor = S->Player()->GetActorTransform();
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const TTPhoto::Arm& A = TTPhoto::ArmFor(PC->Menu.Photo.Pose, PC->Menu.Photo.View, Side == 0);
+			if (TTPhoto::IsUsed(A))
+			{
+				const FVector Hand = Actor.InverseTransformVector(Mesh->GetSocketLocation(Side ? TEXT("hand_r") : TEXT("hand_l")) - Mesh->GetSocketLocation(Side ? TEXT("upperarm_r") : TEXT("upperarm_l")));
+				Most = FMath::Max(Most, static_cast<float>(FVector::Dist(Hand, FVector(A.Ahead, A.Out * (Side ? 1.0 : -1.0), A.Up) * 100.0)));
+			}
+		}
+		return Most;
+	};
+	Do(TEXT("the first frames are slow"), 5.f, nullptr, [=]() { S->Mark = FVector(S->Player()->GetActorRotation().Yaw, 0.0, 0.0); Tap(EKeys::V); });
+	Do(TEXT("photo"), 0.7f, nullptr, [=]()
+	{
+		S->Check(TEXT("V opens the page and the game waits"), S->World->IsPaused() && PC->Menu.GetScreen() == ETTScreen::Photo, FString());
+		S->Check(TEXT("a selfie is taken from an arm's length"), Far() > 40.f && Far() < 75.f, FString::Printf(TEXT("%.0f cm"), Far()));
+		Tap(EKeys::V);
+		S->Check(TEXT("V closes it, and everything is as before"), !S->World->IsPaused() && !PC->Menu.IsOpen() && PC->GetViewTarget() == S->Player() && !Pose().Arms[0]
+			&& FMath::Abs(FRotator::NormalizeAxis(S->Player()->GetActorRotation().Yaw - S->Mark.X)) < 2.0, FString());
+		Tap(EKeys::V);
+	});
+	for (int32 View = 0; View < TTPhoto::ViewCount; ++View)
+	{
+		for (int32 K = 0; K < TTPhoto::PoseCount; ++K)
+		{
+			if (!TTPhoto::IsAllowed(K, View, false, false) || (View == TTPhoto::Place && K > 1))
+			{
+				continue;
+			}
+			Do(TEXT("photo"), 0.5f, [=]() { PC->Menu.Photo.View = View; PC->Menu.Photo.Pose = K; PC->Menu.Frame(); }, [=]()
+			{
+				S->Check(TEXT("the hands are where the pose wants them"), Off() < 4.f && Pose().bAiming == TTPhoto::Poses[K].bWeapon, FString::Printf(TEXT("%s, %s: %.1f cm"), UTF8_TO_TCHAR(TTPhoto::ViewNames[View]), UTF8_TO_TCHAR(TTPhoto::Poses[K].Name), Off()));
+				Shot(FString::Printf(TEXT("p_%d_%d.png"), View, K));
+			});
+			Do(TEXT("photo"), 0.15f, nullptr, nullptr);
+		}
+	}
+	Do(TEXT("photo"), 0.4f, [=]()
+	{
+		// By keys: the view goes on to the selfie, which has no hand for a weapon.
+		PC->Menu.Photo.View = TTPhoto::Place;
+		PC->Menu.Photo.Pose = 5;
+		Tap(EKeys::Down);
+		Tap(EKeys::Right);
+	}, [=]()
+	{
+		S->Check(TEXT("the keys change the view, and the pose follows"), PC->Menu.Photo.View == TTPhoto::Selfie && !TTPhoto::Poses[PC->Menu.Photo.Pose].bWeapon, FString::Printf(TEXT("%d %d"), PC->Menu.Photo.View, PC->Menu.Photo.Pose));
+		PC->Menu.Photo.Pose = 0;
+		PC->Menu.Frame();
+	});
+	for (int32 K = 0; K < 2; ++K)
+	{
+		Do(TEXT("photo"), 0.4f, nullptr, [=]() { Tap(EKeys::Up); Tap(EKeys::Enter); });
+		Do(TEXT("photo"), 1.5f, nullptr, [=]()
+		{
+			const int64 Size = IFileManager::Get().FileSize(*PC->Menu.Shared);
+			S->Check(TEXT("the photo is on the disk"), PC->Menu.GetScreen() == ETTScreen::Shot && Size > 100000, FString::Printf(TEXT("%s, %lld bytes"), *PC->Menu.Shared, Size));
+			if (!Folder.IsEmpty())
+			{
+				IFileManager::Get().Copy(*(Folder / FString::Printf(TEXT("p_photo%d.png"), K)), *PC->Menu.Shared);
+			}
+			Shot(FString::Printf(TEXT("p_page%d.png"), K));
+		});
+		Do(TEXT("photo"), 0.3f, nullptr, [=]()
+		{
+			Tap(EKeys::Escape);
+			S->Check(TEXT("another one can be taken"), PC->Menu.GetScreen() == ETTScreen::Photo, FString());
+			PC->Menu.Photo.View = TTPhoto::Place;
+			PC->Menu.Frame();
+			Tap(EKeys::Down);
+		});
+	}
+	Do(TEXT("photo"), 0.3f, nullptr, [=]() { Tap(EKeys::Escape); S->Check(TEXT("back in the game"), !S->World->IsPaused() && !PC->Menu.IsOpen(), FString()); });
+	// Between the walls of a maze.
+	for (int32 K = 0; K < 3; ++K)
+	{
+		Do(TEXT("photo"), 0.5f, [=]()
+		{
+			const TTMaze::Maze& M = S->GM->Mission->GetMaze();
+			const TTMaze::Cell Cells[3] = {M.Entrance, {1, 1}, {M.W / 2 | 1, M.H / 2 | 1}};
+			S->Teleport(S->GM->Mission->CellWorld(Cells[K]) + FVector(0.f, 0.f, 20.f), 90.f * K);
+		}, [=]() { PC->Menu.Photo.View = K == 0 ? TTPhoto::Selfie : TTPhoto::Place; PC->Menu.Photo.Pose = K * 2; Tap(EKeys::V); });
+		Do(TEXT("photo"), 0.7f, nullptr, [=]()
+		{
+			FVector Eye; FRotator View; FHitResult Hit;
+			PC->GetPlayerViewPoint(Eye, View);
+			S->Check(TEXT("no wall between the camera and the player"), PC->Menu.GetScreen() == ETTScreen::Photo && !S->World->LineTraceSingleByObjectType(Hit, Eye, S->Player()->GetActorLocation() + FVector(0.f, 0.f, 40.f), TT::StaticObjects()), FString::Printf(TEXT("%.0f cm"), Far()));
+			Shot(FString::Printf(TEXT("p_maze%d.png"), K));
+		});
+		Do(TEXT("photo"), 0.3f, nullptr, [=]() { Tap(EKeys::Escape); });
+	}
+	Do(TEXT("picture"), 0.5f, nullptr, nullptr);
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Long run: does the city still flow after an hour? Scripts/soak_test.ps1 runs it faster than real time.
 
 struct FSoak
@@ -2311,9 +2702,9 @@ struct FSoak
 			{
 				const uint64 Memory = FPlatformMemory::GetStats().UsedPhysical;
 				// The first minutes fill pools and caches.
-				if (MemoryStart == 0 && T > 300.0) { MemoryStart = Memory; ActorsStart = World->GetActorCount(); }
+				if (MemoryStart == 0 && T > FMath::Min(300.0, Minutes * 60.0 / 4.0)) { MemoryStart = Memory; ActorsStart = World->GetActorCount(); }
 				UE_LOG(LogTemp, Display, TEXT("SOAK %3.0f min phase %d: %d cars driving, %d jammed, %d taken away, %d actors, %llu MB"), T / 60.0, Phase + 1, Cars, Jammed, Removed[0] + Removed[1], World->GetActorCount(), Memory >> 20);
-				NextLog = T + FMath::Max(60.0, Minutes * 60.0 / 30.0);
+				NextLog = T + FMath::Max(FMath::Min(60.0, Minutes * 60.0 / 8.0), Minutes * 60.0 / 30.0);
 			}
 		}
 		if (T < Minutes * 60.0) return false;

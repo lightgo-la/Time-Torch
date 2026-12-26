@@ -1,6 +1,6 @@
 # Checks the engine-independent rules. The game itself needs Unreal Engine and is tested with Scripts/play_test.ps1.
 name: rules
-on: [push, pull_request]
+on: [push, pull_request, workflow_call]
 permissions:
   contents: read
 jobs:
@@ -21,4 +21,4 @@ jobs:
           git diff --exit-code --ignore-cr-at-eol -- site/play Tests/Web
       - name: Play the browser edition without a browser
         shell: pwsh
-        run: node --test (Get-ChildItem Tests/Web/*.test.mjs).FullName
+        run: node --test (Get-ChildItem Tests/Web/*.test.mjs, Web/gate.test.mjs).FullName

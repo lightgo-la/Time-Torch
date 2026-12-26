@@ -13,6 +13,8 @@ namespace TT
 	inline const TCHAR* SpherePath() { return TEXT("/Engine/BasicShapes/Sphere.Sphere"); }
 	inline const TCHAR* CylinderPath() { return TEXT("/Engine/BasicShapes/Cylinder.Cylinder"); }
 	inline const TCHAR* ConePath() { return TEXT("/Engine/BasicShapes/Cone.Cone"); }
+	/** Letters that shine by themselves. */
+	inline const TCHAR* SignMaterialPath() { return TEXT("/Engine/EngineMaterials/UnlitText.UnlitText"); }
 	inline const TCHAR* BaseMaterialPath() { return TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"); }
 
 	/** Vector parameter exposed by BasicShapeMaterial. */

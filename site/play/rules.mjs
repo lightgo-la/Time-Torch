@@ -1,7 +1,7 @@
 // The rules of Time Torch in JavaScript: a port of Source/TimeTorch/TTMazeLogic.h and TTStoryLogic.h.
 // Tests/Web/rules.test.mjs compares it with the C++ version. Tables and texts come from data.mjs.
 // Lengths are metres; x points north, y points east, the gate is at (0, 0).
-import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES, CROWD, HEIST, HERO, ZOMBIES, ZOMBIE_LINES} from './data.mjs';
+import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES, CROWD, HEIST, HERO, ZOMBIES, ZOMBIE_LINES, REGIONS, COUNTRIES} from './data.mjs';
 
 export const CELL = 4.2, WALL = 0.4, WALL_HEIGHT = 4.2;
 export const CHAPTERS = JOBS.length, NORMAL = 5;
@@ -300,6 +300,13 @@ export class Torch {
 export function audienceFor(birthYear, year, region) {
   if (!(birthYear >= year - 120 && birthYear <= year - 3)) return 'unknown';
   return Math.max(0, year - birthYear - 1) >= region.age ? 'oldEnough' : 'younger';
+}
+
+/** The region that is suggested for a language such as 'en-CA' or 'ja'. */
+export function regionFor(language) {
+  let country = '';
+  try { country = new Intl.Locale(language).maximize().region || ''; } catch { /* no language or an unknown one */ }
+  return REGIONS.find(r => r.code === (COUNTRIES[country] || country)) || REGIONS[REGIONS.length - 1];
 }
 
 export {LEVELS, JOBS, WEAPONS, ROBBERS, CROWD, HEIST, ZOMBIES};

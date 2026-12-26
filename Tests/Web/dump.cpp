@@ -10,6 +10,7 @@
 #include "../../Source/TimeTorch/TTWardrobeLogic.h"
 #include "../../Source/TimeTorch/TTQuestLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
+#include "../../Source/TimeTorch/TTPhotoLogic.h"
 #include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
@@ -32,7 +33,12 @@ static std::string Q(const char* T)
 static std::string N(double V)
 {
 	char B[40];
-	std::snprintf(B, sizeof B, "%.15g", V);
+	// As short as possible, but exactly the same number.
+	for (int Digits = 15; Digits <= 17; ++Digits)
+	{
+		std::snprintf(B, sizeof B, "%.*g", Digits, V);
+		if (std::strtod(B, nullptr) == V) break;
+	}
 	return B;
 }
 
@@ -93,7 +99,14 @@ int main(int Argc, char** Argv)
 	}
 	std::fprintf(F, "];\nexport const REGIONS = [\n");
 	for (const Region& R : Regions()) std::fprintf(F, "  {code: %s, name: %s, age: %d},\n", Q(R.Code).c_str(), Q(R.Name).c_str(), R.MinAge);
-	std::fprintf(F, "];\n// [moment][explorer ? 1 : 0][vault 1 to 6, the last one stands for all later ones]: speaker, text, recording in voice/\nexport const LINES = {\n");
+	std::fprintf(F, "];\n// Countries that belong to a region with another name.\nexport const COUNTRIES = {");
+	for (char A = 'A'; A <= 'Z'; ++A)
+		for (char B = 'A'; B <= 'Z'; ++B)
+		{
+			const std::string Code = {A, B}, In = RegionFor(Code).Code;
+			if (In != "*" && In != Code) std::fprintf(F, "%s: %s, ", Code.c_str(), Q(In.c_str()).c_str());
+		}
+	std::fprintf(F, "};\n// [moment][explorer ? 1 : 0][vault 1 to 6, the last one stands for all later ones]: speaker, text, recording in voice/\nexport const LINES = {\n");
 	static const char* Moments[] = {"intro", "vaultOpen", "enter", "key", "unlocked", "piece", "boxTaken", "gateCloses", "secured", "rewind", "gateShut", "wanted", "arrested", "guard", "guardDown", "ending", "heist", "heistWon", "heistLost"};
 	static_assert(sizeof Moments / sizeof *Moments == (size_t)Moment::Count);
 	for (int M = 0; M < (int)Moment::Count; ++M)
@@ -240,6 +253,29 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "// Sharing a result (TTShareLogic.h)\nexport const SHARE = {page: %s, sites: [", Q(TTShare::Page).c_str());
 	for (const TTShare::Site& S : TTShare::Sites) std::fprintf(F, "%s{name: %s, address: %s, text: %s, link: %s}", &S == TTShare::Sites ? "" : ", ", Q(S.Name).c_str(), Q(S.Address).c_str(), Q(S.TextKey ? S.TextKey : "").c_str(), Q(S.LinkKey).c_str());
 	std::fprintf(F, "]};\n");
+	auto Hand = [&](const char* Name, const TTPhoto::Arm& A)
+	{
+		std::fprintf(F, "%s: ", Name);
+		if (!TTPhoto::IsUsed(A)) { std::fprintf(F, "null"); return; }
+		std::fprintf(F, "[%s, %s, %s, %s, %s, %s, %s]", N(A.Ahead).c_str(), N(A.Out).c_str(), N(A.Up).c_str(), N(A.ElbowAhead).c_str(), N(A.ElbowOut).c_str(), N(A.ElbowUp).c_str(), N(A.Twist).c_str());
+	};
+	std::fprintf(F, "// Photos (TTPhotoLogic.h). A hand: ahead, outwards, up from its shoulder, the same for the elbow, metres; the turn of the lower arm, degrees\nexport const PHOTO = {turns: %d, views: [", TTPhoto::Turns);
+	for (int K = 0; K < TTPhoto::ViewCount; ++K) std::fprintf(F, "%s%s", K ? ", " : "", Q(TTPhoto::ViewNames[K]).c_str());
+	std::fprintf(F, "], ");
+	Hand("camera", TTPhoto::HoldsCamera);
+	std::fprintf(F, ", ");
+	Hand("lift", TTPhoto::LiftsTorch);
+	std::fprintf(F, ", poses: [\n");
+	for (int K = 0; K < TTPhoto::PoseCount; ++K)
+	{
+		const TTPhoto::Pose& P = TTPhoto::Poses[K];
+		std::fprintf(F, "  {name: %s, ", Q(P.Name).c_str());
+		Hand("left", P.Left);
+		std::fprintf(F, ", ");
+		Hand("right", P.Right);
+		std::fprintf(F, ", tilt: %s, turn: %s, torch: %d, weapon: %d}%s\n", N(P.Tilt).c_str(), N(P.Turn).c_str(), P.bTorch, P.bWeapon, K + 1 < TTPhoto::PoseCount ? "," : "");
+	}
+	std::fprintf(F, "]};\n");
 	std::fprintf(F, "// The side quest (TTQuestLogic.h): seconds and metres\nexport const HEIST = {first: %s, firstMore: %s, gap: %s, gapMore: %s, soon: %s, soonMore: %s, chance: %d, offer: %s, limit: %s, near: %s, far: %s, fight: %s, excuse: %s, accuracy: %s, weight: %s, officers: %d};\n", N(TTQuest::FirstWait).c_str(), N(TTQuest::FirstMore).c_str(), N(TTQuest::Gap).c_str(), N(TTQuest::GapMore).c_str(), N(TTQuest::SoonWait).c_str(), N(TTQuest::SoonMore).c_str(), TTQuest::SoonChance,
 		N(TTQuest::OfferSeconds).c_str(), N(TTQuest::LimitSeconds).c_str(), N(TTQuest::Nearest / 100).c_str(), N(TTQuest::Farthest / 100).c_str(), N(TTQuest::FightRange / 100).c_str(), N(TTQuest::ExcuseRange / 100).c_str(), N(TTQuest::OfficerAccuracy).c_str(), N(TTQuest::PlayerWeight).c_str(), TTQuest::Officers);
 	std::fclose(F);
@@ -314,7 +350,19 @@ int main(int Argc, char** Argv)
 		Crimes.Add((uint32_t)City::QuotaFor(Level).Officers);
 		Crimes.Add((uint32_t)City::QuotaFor(Level).Cars);
 	}
-	Hash Spread, Heists, Heroes, Shares;
+	Hash Spread, Heists, Heroes, Shares, Photos;
+	for (int K = 0; K < 128; ++K)
+		for (int L = 0; L < 25; L += 6)
+		{
+			TTPhoto::Moment M;
+			M.Vault = K + 1; M.Level = L; M.Rank = K % 5; M.Points = K * 777; M.Alive = K; M.Crowd = 500;
+			M.bInMaze = K & 1; M.bCoin = K & 2; M.bZombies = K & 4; M.bExplorer = K & 8; M.bSecured = K & 16; M.bRoyale = K & 32; M.bWon = K & 64;
+			for (const char C : TTPhoto::Title(M) + "|" + TTPhoto::Under(M) + "|" + TTPhoto::Words(M) + "|" + TTPhoto::Date(2026, K % 12 + 1, K % 28 + 1, K % 24, K % 60)) Photos.Add((uint32_t)(unsigned char)C);
+		}
+	for (int P = 0; P < TTPhoto::PoseCount; ++P)
+		for (int V = 0; V < TTPhoto::ViewCount; ++V)
+			for (int K = 0; K < 4; ++K)
+				for (int Step = -1; Step < 2; ++Step) Photos.Add((uint32_t)TTPhoto::NextPose(P, Step, V, K & 1, K & 2));
 	for (int L = 0; L < 25; ++L)
 		for (const TTShare::Site& S : TTShare::Sites)
 			for (const char C : TTShare::Link(S, TTShare::Text(L + 1, L, 37.6 * L, (TTStory::Rank)(L % 5), L * 777))) Shares.Add((uint32_t)(unsigned char)C);
@@ -363,7 +411,7 @@ int main(int Argc, char** Argv)
 		}
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
-	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H);
+	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H);
 	std::fclose(F);
 	// Whole matches: the player stands at the start or runs into the ring, and hits whoever is nearest now and then.
 	F = std::fopen(Argv[4], "wb");

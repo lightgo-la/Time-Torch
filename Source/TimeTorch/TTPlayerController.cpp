@@ -7,6 +7,7 @@
 #include "Engine/LocalPlayer.h"
 #include "InputAction.h"
 #include "TTStoryDirector.h"
+#include "TTVehicle.h"
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
@@ -176,6 +177,32 @@ bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Params)
 	if (Params.Event == IE_Pressed && (Params.Key == EKeys::Escape || Params.Key == EKeys::P || Params.Key == EKeys::Gamepad_Special_Right))
 	{
 		Menu.Open(ETTScreen::Pause);
+		return true;
+	}
+	if (Params.Event == IE_Pressed && (Params.Key == EKeys::C || Params.Key == EKeys::I || Params.Key == EKeys::Gamepad_Special_Left))
+	{
+		ATTGameMode* GM = ATTGameMode::Get(this);
+		if (GM && GM->Story && GM->Story->CanChange())
+		{
+			Menu.Open(ETTScreen::Things);
+		}
+		else if (GM && GM->Story && GM->Story->HasStarted() && Cast<ATTVehicle>(GetPawn()))
+		{
+			GM->ShowMessage(TEXT("GET OUT OF THE CAR TO CHANGE CLOTHES"), 2.f, FLinearColor(0.93f, 0.72f, 1.f));
+		}
+		return true;
+	}
+	if (Params.Event == IE_Pressed && (Params.Key == EKeys::V || Params.Key == EKeys::Gamepad_RightThumbstick))
+	{
+		ATTGameMode* GM = ATTGameMode::Get(this);
+		if (Menu.MayTakePhoto())
+		{
+			Menu.Open(ETTScreen::Photo);
+		}
+		else if (GM && GM->Story && GM->Story->HasStarted() && Cast<ATTVehicle>(GetPawn()))
+		{
+			GM->ShowMessage(TEXT("GET OUT OF THE CAR TO TAKE A PHOTO"), 2.f, FLinearColor(1.f, 0.77f, 0.42f));
+		}
 		return true;
 	}
 	if (Params.Event == IE_Pressed && (Params.Key == EKeys::T || Params.Key == EKeys::Gamepad_DPad_Right))

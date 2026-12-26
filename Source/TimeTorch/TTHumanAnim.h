@@ -6,6 +6,7 @@
 #include "TTHumanAnim.generated.h"
 
 class UAnimSequence;
+namespace TTPhoto { struct Arm; }
 
 /** Something the body does once, on top of standing and walking. */
 enum class ETTAction : uint8
@@ -38,6 +39,12 @@ struct FTTHumanPose
 	/** How far the ground under each foot is above (+) or below (-) the place where the animation puts it, in cm. */
 	float FootLeft = 0.f;
 	float FootRight = 0.f;
+	/** For a photo (TTPhotoLogic.h): where the left and the right hand go; null = as the animation has it. */
+	const TTPhoto::Arm* Arms[2] = {nullptr, nullptr};
+	/** The head leans to its right side and turns to its right, in degrees. */
+	float HeadTilt = 0.f;
+	float HeadTurn = 0.f;
+	float HeadLift = 0.f;
 };
 
 /** One locomotion set: idle, then walk and jog in four directions (forward, back, left, right). */
@@ -82,9 +89,14 @@ struct FTTHumanAnimProxy : public FAnimInstanceProxy
 	float AimAlpha = 0.f;
 	float FootLeft = 0.f;
 	float FootRight = 0.f;
+	const TTPhoto::Arm* Arms[2] = {nullptr, nullptr};
+	float HeadTilt = 0.f;
+	float HeadTurn = 0.f;
+	float HeadLift = 0.f;
 
 private:
 	void PlantFeet(FPoseContext& Output) const;
+	void PlaceArms(FPoseContext& Output) const;
 };
 
 /** Code-driven animation: walk / run by speed and direction, aiming, falling, being knocked down and getting up. */
@@ -103,6 +115,10 @@ public:
 	void Play(ETTAction Action, float Seconds = 0.f);
 	/** Share of the upper body that a reload or a strike has right now, 0..1. */
 	float GetUpperWeight() const { return UpperWeight; }
+	/** False while the body lies or gets up. */
+	bool IsUpright() const { return DownTime <= 0.f; }
+	/** At once, for somebody who starts anew at another place. */
+	void StandUp() { DownTime = DownAlpha = 0.f; Pose.bDown = false; }
 	bool IsFlinching() const { return Adds[0].Sequence != nullptr; }
 
 protected:
@@ -112,6 +128,8 @@ protected:
 
 private:
 	friend struct FTTHumanAnimProxy;
+	/** Finds all movements. Done once for the class: a crowd takes them from there. */
+	void Load();
 	void Advance(float DeltaSeconds, FTTHumanAnimProxy& Proxy);
 
 	UPROPERTY(Transient)

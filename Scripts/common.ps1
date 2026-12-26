@@ -1,6 +1,7 @@
 # Shared helpers (dot-source this file).
 
 # Finds an installed engine: the -EngineDir argument, then the launcher's install list or registry entry, then the default folders.
+# The version named in TimeTorch.uproject comes first.
 function Resolve-UnrealEngine([string]$EngineDir) {
     $Candidates = @()
     if ($EngineDir) {
@@ -21,8 +22,15 @@ function Resolve-UnrealEngine([string]$EngineDir) {
         $Candidates += @(Get-ChildItem 'C:\Program Files\Epic Games', (Join-Path $env:USERPROFILE 'Epic Games') -Directory -Filter 'UE_5.*' -ErrorAction SilentlyContinue |
             Sort-Object { [version]($_.Name -replace '^UE_', '') } -Descending | ForEach-Object { $_.FullName })
     }
-    foreach ($C in $Candidates) {
-        if (Test-Path (Join-Path $C 'Engine\Build\BatchFiles\Build.bat')) { return $C }
+    $Found = @($Candidates | Where-Object { Test-Path (Join-Path $_ 'Engine\Build\BatchFiles\Build.bat') })
+    if ($EngineDir -and $Found) { return $Found[0] }
+    $Wanted = (Get-Content (Join-Path $PSScriptRoot '..\TimeTorch.uproject') -Raw | ConvertFrom-Json).EngineAssociation
+    foreach ($C in $Found) {
+        if ((Get-EngineBranch $C) -eq "UE$Wanted") { return $C }
+    }
+    if ($Found) {
+        Write-Warning "Unreal Engine $Wanted is not installed. Using $(Get-EngineBranch $Found[0]) in $($Found[0])."
+        return $Found[0]
     }
     throw "Unreal Engine not found ($($Candidates -join ', ')). Install it from the Epic Games Launcher or pass -EngineDir."
 }

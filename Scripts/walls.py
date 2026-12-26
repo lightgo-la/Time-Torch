@@ -1,4 +1,5 @@
-"""Surfaces of the maze walls, one for each of the five tiers, made with ElevenLabs Image before the build.
+"""Surfaces of the maze walls, one for each of the five tiers. Those in the game are calculated by Scripts/walls_drawn.py;
+pictures of ElevenLabs Image can take their place.
 
     python Scripts/walls.py              prepares the surfaces: Textures/ for Windows, site/play/wall/ for the browser
     python Scripts/walls.py --ask        shows which pictures are missing and what to ask for

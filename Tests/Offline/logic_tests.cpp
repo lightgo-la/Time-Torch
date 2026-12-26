@@ -5,6 +5,7 @@
 #include "../../Source/TimeTorch/TTQuestLogic.h"
 #include "../../Source/TimeTorch/TTHeroLogic.h"
 #include "../../Source/TimeTorch/TTWardrobeLogic.h"
+#include "../../Source/TimeTorch/TTPhotoLogic.h"
 #include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
@@ -949,6 +950,22 @@ static void TestWardrobe()
 	}
 	CHECK((NextItem(Owned, Owned, 7u) == 7), "all are owned: any");
 	CHECK((NextItem(0u, Owned & ~8u, 12345u) == 3), "not one that already lies somewhere");
+	// The character window: every item is in exactly one row, and choosing it twice takes it off again.
+	unsigned Shown = 0;
+	for (const int Slot : ThingSlots())
+	{
+		CHECK((IsThing(Slot)), "only things in the character window");
+		int Tiles = 0;
+		for (int C = 1; C < static_cast<int>(Choices(Slot).size()); ++C)
+		{
+			if (!(PlaceOf(Choices(Slot)[C].A).Slot == Slot && PlaceOf(Choices(Slot)[C].A).Choice == C)) continue;
+			++Tiles;
+			Shown |= 1u << Choices(Slot)[C].A;
+			CHECK((Toggled(0, C) == C && Toggled(C, C) == 0 && Toggled(C, C + 1) == C + 1), "on, off, another one");
+		}
+		CHECK((Tiles >= 3 && Tiles <= 4), "the page has four columns");
+	}
+	CHECK((CountFound(Shown) == ItemCount && CountFound(0u) == 0 && CountFound(5u) == 2), "every item has a tile");
 	std::vector<int> Look(SlotCount, 0);
 	CHECK((SlotToEmpty(Look, -1) == -1 && SlotToEmpty(Look, Neck) == -1), "nothing to take off");
 	Look[Cap] = 2;
@@ -1026,6 +1043,50 @@ static void TestShare()
 		CHECK((L.find(Encode(T)) != std::string::npos) == (S.TextKey != nullptr), "the text, where the network takes one");
 	}
 	CHECK(MayPost(TTStory::Audience::OldEnough) && !MayPost(TTStory::Audience::Unknown), "networks only for who is old enough");
+}
+
+static void TestPhoto()
+{
+	using namespace TTPhoto;
+	std::set<std::string> Names;
+	for (int P = 0; P < PoseCount; ++P)
+	{
+		Names.insert(Poses[P].Name);
+		for (int V = 0; V < ViewCount; ++V)
+		{
+			for (int Left = 0; Left < 2; ++Left)
+			{
+				const Arm& A = ArmFor(P, V, Left == 1);
+				const double Long = std::sqrt(A.Ahead * A.Ahead + A.Out * A.Out + A.Up * A.Up);
+				CHECK(Long < 0.536 && (!IsUsed(A) || Long > 0.2), "the hand is within reach of the arm");
+				CHECK(!IsUsed(A) || A.ElbowAhead != 0 || A.ElbowOut != 0 || A.ElbowUp != 0, "the elbow points somewhere");
+			}
+			CHECK((&ArmFor(P, V, true) == &HoldsCamera) + (&ArmFor(P, V, false) == &HoldsCamera) == (V == Selfie), "one hand holds the camera of a selfie");
+			CHECK((&ArmFor(P, V, true) == &LiftsTorch) == (Poses[P].bTorch && V != Selfie) && &ArmFor(P, V, false) != &LiftsTorch, "the torch is beside the head where there is room");
+			for (int K = 0; K < 4; ++K)
+			{
+				const bool bExplorer = K & 1, bRoyale = K & 2;
+				CHECK(!IsAllowed(P, V, bExplorer, bRoyale) || (!(Poses[P].bTorch && bRoyale) && !(Poses[P].bWeapon && bExplorer)), "no torch in a match, no weapon for explorers");
+				const int Kept = NextPose(P, 0, V, bExplorer, bRoyale);
+				CHECK(IsAllowed(Kept, V, bExplorer, bRoyale) && (Kept == P) == IsAllowed(P, V, bExplorer, bRoyale), "a pose stays unless this view cannot have it");
+				if (Kept == P) CHECK(NextPose(NextPose(P, 1, V, bExplorer, bRoyale), -1, V, bExplorer, bRoyale) == P, "there and back");
+			}
+		}
+	}
+	CHECK((int)Names.size() == PoseCount, "every pose has a name of its own");
+	Moment M;
+	M.Vault = 3; M.Level = 5;
+	CHECK(Title(M) == "VAULT 3: ON THE WAY" && Under(M) == "NORMAL 1", Title(M).c_str());
+	M.bInMaze = M.bCoin = true;
+	CHECK(Title(M) == "VAULT 3: THE COIN IS MINE", Title(M).c_str());
+	M.bSecured = true; M.Rank = (int)TTStory::Rank::S; M.Points = 2350;
+	CHECK(Title(M) == "VAULT 3 SECURED: RANK S" && Under(M) == "NORMAL 1, 2350 points", Under(M).c_str());
+	M.bRoyale = true; M.Alive = 7; M.Crowd = 500;
+	CHECK(Title(M) == "STILL STANDING: 7 RIVALS LEFT" && Under(M) == "NORMAL 1, battle royale with 500 rivals", Under(M).c_str());
+	CHECK(Words(M).size() + 80 <= 280 && Words(M).find("#TimeTorch") != std::string::npos, "fits into one post, with the link");
+	M.bWon = true;
+	CHECK(Title(M) == "THE LAST ONE STANDING", Title(M).c_str());
+	CHECK(Date(2026, 12, 26, 9, 5) == "26 December 2026, 09:05", Date(2026, 12, 26, 9, 5).c_str());
 }
 
 static void TestZombies()
@@ -1139,6 +1200,7 @@ int main()
 	TestHero();
 	TestWardrobe();
 	TestShare();
+	TestPhoto();
 	TestZombies();
 	TestRoyale();
 	TestSteering();

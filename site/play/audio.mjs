@@ -45,6 +45,20 @@ export class Sound {
     }
     if (play) this.context.resume().catch(() => {}); else this.pause();
   }
+  /** The curtain of a camera opens and closes. */
+  shutter() {
+    const c = this.small;
+    if (!c || !this.volume) return;
+    for (const [at, high, loud] of [[0.005, 3400, 1], [0.075, 2300, 0.8]]) {
+      const n = Math.round(c.sampleRate * 0.035), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0), s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+      for (let k = 0; k < n; ++k) d[k] = (Math.random() * 2 - 1) * Math.exp(-k / n * 6);
+      s.buffer = b;
+      f.type = 'bandpass'; f.frequency.value = high; f.Q.value = 1.1;
+      g.gain.value = 0.5 * loud * this.volume ** 2;
+      s.connect(f).connect(g).connect(c.destination);
+      s.start(c.currentTime + at);
+    }
+  }
   /** The menus have a context of their own, so that a click does not wake the siren and the engine behind them. */
   click() {
     const Context = window.AudioContext || window.webkitAudioContext;

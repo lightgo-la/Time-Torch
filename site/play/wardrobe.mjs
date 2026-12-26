@@ -5,6 +5,12 @@ export const FACE = 0, HAIR = 1, SKIN = 2, OUTFIT = 3, TOP = 4, TROUSERS = 5, CA
 const NOTHING = 0, VAULTS = 1, RANK = 2, PLACE = 3, FOUND = 4;
 /** The wardrobe has two pages: the body and its clothes, and things to put on. */
 export const isThing = s => s === CAP || s > GUNS;
+/** The rows of the character window, from head to foot. */
+export const THINGS = [CAP, GLASSES, NECK, BACK, VEST, GLOVES, SHOES];
+/** Its tiles: everything that lies around, sorted by the place on the body. */
+export const tiles = () => THINGS.flatMap(slot => WARDROBE[slot].choices.flatMap((c, choice) => c.need[0] === FOUND ? [{slot, choice, id: c.need[1]}] : []));
+/** Choosing a thing puts it on, choosing it again takes it off. */
+export const toggled = (at, choice) => at === choice ? 0 : choice;
 /** This edition has one face for each body. Without weapons there is nothing to paint. */
 export const slots = explorer => WARDROBE.map((_, s) => s).filter(s => s !== FACE && !(explorer && s === GUNS));
 
@@ -23,6 +29,8 @@ export function nextChoice(slot, at, by, explorer) {
   return at;
 }
 /** Names of what became open between two moments. */
+/** What a result opens. progress() tells what the player has reached, change() notes the result. */
+export const opened = (progress, change) => { const before = progress(); change(); return earned(before, progress()); };
 export const earned = (before, after) => WARDROBE.flatMap((w, s) => w.choices.filter(c => !isOpen(c, before) && isOpen(c, after)).map(c => c.name + (s === GUNS ? ' WEAPONS' : '')));
 /** A choice for each slot; what is unknown or not earned becomes the first one. */
 export const checkLook = (look, progress) => WARDROBE.map((w, s) => { const c = Array.isArray(look) && Number.isInteger(look[s]) ? w.choices[look[s]] : null; return c && isOpen(c, progress) ? look[s] : 0; });

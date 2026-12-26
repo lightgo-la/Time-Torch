@@ -97,4 +97,7 @@ private:
 	TArray<FVector> Towers;
 	FLayers L;
 	bool bBuilt = false;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> SignMaterial;
 };

@@ -307,7 +307,7 @@ const inFrame = (f, x, y, z) => [f[0] * x + f[3] * y + f[6] * z + f[9], f[1] * x
 /**
  * The frames of all bones in the frame of the figure, and where the weapon is.
  * o: speed, walked (metres), aim, out (how far the weapon is held to the right), pitch, gun (-1 none), kick (1 to 0 after a shot), torch, time, still (seconds of standing), panic,
- * load (0 to 1 while reloading), flinch (1 to 0 after a hit)
+ * load (0 to 1 while reloading), flinch (1 to 0 after a hit), arms (for a photo: left and right as in PHOTO, or null), tilt (the head leans to its right side)
  */
 export function pose(o) {
   const run = smooth(2.6, 6.2, o.speed), go = smooth(0.05, 1.5, o.speed), phase = o.walked * 2 * Math.PI / (1.5 + run * 1.15), breath = Math.sin((o.time || 0) * 1.7) * (1 - go), aim = o.aim ? 1 : 0;
@@ -318,6 +318,7 @@ export function pose(o) {
   chest[11] += breath * 0.003;
   const neck = inFrame(chest, 0, 0, J.neck[2] - J.chest[2]), look = o.aim ? clamp(-(o.pitch || 0), -0.6, 0.6) : lean * 0.25 + (o.nod || 0);
   const head = turned((aim ? 0.04 : twist * 0.2) + (o.turn || 0), look, inFrame(chest, 0.01, 0, J.head[2] - J.chest[2]));
+  if (o.tilt) for (let k = 0, c = Math.cos(o.tilt), s = Math.sin(o.tilt); k < 3; ++k) { const y = head[3 + k], z = head[6 + k]; head[3 + k] = y * c - z * s; head[6 + k] = z * c + y * s; }
   const out = [pelvis, chest, head], tips = {};
   for (const s of [-1, 1]) {
     const leg = phase + (s > 0 ? 0 : Math.PI), reach = (0.29 + 0.24 * run) * go, lift = Math.max(0, Math.cos(leg)) * (0.09 + 0.30 * run) * go, stand = aim && go < 0.3 ? -s * 0.15 : 0;
@@ -363,7 +364,15 @@ export function pose(o) {
     tips[s] = [tips[s][0], joint(tips[s][0], w, 0.28, 0.258, [0, s * 0.4, -1]), w];
   }
   if (o.phone) { const w = [0.10, 0.15, 1.56 + bob]; tips[1] = [tips[1][0], joint(tips[1][0], w, 0.28, 0.258, [0.5, 0.25, -1]), w]; }
-  for (const s of [-1, 1]) { const [a, b, c] = tips[s], f = boneFrame(b, c); out.push(boneFrame(a, b), f, [...f.slice(0, 9), ...c]); }
+  const twists = {};
+  if (o.arms) for (const s of [-1, 1]) {
+    const m = o.arms[s < 0 ? 0 : 1];
+    if (!m) continue;
+    const a = tips[s][0], w = [a[0] + m[0], a[1] + s * m[1], a[2] + m[2]];
+    tips[s] = [a, joint(a, w, 0.28, 0.258, [m[3], s * m[4], m[5]]), w];
+    twists[s] = s * m[6] * Math.PI / 180;
+  }
+  for (const s of [-1, 1]) { const [a, b, c] = tips[s], f = boneFrame(b, c); if (twists[s]) for (let k = 0, p = Math.cos(twists[s]), q = Math.sin(twists[s]); k < 3; ++k) { const x = f[k], y = f[3 + k]; f[k] = x * p + y * q; f[3 + k] = y * p - x * q; } out.push(boneFrame(a, b), f, [...f.slice(0, 9), ...c]); }
   return {bones: out, gun, left: tips[-1][2], right: tips[1][2], head, chest};
 }
 

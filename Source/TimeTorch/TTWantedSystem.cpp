@@ -156,9 +156,13 @@ void ATTWantedSystem::Clear(bool bAnnounce)
 	}
 	for (const TWeakObjectPtr<ATTVehicle>& W : PoliceCars)
 	{
-		if (W.IsValid() && W->HasAIDriver())
+		if (W.IsValid())
 		{
-			W->SetDriveMode(ETTDriveMode::Patrol);
+			W->bOfficerDeployed = false; // the next chase brings somebody again
+			if (W->HasAIDriver())
+			{
+				W->SetDriveMode(ETTDriveMode::Patrol);
+			}
 		}
 	}
 	if (bAnnounce && bHadLevel)
@@ -400,11 +404,18 @@ void ATTWantedSystem::MaintainForce(float DeltaSeconds)
 				return;
 			}
 		}
+		int32 Driving = 0;
+		for (const TWeakObjectPtr<ATTVehicle>& W : PoliceCars)
+		{
+			Driving += W.IsValid() && W->HasAIDriver() ? 1 : 0;
+		}
 		for (int32 K = PoliceCars.Num() - 1; K >= 0 && PoliceCars.Num() > CarTarget; --K)
 		{
+			// An empty one goes first or last, but it does not take the place of one that drives.
 			ATTVehicle* Car = PoliceCars[K].Get();
-			if (Car && !Car->HasPlayerDriver() && FVector::Dist2D(Car->GetActorLocation(), P) > 6000.f)
+			if (Car && !Car->HasPlayerDriver() && (!Car->HasAIDriver() || Driving > CarTarget) && FVector::Dist2D(Car->GetActorLocation(), P) > 6000.f && !GM->Traffic->CanPlayerSee(Car->GetActorLocation()))
 			{
+				Driving -= Car->HasAIDriver() ? 1 : 0;
 				Car->Destroy();
 				PoliceCars.RemoveAtSwap(K);
 			}

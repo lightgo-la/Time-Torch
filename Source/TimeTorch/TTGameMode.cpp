@@ -111,7 +111,7 @@ void ATTGameMode::ShowMessage(const FString& Text, float Seconds, const FLinearC
 {
 	MessageText = Text;
 	MessageColor = Color;
-	MessageStart = GetWorld()->GetTimeSeconds();
+	MessageStart = GetWorld()->GetAudioTimeSeconds(); // not slowed down by the torch, but it stops in the menu
 	MessageDuration = FMath::Max(0.1f, Seconds);
 }
 
@@ -121,7 +121,7 @@ float ATTGameMode::GetMessageAlpha() const
 	{
 		return 0.f;
 	}
-	const float Age = GetWorld()->GetTimeSeconds() - MessageStart;
+	const float Age = static_cast<float>(GetWorld()->GetAudioTimeSeconds() - MessageStart);
 	if (Age >= MessageDuration)
 	{
 		return 0.f;

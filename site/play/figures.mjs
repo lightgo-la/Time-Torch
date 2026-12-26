@@ -120,6 +120,7 @@ const KINDS = ['woman', 'man', 'machine'];
 export class Crowd {
   constructor() { this.data = new Float32Array(ROW * 4 * ROWS); this.list = []; this.groups = []; this.n = 0; }
   clear() { this.list.length = 0; }
+  get full() { return this.list.length >= ROWS; }
   /** colors: six times four numbers, see BODY_FS. far: the simple mesh is enough. */
   add(kind, far, place, bones, colors) { if (this.list.length < ROWS) this.list.push({key: KINDS.indexOf(kind) * 2 + (far ? 1 : 0), place, bones, colors}); }
   finish() {

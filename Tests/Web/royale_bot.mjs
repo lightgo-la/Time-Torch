@@ -3,8 +3,15 @@ import {Game} from '../../site/play/game.mjs';
 import {cornerLine, nearestLine} from '../../site/play/royale.mjs';
 import {CX} from '../../site/play/city.mjs';
 
+/** The same numbers in every run, so that a test never fails by bad luck. */
+const dice = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+export function playRoyale(match) {
+  const random = Math.random;
+  Math.random = dice(match.seed * 1000 + match.level * 31 + match.rivals);
+  try { return play(match); } finally { Math.random = random; }
+}
 /** skill 0 to 1: how fast and how well it aims. Returns {game, events, seconds}. */
-export function playRoyale({level, rivals, seed, skill = 0.6, limit = 900, each = null}) {
+function play({level, rivals, seed, skill = 0.6, limit = 900, each = null}) {
   const game = new Game({level, rivals, seed, place: 'city', lesson: 99}), p = game.player, events = [], dt = 1 / 40, at = k => cornerLine(k) / 100;
   const input = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1};
   let i = nearestLine((p.x - CX) * 100), j = nearestLine(p.y * 100), foe = null, since = 0, wait = 0, off = [0, 0];

@@ -24,7 +24,16 @@ $Games = foreach ($Level in $Levels) {
         '-ExecCmds="Automation RunTests TimeTorch.Balance; Quit"', "-abslog=`"$Log`"")
     [pscustomobject]@{ Log = $Log; Process = Start-Process (Join-Path $EngineDir 'Engine\Binaries\Win64\UnrealEditor.exe') -ArgumentList $GameArgs -PassThru }
 }
-foreach ($Game in $Games) {
-    if (-not $Game.Process.WaitForExit(7200000)) { Stop-Process -Id $Game.Process.Id -Force; throw "The balance test did not finish within two hours. See $($Game.Log)" }
-    Select-String -Path $Game.Log -Pattern 'BALANCE .*' | Where-Object { $_.Line -notmatch '\[log\]' } | ForEach-Object { Write-Host $_.Matches[0].Value }
+$Bad = @()
+try {
+    foreach ($Game in $Games) {
+        if (-not $Game.Process.WaitForExit(7200000)) { throw "The balance test did not finish within two hours. See $($Game.Log)" }
+        Select-String -Path $Game.Log -Pattern 'BALANCE .*' | Where-Object { $_.Line -notmatch '\[log\]' } | ForEach-Object { Write-Host $_.Matches[0].Value }
+        # A level nobody can clear, or a game that never came to its result.
+        if (-not (Select-String -Path $Game.Log -Pattern 'Test Completed\. Result=\{Success\}.*TimeTorch\.Balance' -Quiet)) { $Bad += $Game.Log }
+    }
 }
+finally {
+    $Games | Where-Object { -not $_.Process.HasExited } | ForEach-Object { Stop-Process -Id $_.Process.Id -Force }
+}
+if ($Bad) { throw "Balance test failed. See $($Bad -join ', ')" }

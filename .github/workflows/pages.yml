@@ -1,4 +1,4 @@
-# Publishes the folder site/ as the website of the game.
+# Publishes the folder site/ as the website of the game, if all checks of rules.yml pass.
 name: website
 on:
   push:
@@ -12,7 +12,12 @@ permissions:
 concurrency:
   group: pages
 jobs:
+  rules:
+    uses: ./.github/workflows/rules.yml
+    permissions:
+      contents: read
   deploy:
+    needs: rules
     runs-on: ubuntu-latest
     environment:
       name: github-pages

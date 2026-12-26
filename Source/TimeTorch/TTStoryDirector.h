@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TTPhotoLogic.h"
 #include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
 #include "TTWardrobeLogic.h"
@@ -12,6 +13,7 @@ class ATTGameMode;
 class ATTPlayerCharacter;
 class UAudioComponent;
 class UTTProfile;
+struct FTTPhoto;
 
 /** What the result card shows after a vault. */
 struct FTTResult
@@ -77,6 +79,8 @@ public:
 	bool HasStarted() const { return bStarted; }
 	/** Age group or explorer mode changed: repopulates the maze and (dis)arms the player. */
 	void ApplyMode();
+	/** The menu closes: only when something else was chosen, because a run begins anew. */
+	void ApplyModeIfChanged();
 	/** Volume, frame rate and the other values of the profile. */
 	void ApplySettings();
 	/** Shows the player as chosen in the menu. */
@@ -145,6 +149,16 @@ public:
 	void PutOn(int32 Item);
 	/** Takes the last item off and puts it on the ground. False = there is none. */
 	bool PutDown();
+	/** The same with one of the items the player owns, worn or not. */
+	bool PutDown(int32 Item);
+	/** On foot and awake: only then can something be put on the ground, and the player be seen. */
+	bool CanChange() const;
+	/** The character window: puts a choice on, or takes the place empty with 0. */
+	void Wear(int32 Slot, int32 Choice);
+	/** While the game waits, the player turns to the camera; bBack shows what is worn on the back. */
+	void FrameHero(bool bOn, bool bBack, const FTTPhoto* Photo = nullptr);
+	/** What the picture would show right now, for the words on it. */
+	TTPhoto::Moment GetMoment() const;
 	/** Something the player does not have yet and that does not lie anywhere. */
 	int32 ChooseItem() const;
 	/** One machine in a few carries one. */
@@ -155,6 +169,21 @@ private:
 	TArray<TWeakObjectPtr<class ATTPickup>> InStreets;
 	float ClothesIn = 0.f;
 	int32 LastPutOn = -1;
+	/** So that several things put down in a row do not lie in each other. */
+	int32 LaidDown = 0;
+	void MakeTitleCamera();
+	/** The whole body in the middle of what the menu leaves free. Yaw: from the player to the camera; Room: how far that can be. */
+	void AimAtHero(const FVector& Body, float Yaw, float Room);
+	/** How far the camera can go back from the eyes of the player, at most Most. */
+	float RoomTo(float Yaw, float Most) const;
+	void AimPhoto(const FTTPhoto& Photo, float Yaw);
+	bool bFramed = false;
+	FRotator FacedBefore = FRotator::ZeroRotator;
+	float FrameYaw = 0.f;
+	float FrameRoom = 0.f;
+	TWeakObjectPtr<AActor> ViewBefore;
+	UPROPERTY(Transient)
+	TObjectPtr<class UPointLightComponent> HeroLight;
 	void NoteEarned(const TTWardrobe::Progress& Before);
 	void UpdateRadio(float RealSeconds);
 	void UpdateTorch(float RealSeconds);
@@ -184,6 +213,9 @@ private:
 	ATTGameMode* GameMode() const;
 
 	bool bStarted = false;
+	/** Heist 0, explorer 1, zombies 2, battle royale 3: what the profile says, and what runs right now. */
+	int32 ChosenMode() const;
+	int32 AppliedMode = 0;
 	float TitleTime = 0.f;
 	TArray<float> TitleHeights; // of the title camera, one per degree: always above the roofs it passes
 	void FindTitleHeights();

@@ -5,6 +5,8 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -105,7 +107,7 @@ std::string FTTResult::ShareWords() const
 
 int32 ATTStoryDirector::GetVault() const { return Profile ? Profile->GetVault() : 1; }
 
-void ATTStoryDirector::ShowTitle()
+void ATTStoryDirector::MakeTitleCamera()
 {
 	if (!TitleCamera)
 	{
@@ -113,8 +115,94 @@ void ATTStoryDirector::ShowTitle()
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		TitleCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity, Params);
 		TitleCamera->GetCameraComponent()->SetConstraintAspectRatio(false);
-		TitleCamera->GetCameraComponent()->SetFieldOfView(62.f);
 	}
+}
+
+void ATTStoryDirector::AimAtHero(const FVector& Body, float Yaw, float Room)
+{
+	const ATTPlayerController* PC = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController());
+	const FTTMenu& Menu = PC->Menu;
+	const float Aspect = Menu.ViewSize.X / FMath::Max(1.0, Menu.ViewSize.Y), Distance = FMath::Clamp(Room - 10.f, 130.f, 290.f);
+	// The camera turns away from the player instead of moving aside: next to it there may be a wall.
+	float Turn = 0.f, High = 0.f;
+	for (int32 K = 0; K < 4; ++K)
+	{
+		High = FMath::Min(108.f / (Distance * FMath::Cos(Turn)), 0.6f);
+		Turn = FMath::Atan(High * Aspect * FMath::Clamp(Menu.PanelShare, 0.f, 0.75f));
+	}
+	// From above the highest hat down to the shoes, or as far down as the place allows.
+	const float Middle = 116.f - Distance * FMath::Cos(Turn) * High;
+	const FVector From = FRotator(0.f, Yaw, 0.f).Vector();
+	TitleCamera->SetActorLocationAndRotation(Body + From * Distance + FVector(0.f, 0.f, Middle), FRotator(0.f, Yaw + 180.f - FMath::RadiansToDegrees(Turn), 0.f));
+	TitleCamera->GetCameraComponent()->SetFieldOfView(2.f * FMath::RadiansToDegrees(FMath::Atan(High * Aspect)));
+}
+
+float ATTStoryDirector::RoomTo(float Yaw, float Most) const
+{
+	const ATTPlayerCharacter* Player = GameMode()->GetPlayerCharacter();
+	const FVector Eye = Player->GetActorLocation() + FVector(0.f, 0.f, 22.f);
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTFrame), false, Player);
+	return GetWorld()->SweepSingleByChannel(Hit, Eye, Eye + FRotator(0.f, Yaw, 0.f).Vector() * Most, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(22.f), Params) ? Hit.Distance : Most;
+}
+
+void ATTStoryDirector::AimPhoto(const FTTPhoto& Photo, float Yaw)
+{
+	const ATTPlayerCharacter* Player = GameMode()->GetPlayerCharacter();
+	const FVector Body = Player->GetActorLocation();
+	if (Photo.View == TTPhoto::Body)
+	{
+		AimAtHero(Body, Yaw, RoomTo(Yaw, 300.f));
+		HeroLight->SetIntensity(1400.f);
+		return;
+	}
+	const FTTMenu& Menu = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController())->Menu;
+	const float Aspect = Menu.ViewSize.X / FMath::Max(1.0, Menu.ViewSize.Y), Half = FMath::Tan(FMath::DegreesToRadians(25.f)) * Aspect;
+	const float Turn = FMath::RadiansToDegrees(FMath::Atan(Half * FMath::Clamp(Menu.PanelShare, 0.f, 0.75f)));
+	const bool bSelfie = Photo.View == TTPhoto::Selfie;
+	const float Far = bSelfie ? FMath::Min(72.f, RoomTo(Yaw, 120.f) - 10.f) : FMath::Max(140.f, RoomTo(Yaw, 680.f) - 30.f);
+	const FVector Ground = Body - FVector(0.f, 0.f, Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	TitleCamera->SetActorLocationAndRotation(Ground + FRotator(0.f, Yaw, 0.f).Vector() * Far + FVector(0.f, 0.f, bSelfie ? 177.f : 150.f), FRotator(bSelfie ? -5.7f : 2.9f, Yaw + 180.f - Turn, 0.f));
+	TitleCamera->GetCameraComponent()->SetFieldOfView(2.f * FMath::RadiansToDegrees(FMath::Atan(Half)));
+	// As bright on the face from every distance.
+	HeroLight->SetIntensity(1400.f * FMath::Square(FMath::Clamp(Far, 60.f, 300.f) / 290.f));
+}
+
+TTPhoto::Moment ATTStoryDirector::GetMoment() const
+{
+	const ATTGameMode* GM = GameMode();
+	const ATTMazeMission* Mission = GM->Mission;
+	const FTTResult* Shown = GetResult();
+	TTPhoto::Moment M;
+	M.Vault = GetVault();
+	M.Level = Mission ? Mission->GetLevel() : Profile->Level;
+	M.bInMaze = Mission && Mission->IsInMaze(GM->GetPlayerCharacter()->GetActorLocation());
+	M.bCoin = Mission && Mission->GetState() == ETTMissionState::Escaping;
+	M.bZombies = IsZombies();
+	M.bExplorer = IsExplorer();
+	if (Shown && !Shown->bRoyale && !IsRoyale())
+	{
+		M.bSecured = true;
+		M.Vault = Shown->Vault;
+		M.Level = Shown->Level;
+		M.Rank = static_cast<int>(Shown->Rank);
+		M.Points = Shown->Score;
+	}
+	if (IsRoyale() && GM->Royale)
+	{
+		const TTRoyale::Match& Match = GM->Royale->GetMatch();
+		M.bRoyale = true;
+		M.Level = Match.Level;
+		M.Alive = Match.Alive;
+		M.Crowd = Match.Crowd;
+		M.bWon = GM->Royale->IsOver() && Result.bRoyale && Result.Place == 1;
+	}
+	return M;
+}
+
+void ATTStoryDirector::ShowTitle()
+{
+	MakeTitleCamera();
 	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
 	{
 		PC->SetViewTarget(TitleCamera);
@@ -149,8 +237,22 @@ void ATTStoryDirector::StartGame()
 	StartLesson(Profile->bTutorialDone ? TTStory::Lesson::Done : TTStory::Lesson::Look);
 }
 
+int32 ATTStoryDirector::ChosenMode() const
+{
+	return Profile->IsExplorer() ? 1 : Profile->IsZombies() ? 2 : Profile->IsRoyale() ? 3 : 0;
+}
+
+void ATTStoryDirector::ApplyModeIfChanged()
+{
+	if (bStarted && ChosenMode() != AppliedMode)
+	{
+		ApplyMode();
+	}
+}
+
 void ATTStoryDirector::ApplyMode()
 {
+	AppliedMode = ChosenMode();
 	ATTGameMode* GM = GameMode();
 	if (!GM)
 	{
@@ -507,35 +609,138 @@ void ATTStoryDirector::PutOn(int32 Item)
 	if (GM)
 	{
 		const ATTPlayerController* PC = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController());
-		GM->ShowMessage(FString::Printf(TEXT("YOU PUT ON: %s     %s take it off"), UTF8_TO_TCHAR(TTWardrobe::Choices(Where.Slot)[Where.Choice].Name), PC && PC->IsUsingGamepad() ? TEXT("[D-pad left]") : TEXT("[G]")), 3.f, FLinearColor(0.93f, 0.72f, 1.f));
+		GM->ShowMessage(FString::Printf(TEXT("YOU PUT ON: %s     %s"), UTF8_TO_TCHAR(TTWardrobe::Choices(Where.Slot)[Where.Choice].Name), PC && PC->IsUsingGamepad() ? TEXT("[View] your things") : TEXT("[C] your things     [G] put it down")), 3.f, FLinearColor(0.93f, 0.72f, 1.f));
 	}
+}
+
+bool ATTStoryDirector::CanChange() const
+{
+	const ATTGameMode* GM = GameMode();
+	const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	return bStarted && Player && !Player->IsDead() && !Player->IsInVehicle() && !GM->IsPlayerRespawning();
+}
+
+void ATTStoryDirector::Wear(int32 Slot, int32 Choice)
+{
+	Profile->Look[Slot] = static_cast<uint8>(Choice);
+	LastPutOn = Choice > 0 ? Slot : -1;
+	ApplyHero();
+}
+
+void ATTStoryDirector::FrameHero(bool bOn, bool bBack, const FTTPhoto* Photo)
+{
+	const ATTGameMode* GM = GameMode();
+	APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	if (!PC || !PC->PlayerCameraManager || !Player || (!bFramed && (!bOn || !CanChange())))
+	{
+		return;
+	}
+	if (!bOn)
+	{
+		bFramed = false;
+		Player->SetPhotoPose(-1, 0);
+		Player->SetPosing(false);
+		Player->SetActorRotation(FacedBefore);
+		HeroLight->SetVisibility(false);
+		PC->SetViewTarget(ViewBefore.IsValid() && ViewBefore != TitleCamera ? ViewBefore.Get() : PC->GetPawn());
+	}
+	else
+	{
+		if (!bFramed)
+		{
+			bFramed = true;
+			MakeTitleCamera();
+			if (!HeroLight)
+			{
+				HeroLight = NewObject<UPointLightComponent>(TitleCamera);
+				HeroLight->SetupAttachment(TitleCamera->GetRootComponent());
+				HeroLight->SetRelativeLocation(FVector(20.f, 60.f, 60.f));
+				HeroLight->SetLightColor(FLinearColor(1.f, 0.9f, 0.78f));
+				HeroLight->SetAttenuationRadius(600.f);
+				HeroLight->SetIntensity(1400.f);
+				HeroLight->SetCastShadows(false);
+				HeroLight->RegisterComponent();
+			}
+			// A night in the city and the depth of a maze are too dark to choose clothes.
+			HeroLight->SetVisibility(IsZombies() || (GM->Mission && GM->Mission->IsInMaze(Player->GetActorLocation())));
+			FacedBefore = Player->GetActorRotation();
+			ViewBefore = PC->GetViewTarget();
+			// Where the player looks, unless a wall is in the way: then where there is the most room.
+			FrameRoom = 0.f;
+			for (const float Turn : {0.f, 25.f, -25.f, 50.f, -50.f, 75.f, -75.f, 100.f, -100.f, 125.f, -125.f, 150.f, -150.f, 180.f})
+			{
+				const float Yaw = FacedBefore.Yaw + Turn;
+				const float Room = RoomTo(Yaw, 300.f);
+				if (Room > FrameRoom + 10.f)
+				{
+					FrameRoom = Room;
+					FrameYaw = Yaw;
+				}
+				if (Room >= 290.f)
+				{
+					break;
+				}
+			}
+			Player->SetPosing(true);
+		}
+		Player->SetPhotoPose(Photo ? Photo->Pose : -1, Photo ? Photo->View : 0);
+		if (Photo)
+		{
+			const float Yaw = FrameYaw + Photo->Turn * 360.f / TTPhoto::Turns;
+			Player->SetActorRotation(FRotator(0.f, Yaw + static_cast<float>(TTPhoto::Poses[Photo->Pose].Turn), 0.f));
+			AimPhoto(*Photo, Yaw);
+		}
+		else
+		{
+			Player->SetActorRotation(FRotator(0.f, FrameYaw + (bBack ? 145.f : 0.f), 0.f));
+			AimAtHero(Player->GetActorLocation(), FrameYaw, FrameRoom);
+			HeroLight->SetIntensity(1400.f);
+		}
+		PC->SetViewTarget(TitleCamera);
+	}
+	// The cameras rest while the game waits.
+	PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+	PC->PlayerCameraManager->UpdateCamera(0.f);
 }
 
 bool ATTStoryDirector::PutDown()
 {
-	ATTGameMode* GM = GameMode();
-	ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
-	if (!bStarted || !Player || Player->IsDead() || Player->IsInVehicle())
+	if (!CanChange())
 	{
 		return false;
 	}
 	Profile->CheckLook();
 	const int32 Slot = TTWardrobe::SlotToEmpty(Profile->Look, LastPutOn);
-	if (Slot < 0)
+	return Slot >= 0 && PutDown(TTWardrobe::Choices(Slot)[Profile->Look[Slot]].A);
+}
+
+bool ATTStoryDirector::PutDown(int32 Item)
+{
+	ATTGameMode* GM = GameMode();
+	ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	if (!CanChange() || !(Profile->FoundItems >> Item & 1))
 	{
 		return false;
 	}
-	const TTWardrobe::Choice& C = TTWardrobe::Choices(Slot)[Profile->Look[Slot]];
-	Profile->Look[Slot] = 0;
+	const TTWardrobe::Place Where = TTWardrobe::PlaceOf(Item);
+	const TTWardrobe::Choice& C = TTWardrobe::Choices(Where.Slot)[Where.Choice];
+	if (Profile->GetLook(Where.Slot) == Where.Choice)
+	{
+		Profile->Look[Where.Slot] = 0;
+	}
 	Profile->FoundItems &= ~(1 << C.A);
 	LastPutOn = -1;
 	ApplyHero();
 	Profile->Save();
 	// In front of the feet, or right here when there is a wall.
-	const FVector Here = Player->GetActorLocation(), There = Here + Player->GetActorForwardVector() * 120.f;
+	// In the character window it lies beside and behind the player, not between the camera and the player.
+	static const float Fan[2][5] = {{0.f, 35.f, -35.f, 70.f, -70.f}, {110.f, -110.f, 145.f, -145.f, 180.f}};
+	const FVector Ahead = FRotator(0.f, (bFramed ? FrameYaw : Player->GetActorRotation().Yaw) + Fan[bFramed ? 1 : 0][LaidDown++ % 5], 0.f).Vector();
+	const FVector Here = Player->GetActorLocation(), There = Here + Ahead * 120.f;
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPutDown), false, Player);
-	const bool bWall = GetWorld()->LineTraceSingleByChannel(Hit, Here, There + Player->GetActorForwardVector() * 40.f, ECC_Visibility, Params);
+	const bool bWall = GetWorld()->LineTraceSingleByChannel(Hit, Here, There + Ahead * 40.f, ECC_Visibility, Params);
 	ATTPickup::SpawnClothes(GetWorld(), (bWall ? Here : There) - FVector(0.f, 0.f, 45.f), C.A, 0.f, true);
 	GM->ShowMessage(FString::Printf(TEXT("YOU PUT DOWN: %s"), UTF8_TO_TCHAR(C.Name)), 2.f, FLinearColor(0.93f, 0.72f, 1.f));
 	return true;
@@ -798,9 +1003,7 @@ void ATTStoryDirector::Tick(float DeltaSeconds)
 		if (Player && PC && (PC->Menu.GetScreen() == ETTScreen::Hero || PC->Menu.GetScreen() == ETTScreen::Wardrobe || PC->Menu.GetScreen() == ETTScreen::Things))
 		{
 			// Face to face with the player, who stands to the right of the menu. What is worn on the back is seen from behind.
-			const FVector From = Player->GetActorForwardVector().RotateAngleAxis(PC->Menu.ShowsBack() ? 145.f : 0.f, FVector::UpVector);
-			const FRotator View((-From).Rotation());
-			TitleCamera->SetActorLocationAndRotation(Player->GetActorLocation() + From * 270.f - View.RotateVector(FVector::RightVector) * 78.f + FVector(0.f, 0.f, 22.f), View);
+			AimAtHero(Player->GetActorLocation(), Player->GetActorRotation().Yaw + (PC->Menu.ShowsBack() ? 145.f : 0.f), 300.f);
 		}
 		else
 		{
@@ -810,6 +1013,7 @@ void ATTStoryDirector::Tick(float DeltaSeconds)
 			const FVector Eye(FMath::Cos(A) * TitleRadius, FMath::Sin(A) * TitleRadius,
 				FMath::Lerp(TitleHeights[Near % 360], TitleHeights[(Near + 1) % 360], Degrees - Near));
 			TitleCamera->SetActorLocationAndRotation(Eye, (FVector(0.f, 0.f, 3200.f) - Eye).Rotation());
+			TitleCamera->GetCameraComponent()->SetFieldOfView(62.f);
 		}
 	}
 	ResultLeft -= RealSeconds;

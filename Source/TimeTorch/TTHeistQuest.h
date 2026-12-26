@@ -43,7 +43,7 @@ public:
 	const TArray<TWeakObjectPtr<ATTRobber>>& GetMachines() const { return Machines; }
 	const TArray<TWeakObjectPtr<ATTPoliceOfficer>>& GetOfficers() const { return Officers; }
 
-	/** Who helps the police may shoot around the shop. */
+	/** Who helps the police may shoot around the shop, and a moment longer: nobody stops firing at once. */
 	bool Excuses(TTLogic::Crime Crime, const FVector& Where) const;
 
 protected:
@@ -58,6 +58,7 @@ private:
 	FVector Spot = FVector::ZeroVector;
 	FVector Along = FVector::ForwardVector; // the street
 	bool bFiring = false;
+	double ExcusedUntil = -1.0;
 	TArray<TWeakObjectPtr<ATTRobber>> Machines;
 	TArray<TWeakObjectPtr<ATTPoliceOfficer>> Officers;
 };

@@ -111,7 +111,7 @@ void ATTPedestrian::Panic(const FVector& Source, float Seconds)
 	}
 	FleeFrom = Source;
 	State = ETTPedState::Flee;
-	StateTime = FMath::Max(0.f, 8.f - Seconds);
+	StateTime = 8.f - Seconds; // below 0 for a long fright
 	SetTalking(1.f); // calls out
 	GetCharacterMovement()->MaxWalkSpeed = RunSpeed * FMath::FRandRange(0.85f, 1.1f);
 }
