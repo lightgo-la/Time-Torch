@@ -78,6 +78,8 @@ private:
 
 	std::vector<FState> States;
 	std::vector<std::vector<int32>> ByBlock;
+	/** The ways between the houses of each block. */
+	std::vector<TTHouse::Yard> Yards;
 	float LookTimer = 0.f, FillTimer = 0.f;
 	bool bTold = false;
 	/** What the things depend on: when it changes, the houses are filled anew. */

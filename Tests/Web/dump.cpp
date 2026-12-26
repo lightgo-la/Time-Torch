@@ -456,6 +456,32 @@ int main(int Argc, char** Argv)
 				Houses.Add(R.Next(R.Open[S % R.Open.size()].Inside(), R.Lie[S]));
 			}
 		}
+	// The ways between four houses that stand close together.
+	for (int I = 0; I < 12; ++I)
+	{
+		std::vector<TTHouse::House> Four(4);
+		for (int K = 0; K < 4; ++K)
+		{
+			Four[K].At = City::Vec2((K % 2) * (1900.0 + I * 7.0) - 3000.0, (K / 2) * (1890.0 - I * 5.0) + 1000.0);
+			Four[K].SizeX = 1700.0 - (K * 37 + I * 11) % 90;
+			Four[K].SizeY = 1720.0 - (K * 53 + I * 17) % 110;
+			Four[K].SignX = K % 2 ? 1 : -1;
+			Four[K].SignY = K / 2 ? 1 : -1;
+			Four[K].Pick = City::Hash(I, K, 1337);
+			Four[K].Floors = 4;
+		}
+		const TTHouse::Yard Yard(Four);
+		TTHouse::Room Room(Four[I % 4]);
+		for (int A = 0; A < 24; ++A)
+			for (int B = 0; B < 24; ++B)
+			{
+				const City::Vec2 From(-4150.0 + A * 180.0, -100.0 + (A * 7 % 24) * 173.0), To(-4150.0 + (B * 5 % 24) * 180.0, -100.0 + B * 173.0);
+				const TTHouse::Yard::Path Path = Yard.Way(From, To);
+				Houses.Add(Path.Next);
+				Houses.Add((uint32_t)std::floor(std::min(Path.Far, 1e6) + 0.5));
+				Houses.Add(Room.Next(From, Room.Lie[B % Room.Lie.size()], &Yard));
+			}
+	}
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
 	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H);

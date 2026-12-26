@@ -1,7 +1,7 @@
 // The houses while somebody plays: who is in which one, the way through the doors, doors that open, and things to find inside.
 // As in TTHouses.cpp; the rules are in houses.mjs. Metres.
 import {CX, HALF, PITCH, BLOCKS, blockOf, cityPlan} from './city.mjs';
-import {REFILL, Room, between, eyeShare, lootAt} from './houses.mjs';
+import {REFILL, Room, Yard, between, eyeShare, lootAt} from './houses.mjs';
 
 const NEAR = 45, FAR = 62; // things lie in the houses around the player
 let byBlock = null;
@@ -12,6 +12,12 @@ function lists() {
   return byBlock;
 }
 const roomOf = h => h.room || (h.room = new Room(h.plan));
+/** The ways between the houses around a place. */
+function yardAt(x, y) {
+  if (x < CX - HALF || x > CX + HALF || y < -HALF || y > HALF) return null;
+  const [i, j] = blockOf(x, y), list = lists()[i * BLOCKS + j];
+  return list.yard || (list.yard = new Yard(list.map(h => h.plan)));
+}
 
 export class Indoors {
   constructor(game) {
@@ -29,12 +35,12 @@ export class Indoors {
   }
   /** The next point on the way from one place to another, as a pair. */
   way(x0, y0, x1, y1) {
-    const from = this.at(x0, y0), to = this.at(x1, y1), next = (h, x, y) => { const p = roomOf(h).next([x0 * 100, y0 * 100], [x * 100, y * 100]); return [p[0] / 100, p[1] / 100]; };
-    if (from) return next(from, x1, y1);
-    let aim = [x1, y1];
-    if (to) aim = next(to, x1, y1);
-    const beside = this.at(x0, y0, 0.9);
-    return beside && beside !== to ? next(beside, ...aim) : aim;
+    const house = this.at(x0, y0) || this.at(x1, y1), p = [x0 * 100, y0 * 100], here = yardAt(x0, y0);
+    let aim = [x1 * 100, y1 * 100];
+    if (house) aim = roomOf(house).next(p, aim, yardAt(house.x, house.y));
+    // On the way to another block: round the houses of this one first.
+    if (here && !this.at(x0, y0) && !(house && yardAt(house.x, house.y) === here)) aim = here.way(p, aim).next;
+    return [aim[0] / 100, aim[1] / 100];
   }
   /** How much of the way to the eye behind somebody is on their side of the walls. */
   eyeShare(x, y, ex, ey) { const h = this.at(x, y) || this.at(ex, ey, 0.2); return h ? eyeShare(h.plan, [x * 100, y * 100], [ex * 100, ey * 100]) : 1; }

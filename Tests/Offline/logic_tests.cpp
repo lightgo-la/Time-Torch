@@ -1136,6 +1136,44 @@ static void TestHouses()
 			Longest = std::max(Longest, std::max(In, Back));
 		}
 	}
+	// Whoever goes round the four houses of a block arrives, also in the gap between two of them and at somebody who leans on a wall.
+	int Walks = 0, Lost = 0;
+	std::string Where;
+	for (int Block = 0; Block < 48; ++Block)
+	{
+		std::vector<House> Four(4);
+		for (int K = 0; K < 4; ++K)
+		{
+			Four[K].At = Vec2(K % 2 ? 950.0 : -950.0, K / 2 ? 950.0 : -950.0);
+			Four[K].SizeX = 1560.0 + 240.0 * Rng.Unit();
+			Four[K].SizeY = 1560.0 + 240.0 * Rng.Unit();
+		}
+		const Yard Ways(Four);
+		auto Inside = [&](const Vec2& P, double More) { return std::any_of(Four.begin(), Four.end(), [&](const House& H) { return Contains(H, P, More); }); };
+		auto Beside = [&](const House& H, double More)
+		{
+			const int Side = Rng.Range(4);
+			const double S = Side % 2 ? 1.0 : -1.0, U = Rng.Unit() - 0.5;
+			return H.At + (Side < 2 ? Vec2(S * (H.SizeX * 0.5 + More), U * H.SizeY) : Vec2(U * H.SizeX, S * (H.SizeY * 0.5 + More)));
+		};
+		for (int K = 0; K < 64; ++K)
+		{
+			Vec2 P = Beside(Four[K % 4], 35.0 + 200.0 * Rng.Unit());
+			const Vec2 From = P, Goal = Beside(Four[K / 4 % 4], K / 16 % 2 ? 35.0 : 35.0 + 200.0 * Rng.Unit());
+			if (Inside(P, 34.0) || Inside(Goal, 34.0)) continue;
+			++Walks;
+			int Step = 0;
+			for (; Step < 1500 && (P - Goal).Length() > 20.0; ++Step)
+			{
+				const Vec2 Q = P + (Ways.Way(P, Goal).Next - P).Normal() * 6.0, QX(Q.X, P.Y), QY(P.X, Q.Y);
+				P = !Inside(Q, 34.0) ? Q : !Inside(QX, 34.0) ? QX : !Inside(QY, 34.0) ? QY : P;
+			}
+			if (Step < 1500) continue;
+			++Lost;
+			Where += " (" + std::to_string(From.X) + " " + std::to_string(From.Y) + " to " + std::to_string(Goal.X) + " " + std::to_string(Goal.Y) + ", stays at " + std::to_string(P.X) + " " + std::to_string(P.Y) + ", block " + std::to_string(Block) + ")";
+		}
+	}
+	CHECK((Walks > 2500 && Lost == 0), ("round the houses of a block: " + std::to_string(Lost) + " of " + std::to_string(Walks) + " never arrive" + Where).c_str());
 	CHECK((SeenKinds.size() == Kinds && SeenThings.size() == Things), ("every kind of house and of furniture is used " + std::to_string(SeenKinds.size()) + " " + std::to_string(SeenThings.size())).c_str());
 	std::printf("Houses: %d, %.1f pieces of furniture, %.0f%% of the places hold something on NORMAL, longest way %.0f m\n", (int)All.size(), double(Pieces) / All.size(), 100.0 * Full / Places, Longest / 100.0);
 	int Before = 101;

@@ -5,6 +5,7 @@ import * as C from '../../site/play/city.mjs';
 import * as House from '../../site/play/houses.mjs';
 import {Game} from '../../site/play/game.mjs';
 import {Person} from '../../site/play/traffic.mjs';
+import {Rng} from '../../site/play/rules.mjs';
 
 const STILL = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1};
 const houses = C.cityPlan().houses;
@@ -13,10 +14,13 @@ const game = (options = {}) => { const g = new Game({vault: 1, seed: 5, explorer
 /** Walks with the collision of the player along the ways of the houses; seconds, or -1. */
 function go(g, x0, y0, x1, y1, radius = 0.34) {
   const o = {x: x0, y: y0};
+  let aside = 0; // round a lamp post or a tree, as people do who get stuck
   for (let n = 0; n < 900; ++n) {
     if (Math.hypot(x1 - o.x, y1 - o.y) < 0.5) return n / 15;
     const [x, y] = g.indoors.way(o.x, o.y, x1, y1), d = Math.hypot(x - o.x, y - o.y) || 1, step = Math.min(d, 3.6 / 15);
-    g.walls.move(o, (x - o.x) / d * step, (y - o.y) / d * step, radius);
+    const {x: wasX, y: wasY} = o;
+    if (--aside > 0) g.walls.move(o, -(y - o.y) / d * step, (x - o.x) / d * step, radius); else g.walls.move(o, (x - o.x) / d * step, (y - o.y) / d * step, radius);
+    if (aside <= 0 && Math.hypot(o.x - wasX, o.y - wasY) < Math.min(0.01, step / 2)) aside = 4;
   }
   return -1;
 }
@@ -45,6 +49,25 @@ test('everybody gets from the street to every place in every house and out again
     });
   }
   assert.ok(longest < 20, `${longest} s`);
+});
+
+test('whoever goes round the houses of a block, or into the next one, arrives; also at somebody who leans on a wall', () => {
+  const g = game(), random = new Rng(77), lost = [];
+  const beside = (h, more) => {
+    const side = random.range(4), u = random.unit() - 0.5, s = side % 2 ? 1 : -1;
+    return side < 2 ? [h.x + s * (h.sx / 2 + more), h.y + u * h.sy] : [h.x + u * h.sx, h.y + s * (h.sy / 2 + more)];
+  };
+  let walks = 0;
+  for (const h of houses) for (const o of houses) {
+    const [a, b] = C.blockOf(h.x, h.y), [c, d] = C.blockOf(o.x, o.y);
+    if (Math.abs(a - c) + Math.abs(b - d) > 1) continue;
+    const from = beside(h, 0.5 + random.unit() * 2), to = beside(o, random.unit() < 0.5 ? 0.35 : 0.5 + random.unit() * 2);
+    if (g.indoors.at(...from, 0.34) || g.indoors.at(...to, 0.34)) continue;
+    ++walks;
+    if (go(g, ...from, ...to) < 0) lost.push([...from, ...to].map(v => v.toFixed(2)).join(' '));
+  }
+  assert.ok(walks > 1500, `${walks} walks`);
+  assert.deepEqual(lost, []);
 });
 
 test('the camera comes in with the player and goes out with them', () => {
