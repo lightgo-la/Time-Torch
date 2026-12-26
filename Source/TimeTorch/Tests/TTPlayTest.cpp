@@ -3235,6 +3235,17 @@ bool FTTPictureTest::RunTest(const FString& Parameters)
 	{
 		UE_LOG(LogTemp, Display, TEXT("PICTURE triangles %lld  %s"), Layers[K].Key, *Layers[K].Value);
 	}
+	// The first change of the picture makes the store of the shadows anew. Without r.RDG.AsyncCompute=0 (DefaultEngine.ini)
+	// the graphics card stopped in that moment (seen with an RTX 4060 Ti, driver 610.88, in four of five runs, and only the first time).
+	constexpr int32 Stores = 12;
+	for (int32 N = 0; N < Stores; ++N)
+	{
+		S->Steps.Add({TEXT("another store"), [=]()
+		{
+			IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.MaxPhysicalPages"))->Set(N % 2 ? 4000 - 64 * N : 2176 + 64 * N, ECVF_SetByScalability);
+		}, 0.5f, nullptr});
+	}
+	S->Steps.Add({TEXT("stores"), nullptr, 0.5f, [=]() { S->Check(TEXT("the graphics card stands new stores for the shadows"), true, FString::FromInt(Stores)); }});
 	for (int32 Place = 0; Place < 2; ++Place)
 	{
 		for (int32 K = TTPicture::Count - 1; K >= 0; --K)
