@@ -2097,7 +2097,7 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 	}, [=]() { S->Check(TEXT("a rival of the player counts"), Royale->GetMatch().PlayerOut == N->Alive + 1 && Royale->GetMatch().Rivals[N->Moved].bDead, FString::FromInt(Royale->GetMatch().PlayerOut)); });
 	Shot(TEXT("r3_down"));
 	// Whoever was hit may fall or find somebody nearer in a crowd. So: how long somebody was after the player, and with how many shots.
-	struct FWatch { int32 After = 0, Seen = 0, Shots = 0, Calls = 0, Quiet = 0; TMap<int32, double> Next; };
+	struct FWatch { int32 After = 0, Seen = 0, Shots = 0, Calls = 0, Quiet = 0; double Nearest = 1e9; TMap<int32, double> Next; };
 	TSharedPtr<FWatch> W = MakeShared<FWatch>();
 	Do(TEXT("they shoot"), 0.25f, [=]()
 	{
@@ -2118,7 +2118,11 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 			for (const TTRoyale::Rival& R : Royale->GetMatch().Rivals)
 			{
 				if (R.bDead || R.Target != TTRoyale::Player) continue;
-				++After;
+				// From far away most shots miss: only somebody within twelve metres is sure to hit sooner or later.
+				const ATTRival* Body = Royale->GetBody(R.Number);
+				const double Away = Body ? FVector::Dist2D(Body->GetActorLocation(), S->Player()->GetActorLocation()) : 1e9;
+				W->Nearest = FMath::Min(W->Nearest, Away);
+				After += Away < 1200.0;
 				Seen += R.bSeesPlayer;
 				double& Next = W->Next.FindOrAdd(R.Number, R.NextShot);
 				W->Shots += R.NextShot > Next;
@@ -2136,7 +2140,7 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 	Do(TEXT("they shoot"), 0.1f, nullptr, [=]()
 	{
 		S->Check(TEXT("they hurt the player"), S->Player()->GetHealth() < N->Health || Royale->IsOver(),
-			FString::Printf(TEXT("%.0f to %.0f; before the first hit: after the player %.1f s, in sight %.1f s, %d shots or reloads, called again %d times"), N->Health, S->Player()->GetHealth(), W->After * 0.25, W->Seen * 0.25, W->Shots, W->Calls));
+			FString::Printf(TEXT("%.0f to %.0f; before the first hit: close to the player %.1f s, in sight %.1f s, %d shots or reloads, nearest %.0f cm, called again %d times"), N->Health, S->Player()->GetHealth(), W->After * 0.25, W->Seen * 0.25, W->Shots, W->Nearest, W->Calls));
 	});
 	if (FParse::Param(FCommandLine::Get(), TEXT("RoyaleStart")))
 	{
