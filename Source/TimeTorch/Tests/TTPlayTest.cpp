@@ -1853,6 +1853,7 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("the door opened"), N->Widest > 0.9f, FString::SanitizeFloat(N->Widest));
 		S->Check(TEXT("the player is inside, on the floor"), H->At(At) == N->House && FMath::Abs(At.Z - S->Player()->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - ATTCityGenerator::RoomFloor) < 8.0, At.ToString());
 		S->Check(TEXT("the door does not shut in front of the camera"), !TTHouse::Between(DoorOf(0), TT::ToVec2(At), TT::ToVec2(Eye)) || H->GetDoor(N->House, 0) > 0.9f, FString::SanitizeFloat(H->GetDoor(N->House, 0)));
+		S->Check(TEXT("the camera has come in too"), H->At(Eye) == N->House, FString::Printf(TEXT("player %s, camera %s"), *At.ToCompactString(), *Eye.ToCompactString()));
 		S->Check(TEXT("the camera stays below the ceiling"), Eye.Z < TTLogic::SidewalkHeight + TTHouse::Ceiling, Eye.ToString());
 	});
 	Shot(TEXT("h_inside.png"));

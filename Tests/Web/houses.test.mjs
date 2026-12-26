@@ -47,6 +47,20 @@ test('everybody gets from the street to every place in every house and out again
   assert.ok(longest < 20, `${longest} s`);
 });
 
+test('the camera comes in with the player and goes out with them', () => {
+  const g = game();
+  for (const h of houses) for (const d of h.doors) {
+    const at = out => [d.x + d.ox * out, d.y + d.oy * out], near = (a, b) => Math.abs(a - b) < 1e-6;
+    assert.ok(near(House.eyeShare(h.plan, at(-330), at(50)) * 380, 280) && near(House.eyeShare(h.plan, at(150), at(-230)) * 380, 130), 'on the side of the player');
+    assert.ok(near(House.eyeShare(h.plan, at(-40), at(340)) * 380, 110) && House.eyeShare(h.plan, at(110), at(490)) === 1 && House.eyeShare(h.plan, at(-440), at(-60)) === 1, 'not too close, and not without a wall');
+  }
+  // In the game: three metres behind a door, looking into the room.
+  const h = houses[7], d = h.doors[0], p = g.player;
+  Object.assign(p, {x: cm(d.x - d.ox * 300), y: cm(d.y - d.oy * 300), yaw: Math.atan2(-d.oy, -d.ox), pitch: 0});
+  for (let k = 0; k < 30; ++k) g.update(0.03, {...STILL});
+  assert.ok(House.contains({...h.plan, sx: h.plan.sx - 80, sy: h.plan.sy - 80}, [g.cam.x * 100, g.cam.y * 100]), 'the camera is in the room');
+});
+
 test('walls, ceiling and furniture stop bullets, eyes and the camera; the door does not', () => {
   const g = game();
   for (const h of houses) {
@@ -106,7 +120,8 @@ test('the player walks through the door, and it opens', () => {
   for (let n = 0; n < 90; ++n) {
     g.update(1 / 30, {...STILL, forward: 1, yaw: p.yaw});
     const out = o => (o.x - cm(d.x)) * d.ox + (o.y - cm(d.y)) * d.oy;
-    if (out(p) < -2.7 && out(g.cam) > 0.1) { ++behind; assert.ok(g.indoors.state[h.n].doors[0] > 0.95, 'the door does not shut in front of the camera'); }
+    if (out(p) < 0 && out(g.cam) > -0.3) { ++behind; assert.ok(g.indoors.state[h.n].doors[0] > 0.95, 'the door does not shut in front of the camera'); }
+    if (out(p) < -2.7) assert.ok(out(g.cam) < -0.3, `the frame of the door does not hide the room (${out(g.cam)})`);
   }
   assert.ok(behind > 0, 'the camera comes in after the player');
   assert.equal(g.indoors.at(p.x, p.y), h, 'inside');

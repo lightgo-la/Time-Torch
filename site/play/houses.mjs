@@ -140,6 +140,20 @@ export function between(d, p, eye) {
   const share = a * b > 0 ? 1 : a / (a - b);
   return Math.abs(sideways(p) + (sideways(eye) - sideways(p)) * share) < 110;
 }
+/**
+ * How much of the way from somebody to the eye behind them is on their side of the walls, 0 to 1. Without it the eye would still stand
+ * in the street when they have just come in, and the frame of the door would hide half of the picture. It stays at least 110 cm away.
+ */
+export function eyeShare(h, p, eye) {
+  const far = dist(p, eye);
+  if (far < 110) return 1;
+  let share = 1;
+  if (contains(h, p)) {
+    for (const [s, d, l] of [[p[0] - h.x, eye[0] - p[0], h.sx * 0.5 - WALL - 20], [p[1] - h.y, eye[1] - p[1], h.sy * 0.5 - WALL - 20]])
+      if (Math.abs(s + d) > l && Math.abs(d) > 1e-9) share = Math.min(share, ((d > 0 ? l : -l) - s) / d);
+  } else share = Math.min(1, enters({x0: h.x - h.sx * 0.5, x1: h.x + h.sx * 0.5, y0: h.y - h.sy * 0.5, y1: h.y + h.sy * 0.5}, 20, p, eye));
+  return Math.max(share, 110 / far);
+}
 /** Where a line enters a box, 0 to 1; 2 = not at all. */
 function enters(b, more, p, q) {
   let a = 0, e = 1;

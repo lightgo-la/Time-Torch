@@ -1092,6 +1092,11 @@ static void TestHouses()
 			// It stays open as long as it is between the player and the camera, and only then.
 			const Vec2 Beside(-D.Out.Y * 200.0, D.Out.X * 200.0), In = D.At - D.Out * 330.0, Eye = D.At + D.Out * 60.0;
 			CHECK((Between(D, In, Eye) && Between(D, Eye, In) && Between(D, In, D.At - D.Out * 20.0) && !Between(D, In, D.At - D.Out * 90.0)), "a door between the player and the camera");
+			// The eye comes to the side of the wall where the player is, and stays where it is when nothing is between.
+			const double In1 = EyeShare(H, In, In + D.Out * 380.0), Out1 = EyeShare(H, D.At + D.Out * 150.0, D.At - D.Out * 230.0);
+			CHECK((Near(In1 * 380.0, 330.0 - Wall - 20.0, 1e-6) && Near(Out1 * 380.0, 130.0, 1e-6)), "the eye stays on the side of the player");
+			CHECK((Near(EyeShare(H, D.At - D.Out * 40.0, D.At + D.Out * 340.0) * 380.0, 110.0, 1e-6) && EyeShare(H, D.Outside(), D.Outside() + D.Out * 380.0) == 1.0 &&
+				EyeShare(H, D.At - D.Out * 440.0, D.At - D.Out * 60.0) == 1.0), "not too close, and not without a wall");
 			CHECK((!Between(D, In + Beside, Eye + Beside) && !Between(D, D.At + D.Out * 200.0, D.At + D.Out * 580.0)), "a door beside the player and the camera");
 		}
 		for (const Door& D : Open) CHECK((Floor.Steps(D.Inside(), Open[0].Inside()) >= 0), "one door leads to the other");

@@ -1,7 +1,7 @@
 // The houses while somebody plays: who is in which one, the way through the doors, doors that open, and things to find inside.
 // As in TTHouses.cpp; the rules are in houses.mjs. Metres.
 import {CX, HALF, PITCH, BLOCKS, blockOf, cityPlan} from './city.mjs';
-import {REFILL, Room, between, lootAt} from './houses.mjs';
+import {REFILL, Room, between, eyeShare, lootAt} from './houses.mjs';
 
 const NEAR = 45, FAR = 62; // things lie in the houses around the player
 let byBlock = null;
@@ -36,6 +36,8 @@ export class Indoors {
     const beside = this.at(x0, y0, 0.9);
     return beside && beside !== to ? next(beside, ...aim) : aim;
   }
+  /** How much of the way to the eye behind somebody is on their side of the walls. */
+  eyeShare(x, y, ex, ey) { const h = this.at(x, y) || this.at(ex, ey, 0.2); return h ? eyeShare(h.plan, [x * 100, y * 100], [ex * 100, ey * 100]) : 1; }
   /** In front of the door that is closest to a place. */
   door(h, x, y) {
     const far = d => Math.hypot(d.outside[0] / 100 - x, d.outside[1] / 100 - y);

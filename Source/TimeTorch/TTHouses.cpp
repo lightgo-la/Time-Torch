@@ -116,6 +116,12 @@ FVector ATTHouses::Way(const FVector& From, const FVector& To)
 	return Beside != INDEX_NONE && Beside != There ? Next(Beside, Aim) : Aim;
 }
 
+double ATTHouses::EyeShare(const FVector& Where, const FVector& Eye) const
+{
+	const int32 Here = At(Where), House = Here != INDEX_NONE ? Here : At(Eye, 20.0);
+	return House == INDEX_NONE ? 1.0 : TTHouse::EyeShare(States[House].H, TT::ToVec2(Where), TT::ToVec2(Eye));
+}
+
 void ATTHouses::HangDoor(const FState& S, int32 Door)
 {
 	// Two leaves that slide into the walls beside the door. The mesh reaches from 0 to -80 along Y.

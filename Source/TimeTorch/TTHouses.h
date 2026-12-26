@@ -32,6 +32,8 @@ public:
 	int32 At(const FVector& Where, double More = 0.0) const;
 	/** The next point on the way from one place to another: through doors, round furniture and round the houses. */
 	FVector Way(const FVector& From, const FVector& To);
+	/** How much of the way to the eye behind somebody is on their side of the walls (TTHouse::EyeShare). */
+	double EyeShare(const FVector& Where, const FVector& Eye) const;
 	/** All houses are full again. */
 	void Clear();
 

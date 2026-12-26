@@ -56,7 +56,7 @@ export class Game {
       x, y, z: groundAt(x, y), car: null, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, speed: 0, walked: 0, turned: 0, steps: 0, own: 0,
       health: PLAYER_HEALTH, maxHealth: PLAYER_HEALTH, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, ready: false, held: false,
       weapon: 0, owned: [true, true, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
-      arm: 3.8, side: 0.55, zoom: 1};
+      arm: 3.8, side: 0.55, zoom: 1, room: 1};
     this.clothes = new Clothes(this, found);
     this.indoors = new Indoors(this);
     this.open();
@@ -327,8 +327,9 @@ export class Game {
     const c = Math.cos(p.yaw), s = Math.sin(p.yaw), cp = Math.cos(p.pitch), sp = Math.sin(p.pitch);
     const forward = [c * cp, s * cp, sp], right = [-s, c, 0], up = [-c * sp, -s * sp, cp];
     const off = [0, 1, 2].map(i => -forward[i] * p.arm + right[i] * p.side + up[i] * 0.2), l = Math.hypot(...off);
-    const free = this.walls.ray(p.x, p.y, pivot, off[0] / l, off[1] / l, off[2] / l, l + 0.3, false).t, want = clamp((free - 0.3) / l, 0.1, 1);
-    // It comes closer at once and goes away slowly.
+    const free = this.walls.ray(p.x, p.y, pivot, off[0] / l, off[1] / l, off[2] / l, l + 0.3, false).t, want = Math.min(clamp((free - 0.3) / l, 0.1, 1), p.room);
+    // In a doorway it comes to the side of the wall where the player is. Otherwise it comes closer at once and goes away slowly.
+    p.room += ((p.car ? 1 : this.indoors.eyeShare(p.x, p.y, p.x + off[0], p.y + off[1])) - p.room) * k;
     p.zoom = want < p.zoom ? want : Math.min(want, p.zoom + 2.5 * dt);
     this.cam = {x: p.x + off[0] * p.zoom, y: p.y + off[1] * p.zoom, z: Math.max(0.25 + p.z, pivot + off[2] * p.zoom), forward, right, up, distance: l * p.zoom};
   }

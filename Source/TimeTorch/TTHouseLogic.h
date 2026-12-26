@@ -335,6 +335,24 @@ namespace TTHouse
 		return Best;
 	}
 
+	/**
+	 * How much of the way from somebody to the eye behind them is on their side of the walls, 0 to 1. Without it the eye would still stand
+	 * in the street when they have just come in, and the frame of the door would hide half of the picture. It stays at least 110 cm away.
+	 */
+	inline double EyeShare(const House& H, const Vec2& P, const Vec2& Eye)
+	{
+		const double Far = (Eye - P).Length();
+		if (Far < 110.0) return 1.0;
+		double Share = 1.0;
+		if (Contains(H, P))
+		{
+			const double HX = H.SizeX * 0.5 - Wall - 20.0, HY = H.SizeY * 0.5 - Wall - 20.0, D[2] = {Eye.X - P.X, Eye.Y - P.Y}, S[2] = {P.X - H.At.X, P.Y - H.At.Y}, L[2] = {HX, HY};
+			for (int K = 0; K < 2; ++K) if (std::fabs(S[K] + D[K]) > L[K] && std::fabs(D[K]) > 1e-9) Share = std::min(Share, ((D[K] > 0.0 ? L[K] : -L[K]) - S[K]) / D[K]);
+		}
+		else Share = std::min(1.0, Enters({H.At.X - H.SizeX * 0.5, H.At.X + H.SizeX * 0.5, H.At.Y - H.SizeY * 0.5, H.At.Y + H.SizeY * 0.5, 0, 0}, 20.0, P, Eye));
+		return std::max(Share, 110.0 / Far);
+	}
+
 	/** A furnished ground floor and the ways through it, on a grid of 25 cm. */
 	class Room
 	{
