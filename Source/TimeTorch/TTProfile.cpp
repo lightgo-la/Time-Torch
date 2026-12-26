@@ -79,6 +79,8 @@ UTTProfile* UTTProfile::LoadOrCreate()
 	{
 		Best = FMath::Min<uint8>(Best, 4);
 	}
+	P->FoundItems &= (1 << TTWardrobe::ItemCount) - 1;
+	P->CheckLook();
 	return P;
 }
 
@@ -87,6 +89,37 @@ void UTTProfile::ForgetPlayer()
 	SetAudience(TTStory::Audience::Unknown);
 	bMan = bHeroChosen = false;
 	HeroName = TTHero::DefaultName;
+	Look.Reset();
+	CheckLook();
+}
+
+TTWardrobe::Progress UTTProfile::GetProgress() const
+{
+	TTWardrobe::Progress Out;
+	Out.Vaults = VaultsCleared;
+	Out.Found = static_cast<unsigned>(FoundItems);
+	for (int32 K = 0; K < FMath::Min(LevelRanks.Num(), TTStory::LevelCount); ++K)
+	{
+		Out.Ranks[K] = LevelRanks[K];
+	}
+	for (const int32 Place : RoyaleBest)
+	{
+		Out.Place = Place > 0 && (Out.Place == 0 || Place < Out.Place) ? Place : Out.Place;
+	}
+	return Out;
+}
+
+void UTTProfile::CheckLook(const TArray<uint8>& Before)
+{
+	const TTWardrobe::Progress Done = GetProgress();
+	Look.SetNumZeroed(TTWardrobe::SlotCount);
+	for (int32 S = 0; S < TTWardrobe::SlotCount; ++S)
+	{
+		if (Look[S] >= TTWardrobe::CountOf(S) || !TTWardrobe::IsOpen(TTWardrobe::Choices(S)[Look[S]], Done))
+		{
+			Look[S] = Before.IsValidIndex(S) ? Before[S] : 0;
+		}
+	}
 }
 
 void UTTProfile::SetHeroName(const FString& Name)

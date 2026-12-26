@@ -62,6 +62,8 @@ void FTTMenu::Open(ETTScreen New)
 	{
 		History.Add(Screen);
 	}
+	LeaveWardrobe();
+	WornBefore = Profile()->Look;
 	Screen = New;
 	Selected = 0;
 	Note.Reset();
@@ -74,8 +76,40 @@ void FTTMenu::Open(ETTScreen New)
 	Build();
 }
 
+void FTTMenu::LeaveWardrobe()
+{
+	if ((Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things) && Profile())
+	{
+		Profile()->CheckLook(WornBefore);
+		WornBefore = Profile()->Look;
+		Story()->ApplyHero();
+	}
+}
+
+bool FTTMenu::ShowsBack() const
+{
+	return Screen == ETTScreen::Things && Items.IsValidIndex(Selected) && Items[Selected].Label == UTF8_TO_TCHAR(TTWardrobe::SlotName(TTWardrobe::Back));
+}
+
+FString FTTMenu::HowToEarn(const FString& Label, bool& bOpen) const
+{
+	bOpen = true;
+	const UTTProfile* P = Profile();
+	for (int32 S = 0; P && S < TTWardrobe::SlotCount; ++S)
+	{
+		if (Label == UTF8_TO_TCHAR(TTWardrobe::SlotName(S)))
+		{
+			const TTWardrobe::Choice& C = TTWardrobe::Choices(S)[P->GetLook(S)];
+			bOpen = TTWardrobe::IsOpen(C, P->GetProgress());
+			return UTF8_TO_TCHAR(TTWardrobe::HowTo(C).c_str());
+		}
+	}
+	return FString();
+}
+
 void FTTMenu::Close()
 {
+	LeaveWardrobe();
 	if (Profile())
 	{
 		Profile()->Save();
@@ -93,6 +127,7 @@ void FTTMenu::Back()
 	{
 		return;
 	}
+	LeaveWardrobe();
 	if (Screen == ETTScreen::Hero)
 	{
 		Profile()->SetHeroName(Profile()->HeroName);
@@ -246,7 +281,30 @@ void FTTMenu::Build()
 			}
 			bKorean = !bKorean;
 		});
+		Button(WardrobeLabel(), Go(ETTScreen::Wardrobe));
 		Button(TEXT("CONTINUE"), [this](int32) { Back(); });
+		break;
+	case ETTScreen::Wardrobe:
+	case ETTScreen::Things:
+		for (int32 S = 0; S < TTWardrobe::SlotCount; ++S)
+		{
+			if (TTWardrobe::IsThing(S) != (Screen == ETTScreen::Things) || (S == TTWardrobe::Gun && Story()->IsExplorer()))
+			{
+				continue; // the other page, or no weapons in this mode
+			}
+			const TTWardrobe::Choice& C = TTWardrobe::Choices(S)[P->GetLook(S)];
+			const bool bOpen = TTWardrobe::IsOpen(C, P->GetProgress());
+			Value(UTF8_TO_TCHAR(TTWardrobe::SlotName(S)), FString(UTF8_TO_TCHAR(C.Name)) + (bOpen ? TEXT("") : TEXT("  (LOCKED)")), [this, P, S](int32 D)
+			{
+				P->Look[S] = static_cast<uint8>(TTWardrobe::Next(S, P->GetLook(S), D, Story()->IsExplorer()));
+				Story()->ApplyHero();
+			});
+		}
+		if (Screen == ETTScreen::Wardrobe)
+		{
+			Button(ThingsLabel(), Go(ETTScreen::Things));
+		}
+		Button(TEXT("DONE"), [this](int32) { Back(); });
 		break;
 	case ETTScreen::Title:
 		Button(P->IsRoyale() ? TEXT("START THE MATCH") : P->VaultsCleared > 0 ? TEXT("CONTINUE") : TEXT("START"), [this](int32)

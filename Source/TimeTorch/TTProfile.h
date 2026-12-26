@@ -5,6 +5,7 @@
 #include "TTHeroLogic.h"
 #include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
+#include "TTWardrobeLogic.h"
 #include "TTProfile.generated.h"
 
 /** Settings and progress on this computer. Of the age question only the resulting group is kept, never the year. */
@@ -50,6 +51,14 @@ public:
 	UPROPERTY() bool bMan = false;
 	UPROPERTY() FString HeroName = TTHero::DefaultName;
 	UPROPERTY() bool bHeroChosen = false;
+	/** A bit for each clothing item the player owns (TTWardrobe::PlaceOf). */
+	UPROPERTY() int32 FoundItems = 0;
+	/** What the player wears: a choice for each TTWardrobe::Slot. */
+	UPROPERTY() TArray<uint8> Look;
+	int32 GetLook(int32 Slot) const { return Look.IsValidIndex(Slot) ? Look[Slot] : 0; }
+	TTWardrobe::Progress GetProgress() const;
+	/** Puts back what is not earned yet or unknown: to Before, or to the first choice. */
+	void CheckLook(const TArray<uint8>& Before = TArray<uint8>());
 	/** Takes out what does not belong in a name; an empty one becomes the default. */
 	void SetHeroName(const FString& Name);
 

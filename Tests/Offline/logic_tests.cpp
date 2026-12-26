@@ -4,6 +4,7 @@
 #include "../../Source/TimeTorch/TTMazeLogic.h"
 #include "../../Source/TimeTorch/TTQuestLogic.h"
 #include "../../Source/TimeTorch/TTHeroLogic.h"
+#include "../../Source/TimeTorch/TTWardrobeLogic.h"
 #include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
@@ -807,10 +808,27 @@ static void TestSpread()
 static void TestHeist()
 {
 	using namespace TTQuest;
-	const auto Crew1 = CrewFor(1);
-	CHECK(Crew1.size() == 3 && CrewFor(0).size() == 3 && CrewFor(5).size() == 5 && CrewFor(99).size() == 5, "size of the crew");
-	for (int V = 1; V < 12; ++V)
-		for (TTWeapons::RobberType T : CrewFor(V)) CHECK(T != TTWeapons::RobberType::Boss, "the vault guard stays in the vault");
+	for (int V = 0; V < 12; ++V)
+	{
+		const size_t Usual = (size_t)std::min(5, 3 + (std::max(1, V) - 1) / 2);
+		std::set<std::vector<TTWeapons::RobberType>> Kinds;
+		std::set<size_t> Sizes;
+		for (uint32_t K = 0; K < 400; ++K)
+		{
+			const auto Crew = CrewFor(V, K * 2654435761u);
+			int Rifles = 0;
+			for (TTWeapons::RobberType T : Crew)
+			{
+				CHECK(T != TTWeapons::RobberType::Boss, "the vault guard stays in the vault");
+				Rifles += T == TTWeapons::RobberType::Rifleman;
+			}
+			CHECK(Crew.size() >= 3 && Crew.size() + 1 >= Usual && Crew.size() <= std::min<size_t>(5, Usual + 1), "size of the crew");
+			CHECK(Rifles <= (V < 3 ? 0 : 1), "at most one rifle, and none in the first vaults");
+			Kinds.insert(Crew);
+			Sizes.insert(Crew.size());
+		}
+		CHECK(Kinds.size() >= 9 && Sizes.size() >= 2, "a different crew every time");
+	}
 	for (int X = -260; X <= 260; X += 13)
 		for (int Y = -260; Y <= 260; Y += 13)
 		{
@@ -824,18 +842,43 @@ static void TestHeist()
 				CHECK(std::abs(S.Along.Length() - 1.0) < 1e-9 && !IsOnRoad(S.At + S.Along * 1500.0) && !IsOnRoad(S.At - S.Along * 1500.0), "room on both sides");
 			}
 		}
+	const double Longest = Gap + GapMore + 0.1;
 	Heist H;
 	CHECK(H.Update(1000.0, false, 0) == Event::None && H.Now == Phase::Quiet, "nothing happens while the player is not free");
 	CHECK(H.Answer(true) == Event::None && H.Now == Phase::Quiet, "no answer without a question");
 	CHECK(H.Update(FirstWait + 0.1, true, 0) == Event::Offered && H.Now == Phase::Offered, "the first robbery");
-	CHECK(H.Update(1.0, true, 3) == Event::None && H.Answer(false) == Event::Refused && H.Now == Phase::Quiet && H.Left == Gap, "no is a no");
-	CHECK(H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Update(OfferSeconds + 0.1, true, 3) == Event::Refused, "no answer is a no");
-	CHECK(H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Update(0.1, false, 3) == Event::Refused, "the question goes away when the player walks into the vault");
-	CHECK(H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Answer(true) == Event::None && H.Now == Phase::Active && H.Left == LimitSeconds, "yes");
+	CHECK(H.Update(1.0, true, 3) == Event::None && H.Answer(false) == Event::Refused && H.Now == Phase::Quiet && H.Left >= Gap && H.Left <= Gap + GapMore, "no is a no");
+	CHECK(H.Update(Longest, true, 0) == Event::Offered && H.Update(OfferSeconds + 0.1, true, 3) == Event::Refused, "no answer is a no");
+	CHECK(H.Update(Longest, true, 0) == Event::Offered && H.Update(0.1, false, 3) == Event::Refused, "the question goes away when the player walks into the vault");
+	CHECK(H.Update(Longest, true, 0) == Event::Offered && H.Answer(true) == Event::None && H.Now == Phase::Active && H.Left == LimitSeconds, "yes");
 	CHECK(H.Update(5.0, false, 1) == Event::None && H.Update(0.1, false, 0) == Event::Won && H.Stopped == 1, "all machines down");
-	CHECK(H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Answer(true) == Event::None && H.Update(LimitSeconds + 0.1, true, 1) == Event::Lost && H.Stopped == 1, "too late");
-	CHECK(H.Leave() == Event::None && H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Leave() == Event::Refused, "leaving before the answer");
-	CHECK(H.Update(Gap + 0.1, true, 0) == Event::Offered && H.Answer(true) == Event::None && H.Leave() == Event::Lost, "going down loses it");
+	CHECK(H.Update(Longest, true, 0) == Event::Offered && H.Answer(true) == Event::None && H.Update(LimitSeconds + 0.1, true, 1) == Event::Lost && H.Stopped == 1, "too late");
+	CHECK(H.Leave() == Event::None && H.Update(Longest, true, 0) == Event::Offered && H.Leave() == Event::Refused, "leaving before the answer");
+	CHECK(H.Update(Longest, true, 0) == Event::Offered && H.Answer(true) == Event::None && H.Leave() == Event::Lost, "going down loses it");
+
+	// Chance decides when they come, and most times one comes between two vaults.
+	int Soon = 0;
+	double Least = 1e9, Most = 0.0;
+	for (uint32_t K = 0; K < 3000; ++K)
+	{
+		Heist R;
+		R.Shuffle(K * 2654435761u);
+		CHECK(R.Left >= FirstWait && R.Left <= FirstWait + FirstMore, "the first one");
+		R.Update(100.0, true, 0);
+		R.VaultSecured();
+		CHECK(R.Now == Phase::Offered && !R.bBetween, "a vault does not change a question");
+		R.Answer(false);
+		Least = std::min(Least, R.Left);
+		Most = std::max(Most, R.Left);
+		const double Before = R.Left;
+		R.VaultSecured();
+		Soon += R.bBetween;
+		CHECK(R.bBetween ? R.Left >= SoonWait && R.Left <= SoonWait + SoonMore : R.Left == Before, "soon after the vault, or as before");
+		R.Update(1000.0, true, 0);
+		CHECK(R.Leave() == Event::Refused && !R.bBetween, "over");
+	}
+	CHECK(Least < Gap + 5.0 && Most > Gap + GapMore - 5.0, "the time between them varies");
+	CHECK(Soon > 1850 && Soon < 2150, "two times out of three");
 }
 
 static void TestSpokenLessons()
@@ -852,6 +895,67 @@ static void TestSpokenLessons()
 		Ids.push_back(Id);
 	}
 	CHECK(Ids.back().empty() && !Ids.front().empty(), "from the first step on, and quiet at the end");
+}
+
+static void TestWardrobe()
+{
+	using namespace TTWardrobe;
+	const Progress None;
+	for (int S = 0; S < SlotCount; ++S)
+	{
+		CHECK((CountOf(S) >= 3 && CountOf(S) < 256), "wardrobe");
+		CHECK((IsOpen(Choices(S).front(), None)), "wardrobe"); // what is worn at the start is free
+		int Free = 0;
+		for (const Choice& C : Choices(S))
+		{
+			CHECK((IsOpen(C, None) == (C.What == Need::Nothing) && HowTo(C).empty() == (C.What == Need::Nothing)), "wardrobe");
+			Free += C.What == Need::Nothing;
+		}
+		CHECK((Free >= (S > Gun ? 1 : 3)), "wardrobe");
+		int At = 0, Steps = 0;
+		do { const int To = Next(S, At, 1, false); CHECK((Next(S, To, -1, false) == At), "wardrobe"); At = To; } while (At && ++Steps < 99);
+		CHECK((Steps == CountOf(S) - 1), "wardrobe");
+		At = 0;
+		do { At = Next(S, At, 1, true); CHECK((Choices(S)[At].What != Need::Place), "wardrobe"); } while (At); // nothing from a mode with weapons
+	}
+	Progress P;
+	P.Vaults = 2;
+	CHECK((Earned(None, P).empty()), "wardrobe");
+	P.Vaults = 3;
+	CHECK((Earned(None, P) == std::vector<std::string>{"COURIER"}), "wardrobe");
+	Progress Q = P;
+	Q.Ranks[4] = 4; // the best rank for beginners is not enough
+	CHECK((Earned(P, Q).empty()), "wardrobe");
+	Q.Ranks[5] = 3;
+	CHECK((Earned(P, Q) == std::vector<std::string>{"VAULT RUNNER"}), "wardrobe");
+	Q.Ranks[24] = 4;
+	CHECK((Earned(P, Q).size() == 3), "wardrobe");
+	Progress R = Q;
+	R.Place = 11;
+	CHECK((Earned(Q, R).empty()), "wardrobe");
+	R.Place = 10;
+	CHECK((Earned(Q, R) == std::vector<std::string>{"EMBER WEAPONS"}), "wardrobe");
+	R.Place = 1;
+	CHECK((Earned(Q, R).size() == 2), "wardrobe");
+	// Things that lie around: every number once, none twice in the hands of the player.
+	unsigned Owned = 0;
+	for (int K = 0; K < ItemCount; ++K)
+	{
+		const Place W = PlaceOf(K);
+		CHECK((IsThing(W.Slot) && Choices(W.Slot)[W.Choice].A == K && Choices(W.Slot)[W.Choice].Shape[0]), "a place for each item");
+		const int New = NextItem(Owned, 0, 977u * K + 5u);
+		CHECK((New >= 0 && New < ItemCount && !(Owned >> New & 1u)), "an item that is missing");
+		Owned |= 1u << New;
+	}
+	CHECK((NextItem(Owned, Owned, 7u) == 7), "all are owned: any");
+	CHECK((NextItem(0u, Owned & ~8u, 12345u) == 3), "not one that already lies somewhere");
+	std::vector<int> Look(SlotCount, 0);
+	CHECK((SlotToEmpty(Look, -1) == -1 && SlotToEmpty(Look, Neck) == -1), "nothing to take off");
+	Look[Cap] = 2;
+	CHECK((SlotToEmpty(Look, Cap) == -1), "a plain cap stays in the wardrobe");
+	Look[Cap] = 6; Look[Back] = 1; Look[Shoes] = 2;
+	CHECK((SlotToEmpty(Look, Shoes) == Shoes && SlotToEmpty(Look, -1) == Back && SlotToEmpty(Look, Neck) == Back), "the last one first");
+	CHECK((HowTo(Choices(Outfit)[Keeper]) == "Reach rank S in a vault on HARD 1 or higher."), "wardrobe");
 }
 
 static void TestHero()
@@ -1033,6 +1137,7 @@ int main()
 	TestHeist();
 	TestSpokenLessons();
 	TestHero();
+	TestWardrobe();
 	TestShare();
 	TestZombies();
 	TestRoyale();

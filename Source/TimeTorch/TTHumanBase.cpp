@@ -260,7 +260,7 @@ void ATTHumanBase::SetGun(ETTGunLook Look)
 	switch (Look)
 	{
 	case ETTGunLook::Pistol: Path = TEXT("/Game/Weapons/Pistol/Meshes/SM_Pistol.SM_Pistol"); break;
-	case ETTGunLook::SMG: Path = TEXT("/Game/Weapons/Rifle/Meshes/SM_Rifle.SM_Rifle"); Scale = FVector(0.95f, 0.62f, 0.85f); break;
+	case ETTGunLook::SMG: Path = TEXT("/Game/TT/Meshes/SM_SMG.SM_SMG"); break;
 	case ETTGunLook::Shotgun: Path = TEXT("/Game/Weapons/GrenadeLauncher/Meshes/SM_GrenadeLauncher.SM_GrenadeLauncher"); break;
 	case ETTGunLook::Rifle: Path = TEXT("/Game/Weapons/Rifle/Meshes/SM_Rifle.SM_Rifle"); break;
 	case ETTGunLook::Knife: Path = TEXT("/Engine/BasicShapes/Cone.Cone"); Scale = FVector(0.025f, 0.05f, 0.26f); break;
@@ -279,7 +279,55 @@ void ATTHumanBase::SetGun(ETTGunLook Look)
 	else
 	{
 		Gun->EmptyOverrideMaterials();
+		PaintGun();
 	}
+}
+
+void ATTHumanBase::SetWorn(int32 Slot, const FString& Shape, bool bOnHead, const FLinearColor& Color)
+{
+	if (const TObjectPtr<UStaticMeshComponent>* Old = Worn.Find(Slot))
+	{
+		if (*Old)
+		{
+			RemoveInstanceComponent(*Old);
+			(*Old)->DestroyComponent();
+		}
+		Worn.Remove(Slot);
+	}
+	const FVector Zero = FVector::ZeroVector;
+	UStaticMeshComponent* Part = Shape.IsEmpty() || !GetMesh()->GetSkeletalMeshAsset() ? nullptr : AddBodyPart(*(TEXT("SM_Wear_") + Shape), bOnHead ? TEXT("head") : TEXT("spine_05"), &Zero, false);
+	if (Part)
+	{
+		TTArt::Tint(Part, 0, Color);
+		Worn.Add(Slot, Part);
+	}
+}
+
+void ATTHumanBase::PaintGun()
+{
+	if (GunColor.A < 0.f || !Gun->GetStaticMesh() || !TTArt::IsAvailable())
+	{
+		return;
+	}
+	if (GunLook == ETTGunLook::Shotgun) // its own material has a colour
+	{
+		if (UMaterialInstanceDynamic* MID = Gun->CreateDynamicMaterialInstance(0))
+		{
+			MID->SetVectorParameterValue(TEXT("BodyColor"), GunGlow > 0.f ? GunColor * 0.35f : GunColor);
+		}
+		return;
+	}
+	const bool bOwn = GunLook == ETTGunLook::SMG;
+	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(TTArt::Material(bOwn ? TEXT("M_GunPlain") : TEXT("M_Gun")), this);
+	if (GunLook == ETTGunLook::Pistol)
+	{
+		MID->SetTextureParameterValue(TEXT("Base"), LoadObject<UTexture>(nullptr, TEXT("/Game/Weapons/Pistol/Textures/T_Pistol_D.T_Pistol_D")));
+		MID->SetTextureParameterValue(TEXT("Normal"), LoadObject<UTexture>(nullptr, TEXT("/Game/Weapons/Pistol/Textures/T_Pistol_N.T_Pistol_N")));
+	}
+	MID->SetVectorParameterValue(TEXT("Tint"), GunColor);
+	MID->SetScalarParameterValue(TEXT("Amount"), 1.f);
+	MID->SetScalarParameterValue(TEXT("Emissive"), GunGlow);
+	Gun->SetMaterial(0, MID);
 }
 
 FVector ATTHumanBase::GetMuzzleLocation() const
@@ -289,7 +337,7 @@ FVector ATTHumanBase::GetMuzzleLocation() const
 		return GetActorLocation() + GetActorForwardVector() * 45.f + FVector(0.f, 0.f, 45.f);
 	}
 	const FBox Box = Gun->GetStaticMesh()->GetBoundingBox();
-	return Gun->GetComponentTransform().TransformPosition(FVector(0.f, Box.Max.Y, Box.Max.Z - 3.5f));
+	return Gun->GetComponentTransform().TransformPosition(FVector(0.f, Box.Max.Y, Box.Max.Z - (GunLook == ETTGunLook::SMG ? 8.3f : 3.5f)));
 }
 
 void ATTHumanBase::ShowShot()
@@ -366,6 +414,16 @@ void ATTHumanBase::ApplyColors()
 		MID->SetVectorParameterValue(TEXT("Tie"), TieColor);
 		MID->SetScalarParameterValue(TEXT("OpenJacket"), bOpenJacket ? 1.f : 0.f);
 		MID->SetScalarParameterValue(TEXT("ShortSleeves"), ShortSleeves);
+		MID->SetScalarParameterValue(TEXT("Gloved"), GloveColor.A >= 0.f ? 1.f : 0.f);
+		MID->SetVectorParameterValue(TEXT("Gloves"), GloveColor);
+		MID->SetScalarParameterValue(TEXT("OwnShoes"), ShoeColor.A >= 0.f ? 1.f : 0.f);
+		if (ShoeColor.A >= 0.f)
+		{
+			MID->SetVectorParameterValue(TEXT("Shoes"), ShoeColor);
+		}
+		MID->SetScalarParameterValue(TEXT("Piping"), static_cast<float>(Piping));
+		MID->SetVectorParameterValue(TEXT("Trim"), TrimColor);
+		MID->SetScalarParameterValue(TEXT("TrimGlow"), TrimGlow);
 	}
 	if (FaceMID)
 	{

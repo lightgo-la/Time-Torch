@@ -65,7 +65,7 @@ h2{font-size:1em;font-weight:700}
 .touch #heist{left:10px;top:92px}
 
 #message{position:absolute;left:0;right:0;top:25%;text-align:center;font-size:calc(40*var(--u));line-height:1.15;font-weight:700;opacity:0;transition:opacity .25s;color:var(--gold);padding:0 1em;text-shadow:0 0 3px #000,0 0 12px #000,0 2px 4px #000}
-#message.pale{color:var(--pale)}#message.bad{color:var(--bad)}#message.good{color:var(--good)}#message.police{color:var(--police)}
+#message.pale{color:var(--pale)}#message.bad{color:var(--bad)}#message.good{color:var(--good)}#message.police{color:var(--police)}#message.clothes{color:#e6bcff}
 #lesson{left:50%;top:13.5%;transform:translateX(-50%);padding:calc(10*var(--u)) calc(26*var(--u)) calc(12*var(--u));text-align:center;opacity:0;transition:opacity .3s;min-width:calc(420*var(--u));max-width:92vw}
 #lesson i{position:absolute;left:0;bottom:0;height:calc(3*var(--u));background:var(--gold)}
 #lesson h2{color:var(--gold);font-size:calc(18*var(--u))}

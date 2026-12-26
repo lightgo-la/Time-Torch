@@ -46,7 +46,16 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
     spread.add(area, C.crowded(counts, 3) + 1);
   }
   for (let i = 0; i < C.BLOCKS; ++i) for (let j = 0; j < C.BLOCKS; ++j) spread.add(C.quarterOf(i, j));
-  for (let v = 0; v < 9; ++v) heists.add(...crewFor(v));
+  for (let v = 0; v < 9; ++v) for (let k = 0; k < 40; ++k) heists.add(...crewFor(v, Math.imul(k, 2654435761) >>> 0));
+  for (let k = 0; k < 60; ++k) {
+    const q = new Quest().shuffle(Math.imul(k, 2654435761) >>> 0), ms = () => Math.floor(q.left * 1000 + 0.5);
+    heists.add(ms());
+    q.vaultSecured();
+    heists.add(ms(), +q.between);
+    q.update(100, true, 0);
+    q.answer(false);
+    heists.add(ms());
+  }
   for (let x = -240; x <= 240; x += 31) for (let y = -240; y <= 240; y += 37) {
     const s = findSpot(x + C.CX, y, x * 13 + y * 7 + 9000);
     if (s) { heists.at([s.x, s.y]); heists.add(Math.floor(s.ax * 100 + 0.5), Math.floor(s.ay * 100 + 0.5)); }
@@ -234,16 +243,16 @@ test('side quest: asked, refused, forgotten, accepted, won, lost; never in explo
   const q = new Quest();
   assert.ok(q.update(1000, false, 0) === '' && q.now === 'quiet' && q.answer(true) === '');
   const make = (more = {}) => { const g = new Game({level: 5, seed: 4, place: 'city', lesson: 99, ...more}), all = []; return {g, all, run(seconds, input = STILL, until = () => false) { for (let t = 0; t < seconds && !until(); t += 1 / 30) { g.update(1 / 30, input); all.push(...g.events.splice(0)); } }}; };
-  const offered = (more, setup) => { const m = make(more); setup?.(m.g); m.run(20, STILL, () => m.g.heist.offered); assert.ok(m.g.heist.offered, 'the question comes'); return m; };
+  const offered = (more, setup) => { const m = make(more); setup?.(m.g); m.run(40, STILL, () => m.g.heist.offered); assert.ok(m.g.heist.offered, 'the question comes'); return m; };
 
   let {g, all, run} = offered();
   const far = Math.hypot(g.heist.spot.x - g.player.x, g.heist.spot.y - g.player.y);
-  assert.ok(far >= HEIST.near - 1 && far <= HEIST.far + 1 && g.heist.crew.length === 3 && g.heist.cops.length === 2 && all.some(e => e.type === 'radio'));
+  assert.ok(far >= HEIST.near - 1 && far <= HEIST.far + 1 && g.heist.crew.length >= 3 && g.heist.crew.length <= 4 && g.heist.cops.length === 2 && all.some(e => e.type === 'radio'));
   const crew = [...g.heist.crew];
   run(5);
   assert.ok(crew.every(m => m.health === m.maxHealth) && g.heist.cops.every(o => o.health === 120), 'nobody shoots before the answer');
   g.heist.answer(false);
-  assert.ok(!g.heist.offered && !g.heist.crew.length && g.traffic.people.every(o => !o.heist) && g.heist.quest.left === HEIST.gap);
+  assert.ok(!g.heist.offered && !g.heist.crew.length && g.traffic.people.every(o => !o.heist) && g.heist.quest.left >= HEIST.gap && g.heist.quest.left <= HEIST.gap + HEIST.gapMore);
 
   ({g, run} = offered());
   run(HEIST.offer + 1);
@@ -271,6 +280,7 @@ test('side quest: asked, refused, forgotten, accepted, won, lost; never in explo
   assert.ok(all.some(e => e.type === 'heistWon') && g.heist.quest.stopped === 1, 'won');
   assert.ok(g.traffic.level === 0 && !all.some(e => e.type === 'wanted'), 'shots for the police are no crime');
   assert.ok(g.player.health === g.player.maxHealth && g.torch.fuel > 0.95);
+  assert.ok(g.clothes.list.some(c => Math.hypot(c.x - s.x, c.y - s.y) < 1), 'something to put on lies there');
   run(3);
   assert.ok(!g.heist.crew.length && g.alive === g.crewSize, 'the crew of the vault is untouched');
 
@@ -286,7 +296,37 @@ test('side quest: asked, refused, forgotten, accepted, won, lost; never in explo
   assert.equal(g.heist.quest.now, 'quiet');
 
   // The walk through the city with police behind, the first lessons, the vault and explorer mode are left alone.
-  for (const more of [{explorer: true}, {lesson: 2}, {place: 'gate'}]) { const m = make(more); m.run(25); assert.equal(m.g.heist.quest.now, 'quiet'); }
+  for (const more of [{explorer: true}, {lesson: 2}, {place: 'gate'}]) { const m = make(more); m.run(40); assert.equal(m.g.heist.quest.now, 'quiet'); }
+});
+
+test('side quest: a robbery between two vaults, at a time, a place and with machines that chance decides', () => {
+  const places = new Set(), crews = new Set(), waits = new Set();
+  let came = 0;
+  const N = 24;
+  for (let k = 0; k < N; ++k) {
+    const g = new Game({level: 5, seed: 4 + k, place: 'gate', lesson: 99});
+    g.heist.quest.left = 1e3; // no other one is due
+    g.begin();
+    g.update(1 / 30, STILL);
+    assert.ok(!g.heist.quest.between);
+    Object.assign(g.player, {x: -2.5, maxHealth: 1e6, health: 1e6}); // out of the gate with the coin, the machines behind
+    g.secure();
+    const start = g.time;
+    for (let t = 0; t < 45 && !g.heist.offered; t += 1 / 30) { g.update(1 / 30, STILL); if (g.time - start < 9.5) assert.ok(!g.heist.offered, 'not over the result'); }
+    if (!g.heist.offered) continue;
+    ++came;
+    const s = g.heist.spot, far = Math.hypot(s.x - g.player.x, s.y - g.player.y);
+    assert.ok(far >= HEIST.near - 1 && far <= HEIST.far + 1);
+    waits.add(Math.round(g.time - start));
+    places.add(`${s.x} ${s.y}`);
+    crews.add(g.heist.crew.map(m => m.type).join());
+    g.player.x = 2; // into the next maze: that is a no
+    g.update(1 / 30, STILL);
+    assert.ok(!g.heist.offered && !g.heist.quest.between);
+  }
+  console.log(`  between two vaults: ${came} of ${N}, ${places.size} places, ${crews.size} crews, after ${Math.min(...waits)} to ${Math.max(...waits)} s`);
+  assert.ok(Math.max(...waits) < 25, 'before the player has gone into the next vault');
+  assert.ok(came >= N * 0.35 && came < N && places.size > came / 3 && crews.size > 2);
 });
 
 test('side quest: the police alone rarely win, and the machines hurt who comes near', () => {
@@ -294,7 +334,7 @@ test('side quest: the police alone rarely win, and the machines hurt who comes n
   const N = 12;
   for (let k = 0; k < N; ++k) {
     const g = new Game({level: 5, seed: 4 + k, place: 'city', lesson: 99});
-    for (let t = 0; t < 20 && !g.heist.offered; t += 1 / 30) g.update(1 / 30, STILL);
+    for (let t = 0; t < 40 && !g.heist.offered; t += 1 / 30) g.update(1 / 30, STILL);
     g.heist.answer(true);
     const s = g.heist.spot;
     const out = C.onRoad(s.x - s.ay * 6, s.y + s.ax * 6) ? 11 : -11; // across the street

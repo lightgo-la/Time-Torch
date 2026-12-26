@@ -13,6 +13,7 @@
 #include "TTEffects.h"
 #include "TTEnvironment.h"
 #include "TTGameMode.h"
+#include "TTHeistQuest.h"
 #include "TTMazeMission.h"
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
@@ -23,6 +24,10 @@
 #include "TTZombieLogic.h"
 #include "TTWantedSystem.h"
 #include "TTVehicle.h"
+#include "TTPickup.h"
+#include "TTRoyaleLogic.h"
+#include "TTShared.h"
+#include "TTWardrobeLogic.h"
 
 ATTStoryDirector::ATTStoryDirector()
 {
@@ -176,7 +181,7 @@ void ATTStoryDirector::ApplyHero()
 	const ATTGameMode* GM = GameMode();
 	if (ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr)
 	{
-		Player->SetHero(Profile->bMan);
+		Player->SetHero(*Profile);
 	}
 }
 
@@ -382,7 +387,9 @@ void ATTStoryDirector::OnVaultOpened()
 {
 	Rewinds = 0;
 	bGuardSpoke = bGuardFell = false;
-	if (bStarted && !Profile->bSkipIntro)
+	// With a robbery on the way Wick speaks about that one.
+	const ATTGameMode* GM = GameMode();
+	if (bStarted && !Profile->bSkipIntro && !(GM && GM->Heist && GM->Heist->IsBetweenVaults()))
 	{
 		Say(TTStory::Moment::VaultOpen);
 	}
@@ -435,6 +442,7 @@ void ATTStoryDirector::OnSecured(float Seconds, float Par, int32 RobbersSent, in
 	{
 		Say(TTStory::Moment::Ending);
 	}
+	const TTWardrobe::Progress Before = Profile->GetProgress();
 	Profile->TotalScore += Result.Score;
 	if (!Result.bZombies)
 	{
@@ -449,6 +457,7 @@ void ATTStoryDirector::OnSecured(float Seconds, float Par, int32 RobbersSent, in
 		}
 	}
 	++Profile->VaultsCleared;
+	NoteEarned(Before);
 	Profile->Save();
 	Deeds.bSecured = true;
 	Rewinds = 0;
@@ -457,6 +466,125 @@ void ATTStoryDirector::OnSecured(float Seconds, float Par, int32 RobbersSent, in
 	if (GM && GM->Effects)
 	{
 		GM->Effects->Play2D(TEXT("S_Win"), 0.9f);
+	}
+}
+
+int32 ATTStoryDirector::ChooseItem() const
+{
+	unsigned Lying = 0;
+	for (TActorIterator<ATTPickup> It(GetWorld()); It; ++It)
+	{
+		if (It->GetKind() == ETTPickupKind::Clothes && !It->IsActorBeingDestroyed())
+		{
+			Lying |= 1u << It->GetItem();
+		}
+	}
+	return TTWardrobe::NextItem(static_cast<unsigned>(Profile->FoundItems), Lying, static_cast<unsigned>(FMath::Rand()));
+}
+
+void ATTStoryDirector::MaybeDropClothes(const FVector& Location)
+{
+	if (FMath::RandRange(1, TTWardrobe::MachineChance) == 1)
+	{
+		ATTPickup::SpawnClothes(GetWorld(), Location, ChooseItem(), 120.f);
+	}
+}
+
+void ATTStoryDirector::PutOn(int32 Item)
+{
+	const TTWardrobe::Place Where = TTWardrobe::PlaceOf(Item);
+	Profile->FoundItems |= 1 << Item;
+	Profile->CheckLook();
+	Profile->Look[Where.Slot] = static_cast<uint8>(Where.Choice);
+	LastPutOn = Where.Slot;
+	ApplyHero();
+	Profile->Save();
+	ATTGameMode* GM = GameMode();
+	if (GM && GM->Effects)
+	{
+		GM->Effects->Play2D(TEXT("S_Pickup"), 0.7f);
+	}
+	if (GM)
+	{
+		const ATTPlayerController* PC = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController());
+		GM->ShowMessage(FString::Printf(TEXT("YOU PUT ON: %s     %s take it off"), UTF8_TO_TCHAR(TTWardrobe::Choices(Where.Slot)[Where.Choice].Name), PC && PC->IsUsingGamepad() ? TEXT("[D-pad left]") : TEXT("[G]")), 3.f, FLinearColor(0.93f, 0.72f, 1.f));
+	}
+}
+
+bool ATTStoryDirector::PutDown()
+{
+	ATTGameMode* GM = GameMode();
+	ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	if (!bStarted || !Player || Player->IsDead() || Player->IsInVehicle())
+	{
+		return false;
+	}
+	Profile->CheckLook();
+	const int32 Slot = TTWardrobe::SlotToEmpty(Profile->Look, LastPutOn);
+	if (Slot < 0)
+	{
+		return false;
+	}
+	const TTWardrobe::Choice& C = TTWardrobe::Choices(Slot)[Profile->Look[Slot]];
+	Profile->Look[Slot] = 0;
+	Profile->FoundItems &= ~(1 << C.A);
+	LastPutOn = -1;
+	ApplyHero();
+	Profile->Save();
+	// In front of the feet, or right here when there is a wall.
+	const FVector Here = Player->GetActorLocation(), There = Here + Player->GetActorForwardVector() * 120.f;
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPutDown), false, Player);
+	const bool bWall = GetWorld()->LineTraceSingleByChannel(Hit, Here, There + Player->GetActorForwardVector() * 40.f, ECC_Visibility, Params);
+	ATTPickup::SpawnClothes(GetWorld(), (bWall ? Here : There) - FVector(0.f, 0.f, 45.f), C.A, 0.f, true);
+	GM->ShowMessage(FString::Printf(TEXT("YOU PUT DOWN: %s"), UTF8_TO_TCHAR(C.Name)), 2.f, FLinearColor(0.93f, 0.72f, 1.f));
+	return true;
+}
+
+/** Keeps the streets supplied: the first ones near the player, later ones out of sight. */
+void ATTStoryDirector::UpdateClothes(float RealSeconds)
+{
+	ClothesIn -= RealSeconds;
+	const ATTGameMode* GM = GameMode();
+	const APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
+	if (ClothesIn > 0.f || !Pawn)
+	{
+		return;
+	}
+	const bool bFirst = InStreets.IsEmpty();
+	ClothesIn = 15.f;
+	InStreets.RemoveAll([](const TWeakObjectPtr<ATTPickup>& P) { return !P.IsValid(); });
+	const FVector Here = Pawn->GetActorLocation();
+	for (int32 Try = 0; Try < 400 && InStreets.Num() < TTWardrobe::InCity; ++Try)
+	{
+		const FVector At = TT::ToVector(TTRoyale::Corner(FMath::RandRange(0, TTRoyale::Corners - 1), FMath::RandRange(0, TTRoyale::Corners - 1)), TTLogic::SidewalkHeight + 50.0);
+		const double Far = FVector::Dist2D(At, Here);
+		const bool bNear = bFirst && InStreets.Num() < 3;
+		if (Far < (bNear ? 600.0 : 6000.0) || (bNear && Far > 9000.0 && Try < 200))
+		{
+			continue;
+		}
+		bool bTaken = false;
+		for (TActorIterator<ATTPickup> It(GetWorld()); It && !bTaken; ++It)
+		{
+			bTaken = FVector::Dist2D(It->GetActorLocation(), At) < 300.0;
+		}
+		if (!bTaken)
+		{
+			InStreets.Add(ATTPickup::SpawnClothes(GetWorld(), At, ChooseItem(), 0.f));
+			if (!bFirst)
+			{
+				break; // one after the other
+			}
+		}
+	}
+}
+
+void ATTStoryDirector::NoteEarned(const TTWardrobe::Progress& Before)
+{
+	for (const std::string& Name : TTWardrobe::Earned(Before, Profile->GetProgress()))
+	{
+		Result.NewClothes += (Result.NewClothes.IsEmpty() ? TEXT("") : TEXT(", ")) + FString(UTF8_TO_TCHAR(Name.c_str()));
 	}
 }
 
@@ -480,6 +608,7 @@ void ATTStoryDirector::OnMatchOver(int32 Place, int32 Crowd, int32 Out, int32 Le
 	Result.Score = TTRoyale::ScoreFor(Place, Crowd, Out, Level);
 	ResultLeft = 30.f; // until the menu opens
 	const int32 Slot = Profile->RoyaleSlot(Crowd, Level);
+	const TTWardrobe::Progress Before = Profile->GetProgress();
 	if (Profile->RoyaleScores.IsValidIndex(Slot) && Profile->RoyaleBest.IsValidIndex(Slot))
 	{
 		Result.bBestScore = Result.Score > Profile->RoyaleScores[Slot];
@@ -487,6 +616,7 @@ void ATTStoryDirector::OnMatchOver(int32 Place, int32 Crowd, int32 Out, int32 Le
 		int32& Best = Profile->RoyaleBest[Slot];
 		Best = Best == 0 ? Place : FMath::Min(Best, Place);
 	}
+	NoteEarned(Before);
 	Profile->TotalScore += Result.Score;
 	Profile->Save();
 	ATTGameMode* GM = GameMode();
@@ -665,11 +795,12 @@ void ATTStoryDirector::Tick(float DeltaSeconds)
 		const ATTGameMode* GM = GameMode();
 		const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
 		const ATTPlayerController* PC = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController());
-		if (Player && PC && PC->Menu.GetScreen() == ETTScreen::Hero)
+		if (Player && PC && (PC->Menu.GetScreen() == ETTScreen::Hero || PC->Menu.GetScreen() == ETTScreen::Wardrobe || PC->Menu.GetScreen() == ETTScreen::Things))
 		{
-			// Face to face with the player, who stands to the right of the menu.
-			const FRotator View((-Player->GetActorForwardVector()).Rotation());
-			TitleCamera->SetActorLocationAndRotation(Player->GetActorLocation() + Player->GetActorForwardVector() * 270.f - View.RotateVector(FVector::RightVector) * 78.f + FVector(0.f, 0.f, 22.f), View);
+			// Face to face with the player, who stands to the right of the menu. What is worn on the back is seen from behind.
+			const FVector From = Player->GetActorForwardVector().RotateAngleAxis(PC->Menu.ShowsBack() ? 145.f : 0.f, FVector::UpVector);
+			const FRotator View((-From).Rotation());
+			TitleCamera->SetActorLocationAndRotation(Player->GetActorLocation() + From * 270.f - View.RotateVector(FVector::RightVector) * 78.f + FVector(0.f, 0.f, 22.f), View);
 		}
 		else
 		{
@@ -691,6 +822,7 @@ void ATTStoryDirector::Tick(float DeltaSeconds)
 	{
 		UpdateRadio(RealSeconds);
 		UpdateLesson(RealSeconds);
+		UpdateClothes(RealSeconds);
 	}
 	UpdateMusic(RealSeconds);
 }

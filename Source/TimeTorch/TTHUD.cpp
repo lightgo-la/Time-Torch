@@ -23,6 +23,8 @@
 #include "TTShareLogic.h"
 #include "UnrealClient.h"
 #include "UObject/ConstructorHelpers.h"
+#include "TTPickup.h"
+#include "EngineUtils.h"
 
 namespace
 {
@@ -481,6 +483,18 @@ void ATTHUD::DrawMinimap(const ATTGameMode* GM, const APawn* Pawn, float X, floa
 		}
 	}
 
+	// Things to put on.
+	for (TActorIterator<ATTPickup> It(GetWorld()); It; ++It)
+	{
+		if (It->GetKind() == ETTPickupKind::Clothes)
+		{
+			float SX, SY;
+			ToScreen(It->GetActorLocation(), SX, SY);
+			const float R = 3.5f * UIScale;
+			ClippedRect(SX - R, SY - R, SX + R, SY + R, FLinearColor(0.8f, 0.4f, 1.f, 1.f));
+		}
+	}
+
 	// Police.
 	if (GM->Wanted)
 	{
@@ -884,6 +898,11 @@ void ATTHUD::DrawResult(const FTTResult& R, bool bInMenu)
 		Row(Next++, R.bZombies ? TEXT("Put to rest") : TEXT("Switched off"), FString::Printf(TEXT("%d of %d"), R.RobbersSent, R.Robbers));
 		Row(Next++, TEXT("Rewinds"), FString::FromInt(R.Rewinds));
 	}
+	if (!R.NewClothes.IsEmpty() && !bInMenu)
+	{
+		Panel(X, Y + H + 8.f * UIScale, W, 52.f * UIScale, 1.25f);
+		Label(TEXT("NEW IN YOUR WARDROBE:  ") + R.NewClothes, L, Y + H + 21.f * UIScale, 20.f, Gold, true);
+	}
 	Label(FString::Printf(TEXT("%d POINTS%s"), R.Score, R.bBestScore ? TEXT("   NEW BEST") : TEXT("")), L, Y + H - 58.f * UIScale, 28.f, R.bBestScore ? Gold : Pale, true);
 	if (!bInMenu && ATTGameMode::Get(this)->Story->GetShareable())
 	{
@@ -898,7 +917,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	const UTTProfile* P = GM->Story->GetProfile();
 	const ETTScreen Screen = Menu.GetScreen();
 	const bool bTitle = Screen == ETTScreen::Title;
-	DrawRect(FLinearColor(0.f, 0.f, 0.f, bTitle ? 0.12f : Screen == ETTScreen::Hero ? 0.f : 0.6f), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, bTitle ? 0.12f : Screen == ETTScreen::Hero || Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things ? 0.f : 0.6f), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
 
 	const float X = Canvas->ClipX * 0.085f;
 	const bool bWide = Screen == ETTScreen::Ratings || Screen == ETTScreen::Controls || Screen == ETTScreen::Advice || Screen == ETTScreen::Credits;
@@ -906,7 +925,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	DrawRect(FLinearColor(0.008f, 0.01f, 0.016f, bTitle ? 0.62f : 0.85f), 0.f, 0.f, X + W, Canvas->ClipY);
 	DrawRect(Gold, X + W, 0.f, 3.f * UIScale, Canvas->ClipY);
 
-	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER")};
+	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("EXTRAS")};
 	float Y = Canvas->ClipY * (bTitle ? 0.07f : 0.1f);
 	const float TW = W - 70.f * UIScale;
 	Label(Names[static_cast<int32>(Screen)], X, Y, bTitle ? 84.f : 46.f, bTitle ? Gold : Pale, true);
@@ -980,7 +999,17 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			Text(R->Place == 1 ? FString(TEXT("The last one standing!")) : FString::Printf(TEXT("Place %d of %d"), R->Place, R->Crowd + 1), Gold, 32.f);
 			Text(FString::Printf(TEXT("%s, rank %s, %d points%s"), UTF8_TO_TCHAR(TTStory::LevelFor(R->Level).Name), UTF8_TO_TCHAR(TTStory::RankName(R->Rank)), R->Score, R->bBestScore ? TEXT(" - new best") : TEXT("")), Pale, 23.f);
 			Text(FString::Printf(TEXT("%d switched off, %s"), R->Out, *ClockText(R->Seconds)), Dim);
+			if (!R->NewClothes.IsEmpty())
+			{
+				Text(TEXT("New in your wardrobe: ") + R->NewClothes, Gold, 23.f);
+			}
 		}
+		break;
+	case ETTScreen::Things:
+		Text(TEXT("These things lie around in the city and in the vaults. In the game, take them off with G: they fall to the ground and can be picked up again."), Dim, 19.f);
+		break;
+	case ETTScreen::Wardrobe:
+		Text(TEXT("Everything can be tried on. What is locked has to be earned first."), Dim, 19.f);
 		break;
 	case ETTScreen::Hero:
 		Text(TEXT("Who carries the Time Torch?"), Pale, 24.f);
@@ -1021,6 +1050,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 				Row(TEXT("Robbery: help, walk on"), TEXT("Y, N"), TEXT("D-pad up, down"));
 			}
 		}
+		Row(TEXT("Put down a clothing item"), TEXT("G"), TEXT("D-pad left"));
 		Row(TEXT("Menu"), TEXT("Esc or P"), TEXT("Start"));
 		Y += 14.f * UIScale;
 		Text(GM->Story->IsRoyale() ? TEXT("The Time Torch does not burn in this mode: everybody has the same time.") : TEXT("The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank."), Pale, 20.f);
@@ -1058,7 +1088,16 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	auto About = [&](const FString& Item)
 	{
 		TArray<FWords> Out;
-		if (Item == FTTMenu::DifficultyLabel())
+		if (Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things)
+		{
+			bool bOpen = true;
+			const FString How = Menu.HowToEarn(Item, bOpen);
+			if (!How.IsEmpty())
+			{
+				Out.Add({(bOpen ? TEXT("Earned: ") : TEXT("Locked. ")) + How, bOpen ? Pale : Gold, 20.f});
+			}
+		}
+		else if (Item == FTTMenu::DifficultyLabel())
 		{
 			Out.Add({P->IsRoyale() ? FString(UTF8_TO_TCHAR(TTRoyale::AboutLevel(P->Level, P->RoyaleCrowd).c_str())) : FString(UTF8_TO_TCHAR(TTStory::LevelFor(P->Level).Text)), Pale, 20.f});
 			if (!bTitle && GM->Story->IsRoyale())

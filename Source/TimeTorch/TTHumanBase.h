@@ -85,6 +85,9 @@ protected:
 	void DressBody();
 	void ApplyColors();
 	void SetGun(ETTGunLook Look);
+	void PaintGun();
+	/** Puts a clothing item (SM_Wear_<Shape>) on, or takes off what is there when Shape is empty. Follows the head or the chest. */
+	void SetWorn(int32 Slot, const FString& Shape, bool bOnHead, const FLinearColor& Color);
 	/** Cap in the given colour; a negative alpha hides it. */
 	void SetCap(const FLinearColor& Color);
 	/** A blow or a bullet from there, not more often than the eye can follow. */
@@ -146,6 +149,18 @@ protected:
 	bool bSuit = false;
 	FLinearColor TieColor = FLinearColor(0.02f, 0.02f, 0.022f);
 	bool bOpenJacket = false;
+	/** Piping of earned clothes (TTWardrobe::PipingOf). */
+	int32 Piping = 0;
+	FLinearColor TrimColor = FLinearColor(0.7f, 0.7f, 0.7f);
+	float TrimGlow = 0.f;
+	/** Weapons in a colour of their own; negative alpha = as they come. */
+	FLinearColor GunColor = FLinearColor(0.f, 0.f, 0.f, -1.f);
+	float GunGlow = 0.f;
+	/** Gloves and shoes of their own; negative alpha = none. */
+	FLinearColor GloveColor = FLinearColor(0.f, 0.f, 0.f, -1.f);
+	FLinearColor ShoeColor = FLinearColor(0.f, 0.f, 0.f, -1.f);
+	UPROPERTY(Transient)
+	TMap<int32, TObjectPtr<UStaticMeshComponent>> Worn;
 
 	bool bDead = false;
 	float DownTimer = 0.f;

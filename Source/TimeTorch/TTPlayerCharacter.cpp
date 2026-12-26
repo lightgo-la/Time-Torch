@@ -78,19 +78,57 @@ void ATTPlayerCharacter::BeginPlay()
 	Super::BeginPlay();
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	const UTTProfile* Profile = GM && GM->Story ? GM->Story->GetProfile() : nullptr;
-	SetHero(Profile && Profile->bMan);
+	if (Profile)
+	{
+		SetHero(*Profile);
+	}
 	UpdateGunVisual();
 }
 
-void ATTPlayerCharacter::SetHero(bool bMan)
+void ATTPlayerCharacter::SetHero(const UTTProfile& Who)
 {
-	if (IsMan() == bMan)
+	using namespace TTWardrobe;
+	auto Of = [&Who](Slot S) -> const Choice& { return Choices(S)[FMath::Clamp(Who.GetLook(S), 0, CountOf(S) - 1)]; };
+	auto Color = [](const Choice& C) { return FLinearColor(C.R, C.G, C.B); };
+	const int32 Wears = FMath::Clamp(Who.GetLook(Outfit), 0, CountOf(Outfit) - 1);
+	HairColor = Color(Of(Hair));
+	bSuit = IsSuit(Wears);
+	bOpenJacket = IsOpenJacket(Wears);
+	ShortSleeves = HasShortSleeves(Wears) ? 1.f : 0.f;
+	Piping = PipingOf(Wears);
+	TrimColor = Color(Of(Outfit));
+	TrimGlow = static_cast<float>(Of(Outfit).Glow);
+	GunColor = Color(Of(TTWardrobe::Gun));
+	GunColor.A = Who.GetLook(TTWardrobe::Gun) > 0 ? 1.f : -1.f;
+	GunGlow = static_cast<float>(Of(TTWardrobe::Gun).Glow);
+
+	static const TCHAR* Heads[2][3] = {{TEXT("F1"), TEXT("F0"), TEXT("F2")}, {TEXT("M1"), TEXT("M0"), TEXT("M2")}};
+	const FString Face_ = Heads[Who.bMan ? 1 : 0][FMath::Clamp(Who.GetLook(Face), 0, 2)];
+	const bool bNewBody = HeadName != Face_ || IsMan() != Who.bMan;
+	BodyType = Who.bMan ? 0 : 1;
+	HeadName = Face_;
+	auto Own = [&](Slot S) { FLinearColor C = Color(Of(S)); C.A = Who.GetLook(S) > 0 ? 1.f : -1.f; return C; };
+	GloveColor = Own(Gloves);
+	ShoeColor = Own(Shoes);
+	auto PutOn = [&]()
 	{
+		for (const Slot S : {TTWardrobe::Cap, Glasses, Neck, Back, Vest})
+		{
+			SetWorn(S, UTF8_TO_TCHAR(Of(S).Shape), S == TTWardrobe::Cap || S == Glasses, Color(Of(S)));
+		}
+	};
+	SetBodyColors(Color(Of(Top)), Color(Of(Trousers)), Color(Of(TTWardrobe::Skin)));
+	CapColor = Color(Of(TTWardrobe::Cap));
+	CapColor.A = Who.GetLook(TTWardrobe::Cap) > 0 && Of(TTWardrobe::Cap).What == Need::Nothing ? 1.f : -1.f; // the other hats have shapes of their own
+	if (!bNewBody)
+	{
+		SetCap(CapColor);
+		PutOn();
+		UpdateGunVisual();
 		return;
 	}
-	BodyType = bMan ? 0 : 1;
-	HeadName = bMan ? TEXT("M1") : TEXT("F1");
 	DressBody();
+	PutOn();
 	UpdateGunVisual();
 	// While the game waits behind the menu nothing else would move the new body out of its first pose.
 	GetMesh()->TickAnimation(0.f, false);

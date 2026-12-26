@@ -24,6 +24,9 @@ public:
 
 	/** The answer of the player to the question on the screen. */
 	void Answer(bool bYes);
+	/** A vault is secured and the player leaves: perhaps there is a robbery on the way to the next one. */
+	void OnVaultSecured();
+	bool IsBetweenVaults() const { return Quest.bBetween; }
 	/** The next robbery happens at once; also for the tests. */
 	void StartNow() { Quest.Left = 0.0; }
 	/** The tests switch it off, so that nothing gets in their way. */
@@ -43,6 +46,9 @@ public:
 	/** Who helps the police may shoot around the shop. */
 	bool Excuses(TTLogic::Crime Crime, const FVector& Where) const;
 
+protected:
+	virtual void BeginPlay() override;
+
 private:
 	bool IsFree() const;
 	void Begin();
@@ -50,6 +56,7 @@ private:
 
 	TTQuest::Heist Quest;
 	FVector Spot = FVector::ZeroVector;
+	FVector Along = FVector::ForwardVector; // the street
 	bool bFiring = false;
 	TArray<TWeakObjectPtr<ATTRobber>> Machines;
 	TArray<TWeakObjectPtr<ATTPoliceOfficer>> Officers;

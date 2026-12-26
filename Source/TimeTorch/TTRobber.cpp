@@ -657,6 +657,10 @@ void ATTRobber::DropLoot()
 {
 	const TTWeapons::Weapon W = GetSpec().Gun;
 	const FVector Drop = GetActorLocation() + FVector(0.f, 0.f, 50.f - 90.f * GetActorScale3D().Z);
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
+	{
+		GM->Story->MaybeDropClothes(Drop + FVector(-90.f, 0.f, 0.f));
+	}
 	if (W == TTWeapons::Weapon::Knife)
 	{
 		ATTPickup::SpawnPickup(GetWorld(), Drop, ETTPickupKind::Health, W, 40, 120.f);

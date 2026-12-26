@@ -21,6 +21,8 @@ enum class ETTScreen : uint8
 	Credits,   // who made it, notices of others
 	Share,     // the last result for social networks
 	Match,     // a battle royale is over
+	Wardrobe,  // face, clothes and the colour of the weapons
+	Things,    // hats, bags and whatever else lies around in the city
 };
 
 struct FTTMenuItem
@@ -46,6 +48,12 @@ public:
 	static const TCHAR* DifficultyLabel() { return TEXT("DIFFICULTY"); }
 	static const TCHAR* ModeLabel() { return TEXT("GAME MODE"); }
 	static const TCHAR* CrowdLabel() { return TEXT("RIVALS"); }
+	static const TCHAR* ThingsLabel() { return TEXT("HATS, BAGS AND MORE"); }
+	/** The line for what is worn on the back is chosen. */
+	bool ShowsBack() const;
+	static const TCHAR* WardrobeLabel() { return TEXT("WARDROBE"); }
+	/** How to earn the choice shown in a line of the wardrobe; empty when it is free. */
+	FString HowToEarn(const FString& Label, bool& bOpen) const;
 	void Open(ETTScreen New);
 	void Close();
 	void Back();
@@ -89,4 +97,7 @@ private:
 	/** The next letter starts a new name instead of going on with the old one. */
 	bool bNewName = true;
 	bool bShift = false;
+	/** What was worn before the wardrobe was opened: comes back for everything that is only tried on. */
+	TArray<uint8> WornBefore;
+	void LeaveWardrobe();
 };

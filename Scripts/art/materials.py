@@ -452,13 +452,14 @@ def person(folder):
         node.set_editor_property('texture', unreal.load_asset(path))
     c = b.custom("""
 float ax = abs(L.x); float3 col; float r = .82; float nl = 147.5 + ax * ax * .05 + 3.6 * smoothstep(1, -3, L.y) * smoothstep(12.5, 7, ax); bool suit = Suit > .5, front = L.y > 0; Soft = .25;
+float along = (ax - 18.5) * .643 - (L.z - 141) * .766;   /* from the shoulder down the arm */
 float arm = smoothstep(17.5, 19, ax - max(0, L.z - 138) * .3) * step(max(70, 110 - (ax - 17.5) * 1.3), L.z);
 if (nl < L.z && ax < 12.6) { bool shirt = suit && L.z < nl + 3.2 - .9 * smoothstep(4, 0, ax) * front; col = shirt ? float3(.74, .74, .72) : Skin; r = .5; }
 else if (arm > .5)
 {
-    bool bare = ax > lerp(48.5, 31, Sleeve); col = bare ? Skin : Shirt; r = bare ? .5 : .82; Soft = bare ? .9 : .2;
-    if (suit && !bare && ax > 47) col = float3(.72, .72, .70);
-    if (!suit && !bare) col *= 1 - .4 * smoothstep(.5, .2, abs(ax - lerp(47, 29.6, Sleeve)));
+    bool bare = along > lerp(50, 19, Sleeve); col = bare ? Skin : Shirt; r = bare ? .5 : .82; Soft = bare ? .9 : .2;
+    if (suit && !bare && along > 48.2) col = float3(.72, .72, .70);
+    if (!suit && !bare) col *= 1 - .4 * smoothstep(.5, .2, abs(along - lerp(48.6, 17.6, Sleeve)));
 }
 else if (L.z > (suit ? 86 : 96))
 {
@@ -486,12 +487,30 @@ else if (L.z > (suit ? 86 : 96))
 else if (L.z > 92) { col = float3(.03, .02, .015); r = .45; if (front && ax < 2.2) { col = float3(.45, .42, .36); r = .3; } }
 else if (L.z > 10.5) { col = Pants; float crease = smoothstep(.5, .1, abs(ax - 10.5 - (90 - L.z) * .035)) * (suit ? .5 : .15) * front; col *= 1 + crease; if (!suit) col *= 1 - .35 * smoothstep(.35, .1, abs(L.z - 13)); }
 else { col = suit ? float3(.012, .012, .013) : L.z < 2.2 ? float3(.65, .64, .6) : Shoes; r = suit ? .2 : .6; }
+Glow = 0;
+if (Piping > .5)   // earned clothes: bands around chest and arms, or lines along the edges and the trousers
+{
+    float line_ = 0; bool cloth = r > .75;
+    if (Piping < 1.5) { if (cloth && L.z > 96) line_ = arm > .5 ? smoothstep(1.1, .9, abs(along - 19)) + smoothstep(.55, .4, abs(along - 22)) : smoothstep(1.1, .9, abs(L.z - 127)) + smoothstep(.55, .4, abs(L.z - 124)); }
+    else if (arm > .5) { if (cloth) line_ = smoothstep(.7, .55, abs(along - 45)); }
+    else if (cloth && L.z > 86 && front)
+    {
+        float edge = suit ? max(0, L.z - 116) * .19 + 3.4 - 1.4 * step(133, L.z) * step(L.z, 134.5) : 1.6 + (L.z - 96) * .035 + .9;
+        line_ = smoothstep(.42, .28, abs(ax - edge)) * step(suit ? 110 : 96, L.z);
+    }
+    if (arm < .5 && L.z > 14 && L.z < 91) line_ = smoothstep(.75, .55, abs(L.y - lerp(-2.5, 0, saturate(L.z / 90)))) * step(9 + (90 - L.z) * .02, ax);
+    line_ = saturate(line_); col = lerp(col, Trim, line_); r = lerp(r, .35, line_); Glow = Trim * line_ * TrimGlow;
+}
+if (Gloved > .5 && arm > .5 && along > 50) { col = Gloves; r = .8; Soft = .3; }
+if (OwnShoes > .5 && L.z <= 10.5 && arm < .5) { col = L.z < 2.2 ? float3(.65, .64, .6) : Shoes; r = .45; }
 float weave = N_.vn(float2(L.x + L.y, L.z) * 3.1) - .5; col *= 1 + weave * .16 * step(.8, r);
 float fold = N_.fbm(float2(L.x + L.y * .7, L.z * .45) * .16); if (r > .75) col *= .84 + .32 * fold;
 Rough = r; return col * lerp(1, M.b, .35);""",
                  {'L': vi, 'M': mra, 'Shirt': b.vec('Shirt', (.2, .35, .6)), 'Pants': b.vec('Pants', (.1, .1, .14)), 'Skin': b.vec('Skin', (.6, .4, .28)),
                   'Shoes': b.vec('Shoes', (.05, .05, .055)), 'Sleeve': b.num('ShortSleeves', 0), 'Suit': b.num('Suit', 0), 'Tie': b.vec('Tie', (.02, .02, .022)),
-                  'Open': b.num('OpenJacket', 0), 'Inner': b.vec('Inner', (.6, .6, .58))}, [('Rough', 1), ('Soft', 1)])
+                  'Open': b.num('OpenJacket', 0), 'Inner': b.vec('Inner', (.6, .6, .58)),
+                  'Gloved': b.num('Gloved', 0), 'Gloves': b.vec('Gloves', (.1, .1, .1)), 'OwnShoes': b.num('OwnShoes', 0), 'Piping': b.num('Piping', 0), 'Trim': b.vec('Trim', (.7, .7, .7)), 'TrimGlow': b.num('TrimGlow', 0)}, [('Rough', 1), ('Soft', 1), ('Glow', 3)])
+    b.out(c, 'EMISSIVE_COLOR', 'Glow')
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(b.num('Specular', .35), 'SPECULAR')
     # The mannequin has muscles. Cloth hides them: below clothes the normal comes from a smooth body (ellipses and
     # cylinders in the reference pose) and is turned into the current pose with the screen derivatives of both positions.
@@ -653,6 +672,29 @@ return (C * f * f * f + float3(1, .82, .5) * core * 1.6) * A * E * saturate((D -
     b.done()
 
 
+def gun(weapons):
+    """Weapons in a colour of the player's choice. M_Gun: over the picture of the template weapon; M_GunPlain: over vertex colours (the SMG)."""
+    for name in ('M_Gun', 'M_GunPlain'):
+        b = Builder(name)
+        if name == 'M_Gun':
+            base = b.node('TextureSampleParameter2D', parameter_name='Base', texture=unreal.load_asset(f'{weapons}/Rifle/Textures/T_Rifle_BC'))
+            nrm = b.node('TextureSampleParameter2D', parameter_name='Normal', sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL, texture=unreal.load_asset(f'{weapons}/Rifle/Textures/T_Rifle_N'))
+            b.out(nrm, 'NORMAL', 'RGB')
+            inputs, metal = {'C': (base, 'RGB')}, 'float metal = 1;'
+        else:
+            v = b.node('VertexColor')
+            inputs, metal = {'C': v, 'A': (v, 'A')}, 'float metal = step(A, .75);'
+        inputs.update({'L': b.node('LocalPosition'), 'T': b.vec('Tint', (.5, .5, .5)), 'K': b.num('Amount', 0), 'E': b.num('Emissive', 0)})
+        c = b.custom(metal + """
+float lum = dot(C, float3(.3, .59, .11)); float use = K * metal; float dark = saturate(lum * 2.2 + .32);
+float2 q = L.yz * .22 + L.x * .13; float crack = smoothstep(.10, .02, N_.edge(q)) * step(.001, E) * use;
+float3 col = lerp(C, E > .001 ? float3(.03, .028, .027) : T * dark, use); float wear = N_.fbm(L.yz * .35);
+Rough = lerp(lerp(.6, .34, metal), .30, use) + (wear - .5) * .16; Metal = metal * lerp(.75, .9, use); Glow = T * crack * E;
+return col;""", inputs, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
+        b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'METALLIC', 'Metal'); b.out(c, 'EMISSIVE_COLOR', 'Glow')
+        b.done()
+
+
 def build_all(textures):
     for f in (solid, prop, paint, glass, road, marking, paving, grass, sand, water, field, concrete, walls, facade, leaf, face, signal):
         f()
@@ -660,3 +702,4 @@ def build_all(textures):
     particles()
     person(textures)
     android(textures)
+    gun('/Game/Weapons')

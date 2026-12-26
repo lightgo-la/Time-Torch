@@ -195,6 +195,10 @@ void ATTZombie::DropLoot()
 {
 	const TTZombie::Loot L = TTZombie::LootOf(Number, Type);
 	const FVector Drop = GetActorLocation() + FVector(0.f, 0.f, 50.f - 90.f * GetActorScale3D().Z);
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
+	{
+		GM->Story->MaybeDropClothes(Drop + FVector(-90.f, 0.f, 0.f));
+	}
 	if (L.Amount > 0)
 	{
 		ATTPickup::SpawnPickup(GetWorld(), Drop, L.bHealth ? ETTPickupKind::Health : ETTPickupKind::Ammo, L.Gun, L.Amount, 120.f);

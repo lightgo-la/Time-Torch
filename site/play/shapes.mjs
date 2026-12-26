@@ -2,6 +2,8 @@
 // The measures come from Scripts/art/meshes.py, so they are in centimetres here and metres in the result. x is the front, y the right, z up.
 
 /** What a surface is made of; the shader for props reads it. */
+import {WEAR} from './wear.mjs';
+
 export const OF = {matte: 0, metal: 1, glass: 2, lamp: 3, leaf: 4, wood: 5, paint: 6, tint: 7, head: 8, tail: 9, sirenL: 10, sirenR: 11, red: 12, yellow: 13, green: 14, bark: 15, blade: 16};
 const DARK = [0.035, 0.037, 0.04], STEEL = [0.5, 0.5, 0.52], BLACK = [0.012, 0.012, 0.014], WOOD = [0.32, 0.17, 0.075];
 
@@ -236,4 +238,27 @@ function weapons() {
   return all;
 }
 
-export const buildProps = () => ({...cars(), wheel: wheel(), ...street(), ...weapons()});
+/** Clothing items from wear.mjs, in the space of the resting body. */
+function wear() {
+  const all = {}, white = [1, 1, 1];
+  for (const [name, parts] of Object.entries(WEAR)) {
+    const m = all['wear' + name] = new Model();
+    for (const [kind, ...a] of parts) {
+      if (kind === 'cyl') m.cyl(a[0], a[1], a[2], a[3] || white, a[3] ? OF.matte : OF.tint, {top: a[4], steps: 20});
+      else if (kind === 'ball') { const small = Math.max(...a[0]) < 2; m.ball(a[0], a[1], a[2] || white, a[2] ? OF.matte : OF.tint, small ? {sides: 6, rings: 4} : {sides: 18, rings: 10}); }
+      else m.box(a[0], a[1], a[2] || white, a[2] ? OF.matte : OF.tint, ZERO, a[3]);
+    }
+  }
+  return all;
+}
+/** Middle of an item and how much it is enlarged where it lies: glasses are small. */
+export const wearSize = name => {
+  const low = [1e9, 1e9, 1e9], high = [-1e9, -1e9, -1e9];
+  for (const [kind, ...a] of WEAR[name]) for (let k = 0; k < 3; ++k) {
+    const at = kind === 'cyl' ? a[2] : a[1], r = kind === 'cyl' ? k < 2 ? Math.max(a[0], a[4]) : 0 : kind === 'ball' ? a[0][k] : a[0][k] / 2;
+    low[k] = Math.min(low[k], at[k] - r); high[k] = Math.max(high[k], at[k] + (kind === 'cyl' && k === 2 ? a[1] : r));
+  }
+  return {middle: low.map((v, k) => (v + high[k]) / 200), size: Math.max(0.8, Math.min(2.2, 26 / Math.max(...low.map((v, k) => (high[k] - v) / 2))))};
+};
+
+export const buildProps = () => ({...cars(), wheel: wheel(), ...street(), ...weapons(), ...wear()});

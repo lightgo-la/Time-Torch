@@ -40,10 +40,12 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 - **A map that remembers**: it shows your character from above, where you look and the corridors you have walked. The rest of the maze stays dark.
 - **A living city around it**: traffic that stops at red lights, pedestrians, cars to take and to dent, suburbs, and police with
   three wanted levels. People and patrols are spread evenly over the map.
-- **A side quest**: machines rob a shop in the city. You are asked whether to help; say yes and you have two minutes to stop them
-  together with the police. It refills health, torch and ammo.
+- **A side quest that chance decides**: machines rob a shop, at any time, anywhere in the city, often on the way from one vault to the next, and each time with other machines.
+  You are asked whether to help; say yes and you have two minutes to stop them together with the police. It refills health, torch and ammo, and they leave something to wear behind.
 - **You choose who carries the torch**: a woman or a man, with a name of your own (Latin or Korean letters). Your friend in the clock tower
   uses it in the subtitles, and the voices fit.
+- **A wardrobe**: face, hair, skin, eight outfits, colours for clothes and weapons. Four outfits and three weapon colours are earned: vaults, ranks and the battle royale open them.
+- **Clothes lie around**: 22 hats, glasses, scarves, bags, vests, gloves and shoes in the streets, in the vaults and on some machines. Walk over one to put it on, press G to put it down again.
 - **Share a result**: after a vault or a battle royale, make a picture of it and open a post on X, Threads or Facebook with the text filled in. The game posts nothing by itself.
 - **Three game modes**: the heist, and two more in the same city, each on all 25 levels.
   - **Zombies**: the clock has stopped and the city has fallen asleep on its feet. A horde without weapons comes to noise and to the light of the torch.
@@ -65,6 +67,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 | Aim, fire | Right, left mouse button | LT, RT |
 | Reload, weapon | R, 1-4 or mouse wheel | X, LB / RB |
 | Robbery: help, walk on | Y, N | D-pad up, down |
+| Put down a clothing item | G | D-pad left |
 | Share the last result | T | D-pad right |
 | Menu | Esc or P | Start |
 
@@ -136,7 +139,7 @@ node --test Web/gate.test.mjs                                              # acc
 - Code, scripts, texts and everything they generate: [Apache License 2.0](LICENSE).
 - The voices, sound effects and music in `Voices/`, `Sounds/`, `site/play/voice/` and `site/play/sound/` were made with ElevenLabs. They are not under the Apache licence; the [terms of ElevenLabs](https://elevenlabs.io/terms-of-use) apply.
 - The **Windows download** contains parts with other owners. Its `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt` name them; only the part made here is under the Apache licence.
-- The body, its animations and the weapons come from the templates of Unreal Engine. The build copies them from *your*
+- The body, its animations and the weapons (except the SMG) come from the templates of Unreal Engine. The build copies them from *your*
   engine installation. They are covered by the [Unreal Engine EULA](https://www.unrealengine.com/eula/unreal) and are not part of this repository.
 - The complete list with sources: [docs/ASSETS.md](docs/ASSETS.md).
 

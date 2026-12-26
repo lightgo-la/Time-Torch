@@ -12,6 +12,7 @@
 #include "TTArt.h"
 #include "TTBitcoinBox.h"
 #include "TTGameMode.h"
+#include "TTHeistQuest.h"
 #include "TTPickup.h"
 #include "TTPlayerCharacter.h"
 #include "TTProfile.h"
@@ -357,6 +358,23 @@ void ATTMazeMission::Populate()
 			Supplies.Add(P);
 		}
 	}
+	// Something to put on lies in every maze, away from what the player has to find.
+	for (int32 K = 0; K < 40 && !bSleeps; ++K)
+	{
+		const TTMaze::Cell C{FMath::RandRange(0, Maze.W - 1), FMath::RandRange(0, Maze.H - 1)};
+		const FVector Loc = TT::ToVector(TTMaze::CellCenter(Maze, C), TTMaze::FloorTop + 45.0);
+		if (std::find(TokenCells.begin(), TokenCells.end(), C) == TokenCells.end() && std::find(SupplyCells.begin(), SupplyCells.end(), C) == SupplyCells.end() && FVector::Dist2D(Loc, Box ? Box->GetActorLocation() : Loc + FVector(9999.f)) > 500.0)
+		{
+			if (const ATTGameMode* Mode = ATTGameMode::Get(this); Mode && Mode->Story)
+			{
+				if (ATTPickup* P = ATTPickup::SpawnClothes(World, Loc, Mode->Story->ChooseItem(), 0.f))
+				{
+					Supplies.Add(P);
+				}
+			}
+			break;
+		}
+	}
 	State = ETTMissionState::GoToMaze;
 	RunStart = 0.f;
 	if (Box && !bSleeps)
@@ -593,6 +611,10 @@ void ATTMazeMission::Tick(float DeltaSeconds)
 			if (GM->Story)
 			{
 				GM->Story->OnSecured(T, GetParSeconds(), RobbersTotal - GetRobbersAlive(), RobbersTotal);
+			}
+			if (GM->Heist)
+			{
+				GM->Heist->OnVaultSecured();
 			}
 		}
 		break;

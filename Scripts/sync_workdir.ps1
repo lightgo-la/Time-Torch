@@ -18,6 +18,8 @@ foreach ($Dir in 'Source', 'Config', 'Scripts', 'Tests') {
     robocopy (Join-Path $Root $Dir) (Join-Path $WorkDir $Dir) /MIR /NJH /NJS /NDL /NP
     if ($LASTEXITCODE -ge 8) { throw "robocopy $Dir failed ($LASTEXITCODE)" }
 }
+# The shapes of the clothing items are shared with the browser edition.
+Copy-Item (Join-Path $Root 'site\play\wear.mjs') (Join-Path $WorkDir 'Scripts\art\wear.mjs') -Force
 # Recordings made with Scripts\voices.py and Scripts\sounds.py, if there are any.
 foreach ($Dir in 'Voices', 'Sounds') {
     if (-not (Test-Path (Join-Path $Root $Dir))) { continue }

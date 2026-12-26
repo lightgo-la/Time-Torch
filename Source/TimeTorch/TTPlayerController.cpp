@@ -187,6 +187,14 @@ bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Params)
 			return true;
 		}
 	}
+	if (Params.Event == IE_Pressed && (Params.Key == EKeys::G || Params.Key == EKeys::Gamepad_DPad_Left))
+	{
+		if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
+		{
+			GM->Story->PutDown();
+		}
+		return true;
+	}
 	if (ATTGameMode* GM = Params.Event == IE_Pressed ? ATTGameMode::Get(this) : nullptr; GM && GM->Heist && GM->Heist->IsOffered())
 	{
 		const bool bYes = Params.Key == EKeys::Y || Params.Key == EKeys::Gamepad_DPad_Up;

@@ -3,9 +3,23 @@
 import * as C from './city.mjs';
 import {HEIST, WEAPONS} from './data.mjs';
 import {cone} from './walls.mjs';
+import {nextSeed} from './rules.mjs';
 
-/** Machines of a robbery: indexes of ROBBERS. */
-export const crewFor = vault => [0, 0, 1, 3, 2].slice(0, Math.min(5, 3 + Math.floor((Math.max(1, vault) - 1) / 2)));
+const roll = (dice, sides) => (dice >>> 12) % sides;
+export const waitFor = (least, more, dice) => least + more * roll(dice, 1001) / 1000;
+
+/** Machines of a robbery, different every time: indexes of ROBBERS. */
+export function crewFor(vault, dice) {
+  dice = nextSeed(dice);
+  const usual = Math.min(5, 3 + Math.floor((Math.max(1, vault) - 1) / 2)), count = Math.max(3, Math.min(5, usual - 1 + roll(dice, 3))), crew = [0];
+  let rifle = vault < 3;
+  while (crew.length < count) {
+    dice = nextSeed(dice);
+    crew.push([0, 0, 1, 3, 2][roll(dice, rifle ? 4 : 5)]);
+    rifle ||= crew.at(-1) === 2;
+  }
+  return crew;
+}
 
 /** The middle of the sidewalk on one side of a block, not too near and not too far; pick is any whole number. */
 export function findSpot(x, y, pick) {
@@ -22,8 +36,20 @@ export function findSpot(x, y, pick) {
 
 /** TTQuest::Heist: quiet, then a question (offered), then the fight (active). */
 export class Quest {
-  now = 'quiet'; left = HEIST.first; stopped = 0;
-  end(event) { this.now = 'quiet'; this.left = HEIST.gap; return event; }
+  now = 'quiet'; left = HEIST.first; stopped = 0; dice = 1;
+  /** On the way from one vault to the next: also right in front of the gate. */
+  between = false;
+  shuffle(seed) { this.dice = nextSeed(seed); if (this.now === 'quiet') this.left = waitFor(HEIST.first, HEIST.firstMore, this.dice); return this; }
+  /** The player leaves the vault with the coin: most times there is an alarm soon after. */
+  vaultSecured() {
+    if (this.now !== 'quiet') return;
+    this.dice = nextSeed(this.dice);
+    this.between = roll(this.dice, HEIST.chance) !== 0;
+    if (!this.between) return;
+    this.dice = nextSeed(this.dice);
+    this.left = Math.min(this.left, waitFor(HEIST.soon, HEIST.soonMore, this.dice));
+  }
+  end(event) { this.now = 'quiet'; this.between = false; this.dice = nextSeed(this.dice); this.left = waitFor(HEIST.gap, HEIST.gapMore, this.dice); return event; }
   update(seconds, free, machines) {
     if (this.now === 'quiet') {
       if (free) this.left -= seconds;
@@ -52,7 +78,7 @@ const rand = (a, b) => a + Math.random() * (b - a);
 
 export class Heist {
   constructor(game, makeMachine) {
-    Object.assign(this, {game, makeMachine, quest: new Quest(), crew: [], cops: [], spot: null, fire: false});
+    Object.assign(this, {game, makeMachine, quest: new Quest().shuffle(Math.floor(Math.random() * 2 ** 32)), crew: [], cops: [], spot: null, fire: false});
   }
   get standing() { return this.crew.reduce((n, m) => n + !m.dead, 0); }
   get offered() { return this.quest.now === 'offered'; }
@@ -60,10 +86,12 @@ export class Heist {
   /** Who helps may shoot around the shop. */
   excuses(crime, x, y) { return this.quest.now !== 'quiet' && ['shots', 'assault', 'copAssault'].includes(crime) && Math.hypot(x - this.spot.x, y - this.spot.y) < HEIST.excuse; }
 
-  /** In the city, not hunted, and the way of driving is known. */
+  /** In the city; between two vaults also right in front of the gate, where the player comes out. */
+  get near() { return this.quest.between ? !this.game.inMaze() : this.game.player.x < -40; }
+  /** Not hunted, no result on the screen, and the way of driving is known. */
   free() {
     const g = this.game, p = g.player;
-    return !g.explorer && !g.empty && !p.dead && g.respawn <= 0 && p.x < -40 && !g.traffic.level && g.lesson >= 6 && !g.talking && ['goToMaze', 'complete'].includes(g.state);
+    return !g.explorer && !g.empty && !p.dead && g.respawn <= 0 && this.near && !(g.time - g.doneAt < 10) && !g.traffic.level && g.lesson >= 6 && !g.talking && ['goToMaze', 'complete'].includes(g.state);
   }
   answer(yes) {
     if (!this.offered) return;
@@ -72,9 +100,10 @@ export class Heist {
   }
   update(dt) {
     const g = this.game, p = g.player;
-    if (g.explorer || g.empty || p.dead || g.respawn > 0 || p.x > -14) this.finish(this.quest.leave());
+    if (g.explorer || g.empty || p.dead || g.respawn > 0 || (this.quest.between ? g.inMaze() : p.x > -14)) this.finish(this.quest.leave());
+    if (!['goToMaze', 'complete'].includes(g.state)) this.quest.between = false; // the next vault has begun
     // While the question is on the screen Wick talks about it.
-    const event = this.quest.update(dt, this.free() || (this.offered && !g.explorer && !g.traffic.level && p.x < -40), this.standing);
+    const event = this.quest.update(dt, this.free() || (this.offered && !g.explorer && !g.traffic.level && this.near), this.standing);
     if (event === 'offered') this.begin(); else this.finish(event);
     this.crew = this.crew.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); return false; });
     if (this.quest.now === 'quiet') return;
@@ -91,7 +120,7 @@ export class Heist {
   begin() {
     const g = this.game, s = this.spot = findSpot(g.player.x, g.player.y, Math.floor(Math.random() * 1e6));
     if (!s) { this.quest.leave(); return; }
-    const kinds = crewFor(g.vault), at = d => [s.x + s.ax * d, s.y + s.ay * d];
+    const kinds = crewFor(g.vault, Math.floor(Math.random() * 2 ** 32)), at = d => [s.x + s.ax * d, s.y + s.ay * d];
     this.fire = false;
     this.crew = kinds.map((type, k) => {
       const [x, y] = at((k - (kinds.length - 1) / 2) * 2.2), m = this.makeMachine(x, y, k, type);
@@ -119,6 +148,7 @@ export class Heist {
       p.health = p.maxHealth;
       g.torch.refill(1);
       p.owned.forEach((has, k) => { if (has && p.ammo[k].reserve >= 0) p.ammo[k].reserve += WEAPONS[k].mag; });
+      g.clothes.put(this.spot.x + this.spot.ax * 0.55, this.spot.y + this.spot.ay * 0.55, undefined, {until: g.time + 120}); // the loot: something to put on
       g.say('ROBBERY STOPPED - HEALTH, TORCH AND AMMO REFILLED', 3.5, 'good');
       g.radio('heistWon');
       g.tell('heistWon', {stopped: this.quest.stopped});

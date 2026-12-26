@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
+#include "TTWardrobeLogic.h"
 #include "TTStoryDirector.generated.h"
 
 class ACameraActor;
@@ -31,6 +32,8 @@ struct FTTResult
 	int32 Place = 0;
 	int32 Crowd = 0;
 	int32 Out = 0;
+	/** What this result opened in the wardrobe. */
+	FString NewClothes;
 
 	/** VAULT 3 SECURED, or PLACE 4 OF 51. */
 	FString Title() const;
@@ -136,7 +139,23 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
+public:
+	// ---- clothing items that lie around ----
+	/** Taken from the ground: belongs to the player now and is worn at once. */
+	void PutOn(int32 Item);
+	/** Takes the last item off and puts it on the ground. False = there is none. */
+	bool PutDown();
+	/** Something the player does not have yet and that does not lie anywhere. */
+	int32 ChooseItem() const;
+	/** One machine in a few carries one. */
+	void MaybeDropClothes(const FVector& Location);
+
 private:
+	void UpdateClothes(float RealSeconds);
+	TArray<TWeakObjectPtr<class ATTPickup>> InStreets;
+	float ClothesIn = 0.f;
+	int32 LastPutOn = -1;
+	void NoteEarned(const TTWardrobe::Progress& Before);
 	void UpdateRadio(float RealSeconds);
 	void UpdateTorch(float RealSeconds);
 	void UpdateLesson(float RealSeconds);

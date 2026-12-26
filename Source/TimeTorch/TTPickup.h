@@ -16,6 +16,7 @@ enum class ETTPickupKind : uint8
 	Health,
 	Key,    // opens the case with the coin
 	Piece,  // part of the broken coin
+	Clothes, // something to put on
 };
 
 /** Floating ammo crate, medkit, key card or piece of the coin; collected by walking into it. */
@@ -29,7 +30,12 @@ public:
 
 	static ATTPickup* SpawnPickup(UWorld* World, const FVector& Location, ETTPickupKind InKind, TTWeapons::Weapon InWeapon, int32 InAmount, float LifeSeconds);
 
+	/** A clothing item (its number in TTWardrobeLogic.h). bPutDown: the player has just put it there and has to step away before it can be taken again. */
+	static ATTPickup* SpawnClothes(UWorld* World, const FVector& Location, int32 InItem, float LifeSeconds, bool bPutDown = false);
+
 	virtual void Tick(float DeltaSeconds) override;
+
+	int32 GetItem() const { return Item; }
 
 	ETTPickupKind GetKind() const { return Kind; }
 	/** Key cards and pieces of the coin. */
@@ -56,5 +62,9 @@ protected:
 	int32 Amount = 0;
 	float Phase = 0.f;
 	float RetryIn = 0.f;
+	int32 Item = 0;
+	/** Middle of the mesh, which hangs around the place where it is worn. */
+	FVector Middle = FVector::ZeroVector;
+	bool bWaitsForDistance = false;
 	FVector BaseLocation = FVector::ZeroVector;
 };

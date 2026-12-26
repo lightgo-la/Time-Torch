@@ -2,6 +2,9 @@
 // A frame is 12 numbers: the three axes and the place. Figures look along x, their right hand is at +y, z is up.
 
 import {pose, skin} from './bodies.mjs';
+import {WARDROBE} from './data.mjs';
+import {placeOf} from './clothes.mjs';
+import {wearSize} from './shapes.mjs';
 
 // ---- meshes ------------------------------------------------------------------------------------
 
@@ -137,17 +140,19 @@ const inside = (p, b) => { // frame b in the frame p
   o.push(...at(p, b[9], b[10], b[11]));
   return o;
 };
-const held = (props, f, j, gun) => { if (j.gun) props.put('gun' + gun, twist(tilt(move(f, ...j.gun.at), j.gun.pitch), j.gun.yaw)); };
+/** paint: 8 = the metal in this colour, 16 = dark metal with glowing cracks. */
+const held = (props, f, j, gun, tint = WHITE, paint = 0) => { if (j.gun) props.put('gun' + gun, twist(tilt(move(f, ...j.gun.at), j.gun.pitch), j.gun.yaw), tint, paint); };
 /** Falls on the back while down goes from 0 to 1. */
 const fallen = (f, down) => down ? move(tilt(f, Math.min(1, down) * 1.5), 0.0, 0, 0.13 * Math.min(1, down)) : f;
 
-const EMBER = {shirt: [0.60, 0.145, 0.022], pants: [0.065, 0.12, 0.29], hair: [0.21, 0.045, 0.018], skin: [0.55, 0.31, 0.21]};
-/** The player, a woman or a man. */
+/** The player, a woman or a man, in the clothes from dress() in wardrobe.mjs. */
 export function drawPlayer(s, crowd, props, f, o) {
   f = fallen(f, o.down);
-  const j = pose(o), c = EMBER;
-  crowd.add(o.man ? 'man' : 'woman', o.far, f, j.bones, [...c.shirt, 5, ...c.pants, 0, ...c.hair, 0, ...c.skin, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-  if (!o.down) held(props, f, j, o.gun);
+  const j = pose(o), c = o.look;
+  crowd.add(o.man ? 'man' : 'woman', o.far, f, j.bones, [...c.shirt, c.wears, ...c.pants, c.gloves, ...c.hair, 0, ...c.skin, 0, ...c.trim, c.glow, c.piping, c.shoes, 0, 0]);
+  for (const w of c.worn) props.put(w.mesh, w.head ? move(inside(f, j.bones[2]), -0.01, 0, -1.60) : move(inside(f, j.bones[1]), 0, 0, -1.12), w.color);
+  if (c.cap) props.put('cap', move(inside(f, j.bones[2]), 0.0, 0, 0.098), c.cap, 8);
+  if (!o.down) held(props, f, j, o.gun, c.gun || WHITE, c.gun ? c.gunGlow ? 16 : 8 : 0);
   if (o.torch > 0.02) { // the burning hour glass in the left hand
     const g = o.torch * (o.calm ? 2 : 3), h = move(f, ...j.left);
     s.put('ball', h, 0.05, 0, 0.09, 0.085, 0.085, 0.08, [1, 0.6, 0.2], 0.4, [1.1 * g, 0.6 * g, 0.18 * g]);
@@ -226,4 +231,10 @@ export function drawThing(s, props, t, time) {
     props.put('gun' + t.weapon, move(twist(f, Math.PI / 2), -0.08, 0, 0.16));
   }
 }
+/** A clothing item that lies in the street or in a vault. */
+export function drawClothes(props, c, time) {
+  const {slot, choice} = placeOf(c.id), w = WARDROBE[slot].choices[choice], {middle, size} = SIZES[w.shape] ||= wearSize(w.shape);
+  props.put('wear' + w.shape, move(frame(c.x, c.y, c.z + 0.62 + Math.sin(time * 2.2 + c.x) * 0.08, time * 1.4 + c.y, size), -middle[0], -middle[1], -middle[2]), w.color);
+}
+const SIZES = {};
 export const put = {move, tilt, twist, roll};

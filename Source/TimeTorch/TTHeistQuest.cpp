@@ -5,6 +5,7 @@
 #include "TTEffects.h"
 #include "TTGameMode.h"
 #include "TTMazeMission.h"
+#include "TTPickup.h"
 #include "TTPlayerCharacter.h"
 #include "TTPoliceOfficer.h"
 #include "TTRobber.h"
@@ -16,6 +17,21 @@
 ATTHeistQuest::ATTHeistQuest()
 {
 	PrimaryActorTick.bCanEverTick = true;
+}
+
+void ATTHeistQuest::BeginPlay()
+{
+	Super::BeginPlay();
+	Quest.Shuffle(static_cast<uint32>(FMath::Rand()));
+}
+
+void ATTHeistQuest::OnVaultSecured()
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	if (bEnabled && GM && GM->Story && !GM->Story->IsExplorer() && !GM->Story->IsCityEmpty() && GM->Story->GetLesson() >= TTStory::Lesson::LeaveCar)
+	{
+		Quest.VaultSecured();
+	}
 }
 
 int32 ATTHeistQuest::GetMachinesLeft() const
@@ -43,9 +59,9 @@ bool ATTHeistQuest::IsFree() const
 		return false;
 	}
 	const ETTMissionState State = GM->Mission->GetState();
-	// Not on the ground in front of the maze, and only after the player has learned to drive. A question that was asked may be talked about.
+	// Not on the ground in front of the maze, except between two vaults (the gate is where the player comes out), not over the result, and only after the player has learned to drive. A question that was asked may be talked about.
 	return (State == ETTMissionState::GoToMaze || State == ETTMissionState::Complete)
-		&& Pawn->GetActorLocation().X < TTLogic::HalfExtent + TTLogic::RoadWidth
+		&& (Quest.bBetween || Pawn->GetActorLocation().X < TTLogic::HalfExtent + TTLogic::RoadWidth) && !GM->Story->GetResult()
 		&& GM->Story->GetLesson() >= TTStory::Lesson::LeaveCar && (IsOffered() || !GM->Story->GetLine());
 }
 
@@ -75,10 +91,14 @@ void ATTHeistQuest::Tick(float DeltaSeconds)
 	{
 		return;
 	}
-	if (GM->Story->IsExplorer() || GM->Story->IsCityEmpty() || Player->IsDead() || GM->IsPlayerRespawning() || (GM->Mission && GM->Mission->IsInMaze(Pawn->GetActorLocation(), 400.f)))
+	if (GM->Story->IsExplorer() || GM->Story->IsCityEmpty() || Player->IsDead() || GM->IsPlayerRespawning() || (GM->Mission && GM->Mission->IsInMaze(Pawn->GetActorLocation(), Quest.bBetween ? 0.f : 400.f)))
 	{
 		Finish(Quest.Leave());
 		return;
+	}
+	if (GM->Mission && GM->Mission->GetState() != ETTMissionState::GoToMaze && GM->Mission->GetState() != ETTMissionState::Complete)
+	{
+		Quest.bBetween = false; // the next vault has begun
 	}
 	const TTQuest::Event Event = Quest.Update(DeltaSeconds, IsFree(), GetMachinesLeft());
 	if (Event == TTQuest::Event::Offered)
@@ -133,11 +153,11 @@ void ATTHeistQuest::Begin()
 	Machines.Reset();
 	Officers.Reset();
 	Spot = TT::ToVector(Place.At, TTLogic::SidewalkHeight + 96.0);
-	const FVector Along(Place.Along.X, Place.Along.Y, 0.0);
+	Along = FVector(Place.Along.X, Place.Along.Y, 0.0);
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
 	ATTEffects* FX = ATTEffects::Get(this);
-	const std::vector<TTWeapons::RobberType> Crew = TTQuest::CrewFor(GM->Story->GetVault());
+	const std::vector<TTWeapons::RobberType> Crew = TTQuest::CrewFor(GM->Story->GetVault(), static_cast<uint32>(FMath::Rand()));
 	const int32 Level = GM->Mission ? GM->Mission->GetLevel() : TTStory::NormalLevel;
 	for (size_t K = 0; K < Crew.size(); ++K)
 	{
@@ -203,6 +223,10 @@ void ATTHeistQuest::Finish(TTQuest::Event Event)
 		if (ATTPlayerCharacter* Player = GM->GetPlayerCharacter())
 		{
 			Player->Resupply();
+		}
+		if (GM->Story) // the loot: something to put on, beside what the machines have dropped
+		{
+			ATTPickup::SpawnClothes(GetWorld(), Spot + Along * 55.0 - FVector(0.0, 0.0, 46.0), GM->Story->ChooseItem(), 120.f);
 		}
 		GM->ShowMessage(TEXT("ROBBERY STOPPED - HEALTH, TORCH AND AMMO REFILLED"), 3.5f, FLinearColor(0.5f, 1.f, 0.5f));
 		if (GM->Story)

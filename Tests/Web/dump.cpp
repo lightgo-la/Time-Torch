@@ -7,6 +7,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "../../Source/TimeTorch/TTCoreLogic.h"
 #include "../../Source/TimeTorch/TTHeroLogic.h"
+#include "../../Source/TimeTorch/TTWardrobeLogic.h"
 #include "../../Source/TimeTorch/TTQuestLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
 #include "../../Source/TimeTorch/TTShareLogic.h"
@@ -132,6 +133,24 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "// The player (TTHeroLogic.h): the first name is the one that was recorded\nexport const HERO = {longest: %d, names: [", TTHero::LongestName);
 	for (int K = 0; K < TTHero::NameCount; ++K) std::fprintf(F, "%s%s", K ? ", " : "", Q(TTHero::Names[K]).c_str());
 	std::fprintf(F, "]};\n");
+	std::fprintf(F, "// The wardrobe (TTWardrobeLogic.h): name, linear colour, what it takes (0 nothing, 1 vaults, 2 rank, 3 place) with two numbers, how much it glows, how to earn it\nexport const WARDROBE = [\n");
+	for (int S = 0; S < TTWardrobe::SlotCount; ++S)
+	{
+		std::fprintf(F, "  {name: %s, choices: [", Q(TTWardrobe::SlotName(S)).c_str());
+		bool bFirst = true;
+		for (const TTWardrobe::Choice& C : TTWardrobe::Choices(S))
+		{
+			if (!bFirst) std::fprintf(F, ", ");
+			bFirst = false;
+			std::fprintf(F, "{name: %s, color: [%s, %s, %s], need: [%d, %d, %d], glow: %s, how: %s, shape: %s}", Q(C.Name).c_str(), N(C.R).c_str(), N(C.G).c_str(), N(C.B).c_str(),
+				(int)C.What, C.A, C.Least, N(C.Glow).c_str(), Q(TTWardrobe::HowTo(C).c_str()).c_str(), Q(C.Shape).c_str());
+		}
+		std::fprintf(F, "]},\n");
+	}
+	std::fprintf(F, "];\n// Clothing items that lie around: how many there are, how many lie in the streets, one machine in so many carries one\nexport const ITEMS = {count: %d, city: %d, machine: %d};\n", TTWardrobe::ItemCount, TTWardrobe::InCity, TTWardrobe::MachineChance);
+	std::fprintf(F, "// How the outfits are cut: suit, open jacket, short sleeves, piping (1 bands, 2 edges)\nexport const CUTS = [");
+	for (int K = 0; K < TTWardrobe::CountOf(TTWardrobe::Outfit); ++K) std::fprintf(F, "%s[%d, %d, %d, %d]", K ? ", " : "", TTWardrobe::IsSuit(K), TTWardrobe::IsOpenJacket(K), TTWardrobe::HasShortSleeves(K), TTWardrobe::PipingOf(K));
+	std::fprintf(F, "];\n");
 	std::fprintf(F, "// What Wick says to the steps of the tutorial (TTStory::SpokenFor), and after how many seconds\nexport const TEACH = [");
 	for (int K = 0; K < (int)Lesson::Done; ++K) { const Line& L = SpokenFor((Lesson)K); std::fprintf(F, "%s[%s, %s, %s]", K ? ", " : "", Q(L.Speaker).c_str(), Q(L.Text).c_str(), Q(L.Id).c_str()); }
 	std::fprintf(F, "], TEACH_AFTER = %s;\n", N(SpokenAfter).c_str());
@@ -221,7 +240,7 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "// Sharing a result (TTShareLogic.h)\nexport const SHARE = {page: %s, sites: [", Q(TTShare::Page).c_str());
 	for (const TTShare::Site& S : TTShare::Sites) std::fprintf(F, "%s{name: %s, address: %s, text: %s, link: %s}", &S == TTShare::Sites ? "" : ", ", Q(S.Name).c_str(), Q(S.Address).c_str(), Q(S.TextKey ? S.TextKey : "").c_str(), Q(S.LinkKey).c_str());
 	std::fprintf(F, "]};\n");
-	std::fprintf(F, "// The side quest (TTQuestLogic.h): seconds and metres\nexport const HEIST = {first: %s, gap: %s, offer: %s, limit: %s, near: %s, far: %s, fight: %s, excuse: %s, accuracy: %s, weight: %s, officers: %d};\n", N(TTQuest::FirstWait).c_str(), N(TTQuest::Gap).c_str(),
+	std::fprintf(F, "// The side quest (TTQuestLogic.h): seconds and metres\nexport const HEIST = {first: %s, firstMore: %s, gap: %s, gapMore: %s, soon: %s, soonMore: %s, chance: %d, offer: %s, limit: %s, near: %s, far: %s, fight: %s, excuse: %s, accuracy: %s, weight: %s, officers: %d};\n", N(TTQuest::FirstWait).c_str(), N(TTQuest::FirstMore).c_str(), N(TTQuest::Gap).c_str(), N(TTQuest::GapMore).c_str(), N(TTQuest::SoonWait).c_str(), N(TTQuest::SoonMore).c_str(), TTQuest::SoonChance,
 		N(TTQuest::OfferSeconds).c_str(), N(TTQuest::LimitSeconds).c_str(), N(TTQuest::Nearest / 100).c_str(), N(TTQuest::Farthest / 100).c_str(), N(TTQuest::FightRange / 100).c_str(), N(TTQuest::ExcuseRange / 100).c_str(), N(TTQuest::OfficerAccuracy).c_str(), N(TTQuest::PlayerWeight).c_str(), TTQuest::Officers);
 	std::fclose(F);
 
@@ -320,7 +339,20 @@ int main(int Argc, char** Argv)
 	for (int I = 0; I < City::Blocks; ++I)
 		for (int J = 0; J < City::Blocks; ++J) Spread.Add((uint32_t)City::QuarterOf(I, J));
 	for (int V = 0; V < 9; ++V)
-		for (TTWeapons::RobberType T : TTQuest::CrewFor(V)) Heists.Add((uint32_t)T);
+		for (uint32_t K = 0; K < 40; ++K)
+			for (TTWeapons::RobberType T : TTQuest::CrewFor(V, K * 2654435761u)) Heists.Add((uint32_t)T);
+	for (uint32_t K = 0; K < 60; ++K)
+	{
+		TTQuest::Heist H;
+		H.Shuffle(K * 2654435761u);
+		Heists.Add((uint32_t)(H.Left * 1000.0 + 0.5));
+		H.VaultSecured();
+		Heists.Add((uint32_t)(H.Left * 1000.0 + 0.5));
+		Heists.Add((uint32_t)H.bBetween);
+		H.Update(100.0, true, 0);
+		H.Answer(false);
+		Heists.Add((uint32_t)(H.Left * 1000.0 + 0.5));
+	}
 	for (int X = -240; X <= 240; X += 31)
 		for (int Y = -240; Y <= 240; Y += 37)
 		{

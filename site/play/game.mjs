@@ -7,6 +7,7 @@ import {Traffic} from './traffic.mjs';
 import {Heist} from './heist.mjs';
 import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
+import {Clothes} from './clothes.mjs';
 import {ROYALE} from './data.mjs';
 import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt} from './city.mjs';
 
@@ -38,7 +39,7 @@ class Machine {
 }
 
 export class Game {
-  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0} = {}) {
+  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0, found = []} = {}) {
     const [x, y] = place === 'city' ? START : [-14, 0];
     Object.assign(this, {level, vault, explorer, zombies: zombies && !explorer && !rivals, rivals: explorer ? 0 : rivals, royale: null, lesson, seed: seed >>> 0 || 1});
     this.time = 0;      // of the world: slow in torch light
@@ -54,6 +55,7 @@ export class Game {
       health: PLAYER_HEALTH, maxHealth: PLAYER_HEALTH, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, ready: false, held: false,
       weapon: 0, owned: [true, true, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
       arm: 3.8, side: 0.55, zoom: 1};
+    this.clothes = new Clothes(this, found);
     this.open();
     // The machines of a robbery in the city stand outside the maze and have no cell.
     this.heist = new Heist(this, (px, py, k, type) => new Machine({x: () => px, y: () => py}, k, type, 0, R.forVault(this.vault, this.level)));
@@ -125,6 +127,7 @@ export class Game {
       this.boxTaken = true;
       this.things = [];
     }
+    if (!this.rivals) this.clothes.inMaze();
     this.runStart = 0;
     this.shooters = new Map();
     this.respawn = 0;
@@ -234,6 +237,7 @@ export class Game {
     });
     for (const t of this.things) if (t.until && this.time > t.until) t.gone = true;
     if (playing && !p.car) this.collect();
+    this.clothes.step(dt, playing && !p.car);
     if (this.things.some(t => t.gone)) this.things = this.things.filter(t => !t.gone);
     if (playing) this.mission();
     this.teach(dt, Math.hypot(p.x - x, p.y - y));
@@ -425,6 +429,7 @@ export class Game {
     else if (g === 4) this.things.push({kind: 'health', weapon: 0, amount: 40, x: m.x, y: m.y, until});
     else this.things.push({kind: 'ammo', weapon: g, amount: WEAPONS[g].mag * (boss ? 3 : 1), x: m.x, y: m.y, until});
     if (boss) this.things.push({kind: 'health', weapon: 0, amount: 60, x: m.x + 0.5, y: m.y, until});
+    this.clothes.maybe(m.x, m.y);
     if (boss && !m.zombie) this.guard(true);
     if (!this.alive && !m.street) this.say(this.zombies ? 'THE MAZE IS QUIET' : 'ALL GUARD MACHINES ARE DOWN', 2.5, 'good');
   }
@@ -744,7 +749,7 @@ export class Game {
       this.seed = R.nextSeed(this.seed);
       this.open();
       this.say('A NEW VAULT HAS OPENED', 3);
-      this.radio('vaultOpen');
+      if (!this.heist.quest.between) this.radio('vaultOpen'); // with a robbery on the way Wick speaks about that one
     }
   }
   secure() {
@@ -754,6 +759,7 @@ export class Game {
     const seconds = this.runSeconds, rank = R.rankFor(seconds, this.par, this.rewinds), score = R.scoreFor(this.vault, seconds, this.par, this.sent, this.rewinds, this.level);
     this.total += score;
     this.deeds.secured = true;
+    if (!this.explorer && !this.empty && this.lesson >= 6) this.heist.quest.vaultSecured();
     this.radio('secured', true);
     if (this.vault === R.CHAPTERS) this.radio('ending');
     this.tell('secured', {vault: this.vault, level: this.level, seconds, par: this.par, rank, score, sent: this.sent, crew: this.crewSize, rewinds: this.rewinds});

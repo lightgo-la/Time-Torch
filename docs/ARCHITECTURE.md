@@ -9,6 +9,7 @@
                   guard machines                                                 Scripts/art/audio.py
  TTHeroLogic.h    name, takes     ──►  TTProfile, TTMenu
  TTQuestLogic.h   side quest      ──►  TTHeistQuest, TTPoliceOfficer
+ TTWardrobeLogic.h  clothes       ──►  TTProfile, TTStoryDirector, TTPickup
  TTRoyaleLogic.h  battle royale   ──►  TTRoyale
  TTShareLogic.h   text, links     ──►  TTMenu, TTHUD
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,

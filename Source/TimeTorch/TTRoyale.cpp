@@ -465,6 +465,10 @@ void ATTRoyale::LeaveBehind(const TTRoyale::Rival& R)
 	const TTRoyale::Supply L = TTRoyale::LootOf(R.Type);
 	Things.RemoveAll([](const TWeakObjectPtr<ATTPickup>& T) { return !T.IsValid(); });
 	Things.Add(ATTPickup::SpawnPickup(GetWorld(), TT::ToVector(R.At, TTLogic::SidewalkHeight + 50.0), L.bHealth ? ETTPickupKind::Health : ETTPickupKind::Ammo, L.Gun, L.Amount, 90.f));
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
+	{
+		GM->Story->MaybeDropClothes(TT::ToVector(R.At, TTLogic::SidewalkHeight + 50.0) + FVector(-90.f, 0.f, 0.f));
+	}
 }
 
 void ATTRoyale::HurtByRing(float DeltaSeconds)

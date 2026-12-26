@@ -12,6 +12,8 @@
 #include "TTMazeMission.h"
 #include "TTPlayerCharacter.h"
 #include "TTShared.h"
+#include "TTStoryDirector.h"
+#include "Kismet/GameplayStatics.h"
 
 namespace
 {
@@ -108,12 +110,57 @@ ATTPickup* ATTPickup::SpawnPickup(UWorld* World, const FVector& Location, ETTPic
 	return P;
 }
 
+ATTPickup* ATTPickup::SpawnClothes(UWorld* World, const FVector& Location, int32 InItem, float LifeSeconds, bool bPutDown)
+{
+	if (!World || InItem < 0 || InItem >= TTWardrobe::ItemCount)
+	{
+		return nullptr;
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ATTPickup* P = World->SpawnActor<ATTPickup>(ATTPickup::StaticClass(), Location, FRotator::ZeroRotator, Params);
+	if (!P)
+	{
+		return nullptr;
+	}
+	P->Kind = ETTPickupKind::Clothes;
+	P->Item = InItem;
+	P->BaseLocation = Location;
+	P->bWaitsForDistance = bPutDown;
+	if (LifeSeconds > 0.f)
+	{
+		P->SetLifeSpan(LifeSeconds);
+	}
+	const TTWardrobe::Place Where = TTWardrobe::PlaceOf(InItem);
+	const TTWardrobe::Choice& C = TTWardrobe::Choices(Where.Slot)[Where.Choice];
+	if (UStaticMesh* Shape = TTArt::Mesh(*(TEXT("SM_Wear_") + FString(UTF8_TO_TCHAR(C.Shape)))))
+	{
+		P->Crate->SetStaticMesh(Shape);
+		TTArt::Tint(P->Crate, 0, FLinearColor(C.R, C.G, C.B));
+		const FBoxSphereBounds Size = Shape->GetBounds();
+		const float Scale = FMath::Clamp(26.f / FMath::Max(1.f, static_cast<float>(Size.BoxExtent.GetMax())), 0.8f, 2.2f); // glasses are small
+		P->Crate->SetRelativeScale3D(FVector(Scale));
+		P->Middle = Size.Origin * Scale;
+	}
+	P->Glow->SetLightColor(FLinearColor(0.85f, 0.35f, 1.f));
+	P->Glow->SetIntensity(3000.f);
+	P->Glow->SetAttenuationRadius(420.f);
+	P->Trigger->OnComponentBeginOverlap.AddDynamic(P, &ATTPickup::OnOverlap);
+	return P;
+}
+
 void ATTPickup::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	Phase += DeltaSeconds;
-	Crate->SetRelativeLocation(FVector(0.f, 0.f, 15.f * FMath::Sin(Phase * 2.5f)));
-	Crate->SetRelativeRotation(FRotator(0.f, Phase * 90.f, 0.f));
+	const FRotator Turn(0.f, Phase * 90.f, 0.f);
+	Crate->SetRelativeLocation(FVector(0.f, 0.f, 15.f * FMath::Sin(Phase * 2.5f)) - Turn.RotateVector(Middle));
+	Crate->SetRelativeRotation(Turn);
+	if (bWaitsForDistance)
+	{
+		const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0);
+		bWaitsForDistance = Pawn && FVector::Dist2D(Pawn->GetActorLocation(), GetActorLocation()) < 220.0;
+	}
 	// Who stood on it with full health may need it now.
 	RetryIn -= DeltaSeconds;
 	if (Kind == ETTPickupKind::Health && RetryIn <= 0.f)
@@ -138,6 +185,17 @@ void ATTPickup::TryCollect(AActor* OtherActor)
 	ATTPlayerCharacter* Player = Cast<ATTPlayerCharacter>(OtherActor);
 	if (!Player || Player->IsDead() || Player->IsInVehicle() || IsActorBeingDestroyed())
 	{
+		return;
+	}
+	if (Kind == ETTPickupKind::Clothes)
+	{
+		const ATTGameMode* GM = ATTGameMode::Get(this);
+		if (!bWaitsForDistance && GM && GM->Story)
+		{
+			Trigger->SetGenerateOverlapEvents(false);
+			Destroy();
+			GM->Story->PutOn(Item);
+		}
 		return;
 	}
 	if (IsToken())

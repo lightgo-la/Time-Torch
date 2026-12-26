@@ -20,8 +20,13 @@ namespace TTQuest
 
 	enum class Event : uint8_t { None, Offered, Refused, Won, Lost };
 
-	constexpr double FirstWait = 8.0;      // seconds in the city until the first robbery
-	constexpr double Gap = 150.0;          // and until the next one
+	constexpr double FirstWait = 8.0;      // seconds in the city until the first robbery, at least ...
+	constexpr double FirstMore = 22.0;     // ... and up to so many more
+	constexpr double Gap = 45.0;           // and until the next one
+	constexpr double GapMore = 105.0;
+	constexpr double SoonWait = 0.5;       // on the way from one vault to the next, after the result has left the screen
+	constexpr double SoonMore = 4.0;
+	constexpr int SoonChance = 3;          // not after one vault in so many
 	constexpr double OfferSeconds = 15.0;  // no answer is a no
 	constexpr double LimitSeconds = 120.0; // then the machines are gone
 	constexpr double Nearest = 6000.0;     // cm between the player and the shop
@@ -32,13 +37,29 @@ namespace TTQuest
 	constexpr double PlayerWeight = 0.6;     // the player looks nearer to the machines than the officers do
 	constexpr int Officers = 2;
 
-	/** The machines of a robbery. No vault guard; later vaults send more of them. */
-	inline std::vector<TTWeapons::RobberType> CrewFor(int Vault)
+	/** The dice of the side quest: the same row of numbers in both editions. */
+	inline uint32_t NextDice(uint32_t Dice) { return Dice * 747796405u + 2891336453u; }
+	/** 0 to Sides - 1; the low bits of such a row repeat too soon. */
+	inline int Roll(uint32_t Dice, int Sides) { return static_cast<int>((Dice >> 12) % static_cast<uint32_t>(Sides)); }
+	inline double WaitFor(double Least, double More, uint32_t Dice) { return Least + More * Roll(Dice, 1001) / 1000.0; }
+
+	/** The machines of a robbery, different every time. No vault guard; later vaults send more of them, and from the third on perhaps a rifle. */
+	inline std::vector<TTWeapons::RobberType> CrewFor(int Vault, uint32_t Dice)
 	{
 		using T = TTWeapons::RobberType;
-		static const T Order[] = {T::Thug, T::Thug, T::Shotgunner, T::Rusher, T::Rifleman};
-		const int Count = std::min(5, 3 + (std::max(1, Vault) - 1) / 2);
-		return std::vector<T>(Order, Order + Count);
+		static const T Kinds[] = {T::Thug, T::Thug, T::Shotgunner, T::Rusher, T::Rifleman};
+		const int Usual = std::min(5, 3 + (std::max(1, Vault) - 1) / 2);
+		Dice = NextDice(Dice);
+		const int Count = std::max(3, std::min(5, Usual - 1 + Roll(Dice, 3))); // two would be no match for the police;
+		std::vector<T> Crew = {T::Thug};
+		bool bRifle = Vault < 3;
+		while (static_cast<int>(Crew.size()) < Count)
+		{
+			Dice = NextDice(Dice);
+			Crew.push_back(Kinds[Roll(Dice, bRifle ? 4 : 5)]);
+			bRifle |= Crew.back() == T::Rifleman; // one is enough
+		}
+		return Crew;
 	}
 
 	/** In front of a shop: the middle of the sidewalk on one side of a block, and the direction along the street. */
@@ -73,6 +94,26 @@ namespace TTQuest
 		Phase Now = Phase::Quiet;
 		double Left = FirstWait;
 		int Stopped = 0;
+		uint32_t Dice = 1;
+		bool bBetween = false; // on the way from one vault to the next: also right in front of the gate
+
+		/** Seed is any number. */
+		void Shuffle(uint32_t Seed)
+		{
+			Dice = NextDice(Seed);
+			if (Now == Phase::Quiet) Left = WaitFor(FirstWait, FirstMore, Dice);
+		}
+
+		/** The player leaves the vault with the coin: most times there is an alarm soon after. */
+		void VaultSecured()
+		{
+			if (Now != Phase::Quiet) return;
+			Dice = NextDice(Dice);
+			bBetween = Roll(Dice, SoonChance) != 0;
+			if (!bBetween) return;
+			Dice = NextDice(Dice);
+			Left = std::min(Left, WaitFor(SoonWait, SoonMore, Dice));
+		}
 
 		/** bFree: the player could take a side quest (in the city, not hunted, nothing else on the screen). Machines: those that still stand. */
 		Event Update(double Seconds, bool bFree, int Machines)
@@ -116,7 +157,9 @@ namespace TTQuest
 		Event End(Event E)
 		{
 			Now = Phase::Quiet;
-			Left = Gap;
+			bBetween = false;
+			Dice = NextDice(Dice);
+			Left = WaitFor(Gap, GapMore, Dice);
 			return E;
 		}
 	};

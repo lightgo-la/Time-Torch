@@ -7,7 +7,8 @@ import * as S from './shaders.mjs';
 import {buildBodies} from './bodies.mjs';
 import {buildProps} from './shapes.mjs';
 import {MODELS} from './traffic.mjs';
-import {MESHES, Scene, Props, Crowd, ROW, ROWS, GLOWS, made, frame, put, drawPlayer, drawPerson, drawZombie, drawMachine, drawCoin, drawCase, drawThing} from './figures.mjs';
+import {checkLook, dress} from './wardrobe.mjs';
+import {MESHES, Scene, Props, Crowd, ROW, ROWS, GLOWS, made, frame, put, drawPlayer, drawPerson, drawZombie, drawMachine, drawClothes, drawCoin, drawCase, drawThing} from './figures.mjs';
 
 const unit = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -40,6 +41,7 @@ class Builder {
   }
 }
 
+const PLAIN = dress(checkLook([], {ranks: {}}));
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -799,7 +801,7 @@ export class Renderer {
 
     if (!p.car && (look ? !look.empty : game.cam.distance > 0.75)) {
       const down = p.dead ? Math.min(1, (game.real - p.deadAt) * 2.2) : 0;
-      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {speed: p.speed, walked: p.walked, aim: p.combat || p.ready || p.reloadEnd > 0, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: game.glow, time: game.real, calm: this.calm, down, man: game.man,
+      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {speed: p.speed, walked: p.walked, aim: p.combat || p.ready || p.reloadEnd > 0, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: game.glow, time: game.real, calm: this.calm, down, man: game.man, look: game.outfit || PLAIN,
         load: p.reloadEnd ? Math.min(1, Math.max(0.001, 1 - (p.reloadEnd - p.own) / WEAPONS[p.weapon].reload)) : 0, flinch: Math.max(0, 1 - (game.real - p.hurtAt) * 4)});
     }
     if (game.glow > 0.01) lamps.push({x: p.x + Math.cos(p.face) * 0.9, y: p.y + Math.sin(p.face) * 0.9, z: 1.9 + p.z, reach: 10, color: [1.1 * game.glow, 0.55 * game.glow, 0.14 * game.glow]});
@@ -824,6 +826,10 @@ export class Renderer {
         kick: Math.max(0, 1 - (time - m.shotAt) * (m.type === 3 ? 3 : 8)), flinch: Math.max(0, 1 - (time - m.hitAt) * 4),
         load: m.loadEnd > time && !m.dead ? Math.max(0.001, (time - m.loadAt) / (m.loadEnd - m.loadAt)) : 0, off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0, flash: !this.calm && time - m.hitAt < 0.07});
       if (!m.dead && d < 22) near.push({d, x: m.x + Math.cos(m.yaw) * 0.4, y: m.y + Math.sin(m.yaw) * 0.4, z: 1.2 * m.size, reach: 4.5, color: (m.hunting ? [1, 0.12, 0.06] : GLOWS[m.type]).map(v => v * 0.6)});
+    }
+    for (const c of game.clothes.list) {
+      const d = Math.hypot(c.x - eye[0], c.y - eye[1]);
+      if (d < 60) { drawClothes(props, c, game.real); this.beams.push({x: c.x, y: c.y, wide: 0.7, tall: 3, color: [0.75, 0.3, 1.1], strength: 0.8}); }
     }
     for (const t of game.things) {
       const d = Math.hypot(t.x - eye[0], t.y - eye[1]), goal = t.kind === 'key' || t.kind === 'piece';

@@ -1,5 +1,7 @@
 """Original meshes of Time Torch, modelled in code with Geometry Script. Units: cm, X forward, Z up."""
+import json
 import math
+import os
 import random
 import heads
 import unreal
@@ -482,6 +484,71 @@ def people_props():
     m.save('SM_CoinPiece')
 
 
+def smg():
+    """A short machine pistol: barrel along +Y, the pistol grip at the origin (as the weapons of the template)."""
+    dark, mid, black = (.045, .047, .052), (.13, .135, .145), (.016, .016, .018)
+    m = Model()
+    m.box((4.0, 27, 6.6), (0, 6.5, 6.2), mid, METAL, bevel=.9)                                    # receiver
+    m.box((3.2, 25, 1.4), (0, 6.5, 10.0), dark, METAL, bevel=.4)                                  # rail
+    for k in range(9):
+        m.box((3.6, 1.1, .7), (0, -4 + k * 2.6, 10.9), dark, METAL)
+    m.box((4.6, 13, 5.4), (0, 25.5, 6.2), dark, METAL, bevel=1.1)                                 # shroud
+    for k in range(4):
+        m.box((4.9, 1.5, 2.0), (0, 21 + k * 3, 6.8), black, bevel=.4)
+    m.cyl(1.15, 8, (0, 31, 6.4), mid, METAL, rot=(-90, 0, 0), steps=18)                           # barrel and brake
+    m.cyl(1.7, 3.6, (0, 36.4, 6.4), dark, METAL, rot=(-90, 0, 0), steps=18)
+    m.box((3.0, 5.0, 11.5), (0, -1.6, -3.0), black, bevel=1.1, rot=(-14, 0, 0))                   # grip
+    m.box((.8, 7.5, .7), (0, 4.6, -1.0), dark, METAL, bevel=.2)                                   # guard and trigger
+    m.box((.8, .8, 3.6), (0, 8.1, .8), dark, METAL, bevel=.2)
+    m.box((.7, .9, 2.6), (0, 3.6, 1.0), dark, METAL, bevel=.2, rot=(12, 0, 0))
+    m.box((3.0, 5.4, 4.4), (0, 12.0, 1.4), mid, METAL, bevel=.6)                                  # magazine, slightly bent
+    m.box((2.4, 4.2, 10.5), (0, 12.4, -4.2), dark, METAL, bevel=.4, rot=(-4, 0, 0)).box((2.4, 4.2, 9.5), (0, 13.9, -12.4), dark, METAL, bevel=.4, rot=(-13, 0, 0)).box((2.8, 4.8, 1.2), (0, 15.2, -17.2), black, bevel=.3, rot=(-13, 0, 0))
+    m.box((2.6, 3.4, 7.4), (0, 24.6, -.4), black, bevel=1.0, rot=(8, 0, 0))                       # front grip
+    for x in (-1.5, 1.5):                                                                         # folding stock
+        m.box((.8, 17, 1.1), (x, -14.5, 7.6), dark, METAL, bevel=.3)
+    m.box((4.0, 1.6, 9.0), (0, -23.2, 5.0), black, bevel=.7)
+    m.box((3.2, 4.2, .9), (0, 2, 11.6), black, METAL, bevel=.3)                                   # small sight
+    m.box((.5, 3.6, 2.6), (-1.5, 2, 13.0), black, METAL, bevel=.2).box((.5, 3.6, 2.6), (1.5, 2, 13.0), black, METAL, bevel=.2).box((3.4, 3.6, .5), (0, 2, 14.4), black, METAL, bevel=.2)
+    m.box((1.0, 3.2, 1.0), (2.3, 13.5, 8.2), black, METAL, bevel=.3)                              # bolt handle
+    m.save('SM_SMG', ('M_GunPlain',))
+
+
+def wear():
+    """Clothing items. The shapes are shared with the browser edition (site/play/wear.mjs, x to the front); here in the space of the reference pose, y to the front."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = next(p for p in (os.path.join(here, 'wear.mjs'), os.path.join(here, '..', '..', 'site', 'play', 'wear.mjs')) if os.path.exists(p))
+    with open(path, encoding='utf-8') as f:
+        shapes = json.loads(f.read().split('export const WEAR =', 1)[1])
+    on_head = ('Beanie', 'HardHat', 'TopHat', 'Headphones', 'Shades', 'RoundGlasses', 'Goggles', 'Gloves', 'Shoes')
+
+    def fit(x, half):
+        """The chest of the mannequin stands 4 cm further out than that of the browser edition: front parts move, parts around the body grow."""
+        if half > 9 and abs(x) < 5:
+            return x + 2, half + 2
+        t = min(1, max(0, x / 8))
+        return x + 4 * t * t * (3 - 2 * t), half
+
+    for name, parts in shapes.items():
+        m = Model()
+        for kind, *a in parts:
+            if name not in on_head and kind != 'cyl':
+                size, at = list(a[0]), list(a[1])
+                k = 1 if kind == 'ball' else .5
+                at[0], half = fit(at[0], size[0] * k)
+                size[0] = half / k
+                a[0], a[1] = size, at
+            if kind == 'cyl':
+                r, h, (x, y, z), color, top = a
+                m.cyl(r, h, (-y, x, z), color or (1, 1, 1), slot=1 if color else 0, top=top, steps=28)
+            elif kind == 'ball':
+                (rx, ry, rz), (x, y, z), color = a
+                m.ball(1, (-y, x, z), color or (1, 1, 1), slot=1 if color else 0, scale=(ry, rx, rz), steps=6 if max(rx, ry, rz) < 2 else 12)
+            else:
+                (sx, sy, sz), (x, y, z), color, edge = a
+                m.box((sy, sx, sz), (-y, x, z), color or (1, 1, 1), slot=1 if color else 0, bevel=min(edge, min(sx, sy, sz) * .45))
+        m.save('SM_Wear_' + name, ('M_Solid', 'M_Prop'))
+
+
 def machines():
     """Parts of the guard machines, modelled on the mannequin's reference pose: X to the side, +Y to the front, Z up."""
     dark, steel, shell = (.03, .033, .04), (.22, .23, .25), (.60, .62, .65)
@@ -540,7 +607,7 @@ def build_all():
     tree('SM_Tree1', 3, 720, 260, 7, 5200)
     tree('SM_Tree2', 11, 600, 215, 6, 4200)
     tree('SM_Tree3', 29, 840, 235, 8, 5600)
-    grass_tuft(); hedge(); street(); cars(); wheel(); people_props(); people_heads(); machines()
+    grass_tuft(); hedge(); street(); cars(); wheel(); people_props(); people_heads(); smg(); wear(); machines()
     house('SM_House1', (.62, .57, .48), (.24, .07, .045), (1000, 800), 1, True)
     house('SM_House2', (.50, .20, .13), (.09, .09, .10), (900, 760), 2, False)
     house('SM_House3', (.68, .68, .66), (.13, .15, .19), (1150, 820), 2, True)

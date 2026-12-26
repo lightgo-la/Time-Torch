@@ -56,7 +56,13 @@ public:
 	bool GiveAmmo(TTWeapons::Weapon W, int32 Rounds);
 	/** Returns false at full health (the pickup stays). */
 	/** The player as a woman or a man. */
-	void SetHero(bool bMan);
+	/** Body, face, clothes and the colour of the weapons, as chosen in the wardrobe. */
+	void SetHero(const class UTTProfile& Who);
+	const FString& GetHeadName() const { return HeadName; }
+	int32 GetPiping() const { return Piping; }
+	/** How many clothing items hang on the body (without gloves and shoes). */
+	int32 GetWornCount() const { return Worn.Num(); }
+	const FLinearColor& GetGloveColor() const { return GloveColor; }
 	bool IsMan() const { return BodyType == 0; }
 	bool Heal(float Amount);
 	/** Reward of the side quest: full health and one magazine for every weapon found. */

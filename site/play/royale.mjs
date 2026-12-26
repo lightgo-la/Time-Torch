@@ -378,6 +378,7 @@ export class Royale {
         Object.assign(m, {dead: true, deadAt: g.time, aiming: false, hunting: false, speed: 0});
         g.tell('down', {x: m.x, y: m.y, size: m.size});
         g.things.push({...LOOT[m.type], x: m.x, y: m.y, until: g.time + 90});
+        g.clothes.maybe(m.x, m.y);
         if (e.whom === PLAYER) g.say(`${this.match.playerOut} SWITCHED OFF - ${this.alive} LEFT`, 1.6, 'good');
         break;
       }

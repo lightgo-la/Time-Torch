@@ -437,7 +437,11 @@ void main() {
   vec3 n = normalize(vNormal), c = vMade, glow = vec3(0.0);
   float rough = 0.75, metal = 0.0, open = insideMaze(vPos.xy) ? mix(0.6, 1.0, smoothstep(0.0, 3.0, vPos.z)) : mix(0.72, 1.0, smoothstep(0.0, 1.2, vPos.z));
   int state = int(vTint.w + 0.5);
-  if (vOf == 1) { rough = 0.38; metal = 0.6; }
+  if (vOf == 1) {
+    rough = 0.38; metal = 0.6;
+    if ((state & 8) == 8) { c = vTint.rgb * clamp(dot(vMade, vec3(1.0)) * 1.6 + 0.35, 0.0, 1.0); metal = 0.8; rough = 0.3; } // a weapon in a colour
+    if ((state & 16) == 16) { float k = texture(uNoise, vec2(vLocal.x * 1.7 + vLocal.y, vLocal.z * 2.3)).r; c = vec3(0.03, 0.028, 0.027); glow = vTint.rgb * 3.2 * smoothstep(0.045, 0.012, abs(k - 0.5)); }
+  }
   else if (vOf == 2) { rough = 0.05; n = normalize(n + 0.01 * (texture(uNoise, vLocal.xy).rgb - 0.5)); }
   else if (vOf == 3) glow = vMade * 1.6;
   else if (vOf == 4) { // leaves
@@ -505,6 +509,7 @@ flat in int vRow;
 uniform highp sampler2D uBones;
 uniform int uKind; // 0 body of a person, 1 machine, 2 head of a person, 3 head of a machine
 out vec4 oColor;
+vec3 unpacked(float v) { v = floor(v - 0.5); vec3 c = vec3(floor(v / 65536.0), mod(floor(v / 256.0), 256.0), mod(v, 256.0)) / 255.0; return c * c; }
 vec4 tone(int k) { return texelFetch(uBones, ivec2(45 + k, vRow), 0); }
 float band(float v, float at, float w) { float f = fwidth(v); return 1.0 - smoothstep(w - f * 0.5, w + f, abs(v - at)); }
 void main() {
@@ -519,7 +524,7 @@ void main() {
     if (arm) {
       vec3 wrist = vec3(0.022, side * 0.532, 0.997), way = normalize(wrist - vec3(0.0, side * 0.365, 1.1955));
       float past = dot(p - wrist, way);
-      if (past > -0.012) { c = E.rgb; cloth = 0.0; } else if (past > -0.034) c *= 0.72;
+      if (past > ((wears & 8) == 8 ? -0.375 : -0.012)) { c = E.rgb; cloth = 0.0; } else if (past > ((wears & 8) == 8 ? -0.39 : -0.034)) c *= 0.72;
       if ((wears & 2) == 2 && abs(past + 0.34) < 0.03 && r.z > 0.0) c = vec3(0.75, 0.6, 0.15); // badge on the sleeve
     } else if (p.z > 1.478) { c = E.rgb; cloth = 0.0; }
     else if (p.z > 0.918) {
@@ -527,6 +532,10 @@ void main() {
       if ((wears & 1) == 1 && p.x > 0.02) { // white shirt below an open jacket
         if (y < gap) { c = vec3(0.74, 0.72, 0.68); if (p.z > 1.405 + y * 0.9) { c = E.rgb; cloth = 0.0; } else c *= 1.0 - 0.35 * band(p.y, 0.0, 0.0015); }
         else c *= 1.0 - 0.45 * band(y, gap + 0.004, 0.004) - 0.18 * band(y, gap + 0.030 - max(0.0, p.z - 1.28) * 0.1, 0.0012) * step(1.2, p.z);
+      } else if ((wears & 16) == 16 && p.x > 0.02) { // a suit: lapels, shirt and tie above the button
+        float v = max(0.0, p.z - 1.17) * 0.24, lapel = v + 0.030 * smoothstep(1.17, 1.24, p.z) * smoothstep(1.46, 1.40, p.z);
+        if (p.z > 1.17 && y < v) { c = y < 0.013 + 0.012 * smoothstep(1.40, 1.20, p.z) ? vec3(0.10, 0.012, 0.016) : vec3(0.74, 0.72, 0.68); if (p.z > 1.435 + y * 0.5) { c = E.rgb; cloth = 0.0; } }
+        else { c *= 1.0 - 0.45 * band(y, v, 0.003) - 0.4 * band(y, lapel, 0.0015) * step(1.18, p.z); if (p.z < 1.17) c *= 1.0 - 0.5 * band(p.y, 0.0, 0.0018); if (length(vec2(p.y - 0.012, p.z - 1.13)) < 0.008) c = vec3(0.02); }
       } else if (p.x > 0.02) { if (p.z > 1.435 + y * 0.5) { c = E.rgb; cloth = 0.0; } else c *= 1.0 - 0.3 * band(p.y, 0.0, 0.0018); }
       if (p.z < 0.945) c *= 0.75;
       if ((wears & 1) == 1) c *= 1.0 - 0.3 * band(p.z, 1.0, 0.0015) * step(0.02, p.x) * step(0.06, y) * step(y, 0.125); // pockets
@@ -540,6 +549,20 @@ void main() {
       if (p.z > 0.893) c = vec3(0.04, 0.024, 0.014);
       if ((wears & 4) == 4) c *= 0.85 + 0.5 * smoothstep(0.0, 0.07, p.x) * smoothstep(0.2, 0.0, abs(p.z - 0.66)); // worn jeans
       c *= 1.0 - 0.35 * band(p.x, 0.0, 0.0014) * step(0.6, abs(r.y));
+    }
+    if ((wears & 4) == 4) { // own gloves and shoes
+      if (B.w > 0.5 && arm && dot(p - vec3(0.022, side * 0.532, 0.997), normalize(vec3(0.022, side * 0.167, -0.1985))) > -0.012) { c = unpacked(B.w); cloth = 0.3; }
+      if (tone(5).y > 0.5 && p.z < 0.092 && p.z > 0.022 && (p.x > 0.03 || p.z < 0.08)) c = unpacked(tone(5).y);
+    }
+    int piping = (wears & 4) == 4 ? int(tone(5).x + 0.5) : 0;
+    if (piping > 0) { // earned clothes: bands around chest and arms, or lines along the edges and the trousers
+      vec4 T = tone(4); float line_ = 0.0, down = arm ? dot(p - vec3(0.022, side * 0.532, 0.997), normalize(vec3(0.022, side * 0.167, -0.1985))) : 0.0;
+      if (p.z < 0.88 && p.z > 0.12 && y > 0.06) line_ = band(p.x, 0.0, 0.0075) * step(0.6, abs(r.y)) * step(0.0, r.y * side);
+      else if (cloth < 0.5) line_ = 0.0;
+      else if (piping == 1) line_ = arm ? max(band(down, -0.375, 0.010), band(down, -0.345, 0.005)) : p.z > 0.95 ? max(band(p.z, 1.27, 0.010), band(p.z, 1.24, 0.005)) : 0.0;
+      else if (arm) line_ = band(down, -0.040, 0.005);
+      else if (p.x > 0.02 && p.z > 0.95) line_ = (wears & 16) == 16 ? band(y, max(0.0, p.z - 1.17) * 0.24 + 0.030 * smoothstep(1.17, 1.24, p.z) * smoothstep(1.46, 1.40, p.z) + 0.003, 0.0035) * step(1.18, p.z) : band(y, 0.036 + 0.034 * smoothstep(1.0, 1.42, p.z), 0.0045);
+      c = mix(c, T.rgb, line_); glow = T.rgb * T.w * line_; if (line_ > 0.5) rough = 0.4;
     }
     if (cloth > 0.0) {
       float f = texture(uNoise, vec2(p.y * 3.1 + p.x * 2.0, p.z * 1.6)).r, g = texture(uNoise, vec2(p.x * 2.3 - p.y, p.z * 2.4) + 0.4).r, w = texture(uNoise, p.yz * 22.0).g;

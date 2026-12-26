@@ -733,8 +733,34 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 		const ATTHeistQuest* H = S->GM->Heist;
 		S->Check(TEXT("the robbery is stopped, the player gets the reward"), H->GetStopped() == 1 && !H->IsActive() && S->Player()->GetHealth() >= S->Player()->GetMaxHealth() - 1.f && S->GM->Story->GetTorch().Fuel > 0.95,
 			FString::Printf(TEXT("%d stopped, health %.0f"), H->GetStopped(), S->Player()->GetHealth()));
+		int32 Loot = 0;
+		for (TActorIterator<ATTPickup> It(S->World); It; ++It) Loot += It->GetKind() == ETTPickupKind::Clothes && FVector::Dist2D(It->GetActorLocation(), H->GetSpot()) < 100.0;
+		S->Check(TEXT("something to put on lies there"), Loot == 1, FString::FromInt(Loot));
 		S->GM->Heist->bEnabled = false;
 		S->Player()->SetCanBeDamaged(false);
+	}});
+	S->Steps.Add({TEXT("silence"), nullptr, 10.f, nullptr});
+	S->Steps.Add({TEXT("between two vaults"), [S]()
+	{
+		// Right in front of the gate, with the coin: soon there is an alarm. After one vault in three there is none.
+		ATTHeistQuest* H = S->GM->Heist;
+		H->bEnabled = true;
+		for (int32 K = 0; K < 60 && !H->IsBetweenVaults(); ++K) H->OnVaultSecured();
+		S->Teleport(S->GM->Mission->GetEntranceLocation(), 180.f);
+	}, 7.f, [S]()
+	{
+		const ATTHeistQuest* H = S->GM->Heist;
+		const float Away = FVector::Dist2D(H->GetSpot(), S->Player()->GetActorLocation());
+		S->Check(TEXT("a robbery on the way to the next vault"), H->IsOffered() && H->IsBetweenVaults() && H->GetMachinesLeft() >= 3 && Away > 5900.f && Away < 13100.f && S->Player()->GetActorLocation().X > TTLogic::HalfExtent + TTLogic::RoadWidth,
+			FString::Printf(TEXT("%d machines, %.0f cm away"), H->GetMachinesLeft(), Away));
+	}});
+	Shot(TEXT("robbery_between"));
+	S->Steps.Add({TEXT("no"), nullptr, 0.1f, [S]()
+	{
+		S->Key(EKeys::N, IE_Pressed);
+		S->Key(EKeys::N, IE_Released);
+		S->Check(TEXT("N: the way is free again"), !S->GM->Heist->IsOffered() && !S->GM->Heist->IsBetweenVaults() && S->GM->Heist->GetMachines().Num() == 0, FString());
+		S->GM->Heist->bEnabled = false;
 	}});
 
 	// ---- police ------------------------------------------------------------------------------
@@ -1040,11 +1066,74 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("a Korean name on the usual keys"), Who->HeroName == TEXT("\uBBFC\uC900"), Who->HeroName);
 	});
 	Shot(TEXT("h3_korean"), 1.2f);
+	// The wardrobe: everything can be tried on, what is not earned comes off again.
+	auto Pick = [=](int32 Slot, int32 Choice)
+	{
+		const UTTProfile* Who = S->GM->Story->GetProfile();
+		PC->Menu.Selected = PC->Menu.Items.IndexOfByPredicate([Slot](const FTTMenuItem& I) { return I.Label == UTF8_TO_TCHAR(TTWardrobe::SlotName(Slot)); });
+		for (int32 K = 0; K < 20 && Who->GetLook(Slot) != Choice; ++K) Tap(EKeys::Right);
+		return Who->GetLook(Slot) == Choice;
+	};
+	Do(TEXT("wardrobe"), 0.3f, [=]() { PC->Menu.Selected = 3; Tap(EKeys::Enter); }, [=]()
+	{
+		const UTTProfile* Who = S->GM->Story->GetProfile();
+		S->Check(TEXT("the wardrobe opens, without weapons for younger players"), PC->Menu.GetScreen() == ETTScreen::Wardrobe && PC->Menu.Items.Num() == 8, FString::FromInt(PC->Menu.Items.Num()));
+		const FString Face = S->Player()->GetHeadName();
+		S->Check(TEXT("another face, hair and clothes"), Pick(TTWardrobe::Face, 2) && Pick(TTWardrobe::Hair, 1) && Pick(TTWardrobe::Skin, 4) && Pick(TTWardrobe::Outfit, TTWardrobe::Suit) && Pick(TTWardrobe::Top, 5)
+			&& Pick(TTWardrobe::Trousers, 2) && S->Player()->GetHeadName() != Face, S->Player()->GetHeadName());
+	});
+	Shot(TEXT("w1_suit"), 1.2f);
+	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]()
+	{
+		bool bOpen = true;
+		S->Check(TEXT("earned clothes can be tried on"), Pick(TTWardrobe::Outfit, TTWardrobe::Keeper) && S->Player()->GetPiping() == 2 && !PC->Menu.HowToEarn(TEXT("OUTFIT"), bOpen).IsEmpty() && !bOpen
+			&& PC->Menu.Items[TTWardrobe::Outfit].Value.Contains(TEXT("LOCKED")), PC->Menu.HowToEarn(TEXT("OUTFIT"), bOpen));
+		Pick(TTWardrobe::Top, 9);
+	});
+	Shot(TEXT("w2_keeper"), 1.2f);
+	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]() { Pick(TTWardrobe::Outfit, TTWardrobe::Courier); });
+	Shot(TEXT("w3_courier"), 1.2f);
+	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]() { Pick(TTWardrobe::Outfit, TTWardrobe::Runner); Pick(TTWardrobe::Top, 4); });
+	Shot(TEXT("w4_runner"), 1.2f);
+	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]()
+	{
+		UTTProfile* Who = S->GM->Story->GetProfile();
+		Tap(EKeys::Escape);
+		S->Check(TEXT("what is not earned comes off, the rest stays"), PC->Menu.GetScreen() == ETTScreen::Hero && Who->GetLook(TTWardrobe::Outfit) == 0 && Who->GetLook(TTWardrobe::Hair) == 1 && S->Player()->GetPiping() == 0,
+			FString::FromInt(Who->GetLook(TTWardrobe::Outfit)));
+		Who->VaultsCleared = 3;
+		PC->Menu.Selected = 3;
+		Tap(EKeys::Enter);
+		Pick(TTWardrobe::Outfit, TTWardrobe::Courier);
+		// Things to put on have a page of their own.
+		PC->Menu.Selected = PC->Menu.Items.IndexOfByPredicate([](const FTTMenuItem& I) { return I.Label == FTTMenu::ThingsLabel(); });
+		Tap(EKeys::Enter);
+		S->Check(TEXT("a page for hats and bags"), PC->Menu.GetScreen() == ETTScreen::Things && PC->Menu.Items.Num() == 8 && Pick(TTWardrobe::Cap, 6) && Pick(TTWardrobe::Glasses, 2) && Pick(TTWardrobe::Neck, 1)
+			&& Pick(TTWardrobe::Vest, 2) && Pick(TTWardrobe::Gloves, 2) && Pick(TTWardrobe::Shoes, 1) && S->Player()->GetWornCount() == 4, FString::FromInt(S->Player()->GetWornCount()));
+	});
+	Shot(TEXT("w5_front"), 1.2f);
+	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]() { Pick(TTWardrobe::Vest, 1); Pick(TTWardrobe::Cap, 8); Pick(TTWardrobe::Glasses, 3); Pick(TTWardrobe::Neck, 3); });
+	Shot(TEXT("w6_front"), 1.2f);
+	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]() { Pick(TTWardrobe::Vest, 3); Pick(TTWardrobe::Cap, 9); Pick(TTWardrobe::Neck, 0); Pick(TTWardrobe::Glasses, 1); Pick(TTWardrobe::Back, 1); });
+	Shot(TEXT("w7_back"), 1.2f);
+	Do(TEXT("wardrobe"), 0.2f, nullptr, [=]()
+	{
+		UTTProfile* Who = S->GM->Story->GetProfile();
+		Who->FoundItems = 1 << 10; // only the backpack is owned
+		Tap(EKeys::Escape);
+		S->Check(TEXT("what was not found comes off, the backpack stays"), PC->Menu.GetScreen() == ETTScreen::Wardrobe && S->Player()->GetWornCount() == 1 && Who->GetLook(TTWardrobe::Back) == 1 && Who->GetLook(TTWardrobe::Cap) == 0, FString::FromInt(S->Player()->GetWornCount()));
+		Tap(EKeys::Escape);
+		S->Check(TEXT("earned clothes stay on"), Who->GetLook(TTWardrobe::Outfit) == TTWardrobe::Courier && S->Player()->GetPiping() == 1, FString());
+		Who->VaultsCleared = 0;
+		Who->FoundItems = 0;
+		Who->CheckLook();
+		S->GM->Story->ApplyHero();
+	});
 	Do(TEXT("title"), 0.2f, [=]()
 	{
 		for (int32 K = 0; K < 2; ++K) // the page was opened a second time
 		{
-			PC->Menu.Selected = 3;
+			PC->Menu.Selected = 4;
 			Tap(EKeys::Enter);
 		}
 	}, [=]()
@@ -2060,6 +2149,83 @@ bool FTTMotionTest::RunTest(const FString& Parameters)
 	Do(TEXT("jump"), 0.3f, nullptr, [=]() { Shot(TEXT("m_jump.png")); S->Mark.Z = S->Player()->GetMesh()->GetSocketLocation(TEXT("pelvis")).Z; });
 	Do(TEXT("jump"), 0.93f, nullptr, [=]() { Shot(TEXT("m_land.png")); });
 	Do(TEXT("jump"), 1.f, nullptr, [=]() { S->Check(TEXT("back on both feet after a jump"), !S->Player()->GetCharacterMovement()->IsFalling(), FString()); Back(); S->Teleport(FVector(Strip, -22000.0, 120.0), 0.f); });
+	// Weapons in every colour, held up beside the camera.
+	for (int32 K = 0; K < 8; ++K)
+	{
+		static const FKey Keys[4] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four};
+		static const int32 Colors[8] = {0, 0, 0, 0, 5, 5, 6, 6};
+		static const int32 Guns[8] = {0, 1, 2, 3, 0, 1, 1, 3};
+		Do(TEXT("weapons"), 0.5f, [=]()
+		{
+			for (int32 G = 0; G < TTWeapons::PlayerWeaponCount; ++G) S->Player()->GiveAmmo(static_cast<TTWeapons::Weapon>(G), 10);
+			Who->Look[TTWardrobe::Gun] = static_cast<uint8>(Colors[K]);
+			S->GM->Story->ApplyHero();
+			S->Key(Keys[Guns[K]], IE_Pressed);
+			S->Key(Keys[Guns[K]], IE_Released);
+			S->Key(EKeys::RightMouseButton, IE_Pressed);
+			Look(FVector(75.f, 150.f, 62.f), FVector(48.f, 0.f, 40.f));
+		}, [=]()
+		{
+			const FVector Tip = S->Player()->GetMuzzleLocation() - S->Player()->GetActorLocation();
+			S->Check(TEXT("the barrel ends in front of the player"), Tip.Size2D() > 35.0 && Tip.Size2D() < 130.0, Tip.ToString());
+			if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("g%d.png"), K), false, false);
+		});
+	}
+	Do(TEXT("weapons"), 0.3f, nullptr, [=]() { Who->CheckLook(); S->GM->Story->ApplyHero(); S->Key(EKeys::RightMouseButton, IE_Released); Back(); });
+	// Clothing items: every one of them is found, worn, seen from both sides and put down again.
+	for (int32 K = 0; K < 6; ++K)
+	{
+		static const int32 Sets[6][6] = {{0, 4, 7, 10, 16, 19}, {1, 5, 8, 14, 17, 20}, {2, 9, 6, 13, 18, 21}, {3, 4, 12, 15, 16, 19}, {0, 6, 11, 17, 20, 7}, {1, 13, 10, 8, 18, 21}};
+		Do(TEXT("clothes"), 0.7f, [=]()
+		{
+			Who->Look[TTWardrobe::Cap] = Who->Look[TTWardrobe::Glasses] = Who->Look[TTWardrobe::Neck] = Who->Look[TTWardrobe::Back] = Who->Look[TTWardrobe::Vest] = 0;
+			for (const int32 Item : Sets[K]) S->GM->Story->PutOn(Item);
+			K % 2 ? Look(FVector(-190.f, 110.f, 45.f), FVector(0.f, 0.f, 5.f)) : Look(FVector(200.f, 60.f, 30.f), FVector(0.f, 0.f, 0.f));
+		}, [=]()
+		{
+			int32 Shapes = 0;
+			for (const int32 Item : Sets[K]) Shapes += TTWardrobe::PlaceOf(Item).Slot < TTWardrobe::Gloves ? 1 : 0;
+			S->Check(TEXT("what was found is worn"), S->Player()->GetWornCount() == Shapes && S->Player()->GetGloveColor().A > 0.f, FString::Printf(TEXT("%d of %d"), S->Player()->GetWornCount(), Shapes));
+			if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("k%d.png"), K), false, false);
+		});
+	}
+	Do(TEXT("clothes"), 0.7f, [=]()
+	{
+		Back();
+		S->Key(EKeys::G, IE_Pressed);
+		S->Key(EKeys::G, IE_Released);
+	}, [=]()
+	{
+		int32 Lying = 0, Streets = 0;
+		for (TActorIterator<ATTPickup> It(S->World); It; ++It)
+		{
+			if (It->GetKind() != ETTPickupKind::Clothes) continue;
+			++Streets;
+			Lying += It->GetItem() == 21 && FVector::Dist2D(It->GetActorLocation(), S->Player()->GetActorLocation()) < 200.0 ? 1 : 0;
+		}
+		S->Check(TEXT("G puts the last item on the ground, and it stays there"), Lying == 1 && Who->GetLook(TTWardrobe::Shoes) == 0 && !(Who->FoundItems >> 21 & 1), FString::FromInt(Lying));
+		S->Check(TEXT("clothes lie in the streets and in the maze"), Streets >= TTWardrobe::InCity, FString::FromInt(Streets));
+		if (Folder.IsEmpty()) return;
+		for (int32 K = 0; K < 18; ++K)
+		{
+			static const int32 Row[18] = {0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20};
+			const FVector Ahead = S->Player()->GetActorForwardVector(), Side = S->Player()->GetActorRightVector();
+			ATTPickup::SpawnClothes(S->World, S->Player()->GetActorLocation() + Ahead * (260.f + 110.f * (K / 6)) + Side * (110.f * (K % 6) - 275.f) - FVector(0.f, 0.f, 45.f), Row[K], 1.6f);
+		}
+	});
+	Do(TEXT("clothes"), 0.6f, nullptr, [=]() { if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / TEXT("k6.png"), false, false); });
+	Do(TEXT("clothes"), 1.6f, nullptr, nullptr);
+	const TSharedRef<FVector> Was = MakeShared<FVector>();
+	Do(TEXT("clothes"), 0.5f, [=]() { *Was = S->Player()->GetActorLocation(); S->Player()->SetActorLocation(*Was - S->Player()->GetActorForwardVector() * 500.f); }, [=]() { S->Player()->SetActorLocation(*Was + S->Player()->GetActorForwardVector() * 100.f); });
+	Do(TEXT("clothes"), 0.5f, nullptr, [=]()
+	{
+		S->Check(TEXT("whoever comes back can put it on again"), Who->GetLook(TTWardrobe::Shoes) == 3, FString::FromInt(Who->GetLook(TTWardrobe::Shoes)));
+		S->Player()->SetActorLocation(*Was);
+		for (int32 N = 0; N < 12; ++N) { S->Key(EKeys::G, IE_Pressed); S->Key(EKeys::G, IE_Released); }
+		S->Check(TEXT("everything can be put down"), S->Player()->GetWornCount() == 0 && TTWardrobe::SlotToEmpty(Who->Look, -1) < 0, FString::FromInt(S->Player()->GetWornCount()));
+		for (TActorIterator<ATTPickup> It(S->World); It; ++It) if (It->GetKind() == ETTPickupKind::Clothes && FVector::Dist2D(It->GetActorLocation(), *Was) < 400.0) It->Destroy();
+		Who->FoundItems = 0;
+	});
 	Do(TEXT("torch"), 0.9f, [=]() { S->Key(EKeys::Q, IE_Pressed); }, [=]() { Shot(TEXT("m_torch.png")); });
 	Do(TEXT("torch"), 0.3f, nullptr, [=]() { S->Key(EKeys::Q, IE_Released); });
 	Do(TEXT("cars"), 1.5f, [=]()
