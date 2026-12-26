@@ -8,6 +8,7 @@
 #include "../../Source/TimeTorch/TTPhotoLogic.h"
 #include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
+#include "../../Source/TimeTorch/TTStreetLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 
@@ -1029,6 +1030,68 @@ static void TestHero()
 	CHECK(Named > 5, "somebody says the name");
 }
 
+/** Signs, posters and billboards: everything drawn hangs somewhere, and no two drawings overlap on their picture. */
+static void TestStreet()
+{
+	using namespace TTStreet;
+	std::set<int> Seen[4];
+	int Windows = 0, WithSign = 0, WithPoster = 0, Low = 0, WithBoard = 0;
+	for (int I = 0; I < 16; ++I)
+		for (int J = 0; J < 16; ++J)
+		{
+			const uint32_t House = TTLogic::Hash(I, J, 1337);
+			for (int Side = 0; Side < 2; ++Side)
+			{
+				for (int Bay = 0; Bay < 4; ++Bay)
+				{
+					const int Shop = ShopAt(House, Side, Bay), Poster = PosterAt(House, Side, Bay);
+					CHECK((Shop >= -1 && Shop < Shops && Poster >= -1 && Poster < Posters), "street");
+					CHECK((Shop < 0 || Poster < 0), "a window with a name keeps its view");
+					CHECK(((Shop < 0) != (ShopAt(House, Side, Bay + 1) < 0)), "every other window has a name");
+					++Windows;
+					WithSign += Shop >= 0;
+					WithPoster += Poster >= 0;
+					Seen[0].insert(Shop);
+					Seen[1].insert(Poster);
+				}
+				CHECK((StopPoster(House, Side) >= 0 && StopPoster(House, Side) < Posters), "street");
+				Seen[3].insert(StopPoster(House, Side));
+			}
+			CHECK((StopPoster(House, 0) != StopPoster(House, 1)), "two different posters at a bus stop");
+			CHECK((BoardAt(House, 10) == -1), "no billboard where nobody can read it");
+			const int Board = BoardAt(House, 5);
+			CHECK((Board >= -1 && Board < Boards && BoardSide(House) >= 0 && BoardSide(House) < 2), "street");
+			Seen[2].insert(Board);
+			++Low;
+			WithBoard += Board >= 0;
+		}
+	CHECK((Seen[0].size() == Shops + 1 && Seen[1].size() == Posters + 1 && Seen[2].size() == Boards + 1 && Seen[3].size() == Posters), "every drawing is used");
+	CHECK((WithSign * 2 == Windows && WithPoster * 5 > Windows && WithPoster * 5 < Windows * 2 && WithBoard * 4 > Low && WithBoard * 2 < Low), "neither empty nor crowded");
+
+	auto Apart = [](const std::vector<Cell>& Cells)
+	{
+		for (size_t A = 0; A < Cells.size(); ++A)
+		{
+			const Cell& P = Cells[A];
+			CHECK((P.U >= 0 && P.V >= 0 && P.W > 0 && P.H > 0 && P.U + P.W <= 1 && P.V + P.H <= 1), "inside the picture");
+			for (size_t B = A + 1; B < Cells.size(); ++B)
+			{
+				const Cell& Q = Cells[B];
+				CHECK((P.U + P.W <= Q.U || Q.U + Q.W <= P.U || P.V + P.H <= Q.V || Q.V + Q.H <= P.V), "drawings do not overlap");
+			}
+		}
+	};
+	std::vector<Cell> Signs, Sheets, Icons;
+	for (int K = 0; K < Shops; ++K) Signs.push_back(ShopCell(K));
+	for (int K = 0; K < Boards; ++K) Signs.push_back(BoardCell(K));
+	for (int K = 0; K < Posters; ++K) Sheets.push_back(PosterCell(K));
+	for (int K = 0; K < TTWardrobe::ItemCount; ++K) Icons.push_back(ThingIcon(K));
+	for (int K = 0; K < TTWeapons::PlayerWeaponCount; ++K) Icons.push_back(WeaponIcon(K));
+	Apart(Signs);
+	Apart(Sheets);
+	Apart(Icons);
+}
+
 static void TestShare()
 {
 	using namespace TTShare;
@@ -1269,6 +1332,7 @@ int main()
 	TestSpokenLessons();
 	TestHero();
 	TestWardrobe();
+	TestStreet();
 	TestShare();
 	TestPhoto();
 	TestZombies();

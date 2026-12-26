@@ -111,8 +111,16 @@ void ATTGameMode::ShowMessage(const FString& Text, float Seconds, const FLinearC
 {
 	MessageText = Text;
 	MessageColor = Color;
+	MessageThing = MessageWeapon = INDEX_NONE;
 	MessageStart = GetWorld()->GetAudioTimeSeconds(); // not slowed down by the torch, but it stops in the menu
 	MessageDuration = FMath::Max(0.1f, Seconds);
+}
+
+void ATTGameMode::ShowFound(const FString& Text, float Seconds, const FLinearColor& Color, int32 Thing, int32 Weapon)
+{
+	ShowMessage(Text, Seconds, Color);
+	MessageThing = Thing;
+	MessageWeapon = Weapon;
 }
 
 float ATTGameMode::GetMessageAlpha() const
@@ -215,15 +223,30 @@ void ATTGameMode::UpdateMenus()
 	}
 	else if (Profile->bAskAge && Profile->GetAudience() != TTStory::Audience::Unknown && Controls->GetIdleSeconds() > 180.0)
 	{
-		Profile->ForgetPlayer();
-		Story->ApplyHero();
-		if (Controls->Menu.IsOpen())
-		{
-			Controls->Menu.Close();
-		}
-		Story->ApplyMode();
-		Controls->Menu.Open(ETTScreen::Age);
+		AskAgain(false);
 	}
+}
+
+void ATTGameMode::AskAgain(bool bDeleteAll)
+{
+	ATTPlayerController* Controls = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController());
+	UTTProfile* Profile = Story ? Story->GetProfile() : nullptr;
+	if (!Controls || !Profile)
+	{
+		return;
+	}
+	Profile->ForgetPlayer();
+	Story->ApplyHero();
+	if (Controls->Menu.IsOpen())
+	{
+		Controls->Menu.Close(); // writes the file
+	}
+	if (bDeleteAll)
+	{
+		Profile->DeleteSaved();
+	}
+	Story->ApplyMode();
+	Controls->Menu.Open(ETTScreen::Age);
 }
 
 void ATTGameMode::OnPlayerArrested(ATTPlayerCharacter* Player)

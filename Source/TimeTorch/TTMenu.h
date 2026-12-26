@@ -64,6 +64,9 @@ class FTTMenu
 public:
 	void Init(ATTPlayerController* InOwner) { Owner = InOwner; }
 
+	static const TCHAR* DeleteLabel() { return TEXT("DELETE SAVED DATA"); }
+	static const TCHAR* SureLabel() { return TEXT("REALLY DELETE RESULTS AND SETTINGS?"); }
+	static const TCHAR* FullGameLabel() { return TEXT("SWITCH TO THE FULL GAME"); }
 	static const TCHAR* DifficultyLabel() { return TEXT("DIFFICULTY"); }
 	static const TCHAR* ModeLabel() { return TEXT("GAME MODE"); }
 	static const TCHAR* CrowdLabel() { return TEXT("RIVALS"); }
@@ -136,5 +139,7 @@ private:
 	/** The next letter starts a new name instead of going on with the old one. */
 	bool bNewName = true;
 	bool bShift = false;
+	/** DELETE SAVED DATA was chosen once; only the same item again really does it. */
+	bool bSure = false;
 	void LeaveWardrobe();
 };

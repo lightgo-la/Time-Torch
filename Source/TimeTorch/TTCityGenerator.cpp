@@ -94,6 +94,46 @@ void ATTCityGenerator::AddTree(const FVector& Where, float Scale, FRandomStream&
 	AddBox(L.Blocker, Where + FVector(0, 0, 150), FVector(36.0 * Scale, 36.0 * Scale, 300));
 }
 
+void ATTCityGenerator::AddPanel(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, double Width, double Height, const TTStreet::Cell& Cell, float Glow)
+{
+	const int32 Index = Layer->AddInstance(FTransform(FRotator(0.f, Yaw, 0.f), Where, FVector(1.0, Width / 100.0, Height / 100.0)), true);
+	// Read by M_Signs and M_Posters: the part of the picture and the light.
+	const float Data[5] = {static_cast<float>(Cell.U), static_cast<float>(Cell.V), static_cast<float>(Cell.W), static_cast<float>(Cell.H), Glow};
+	Layer->SetCustomData(Index, MakeArrayView(Data), false);
+}
+
+void ATTCityGenerator::AddShops(const FVector& Base, double SizeX, double SizeY, double SignX, double SignY, uint32 House, int32 Floors)
+{
+	// Side 0 looks along X, side 1 along Y; Along is measured from the middle of the wall.
+	auto At = [&](int32 Side, double Along, double Out, double Z) { return Base + (Side ? FVector(Along, SignY * (SizeY * 0.5 + Out), Z) : FVector(SignX * (SizeX * 0.5 + Out), Along, Z)); };
+	auto Yaw = [&](int32 Side) { return static_cast<float>(Side ? SignY * 90.0 : SignX > 0 ? 0.0 : 180.0); };
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const double Width = Side ? SizeX : SizeY;
+		const int32 Bays = FMath::Max(1, FMath::RoundToInt(Width / 480.0)); // as in M_Facade
+		const double Bay = Width / Bays, Sign = FMath::Min(440.0, Bay - 48.0);
+		for (int32 K = 0; K < Bays; ++K)
+		{
+			const double Along = (K + 0.5) * Bay - Width * 0.5;
+			if (const int32 Shop = TTStreet::ShopAt(House, Side, K); Shop >= 0)
+			{
+				AddPanel(L.Shops, At(Side, Along, 4.0, 300.0), Yaw(Side), Sign, Sign / 8.0, TTStreet::ShopCell(Shop), 0.25f);
+			}
+			else if (const int32 Poster = TTStreet::PosterAt(House, Side, K); Poster >= 0)
+			{
+				AddPanel(L.Posters, At(Side, Along + ((K + Side) & 1 ? 1.0 : -1.0) * Bay * 0.25, 2.0, 144.0), Yaw(Side), 99.0, 132.0, TTStreet::PosterCell(Poster), 0.12f);
+			}
+		}
+	}
+	if (const int32 Board = TTStreet::BoardAt(House, Floors); Board >= 0)
+	{
+		const int32 Side = TTStreet::BoardSide(House);
+		const double Width = FMath::Min(1000.0, (Side ? SizeX : SizeY) * 0.62), Roof = Floors * FloorHeight;
+		Place(L.Billboard, At(Side, 0.0, -90.0, Roof), Yaw(Side), static_cast<float>(Width / 1000.0));
+		AddPanel(L.Boards, At(Side, 0.0, -90.0, Roof + 0.14 * Width + 0.25 * Width), Yaw(Side), Width, Width * 0.5, TTStreet::BoardCell(Board), 0.2f);
+	}
+}
+
 void ATTCityGenerator::AddSign(const FVector& Where, float Yaw, const TCHAR* Text, float Size, const FColor& Color, float VisibleTo)
 {
 	UTextRenderComponent* Sign = NewObject<UTextRenderComponent>(this);
@@ -149,6 +189,18 @@ void ATTCityGenerator::CreateLayers()
 	L.Planter = Own(TEXT("SM_Planter"));
 	L.BusStop = Own(TEXT("SM_BusStop"));
 	L.RoofUnit = Own(TEXT("SM_RoofUnit"));
+	L.Billboard = Own(TEXT("SM_Billboard"));
+	auto Panels = [this](const TCHAR* Name, const TCHAR* Material, int32 VisibleTo)
+	{
+		UInstancedStaticMeshComponent* Layer = TTArt::Layer(this, Name, TTArt::Mesh(TEXT("SM_Panel")), TTArt::Material(Material), false);
+		Layer->SetNumCustomDataFloats(5);
+		Layer->SetCullDistances(0, VisibleTo);
+		Layer->SetCastShadow(false);
+		return Layer;
+	};
+	L.Boards = Panels(TEXT("Boards"), TEXT("M_Signs"), 0);
+	L.Shops = Panels(TEXT("Shops"), TEXT("M_Signs"), 16000);
+	L.Posters = Panels(TEXT("Posters"), TEXT("M_Posters"), 9000);
 	L.WaterTank = Own(TEXT("SM_WaterTank"));
 	L.Signal = Own(TEXT("SM_Signal"));
 	L.Signal->SetNumCustomDataFloats(2);
@@ -388,7 +440,7 @@ void ATTCityGenerator::BuildSuburbs(FRandomStream& Rng)
 	}
 }
 
-void ATTCityGenerator::BuildStreetSide(const FVector& Corner, const FVector& Along, const FVector& Out, double Length, bool bPark, FRandomStream& Rng)
+void ATTCityGenerator::BuildStreetSide(const FVector& Corner, const FVector& Along, const FVector& Out, double Length, bool bPark, uint32 Stop, FRandomStream& Rng)
 {
 	// Corner is the kerb corner of the block; Along runs along the kerb; Out points at the road.
 	const float OutYaw = static_cast<float>(Out.Rotation().Yaw);
@@ -415,7 +467,13 @@ void ATTCityGenerator::BuildStreetSide(const FVector& Corner, const FVector& Alo
 	}
 	if (Rng.FRand() < 0.2f)
 	{
-		Place(L.BusStop, At(Length * 0.71) - Out * 25.0, OutYaw, 1.f);
+		const FVector Middle = At(Length * 0.71) - Out * 25.0;
+		Place(L.BusStop, Middle, OutYaw, 1.f);
+		// The light box at its end: a poster on both faces.
+		for (int32 Face = 0; Face < 2; ++Face)
+		{
+			AddPanel(L.Posters, Middle + Along * (Face ? 203.2 : 184.8) + FVector(0, 0, 128), static_cast<float>((Face ? Along : -Along).Rotation().Yaw), 108.0, 144.0, TTStreet::PosterCell(TTStreet::StopPoster(Stop, Face)), 0.9f);
+		}
 	}
 	if (bPark)
 	{
@@ -522,10 +580,10 @@ void ATTCityGenerator::Build(int32 Seed)
 			const double IX0 = X0 + SW, IY0 = Y0 + SW;
 			const double Inner = Block - 2 * SW; // 3800
 			const bool bPark = IsParkBlock(BI, BJ);
-			BuildStreetSide(FVector(X1, Y0, 0), FVector(0, 1, 0), FVector(1, 0, 0), Block, bPark, Rng);
-			BuildStreetSide(FVector(X1, Y1, 0), FVector(-1, 0, 0), FVector(0, 1, 0), Block, bPark, Rng);
-			BuildStreetSide(FVector(X0, Y1, 0), FVector(0, -1, 0), FVector(-1, 0, 0), Block, bPark, Rng);
-			BuildStreetSide(FVector(X0, Y0, 0), FVector(1, 0, 0), FVector(0, -1, 0), Block, bPark, Rng);
+			BuildStreetSide(FVector(X1, Y0, 0), FVector(0, 1, 0), FVector(1, 0, 0), Block, bPark, TTLogic::Hash(BI * 8 + BJ, 0, 5), Rng);
+			BuildStreetSide(FVector(X1, Y1, 0), FVector(-1, 0, 0), FVector(0, 1, 0), Block, bPark, TTLogic::Hash(BI * 8 + BJ, 1, 5), Rng);
+			BuildStreetSide(FVector(X0, Y1, 0), FVector(0, -1, 0), FVector(-1, 0, 0), Block, bPark, TTLogic::Hash(BI * 8 + BJ, 2, 5), Rng);
+			BuildStreetSide(FVector(X0, Y0, 0), FVector(1, 0, 0), FVector(0, -1, 0), Block, bPark, TTLogic::Hash(BI * 8 + BJ, 3, 5), Rng);
 
 			if (BI == HospitalBlockI && BJ == HospitalBlockJ)
 			{
@@ -592,22 +650,7 @@ void ATTCityGenerator::Build(int32 Seed)
 						AddBuilding(Base, FVector(FX, FY, Hgt), Style, Tint, Rng.FRandRange(0.2f, 0.45f), true);
 						AddRoof(Base + FVector(0, 0, Hgt), FX, FY, Style, Rng);
 					}
-					// Shop names over every other window on the two street sides (bays as in M_Facade).
-					static const TCHAR* Names[] = {TEXT("WICK & SONS"), TEXT("SLOW COFFEE"), TEXT("LAST MINUTE"), TEXT("NOON BAKERY"), TEXT("SECOND HAND"), TEXT("TICK TOCK REPAIRS"),
-						TEXT("EARLY BIRD"), TEXT("CANDLE HOUSE"), TEXT("HALF PAST EIGHT"), TEXT("OLD TIMES BOOKS"), TEXT("THE LONG LUNCH"), TEXT("LEAP YEAR FLOWERS"), TEXT("MIDNIGHT NOODLES"),
-						TEXT("PENDULUM DANCE"), TEXT("SUNDIAL TRAVEL"), TEXT("TOMORROW'S NEWS"), TEXT("QUARTER MARKET"), TEXT("SPARE HOUR GAMES")};
-					const double SX = LI ? 1.0 : -1.0, SY = LJ ? 1.0 : -1.0;
-					for (int32 Side = 0; Side < 2; ++Side)
-					{
-						const double Width = Side ? FX : FY;
-						const int32 Bays = FMath::Max(1, FMath::RoundToInt(Width / 480.0));
-						for (int32 Bay = (Pick + Side) % 2; Bay < Bays; Bay += 2)
-						{
-							const double Along = (Bay + 0.5) / Bays * Width - Width * 0.5;
-							const FVector At = Base + (Side ? FVector(Along, SY * (FY * 0.5 + 3), 300) : FVector(SX * (FX * 0.5 + 3), Along, 300));
-							AddSign(At, Side ? SY * 90.f : (SX > 0 ? 0.f : 180.f), Names[(Pick / 11 + Bay * 5 + Side * 7) % UE_ARRAY_COUNT(Names)], 36.f, FColor(255, 238, 205), 7000.f);
-						}
-					}
+					AddShops(Base, FX, FY, LI ? 1.0 : -1.0, LJ ? 1.0 : -1.0, Pick, Floors);
 				}
 			}
 		}

@@ -11,6 +11,7 @@
 #include "ImageUtils.h"
 #include "Misc/DateTime.h"
 #include "Misc/Paths.h"
+#include "TTArt.h"
 #include "TTCityGenerator.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
@@ -23,6 +24,7 @@
 #include "TTRoyale.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include "TTStreetLogic.h"
 #include "TTVehicle.h"
 #include "TTWardrobeLogic.h"
 #include "TTWantedSystem.h"
@@ -715,13 +717,19 @@ void ATTHUD::DrawWeapon(const ATTPlayerCharacter* Player)
 	Label(FString::FromInt(Ammo.Mag), Right - RW - 8.f * UIScale, Y, 46.f, Ammo.Mag == 0 ? FLinearColor(1.f, 0.35f, 0.25f) : Pale, true, 1.f);
 	Label(UTF8_TO_TCHAR(TTWeapons::Spec(W).Name), Right, Y - 24.f * UIScale, 20.f, Gold, true, 1.f);
 
-	// One bar per slot: bright = in the hand, grey = owned, dark = not found yet.
-	const float SlotW = 30.f * UIScale, Gap = 6.f * UIScale;
+	// One icon per slot: gold = in the hand, grey = owned, dark = not found yet.
+	const float SlotW = 64.f * UIScale, SlotH = 32.f * UIScale, Gap = 10.f * UIScale;
 	for (int32 K = 0; K < TTWeapons::PlayerWeaponCount; ++K)
 	{
 		const TTWeapons::Weapon Slot = static_cast<TTWeapons::Weapon>(K);
 		const float X = Right - (TTWeapons::PlayerWeaponCount - K) * (SlotW + Gap) + Gap;
-		DrawRect(Slot == W ? Gold : Player->OwnsWeapon(Slot) ? Dim : FLinearColor(0.f, 0.f, 0.f, 0.5f), X, Y - 38.f * UIScale, SlotW, 5.f * UIScale);
+		const FLinearColor Color = Slot == W ? Gold : Player->OwnsWeapon(Slot) ? FLinearColor(0.55f, 0.55f, 0.6f, 0.85f) : FLinearColor(0.f, 0.f, 0.f, 0.55f);
+		// A dark copy below keeps it readable in front of a bright street.
+		DrawIcon(TTStreet::WeaponIcon(K), X + 1.5f * UIScale, Y - 62.f * UIScale, SlotW, SlotH, FLinearColor(0.f, 0.f, 0.f, 0.5f));
+		if (!DrawIcon(TTStreet::WeaponIcon(K), X, Y - 63.5f * UIScale, SlotW, SlotH, Color))
+		{
+			DrawRect(Color, X, Y - 38.f * UIScale, SlotW, 5.f * UIScale);
+		}
 	}
 	if (Player->IsReloading())
 	{
@@ -738,6 +746,12 @@ void ATTHUD::DrawMessage(const ATTGameMode* GM)
 	{
 		const float Size = 40.f * TextScale;
 		float Y = Canvas->ClipY * 0.25f;
+		const bool bWeapon = GM->GetMessageWeapon() >= 0;
+		if (bWeapon || GM->GetMessageThing() >= 0)
+		{
+			const float H = 84.f * UIScale, W = bWeapon ? H * 2.f : H;
+			DrawIcon(bWeapon ? TTStreet::WeaponIcon(GM->GetMessageWeapon()) : TTStreet::ThingIcon(GM->GetMessageThing()), (Canvas->ClipX - W) * 0.5f, Y - H - 6.f * UIScale, W, H, FLinearColor(1.f, 1.f, 1.f, Alpha));
+		}
 		for (const FString& Row : Wrap(GM->GetMessage(), Size, Canvas->ClipX * 0.86f, true))
 		{
 			Label(Row, Canvas->ClipX * 0.5f, Y, Size, Fade(GM->GetMessageColor(), Alpha), true, 0.5f);
@@ -1022,6 +1036,42 @@ void ATTHUD::DrawResult(const FTTResult& R, bool bInMenu)
 
 // ---- menus -------------------------------------------------------------------------------------
 
+bool ATTHUD::DrawIcon(const TTStreet::Cell& Cell, float X, float Y, float W, float H, const FLinearColor& Color)
+{
+	if (!Icons && !(Icons = TTArt::Picture(TEXT("T_Icons"))))
+	{
+		return false;
+	}
+	const FVector2D From(Cell.U, Cell.V), Size(Cell.W, Cell.H);
+	FCanvasTileItem Item(FVector2D(X, Y), Icons->GetResource(), FVector2D(W, H), From, From + Size, Color);
+	Item.BlendMode = SE_BLEND_Translucent;
+	Canvas->DrawItem(Item);
+	return true;
+}
+
+void ATTHUD::DrawMode(const UTTProfile& Profile, float Left)
+{
+	const float Room = Canvas->ClipX - Left, W = FMath::Min(Room * 0.88f, 1180.f * UIScale), H = W * 9.f / 16.f, Foot = 72.f * UIScale;
+	if (Room < 420.f * UIScale || (!Modes && !(Modes = TTArt::Picture(TEXT("T_Modes")))))
+	{
+		return;
+	}
+	const int32 Mode = Profile.bRoyale ? 2 : Profile.bZombies ? 1 : 0, Count = 3;
+	const float X = Left + (Room - W) * 0.5f, Y = (Canvas->ClipY - H - Foot) * 0.5f, T = 2.f * UIScale;
+	DrawRect(FLinearColor(0.3f, 0.3f, 0.32f, 0.9f), X - T, Y - T, W + 2.f * T, H + Foot + 2.f * T);
+	DrawRect(FLinearColor(0.008f, 0.01f, 0.016f, 1.f), X, Y + H, W, Foot);
+	// Three pictures of 1024 x 576 below each other, one every 640 lines of 2048.
+	FCanvasTileItem Item(FVector2D(X, Y), Modes->GetResource(), FVector2D(W, H), FVector2D(0.0005, (Mode * 640 + 0.5) / 2048.0), FVector2D(0.9995, (Mode * 640 + 575.5) / 2048.0), FLinearColor::White);
+	Item.BlendMode = SE_BLEND_Opaque;
+	Canvas->DrawItem(Item);
+	static const TCHAR* Names[] = {TEXT("HEIST"), TEXT("ZOMBIES"), TEXT("BATTLE ROYALE")};
+	Label(Names[Mode], X + 22.f * UIScale, Y + H + 12.f * UIScale, 38.f, Gold, true);
+	for (int32 K = 0; K < Count; ++K)
+	{
+		DrawRect(K == Mode ? Gold : FLinearColor(0.3f, 0.3f, 0.32f, 1.f), X + W - 22.f * UIScale - (Count - K) * 42.f * UIScale + 8.f * UIScale, Y + H + 33.f * UIScale, 34.f * UIScale, 6.f * UIScale);
+	}
+}
+
 float ATTHUD::DrawTiles(FTTMenu& Menu, float X, float Y, float W, float Bottom)
 {
 	const float Gap = 6.f * UIScale, Head = 104.f * UIScale, Left = X - 18.f * UIScale;
@@ -1049,15 +1099,16 @@ float ATTHUD::DrawTiles(FTTMenu& Menu, float X, float Y, float W, float Bottom)
 			const TTWardrobe::Choice& C = TTWardrobe::Choices(S)[I.Choice];
 			I.Rect = FBox2D(FVector2D(TX, Y), FVector2D(TX + TW, Y + H));
 			DrawRect(I.bWorn ? FLinearColor(1.f, 0.62f, 0.16f, 0.30f) : FLinearColor(1.f, 1.f, 1.f, I.bOwned ? 0.09f : 0.03f), TX, Y, TW, H);
-			// Its colour, with a frame so that black things can be told from the background.
-			const float Q = FMath::Min(H - 16.f * UIScale, 30.f * UIScale), QY = Y + (H - Q) * 0.5f, QX = TX + 9.f * UIScale;
-			DrawRect(FLinearColor(0.35f, 0.35f, 0.37f, I.bOwned ? 1.f : 0.35f), QX - UIScale, QY - UIScale, Q + 2.f * UIScale, Q + 2.f * UIScale);
-			DrawRect(FLinearColor(C.R, C.G, C.B, I.bOwned ? 1.f : 0.25f), QX, QY, Q, Q);
+			const float Q = FMath::Min(H - 4.f * UIScale, 42.f * UIScale), QY = Y + (H - Q) * 0.5f, QX = TX + 2.f * UIScale;
+			if (!DrawIcon(TTStreet::ThingIcon(C.A), QX, QY, Q, Q, FLinearColor(1.f, 1.f, 1.f, I.bOwned ? 1.f : 0.4f)))
+			{
+				DrawRect(FLinearColor(C.R, C.G, C.B, I.bOwned ? 1.f : 0.25f), QX, QY, Q, Q);
+			}
 			if (!I.bOwned)
 			{
 				Label(TEXT("?"), QX + Q * 0.5f, QY + Q * 0.5f - 12.f * UIScale, 19.f, Dim, true, 0.5f);
 			}
-			const float NX = QX + Q + 8.f * UIScale, Size = 15.f;
+			const float NX = QX + Q + 4.f * UIScale, Size = 15.f;
 			const TArray<FString> Name = Wrap(I.Label, Size, TX + TW - NX - 4.f * UIScale, true);
 			float NY = Y + (H - Name.Num() * Size * 1.25f * UIScale) * 0.5f;
 			for (const FString& Part : Name)
@@ -1102,6 +1153,10 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	}
 	DrawRect(FLinearColor(0.008f, 0.01f, 0.016f, bTitle ? 0.62f : 0.85f), 0.f, 0.f, X + W, Canvas->ClipY);
 	DrawRect(Gold, X + W, 0.f, 3.f * UIScale, Canvas->ClipY);
+	if (Menu.Items.IsValidIndex(Menu.Selected) && Menu.Items[Menu.Selected].Label == FTTMenu::ModeLabel())
+	{
+		DrawMode(*P, X + W);
+	}
 
 	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("CHARACTER"), TEXT("TAKE A PHOTO"), TEXT("YOUR PHOTO")};
 	float Y = Canvas->ClipY * (bTitle ? 0.07f : 0.1f);
@@ -1136,6 +1191,12 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		const float Fit = FMath::Min(1.f, 1.1f / TextScale); // the list below needs its room, also with large text
 		Text(TEXT("Burn a little time. Bring the coin home."), Pale, 24.f * Fit);
 		Text(FString::Printf(TEXT("The torch is carried by %s."), *P->HeroName), Gold, 21.f * Fit);
+		if (P->IsExplorer())
+		{
+			// Whoever misses the other modes finds the reason here, and the way to them.
+			Text(FString(TEXT("EXPLORER MODE: no weapons, no guard machines, no chases.")) + (P->GetAudience() == TTStory::Audience::OldEnough || P->bAskAge ? TEXT("")
+				: TEXT(" It follows from the year of birth. SETTINGS, DELETE SAVED DATA asks for it again.")), Gold, 19.f * Fit);
+		}
 		if (P->IsRoyale())
 		{
 			const int32 Slot = P->RoyaleSlot(P->RoyaleCrowd, P->Level);

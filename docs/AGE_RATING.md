@@ -47,6 +47,7 @@ killing, or violence towards defenceless characters. That is why passers-by and 
 5. Younger players can save a picture of their result, but see no links to social networks.
 6. In the browser version every visitor gets a new game with the question (`Web/gate.mjs`, `-AskAge`), so nobody plays on
    with the answer of somebody else.
+7. In explorer mode the title says why. *Settings > Delete saved data* removes all results and settings and asks for the year again, for whoever gave a wrong one.
 
 A question is not proof of age. It is the usual measure for a free download, not access control.
 

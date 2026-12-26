@@ -12,6 +12,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/Texture2D.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "InputKeyEventArgs.h"
@@ -20,6 +21,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Sound/SoundBase.h"
+#include "TTArt.h"
 #include "TTBitcoinBox.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
@@ -38,6 +40,7 @@
 #include "TTRoyale.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include "TTStreetLogic.h"
 #include "TTTrafficManager.h"
 #include "TTVehicle.h"
 #include "TTWantedSystem.h"
@@ -1240,7 +1243,17 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		Tap(EKeys::Right);
 		S->Check(TEXT("ZOMBIES is the second mode"), Who->IsZombies() && !Who->IsRoyale(), FString());
 		Choose(FTTMenu::ModeLabel());
+	});
+	Shot(TEXT("r0_zombies"), 2.5f);
+	Do(TEXT("modes"), 0.2f, nullptr, [=]()
+	{
 		Tap(EKeys::Right);
+		Choose(FTTMenu::ModeLabel());
+	});
+	Shot(TEXT("r0_royale"));
+	Do(TEXT("modes"), 0.2f, nullptr, [=]()
+	{
+		const UTTProfile* Who = S->GM->Story->GetProfile();
 		S->Check(TEXT("BATTLE ROYALE the third"), Who->IsRoyale() && !Who->IsZombies() && PC->Menu.Items[0].Label == TEXT("START THE MATCH"), PC->Menu.Items[0].Label);
 		Choose(FTTMenu::CrowdLabel());
 		Tap(EKeys::Right);
@@ -1408,6 +1421,47 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("younger players get the picture, but no networks"), PC->Menu.GetScreen() == ETTScreen::Share && PC->Menu.Items.Num() == 2, FString::FromInt(PC->Menu.Items.Num()));
 	});
 	Shot(TEXT("s2_young"));
+	// Whoever gave a wrong year can answer again: the title says how, and the settings do it.
+	Do(TEXT("ask again"), 0.3f, [=]()
+	{
+		UTTProfile* Who = S->GM->Story->GetProfile();
+		Who->MusicVolume = 0.2f;
+		PC->Menu.Open(ETTScreen::Settings);
+		S->Check(TEXT("no other mode for younger players"), !PC->Menu.Items.ContainsByPredicate([](const FTTMenuItem& I) { return I.Label == FTTMenu::ModeLabel(); }), FString());
+		Choose(FTTMenu::DeleteLabel());
+		Tap(EKeys::Enter);
+		S->Check(TEXT("nothing is deleted at the first press"), PC->Menu.GetScreen() == ETTScreen::Settings && Who->VaultsCleared > 0 && PC->Menu.Items[PC->Menu.Selected].Label == FTTMenu::SureLabel(), PC->Menu.Items[PC->Menu.Selected].Label);
+		Choose(TEXT("RADIO SUBTITLES"));
+		Tap(EKeys::Enter);
+		Choose(FTTMenu::DeleteLabel());
+		S->Check(TEXT("something else in between takes it back"), PC->Menu.Selected != INDEX_NONE && Who->VaultsCleared > 0, FString::FromInt(PC->Menu.Selected));
+	}, nullptr);
+	Shot(TEXT("d1_delete"));
+	Do(TEXT("delete"), 0.5f, [=]() { Choose(FTTMenu::DeleteLabel()); Tap(EKeys::Enter); Tap(EKeys::Enter); }, [=]()
+	{
+		const UTTProfile* Who = S->GM->Story->GetProfile();
+		S->Check(TEXT("after the second press the year is asked again"), PC->Menu.GetScreen() == ETTScreen::Age && Who->GetAudience() == TTStory::Audience::Unknown && PC->Menu.Year.IsEmpty(), FString());
+		S->Check(TEXT("results and settings are as in a new game"), Who->VaultsCleared == 0 && Who->BestScore == 0 && Who->bSubtitles && FMath::IsNearlyEqual(Who->MusicVolume, 0.5f) && Who->HeroName == TTHero::DefaultName, FString::Printf(TEXT("%d vaults, music %.1f"), Who->VaultsCleared, Who->MusicVolume));
+		S->Check(TEXT("until then nobody is armed again"), S->GM->Story->IsExplorer() && Robbers() == 0, FString::Printf(TEXT("%d robbers"), Robbers()));
+		Type(ThisYear - 9);
+		Tap(EKeys::Down); Tap(EKeys::Down);
+		Tap(EKeys::Enter);
+		PC->Menu.Open(ETTScreen::Title);
+	});
+	Shot(TEXT("d2_young"));
+	Do(TEXT("full game"), 0.5f, [=]()
+	{
+		UTTProfile* Who = S->GM->Story->GetProfile();
+		Who->SetAudience(TTStory::Audience::OldEnough);
+		Who->bExplorer = true;
+		PC->Menu.Open(ETTScreen::Title);
+		Choose(FTTMenu::FullGameLabel());
+		Tap(EKeys::Enter);
+	}, [=]()
+	{
+		S->Check(TEXT("the title leads back to the full game"), !S->GM->Story->IsExplorer() && PC->Menu.Items.ContainsByPredicate([](const FTTMenuItem& I) { return I.Label == FTTMenu::ModeLabel(); })
+			&& !PC->Menu.Items.ContainsByPredicate([](const FTTMenuItem& I) { return I.Label == FTTMenu::FullGameLabel(); }), FString::FromInt(PC->Menu.Items.Num()));
+	});
 
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;
@@ -1588,6 +1642,121 @@ bool FTTWallTest::RunTest(const FString& Parameters)
 		}, 3.f, nullptr});
 		Shot(FString::Printf(TEXT("w%d_in"), Tier));
 	}
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shop signs, posters, billboards and the icons of the HUD. Options as for the zombies.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTStreetTest, "TimeTorch.Street.Signs",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTStreetTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	FPlay* S = P.Get();
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = false;
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+
+	// What hangs in the city, by the name of its layer.
+	TMap<FString, UInstancedStaticMeshComponent*> Layers;
+	for (TActorIterator<ATTCityGenerator> It(S->World); It; ++It)
+	{
+		TInlineComponentArray<UInstancedStaticMeshComponent*> All(*It);
+		for (UInstancedStaticMeshComponent* C : All) Layers.Add(C->GetName(), C);
+	}
+	struct FKind { const TCHAR* Name; const TCHAR* Material; int32 Least, Drawn; };
+	for (const FKind& K : {FKind{TEXT("Shops"), TEXT("M_Signs"), 300, TTStreet::Shops}, FKind{TEXT("Boards"), TEXT("M_Signs"), 20, TTStreet::Boards}, FKind{TEXT("Posters"), TEXT("M_Posters"), 200, TTStreet::Posters}})
+	{
+		const UInstancedStaticMeshComponent* C = Layers.FindRef(K.Name);
+		const FString Surface = C && C->GetMaterial(0) ? C->GetMaterial(0)->GetName() : FString();
+		const int32 Count = C ? C->GetInstanceCount() : 0;
+		TSet<FVector2D> Seen;
+		int32 Loose = 0;
+		for (int32 I = 0; I < Count; ++I)
+		{
+			const float* Data = &C->PerInstanceSMCustomData[I * 5];
+			Seen.Add(FVector2D(Data[0], Data[1]));
+			FTransform Where;
+			C->GetInstanceTransform(I, Where, true);
+			const FVector Out = Where.GetRotation().GetForwardVector(), At = Where.GetLocation();
+			// Signs and posters are on a wall; billboards stand on their legs, and nobody runs into a bus stop.
+			FHitResult Hit;
+			if (K.Drawn != TTStreet::Boards && Data[4] < 0.5f && !S->World->LineTraceSingleByChannel(Hit, At + Out * 5.0, At - Out * 30.0, ECC_Visibility))
+			{
+				++Loose;
+				UE_LOG(LogTemp, Display, TEXT("PLAYTEST in the air: %s %d at %s, looks to %s"), K.Name, I, *At.ToString(), *Out.ToString());
+			}
+		}
+		S->Check(*FString::Printf(TEXT("%s hang in the streets, every drawing is used"), K.Name), Count >= K.Least && Surface == K.Material && Seen.Num() == K.Drawn && Loose == 0,
+			FString::Printf(TEXT("%d with %d drawings, %s, %d in the air"), Count, Seen.Num(), *Surface, Loose));
+	}
+	// In the editor a picture that has just been made is still being packed for some seconds.
+	S->Steps.Add({TEXT("pictures"), []() { TTArt::Picture(TEXT("T_Modes")); }, 3.f, [S]()
+	{
+		const UTexture2D* Icons = TTArt::Picture(TEXT("T_Icons"));
+		const UTexture2D* Modes = TTArt::Picture(TEXT("T_Modes"));
+		S->Check(TEXT("the pictures for the HUD are there in full"), Icons && Modes && Icons->GetSizeX() == 1024 && Icons->GetSizeY() == 512 && Modes->GetSizeX() == 1024 && Modes->GetSizeY() == 2048,
+			Icons && Modes ? FString::Printf(TEXT("%d x %d, %d x %d"), Icons->GetSizeX(), Icons->GetSizeY(), Modes->GetSizeX(), Modes->GetSizeY()) : FString(TEXT("missing")));
+	}});
+
+	ACameraActor* Eye = S->World->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
+	Eye->GetCameraComponent()->SetConstraintAspectRatio(false);
+	/** In front of a panel: how far, how far to the side, and how high the eye is above the ground (or, below zero, above the panel). */
+	auto View = [S, Eye, Folder, &Layers](const TCHAR* Name, const TCHAR* Layer, bool bLit, double Far, double Aside, double Height)
+	{
+		const UInstancedStaticMeshComponent* C = Layers.FindRef(Layer);
+		if (!C) return;
+		FTransform Best;
+		double Least = 1e12;
+		for (int32 I = 0; I < C->GetInstanceCount(); ++I)
+		{
+			FTransform Where;
+			C->GetInstanceTransform(I, Where, true);
+			const double Range = FVector::Dist2D(Where.GetLocation(), S->Player()->GetActorLocation());
+			if ((C->PerInstanceSMCustomData[I * 5 + 4] > 0.5f) == bLit && Range < Least) { Least = Range; Best = Where; }
+		}
+		const FVector At = Best.GetLocation(), Out = Best.GetRotation().GetForwardVector(), Right = Best.GetRotation().GetRightVector();
+		FVector From = At + Out * Far + Right * Aside;
+		From.Z = Height;
+		S->Steps.Add({TEXT("view"), [S, Eye, From, At]()
+		{
+			Eye->SetActorLocationAndRotation(From, (At - From).Rotation());
+			S->World->GetFirstPlayerController()->SetViewTarget(Eye);
+		}, 3.f, [Folder, Name]() { if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); }});
+		S->Steps.Add({TEXT("picture"), nullptr, 0.4f, nullptr});
+	};
+	View(TEXT("t_shop.png"), TEXT("Shops"), false, 900.0, 260.0, 190.0);
+	View(TEXT("t_window.png"), TEXT("Posters"), false, 420.0, -160.0, 170.0);
+	View(TEXT("t_stop.png"), TEXT("Posters"), true, 460.0, 200.0, 170.0);
+	View(TEXT("t_board.png"), TEXT("Boards"), false, 2300.0, 900.0, 180.0);
+	S->Steps.Add({TEXT("weapon"), [S]()
+	{
+		S->World->GetFirstPlayerController()->SetViewTarget(S->Player());
+		S->Player()->GiveAmmo(TTWeapons::Weapon::SMG, 60);
+	}, 0.7f, [S, Folder]()
+	{
+		S->Check(TEXT("a new weapon shows its icon"), S->GM->GetMessageWeapon() == 1 && S->GM->GetMessageThing() == INDEX_NONE && S->GM->GetMessageAlpha() > 0.f, S->GM->GetMessage());
+		if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / TEXT("t_weapon.png"), true, false);
+	}});
+	S->Steps.Add({TEXT("thing"), nullptr, 1.5f, [S]() { S->GM->ShowFound(TEXT("YOU PUT ON: TOP HAT"), 3.f, FLinearColor(0.93f, 0.72f, 1.f), 2); }});
+	S->Steps.Add({TEXT("thing"), nullptr, 0.5f, [S, Folder]()
+	{
+		S->Check(TEXT("a thing shows its icon"), S->GM->GetMessageThing() == 2 && S->GM->GetMessageWeapon() == INDEX_NONE, S->GM->GetMessage());
+		if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / TEXT("t_thing.png"), true, false);
+	}});
+	S->Steps.Add({TEXT("thing"), nullptr, 0.5f, [S]()
+	{
+		S->GM->ShowMessage(TEXT("ANOTHER"), 1.f);
+		S->Check(TEXT("another message shows none"), S->GM->GetMessageThing() == INDEX_NONE && S->GM->GetMessageWeapon() == INDEX_NONE, S->GM->GetMessage());
+	}});
+	S->Steps.Add({TEXT("picture"), nullptr, 0.4f, nullptr});
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;
 }
@@ -2824,7 +2993,7 @@ bool FTTPictureTest::RunTest(const FString& Parameters)
 	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
 	struct FSeen
 	{
-		double Times[2][TTPicture::Count] = {};
+		double Times[2][TTPicture::Count] = {}, Cards[2][TTPicture::Count] = {};
 		uint64 Frame = 0;
 		double Since = 0.0;
 	};
@@ -2865,7 +3034,7 @@ bool FTTPictureTest::RunTest(const FString& Parameters)
 			{
 				const double Time = 1000.0 * (FPlatformTime::Seconds() - Seen->Since) / FMath::Max<uint64>(1, GFrameCounter - Seen->Frame);
 				Seen->Times[Place][K] = Time;
-				const double Card = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+				const double Card = Seen->Cards[Place][K] = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
 				UE_LOG(LogTemp, Display, TEXT("PICTURE %s %s: %.1f ms, %.1f ms of them on the graphics card"), Place ? TEXT("maze") : TEXT("city"), UTF8_TO_TCHAR(TTPicture::Qualities[K].Name), Time, Card);
 				if (!Folder.IsEmpty())
 				{
@@ -2879,9 +3048,15 @@ bool FTTPictureTest::RunTest(const FString& Parameters)
 		for (int32 Place = 0; Place < 2; ++Place)
 		{
 			const double* T = Seen->Times[Place];
+			const double* C = Seen->Cards[Place];
 			// In a small window the four differ by less than the clock is exact.
 			const bool bLarge = GEngine->GameViewport && GEngine->GameViewport->Viewport && GEngine->GameViewport->Viewport->GetSizeXY().Y >= 1000;
-			S->Check(bLarge ? TEXT("every simpler picture is faster") : TEXT("the simplest picture is faster than the finest"), bLarge ? T[0] < T[1] && T[1] < T[2] && T[2] < T[3] : T[0] < T[3], FString::Printf(TEXT("%.1f %.1f %.1f %.1f ms"), T[0], T[1], T[2], T[3]));
+			// Between LOW and MEDIUM the processor sets the pace, and it is shared with other programs: neighbours are compared by the work of the graphics card.
+			S->Check(TEXT("the simplest picture is faster than the finest"), T[0] < T[3], FString::Printf(TEXT("%.1f %.1f %.1f %.1f ms"), T[0], T[1], T[2], T[3]));
+			if (bLarge)
+			{
+				S->Check(TEXT("every simpler picture is less work for the graphics card"), C[0] < C[1] && C[1] < C[2] && C[2] < C[3], FString::Printf(TEXT("%.1f %.1f %.1f %.1f ms"), C[0], C[1], C[2], C[3]));
+			}
 		}
 	}});
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(S));

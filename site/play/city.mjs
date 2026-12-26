@@ -1,6 +1,7 @@
 // The city south of the vault: streets, blocks, houses, trees and the rules of traffic and police.
 // A port of Source/TimeTorch/TTCoreLogic.h and TTCityGenerator.cpp in metres; the gate of the maze is at (0, 0).
 import {Rng} from './rules.mjs';
+import {boardAt, boardSide, posterAt, shopAt, stopPoster} from './street.mjs';
 
 export const LINES = 9, BLOCKS = 8, PITCH = 60, ROAD = 14, LANE = 3.5, PARK = 5.6, WALK = 4, KERB = 0.15;
 export const HALF = 240, EDGE = HALF + ROAD / 2, CLEAR = ROAD / 2 + 1.5;
@@ -119,20 +120,19 @@ export const ARREST_SECONDS = 2.5, ARREST_RADIUS = 2.3;
 
 // ---- what stands in the city -------------------------------------------------------------------
 
-const NAMES = ['WICK & SONS', 'SLOW COFFEE', 'LAST MINUTE', 'NOON BAKERY', 'SECOND HAND', 'TICK TOCK REPAIRS', 'EARLY BIRD', 'CANDLE HOUSE', 'HALF PAST EIGHT', 'OLD TIMES BOOKS', 'THE LONG LUNCH',
-  'LEAP YEAR FLOWERS', 'MIDNIGHT NOODLES', 'PENDULUM DANCE', 'SUNDIAL TRAVEL', "TOMORROW'S NEWS", 'QUARTER MARKET', 'SPARE HOUR GAMES'];
-export const SIGNS = [...NAMES, 'CITY HOSPITAL', 'POLICE', 'VAULT MAZE'];
+export const SIGNS = ['CITY HOSPITAL', 'POLICE', 'VAULT MAZE']; // the shops have drawn signs, see street.mjs
 const TINTS = [[[0.56, 0.48, 0.37], [0.62, 0.57, 0.50], [0.50, 0.36, 0.27]], [[0.16, 0.18, 0.21], [0.10, 0.12, 0.14], [0.23, 0.22, 0.21]], [[0.34, 0.13, 0.08], [0.42, 0.20, 0.12], [0.27, 0.15, 0.11]], [[0.52, 0.51, 0.48], [0.42, 0.43, 0.43], [0.60, 0.56, 0.49]]];
 export const FLOOR = 3.4;
 const SAND = 0, SLATE = 1, BRICK = 2, CONCRETE = 3;
 
-/** The same city every time. Lists for the picture and solids for walls.mjs. */
+/** The same city every time. Lists for the picture and solids for walls.mjs. panels: what is drawn on a picture, {kind, k, x, y, z, yaw, w, h}. */
 function build() {
   const r = new Rng(1337), rand = (a, b) => a + (b - a) * r.unit();
-  const city = {buildings: [], parks: [], trees: [], items: [], signs: [], solids: [], roofs: []};
+  const city = {buildings: [], parks: [], trees: [], items: [], signs: [], panels: [], solids: [], roofs: []};
   const solid = (x, y, sx, sy, h, kind) => city.solids.push({x0: x - sx, x1: x + sx, y0: y - sy, y1: y + sy, h, kind});
   const tree = (x, y, z, size) => { city.trees.push({x, y, z, size, turn: r.unit() * 6.28, tone: 0.8 + 0.5 * r.unit(), kind: r.range(3)}); solid(x, y, 0.18 * size, 0.18 * size, 3, 'post'); };
   const item = (kind, x, y, yaw, z = KERB, size = 1) => city.items.push({kind, x, y, z, yaw, size});
+  const panel = (kind, k, x, y, z, yaw, w, h) => { if (k >= 0) city.panels.push({kind, k, x, y, z, yaw, w, h}); };
   const building = (x, y, z, sx, sy, h, style, color, lit, seed) => { city.buildings.push({x, y, z, sx, sy, h, style, color, lit, seed}); };
   const roof = (x, y, z, sx, sy, style) => {
     const units = [];
@@ -143,24 +143,29 @@ function build() {
   for (let i = 0; i < BLOCKS; ++i) for (let j = 0; j < BLOCKS; ++j) {
     const x0 = nodeX(node(i, j)) + ROAD / 2, y0 = nodeY(node(i, j)) + ROAD / 2, size = PITCH - ROAD, x1 = x0 + size, y1 = y0 + size, mx = (x0 + x1) / 2, my = (y0 + y1) / 2, inner = size - 2 * WALK, park = isPark(i, j);
     // Lamps, trees and furniture along the four kerbs.
-    for (const [cx, cy, ax, ay, ox, oy] of [[x1, y0, 0, 1, 1, 0], [x1, y1, -1, 0, 0, 1], [x0, y1, 0, -1, -1, 0], [x0, y0, 1, 0, 0, -1]]) {
+    for (const [q, [cx, cy, ax, ay, ox, oy]] of [[x1, y0, 0, 1, 1, 0], [x1, y1, -1, 0, 0, 1], [x0, y1, 0, -1, -1, 0], [x0, y0, 1, 0, 0, -1]].entries()) {
       const at = (t, d = 0.55) => [cx - ox * d + ax * size * t, cy - oy * d + ay * size * t], yaw = Math.atan2(oy, ox);
       for (const t of [0.22, 0.78]) { const p = at(t); item('lamp', ...p, yaw); solid(...p, 0.12, 0.12, 3, 'post'); }
       for (const t of [0.36, 0.5, 0.64]) if (r.unit() < 0.8) tree(...at(t), KERB, rand(0.62, 0.8));
       item('bin', ...at(0.22 + 1.3 / size), 0);
       if (r.unit() < 0.45) item('hydrant', ...at(0.86), yaw);
-      if (r.unit() < 0.2) item('busstop', ...at(0.71, 0.8), yaw);
+      if (r.unit() < 0.2) {
+        const [x, y] = at(0.71, 0.8);
+        item('busstop', x, y, yaw);
+        // The light box at its end: a poster on both faces.
+        for (const face of [0, 1]) { const out = 1.94 + (face ? 0.092 : -0.092); panel('lit', stopPoster(hash(i * 8 + j, q, 5), face), x + ax * out, y + ay * out, KERB + 1.28, Math.atan2(ay, ax) + (face ? 0 : Math.PI), 1.08, 1.44); }
+      }
       if (!park) for (const t of [0.3, 0.7]) if (r.unit() < 0.5) item('bench', ...at(t, WALK + 0.05), yaw);
     }
     if (i === HOSPITAL[0] && j === HOSPITAL[1]) {
       building(mx, my, KERB, 30, 26, 7 * FLOOR, CONCRETE, [0.78, 0.79, 0.78], 0.7, 11); roof(mx, my, KERB + 7 * FLOOR, 30, 26, CONCRETE); solid(mx, my, 15, 13, 7 * FLOOR, 'house');
-      city.signs.push({x: mx + 17.6, y: my, z: KERB + 3.55, yaw: 0, text: 18, size: 0.95});
+      city.signs.push({x: mx + 17.6, y: my, z: KERB + 3.55, yaw: 0, text: 0, size: 0.95});
       item('cross', mx + 15.06, my, 0, KERB + 19.8); item('canopy', mx + 16.2, my, 0, KERB + 3.05);
       continue;
     }
     if (i === STATION[0] && j === STATION[1]) {
       building(mx, my, KERB, 32, 30, 4 * FLOOR, CONCRETE, [0.35, 0.41, 0.5], 0.7, 12); roof(mx, my, KERB + 4 * FLOOR, 32, 30, CONCRETE); solid(mx, my, 16, 15, 4 * FLOOR, 'house');
-      city.signs.push({x: mx - 16.2, y: my, z: KERB + 4 * FLOOR - 1.2, yaw: Math.PI, text: 19, size: 1.5});
+      city.signs.push({x: mx - 16.2, y: my, z: KERB + 4 * FLOOR - 1.2, yaw: Math.PI, text: 1, size: 1.5});
       item('band', mx - 16.06, my, Math.PI, KERB + 4 * FLOOR - 1.2); item('canopy', mx - 17, my, Math.PI, KERB + 3.05);
       continue;
     }
@@ -186,14 +191,24 @@ function build() {
         building(x, y, KERB, sx, sy, low, style, color, rand(0.2, 0.45), seed); roof(x, y, KERB + low, sx, sy, SLATE);
         building(x, y, KERB + low, sx * 0.72, sy * 0.72, h - low, style, color, rand(0.2, 0.45), seed + 1); roof(x, y, KERB + h, sx * 0.72, sy * 0.72, style);
       } else { building(x, y, KERB, sx, sy, h, style, color, rand(0.2, 0.45), seed); roof(x, y, KERB + h, sx, sy, style); }
-      // Shop names over every other window on the two sides to the street.
+      // Shop signs over every other window on the two sides to the street, posters in some of the others.
       const ox = a ? 1 : -1, oy = b ? 1 : -1;
+      const hang = (kind, k, side, along, out, z, w, h) => side ? panel(kind, k, x + along, y + oy * (sy / 2 + out), z, oy * Math.PI / 2, w, h) : panel(kind, k, x + ox * (sx / 2 + out), y + along, z, ox > 0 ? 0 : Math.PI, w, h);
       for (const side of [0, 1]) {
-        const wide = side ? sx : sy, bays = Math.max(1, Math.round(wide / 4.8));
-        for (let q = (pick + side) % 2; q < bays; q += 2) {
-          const along = (q + 0.5) / bays * wide - wide / 2, text = (Math.floor(pick / 11) + q * 5 + side * 7) % NAMES.length;
-          city.signs.push(side ? {x: x + along, y: y + oy * (sy / 2 + 0.04), z: KERB + 3, yaw: oy * Math.PI / 2, text, size: 0.36} : {x: x + ox * (sx / 2 + 0.04), y: y + along, z: KERB + 3, yaw: ox > 0 ? 0 : Math.PI, text, size: 0.36});
+        const wide = side ? sx : sy, bays = Math.max(1, Math.round(wide / 4.8)), bay = wide / bays, sign = Math.min(4.4, bay - 0.48);
+        for (let q = 0; q < bays; ++q) {
+          const along = (q + 0.5) * bay - wide / 2;
+          hang('shop', shopAt(pick, side, q), side, along, 0.05, KERB + 3, sign, sign / 8);
+          hang('window', posterAt(pick, side, q), side, along + (q + side & 1 ? 1 : -1) * bay * 0.25, 0.03, KERB + 1.44, 0.99, 1.32);
         }
+      }
+      // A billboard on the roof of a low house.
+      const board = boardAt(pick, floors);
+      if (board >= 0) {
+        const side = boardSide(pick), w = Math.min(10, (side ? sx : sy) * 0.62), out = -0.9;
+        hang('board', board, side, 0, out, KERB + h + 1.4 * w / 10 + w / 4, w, w / 2);
+        const p = city.panels[city.panels.length - 1];
+        item('billboard', p.x, p.y, p.yaw, KERB + h, w / 10);
       }
     }
   }

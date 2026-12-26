@@ -657,6 +657,34 @@ uniform sampler2D uImage;
 out vec4 oColor;
 void main() { vec4 t = texture(uImage, vUv); if (t.a < 0.4) discard; oColor = vec4(t.rgb * t.rgb * 1.5, 1.0); }`;
 
+/** Signs, posters and billboards: a part of a picture on a flat board. */
+export const PANEL_VS = HEAD + `
+layout(location = 2) in vec4 aPlace; // the middle, direction it looks to
+layout(location = 3) in vec4 aSize;  // half width, half height, picture, light of its own
+layout(location = 4) in vec4 aCell;  // left, top, width, height
+uniform mat4 uView;
+out vec3 vPos;
+out vec2 vUv;
+flat out vec4 vMore; // direction, picture, light
+void main() {
+  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+  vUv = aCell.xy + vec2(q.x, 1.0 - q.y) * aCell.zw;
+  q = q * 2.0 - 1.0;
+  vPos = aPlace.xyz + vec3(sin(aPlace.w), -cos(aPlace.w), 0.0) * q.x * aSize.x + vec3(0.0, 0.0, q.y * aSize.y);
+  vMore = vec4(cos(aPlace.w), sin(aPlace.w), aSize.zw);
+  gl_Position = uView * vec4(vPos, 1.0);
+}`;
+export const PANEL_FS = HEAD + LIGHT + `
+in vec3 vPos;
+in vec2 vUv;
+flat in vec4 vMore;
+uniform sampler2D uSigns, uPosters;
+out vec4 oColor;
+void main() {
+  vec3 a = texture(uSigns, vUv).rgb, b = texture(uPosters, vUv).rgb, c = pow(vMore.z < 0.5 ? a : b, vec3(2.2));
+  oColor = vec4(haze(lit(vPos, vec3(vMore.xy, 0.0), c * 0.8, 0.45, 0.0, 1.0) + c * vMore.w, vPos), 1.0);
+}`;
+
 // ---- depth for the shadows ---------------------------------------------------------------------
 
 export const SHADOW_WORLD_VS = HEAD + `layout(location = 0) in vec3 aPos; uniform mat4 uView; void main() { gl_Position = uView * vec4(aPos, 1.0); }`;

@@ -144,11 +144,11 @@ def far_shapes(asset, models, sizes):
     unreal.log(f'TTART far shapes {asset.get_name()}: {count} triangles')
 
 
-def add_buffers(p, verts, tris, normals=None, colors=None):
+def add_buffers(p, verts, tris, normals=None, colors=None, uvs=None):
     b = G.GeometryScriptSimpleMeshBuffers()
     b.set_editor_property('vertices', [V(*v) for v in verts])
     b.set_editor_property('triangles', [unreal.IntVector(*t) for t in tris])
-    b.set_editor_property('uv0', [unreal.Vector2D(v[0] * .01, v[2] * .01) for v in verts])
+    b.set_editor_property('uv0', [unreal.Vector2D(*uv) for uv in uvs or [(v[0] * .01, v[2] * .01) for v in verts]])
     if normals:
         b.set_editor_property('normals', [V(*n) for n in normals])
     if colors:
@@ -323,9 +323,19 @@ def street():
     m = Model()                                             # bus shelter, opens towards +X
     for y in (-190, 190): m.box((8, 8, 250), (-55, y, 125), DARK, METAL).box((8, 8, 250), (45, y, 125), DARK, METAL)
     m.box((150, 420, 10), (0, 0, 254), DARK, METAL, bevel=2).box((3, 372, 190), (-57, 0, 130), slot=1)
-    m.box((110, 4, 190), (0, 194, 130), slot=1).box((40, 250, 5), (-32, 0, 46), (.32, .17, .075), bevel=1).box((4, 10, 46), (-32, 0, 23), DARK, METAL)
+    m.box((126, 17, 172), (0, 194, 128), DARK, METAL, bevel=2).box((40, 250, 5), (-32, 0, 46), (.32, .17, .075), bevel=1).box((4, 10, 46), (-32, 0, 23), DARK, METAL)
     m.box((120, 12, 18), (0, -120, 244), (.05, .25, .75), LAMP)
     m.save('SM_BusStop', ('M_Prop', 'M_Glass'))
+
+    m = Model().box((14, 1024, 524), (-9, 0, 390), DARK, METAL, bevel=2).box((60, 1000, 5), (28, 0, 116), STEEL, METAL)     # billboard, 10 m wide, the board looks to +X
+    for y in (-420, -140, 140, 420): m.box((12, 12, 400), (-22, y, 200), DARK, METAL).box((9, 9, 300), (-90, y, 130), DARK, METAL, rot=(0, -26, 0))
+    for y in (-330, 0, 330): m.box((84, 5, 5), (42, y, 128), DARK, METAL).box((16, 40, 9), (82, y, 132), DARK, METAL).box((4, 34, 5), (73, y, 136), WARM, LAMP)
+    m.save('SM_Billboard')
+
+    m = Model()                                             # 1 m x 1 m, looks to +X: signs and posters
+    add_buffers(m.mesh, [(0, 50, 50), (0, -50, 50), (0, -50, -50), (0, 50, -50)], [(0, 2, 1), (0, 3, 2)], [(1, 0, 0)] * 4, uvs=[(0, 0), (1, 0), (1, 1), (0, 1)])
+    G.GeometryScript_Materials.enable_material_i_ds(m.mesh)
+    m.save('SM_Panel', ('M_Signs',))
 
     m = Model().box((100, 100, 100), (0, 0, 0), (1, 1, 1), bevel=6)
     m.save('SM_Box', ('M_Solid',))

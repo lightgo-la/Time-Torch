@@ -172,6 +172,25 @@ void UTTProfile::SetHeroName(const FString& Name)
 	}
 }
 
+void UTTProfile::DeleteSaved()
+{
+	ForgetPlayer();
+	const UTTProfile& New = *GetDefault<UTTProfile>();
+	Volume = New.Volume;
+	MusicVolume = New.MusicVolume;
+	LookSpeed = New.LookSpeed;
+	TextScale = New.TextScale;
+	MaxFps = New.MaxFps;
+	Picture = New.Picture;
+	bInvertY = New.bInvertY;
+	bSubtitles = New.bSubtitles;
+	bCalmEffects = New.bCalmEffects;
+	if (!bTemporary)
+	{
+		UGameplayStatics::DeleteGameInSlot(SlotName(), 0);
+	}
+}
+
 void UTTProfile::Save() const
 {
 	if (!bTemporary)

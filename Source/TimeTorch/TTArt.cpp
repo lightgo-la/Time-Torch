@@ -3,6 +3,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -49,6 +50,11 @@ UMaterialInterface* TTArt::Material(const TCHAR* Name)
 		return M;
 	}
 	return LoadObject<UMaterialInterface>(nullptr, TT::BaseMaterialPath());
+}
+
+UTexture2D* TTArt::Picture(const TCHAR* Name)
+{
+	return LoadArt<UTexture2D>(TEXT("Materials"), Name);
 }
 
 bool TTArt::IsAvailable()

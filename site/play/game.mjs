@@ -9,6 +9,7 @@ import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
 import {Clothes} from './clothes.mjs';
 import {ROYALE} from './data.mjs';
+import {weaponIcon} from './street.mjs';
 import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt} from './city.mjs';
 
 const {WEAPONS, ROBBERS, ZOMBIES} = R;
@@ -73,7 +74,7 @@ export class Game {
   /** Nobody else is in the city: no traffic, no people, no police. */
   get empty() { return this.zombies || this.rivals > 0; }
   tell(type, more) { this.events.push({type, ...more}); }
-  say(text, seconds = 2.5, tone = 'gold') { this.tell('message', {text, seconds, tone}); }
+  say(text, seconds = 2.5, tone = 'gold', more = {}) { this.tell('message', {text, seconds, tone, ...more}); }
   radio(moment, interrupt) {
     const turn = this.said[moment] = (this.said[moment] ?? -1) + 1;
     this.tell('radio', {lines: R.linesFor(moment, this.vault, this.explorer, turn, this.zombies), interrupt});
@@ -718,7 +719,7 @@ export class Game {
         p.owned[t.weapon] = true;
         if (a.reserve >= 0) {
           a.reserve += t.amount;
-          this.say(isNew ? `NEW WEAPON: ${w.name}  [${t.weapon + 1}]` : `+${t.amount} ${w.name} AMMO`, 1.5, 'pale');
+          this.say(isNew ? `NEW WEAPON: ${w.name}  [${t.weapon + 1}]` : `+${t.amount} ${w.name} AMMO`, 1.5, 'pale', {icon: weaponIcon(t.weapon), wide: true});
         }
         this.tell('pickup');
         if (isNew) this.select(t.weapon);

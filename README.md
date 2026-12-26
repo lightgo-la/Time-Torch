@@ -119,9 +119,10 @@ No image or 3D generator was used for the game. (The demo video is narrated by a
 
 - `heads.py` sculpts the faces as distance fields: skull, jaw, lids, lips, ears, six heads. No photo or scan was used.
 - `meshes.py` models cars, houses, trees, street furniture, props and the armour of the machines with Geometry Script.
-- `materials.py` writes the shaders. Windows have rooms behind them, shops have shelves, roads have puddles. Only the walls of the maze use texture files.
+- `materials.py` writes the shaders. Windows have rooms behind them, shops have shelves, roads have puddles. Only the walls of the maze and what is drawn use texture files.
 - `Scripts/walls_drawn.py` calculates those five surfaces: some thousand leaves painted one over the other, bricks, stones, rivets and rust. `Scripts/walls.py` cuts them so that they repeat, makes the relief,
   and can take a generated picture instead.
+- `Scripts/drawings` draws shop signs, billboards, posters, icons and the pictures of the game modes as vector graphics, `Scripts/pictures.py` prints them for both editions.
 - `audio.py` synthesises 27 sounds, two pieces of music and a hum for the radio. They are heard only where a recording is missing.
 
 `Scripts/voices.py` lets ElevenLabs speak the radio lines, gives them the sound of a radio link and saves them in `Voices/` (Windows) and `site/play/voice/` (browser).

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "TTCoreLogic.h"
+#include "TTStreetLogic.h"
 #include "TTCityGenerator.generated.h"
 
 class UInstancedStaticMeshComponent;
@@ -67,6 +68,10 @@ private:
 		UInstancedStaticMeshComponent* Planter = nullptr;
 		UInstancedStaticMeshComponent* BusStop = nullptr;
 		UInstancedStaticMeshComponent* RoofUnit = nullptr;
+		UInstancedStaticMeshComponent* Billboard = nullptr;
+		UInstancedStaticMeshComponent* Boards = nullptr;
+		UInstancedStaticMeshComponent* Shops = nullptr;
+		UInstancedStaticMeshComponent* Posters = nullptr;
 		UInstancedStaticMeshComponent* WaterTank = nullptr;
 		UInstancedStaticMeshComponent* Signal = nullptr;
 		UInstancedStaticMeshComponent* Houses[3] = {};
@@ -80,7 +85,7 @@ private:
 	void BuildSkyline(FRandomStream& Rng);
 	/** Streets, houses, fields and woods outside the hedge: only to look at. */
 	void BuildSuburbs(FRandomStream& Rng);
-	void BuildStreetSide(const FVector& Corner, const FVector& Along, const FVector& Out, double Length, bool bPark, FRandomStream& Rng);
+	void BuildStreetSide(const FVector& Corner, const FVector& Along, const FVector& Out, double Length, bool bPark, uint32 Stop, FRandomStream& Rng);
 	void BuildPark(const FVector& Centre, double Inner, double Z, FRandomStream& Rng);
 	void ScatterGrass(const FVector2D& Min, const FVector2D& Max, float Z, int32 Count, FRandomStream& Rng);
 
@@ -89,6 +94,10 @@ private:
 	void AddRoof(const FVector& Top, double SizeX, double SizeY, int32 Style, FRandomStream& Rng);
 	void AddTree(const FVector& Where, float Scale, FRandomStream& Rng);
 	void AddSign(const FVector& Where, float Yaw, const TCHAR* Text, float Size, const FColor& Color, float VisibleTo = 0.f);
+	/** A drawing on a flat board that looks to Yaw. Glow: how much light of its own it has. */
+	static void AddPanel(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, double Width, double Height, const TTStreet::Cell& Cell, float Glow);
+	/** Signs and posters at the shop windows of the two sides to the street, and on some low houses a billboard. */
+	void AddShops(const FVector& Base, double SizeX, double SizeY, double SignX, double SignY, uint32 House, int32 Floors);
 	static void Place(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, float Scale);
 	/** Adds an axis-aligned box given its centre and full size in cm (unit cube mesh is 100 cm). */
 	static void AddBox(UInstancedStaticMeshComponent* Layer, const FVector& Center, const FVector& Size, float Yaw = 0.f);

@@ -196,7 +196,10 @@ function street() {
   }
   m = all.busstop = new Model();
   for (const y of [-190, 190]) m.box([8, 8, 250], [-55, y, 125], DARK, M).box([8, 8, 250], [45, y, 125], DARK, M);
-  m.box([150, 420, 10], [0, 0, 254], DARK, M, ZERO, 2).box([3, 372, 190], [-57, 0, 130], [0.1, 0.13, 0.14], OF.glass).box([110, 4, 190], [0, 194, 130], [0.1, 0.13, 0.14], OF.glass).box([40, 250, 5], [-32, 0, 46], WOOD, OF.wood, ZERO, 1).box([4, 10, 46], [-32, 0, 23], DARK, M).box([120, 12, 18], [0, -120, 244], [0.05, 0.25, 0.75], OF.lamp);
+  m.box([150, 420, 10], [0, 0, 254], DARK, M, ZERO, 2).box([3, 372, 190], [-57, 0, 130], [0.1, 0.13, 0.14], OF.glass).box([126, 17, 172], [0, 194, 128], DARK, M, ZERO, 2).box([40, 250, 5], [-32, 0, 46], WOOD, OF.wood, ZERO, 1).box([4, 10, 46], [-32, 0, 23], DARK, M).box([120, 12, 18], [0, -120, 244], [0.05, 0.25, 0.75], OF.lamp);
+  m = all.billboard = new Model().box([14, 1024, 524], [-9, 0, 390], DARK, M, ZERO, 2).box([60, 1000, 5], [28, 0, 116], STEEL, M); // 10 m wide, the board looks to +X
+  for (const y of [-420, -140, 140, 420]) m.box([12, 12, 400], [-22, y, 200], DARK, M).box([9, 9, 300], [-90, y, 130], DARK, M, [0, 26, 0]);
+  for (const y of [-330, 0, 330]) m.box([84, 5, 5], [42, y, 128], DARK, M).box([16, 40, 9], [82, y, 132], DARK, M).box([4, 34, 5], [73, y, 136], [1, 0.86, 0.62], OF.lamp);
   all.hedge = new Model();
   for (let i = 0; i < 3; ++i) all.hedge.ball([38, 40, 50], [(i - 1) * 62, 0, 42], [0.05, 0.13, 0.03], OF.leaf, {sides: 10, rings: 7, rough: 0.14, seed: i * 1.7});
   const cross = [0.8, 0.03, 0.03];

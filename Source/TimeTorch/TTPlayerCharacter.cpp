@@ -405,8 +405,8 @@ bool ATTPlayerCharacter::GiveAmmo(TTWeapons::Weapon W, int32 Rounds)
 	if (ATTGameMode* GM = ATTGameMode::Get(this))
 	{
 		const FString Name = UTF8_TO_TCHAR(TTWeapons::Spec(W).Name);
-		GM->ShowMessage(bNew ? FString::Printf(TEXT("NEW WEAPON: %s  [%d]"), *Name, Slot + 1) : FString::Printf(TEXT("+%d %s AMMO"), Rounds, *Name),
-			1.5f, FLinearColor(0.8f, 0.9f, 1.f));
+		GM->ShowFound(bNew ? FString::Printf(TEXT("NEW WEAPON: %s  [%d]"), *Name, Slot + 1) : FString::Printf(TEXT("+%d %s AMMO"), Rounds, *Name),
+			1.5f, FLinearColor(0.8f, 0.9f, 1.f), INDEX_NONE, Slot);
 	}
 	if (bNew)
 	{

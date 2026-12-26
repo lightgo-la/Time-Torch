@@ -10,9 +10,11 @@ class ATTPlayerCharacter;
 class ATTRoyale;
 class FTTMenu;
 class UFont;
+class UTTProfile;
 struct FTTResult;
 class UTexture2D;
 namespace TTPhoto { struct Moment; }
+namespace TTStreet { struct Cell; }
 
 /** Canvas HUD and menus. Sizes are given for a 1080 pixel high view and scale with it. */
 UCLASS()
@@ -68,6 +70,10 @@ private:
 
 	void DrawMenu(const ATTGameMode* GM, FTTMenu& Menu);
 	/** The things of the character window, a row for each place on the body. Returns where the rows end. */
+	/** A part of T_Icons (see TTStreetLogic.h), multiplied with a colour. False when the art has not been generated. */
+	bool DrawIcon(const TTStreet::Cell& Cell, float X, float Y, float W, float H, const FLinearColor& Color);
+	/** The chosen game mode as a picture beside the menu, whose right edge is Left. */
+	void DrawMode(const UTTProfile& Profile, float Left);
 	float DrawTiles(FTTMenu& Menu, float X, float Y, float W, float Bottom);
 
 	// Drawing
@@ -81,6 +87,11 @@ private:
 	void Panel(float X, float Y, float W, float H, float Alpha = 1.f, bool bAccent = false);
 	void Bar(float X, float Y, float W, float H, float Fraction, const FLinearColor& Color);
 	void DrawOutline(float X, float Y, float W, float H, const FLinearColor& Color, float T);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> Icons;
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> Modes;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UFont> Roboto;

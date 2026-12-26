@@ -1,4 +1,4 @@
-"""Materials of Time Torch. Everything is computed in the shader except the walls of the maze (Textures/, made by Scripts/walls.py)."""
+"""Materials of Time Torch. Everything is computed in the shader except the walls of the maze and what is drawn (Textures/, made by Scripts/walls.py and Scripts/pictures.py)."""
 import os
 import unreal
 
@@ -298,6 +298,27 @@ def picture(name, normal=False):
     asset.set_editor_property('compression_settings', getattr(unreal.TextureCompressionSettings, 'TC_NORMALMAP' if normal else 'TC_DEFAULT'))
     unreal.EditorAssetLibrary.save_loaded_asset(asset)
     return asset
+
+
+def drawn():
+    """What Scripts/pictures.py has drawn: signs and posters for the streets, icons and pictures of the modes for the HUD."""
+    for name in ('T_Icons', 'T_Modes'):
+        t = picture(name)
+        # Always there in full, in all its colours, and with smaller versions for small windows.
+        for key, value in (('never_stream', True), ('compression_settings', unreal.TextureCompressionSettings.TC_EDITOR_ICON if name == 'T_Icons' else unreal.TextureCompressionSettings.TC_BC7),
+                           ('address_x', unreal.TextureAddress.TA_CLAMP), ('address_y', unreal.TextureAddress.TA_CLAMP)):
+            t.set_editor_property(key, value)
+        unreal.EditorAssetLibrary.save_loaded_asset(t)
+    # Custom data per instance: left, top, width, height on the picture, light of its own.
+    for name in ('Signs', 'Posters'):
+        b = Builder(f'M_{name}')
+        uv = b.custom('return D.xy + UV * D.zw;', {'UV': b.node('TextureCoordinate'), 'D': b.custom('return float4(A, B, C, D);', {k: b.node('PerInstanceCustomData', data_index=i, const_default_value=v) for i, (k, v) in enumerate((('A', 0), ('B', 0), ('C', 1), ('D', 1)))}, result=4)}, result=2)
+        color = b.node('TextureSample', texture=picture(f'T_{name}'))
+        b.link(uv, color, 'UVs')
+        b.out(b.custom('return T * .8;', {'T': (color, 'RGB')}), 'BASE_COLOR')
+        b.out(b.custom('return T * L;', {'T': (color, 'RGB'), 'L': b.node('PerInstanceCustomData', data_index=4, const_default_value=.2)}), 'EMISSIVE_COLOR')
+        b.out(b.num('Roughness', .45), 'ROUGHNESS')
+        b.done()
 
 
 def walls():
@@ -696,7 +717,7 @@ return col;""", inputs, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
 
 
 def build_all(textures):
-    for f in (solid, prop, paint, glass, road, marking, paving, grass, sand, water, field, concrete, walls, facade, leaf, face, signal):
+    for f in (solid, prop, paint, glass, road, marking, paving, grass, sand, water, field, concrete, walls, drawn, facade, leaf, face, signal):
         f()
         unreal.log(f'TTART material {f.__name__}')
     particles()

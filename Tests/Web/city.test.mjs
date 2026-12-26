@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as C from '../../site/play/city.mjs';
+import * as Street from '../../site/play/street.mjs';
 import {Game, LESSONS} from '../../site/play/game.mjs';
 import {Quest, crewFor, findSpot} from '../../site/play/heist.mjs';
 import {HEIST, LINES, ROYALE_LINES, SHARE, TEACH} from '../../site/play/data.mjs';
@@ -67,7 +68,13 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
   }
   const shares = new Hash();
   for (let l = 0; l < 25; ++l) for (const site of SHARE.sites) shares.add(...Buffer.from(shareLink(site, shareText({vault: l + 1, level: l, seconds: 37.6 * l, rank: l % 5, score: l * 777}))));
-  for (const [name, h] of Object.entries({lanes, ways, signals, blocks, roads, numbers, crimes, spread, heists, heroes, shares})) assert.equal(h.value, golden[name], name);
+  const hangs = new Hash();
+  for (let i = 0; i < 16; ++i) for (let j = 0; j < 16; ++j) {
+    const house = C.hash(i, j, 1337);
+    for (const side of [0, 1]) for (let bay = 0; bay < 4; ++bay) hangs.add(Street.shopAt(house, side, bay), Street.posterAt(house, side, bay), Street.stopPoster(house, side));
+    hangs.add(...[3, 9, 10].map(floors => Street.boardAt(house, floors)), Street.boardSide(house));
+  }
+  for (const [name, h] of Object.entries({hangs, lanes, ways, signals, blocks, roads, numbers, crimes, spread, heists, heroes, shares})) assert.equal(h.value, golden[name], name);
 });
 
 test('the name of the player: cleaned like in C++, and every take of every line was recorded', () => {
@@ -96,7 +103,11 @@ test('the steps of the tutorial and all calls have their sounds', () => {
 
 test('the city is built: houses, parks, trees, signals, and nothing solid stands on a lane', () => {
   const city = C.cityPlan();
-  assert.ok(city.buildings.length > 200 && city.parks.length >= 3 && city.trees.length > 500 && city.signs.length > 300);
+  assert.ok(city.buildings.length > 200 && city.parks.length >= 3 && city.trees.length > 500 && city.signs.length === 2);
+  const hung = kind => city.panels.filter(p => p.kind === kind);
+  assert.ok(hung('shop').length > 300 && hung('window').length > 150 && hung('board').length > 20 && hung('lit').length > 40);
+  for (const [kind, n] of [['shop', Street.SHOPS], ['board', Street.BOARDS], ['window', Street.POSTERS]]) assert.equal(new Set(hung(kind).map(p => p.k)).size, n, `every ${kind} hangs somewhere`);
+  for (const p of city.panels) assert.ok(Object.values(p).every(v => typeof v === 'string' || Number.isFinite(v)) && p.w > 0.9 && !C.onRoad(p.x, p.y));
   for (const b of city.solids) if (C.inCity((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2)) assert.ok(!C.onRoad((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2), JSON.stringify(b));
 });
 

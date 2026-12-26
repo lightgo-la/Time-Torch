@@ -4,6 +4,7 @@ import {LEVELS, WALLS, WEAPONS} from './data.mjs';
 import {APRON} from './walls.mjs';
 import * as C from './city.mjs';
 import * as S from './shaders.mjs';
+import {boardCell, posterCell, shopCell} from './street.mjs';
 import {buildBodies} from './bodies.mjs';
 import {buildProps} from './shapes.mjs';
 import {MODELS} from './traffic.mjs';
@@ -18,7 +19,7 @@ const SHADOW = 2048, SHADOW_HALF = 36, SHADOW_DEEP = 400, FAR_HALF = 210, FAR_ST
 const KIND = {wall: 0, paving: 1, apron: 2, grass: 3, dark: 4, trim: 5, land: 6, plain: 7, street: 8, block: 9, sand: 10, sea: 11, top: 12};
 const CHUNK = CELL * 8;
 /** How far the things of the street are drawn, and their radius. */
-const REACH = {lamp: [190, 8], bin: [55, 1], hydrant: [70, 1], busstop: [130, 3], bench: [70, 1.5], cross: [400, 2], canopy: [300, 6], band: [400, 8], hedge: [110, 1.8], planter: [120, 1.5], signal: [200, 7], unit: [200, 2], tank: [420, 5]};
+const REACH = {lamp: [190, 8], bin: [55, 1], hydrant: [70, 1], busstop: [130, 3], bench: [70, 1.5], cross: [400, 2], canopy: [300, 6], band: [400, 8], hedge: [110, 1.8], planter: [120, 1.5], signal: [200, 7], billboard: [420, 8], unit: [200, 2], tank: [420, 5]};
 
 /** Quads of the maze and the ground, sorted into chunks. */
 class Builder {
@@ -61,10 +62,10 @@ export class Renderer {
       world: this.program(S.WORLD_VS, S.WORLD_FS), thing: this.program(S.THING_VS, S.THING_FS), sky: this.program(S.FULL_VS, S.SKY_FS),
       house: this.program(S.HOUSE_VS, S.HOUSE_FS), prop: this.program(S.PROP_VS, S.PROP_FS), body: this.program(S.BODY_VS, S.BODY_FS),
       shadowWorld: this.program(S.SHADOW_WORLD_VS, S.SHADOW_FS), shadowThing: this.program(S.SHADOW_THING_VS, S.SHADOW_FS), shadowHouse: this.program(S.SHADOW_HOUSE_VS, S.SHADOW_FS), shadowBody: this.program(S.SHADOW_BODY_VS, S.SHADOW_FS),
-      beam: this.program(S.SPRITE_VS, S.BEAM_FS), puff: this.program(S.SPRITE_VS, S.PUFF_FS), name: this.program(S.NAME_VS, S.NAME_FS),
+      beam: this.program(S.SPRITE_VS, S.BEAM_FS), puff: this.program(S.SPRITE_VS, S.PUFF_FS), name: this.program(S.NAME_VS, S.NAME_FS), panel: this.program(S.PANEL_VS, S.PANEL_FS),
       down: this.program(S.FULL_VS, S.DOWN_FS), up: this.program(S.FULL_VS, S.UP_FS), final: this.program(S.FULL_VS, S.FINAL_FS), corners: this.program(S.FULL_VS, S.AO_FS)
     };
-    this.lit = ['world', 'thing', 'house', 'prop', 'body', 'sky'].map(k => this.programs[k]);
+    this.lit = ['world', 'thing', 'house', 'prop', 'body', 'sky', 'panel'].map(k => this.programs[k]);
     this.empty = gl.createVertexArray();
     this.noise = this.makeNoise();
     this.mazeTexture = gl.createTexture();
@@ -80,6 +81,7 @@ export class Renderer {
     this.bodies = this.makeBodies(buildBodies());
     this.houses = this.makeHouses();
     this.names = this.makeNames();
+    this.panels = this.makePanels();
     this.fixed = this.cityItems();
 
     this.sparks = [];
@@ -102,7 +104,7 @@ export class Renderer {
     }
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error('Shader: ' + p.parts.map(s => gl.getShaderInfoLog(s)).join('\n') + gl.getProgramInfoLog(p));
-    const u = {}, units = {uShadowMap: 0, uNoise: 1, uMaze: 2, uImage: 3, uBloom: 4, uShadowFarMap: 5, uBones: 6, uWall: 7, uRelief: 8, uDepth: 9, uShade: 10};
+    const u = {}, units = {uShadowMap: 0, uNoise: 1, uMaze: 2, uImage: 3, uBloom: 4, uShadowFarMap: 5, uBones: 6, uWall: 7, uRelief: 8, uDepth: 9, uShade: 10, uSigns: 11, uPosters: 12};
     gl.useProgram(p);
     for (let k = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; k < n; ++k) {
       const name = gl.getActiveUniform(p, k).name.replace('[0]', '');
@@ -285,7 +287,41 @@ export class Renderer {
     return {vao, buffer, count: idx.length, n: 0};
   }
   drawHouses(n = this.houses.n) { const gl = this.gl; gl.bindVertexArray(this.houses.vao); gl.drawElementsInstanced(gl.TRIANGLES, this.houses.count, gl.UNSIGNED_SHORT, 0, n); }
-  /** The names of all shops on one picture, and where they hang. */
+  /** Signs, posters and billboards with their two pictures. They hang there as soon as both have arrived. */
+  makePanels() {
+    const gl = this.gl, vao = gl.createVertexArray(), list = C.cityPlan().panels, out = {vao, n: list.length, pictures: []};
+    // How much of its own light: only the boxes at the bus stops are lit from inside.
+    const KINDS = {shop: [shopCell, 0, 0.22], board: [boardCell, 0, 0.18], window: [posterCell, 1, 0.10], lit: [posterCell, 1, 0.75]};
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.instances(3));
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list.flatMap(p => { const [cell, picture, light] = KINDS[p.kind]; return [p.x, p.y, p.z, p.yaw, p.w / 2, p.h / 2, picture, light, ...cell(p.k)]; })), gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    ['signs', 'posters'].forEach((name, k) => {
+      const image = new Image();
+      image.onload = () => {
+        const more = gl.getExtension('EXT_texture_filter_anisotropic'), t = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        this.sampling(gl.LINEAR, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR);
+        if (more) gl.texParameterf(gl.TEXTURE_2D, more.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+        out.pictures[k] = t;
+      };
+      image.src = new URL(`pic/${name}.jpg`, import.meta.url).href;
+    });
+    return out;
+  }
+  drawPanels() {
+    const gl = this.gl, {vao, n, pictures} = this.panels;
+    if (!pictures[0] || !pictures[1]) return;
+    gl.useProgram(this.programs.panel.p);
+    this.bind(11, pictures[0]);
+    this.bind(12, pictures[1]);
+    gl.bindVertexArray(vao);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+  }
+  /** The names of the public buildings on one picture, and where they hang. */
   makeNames() {
     const gl = this.gl, c = document.createElement('canvas'), rows = C.SIGNS.length, high = 48;
     c.width = 1024; c.height = rows * high;
@@ -664,6 +700,7 @@ export class Renderer {
     this.drawHouses();
     gl.useProgram(this.programs.world.p);
     drawWorld(c => visible(c, eye, cam.forward, cam.right, cam.up, lx, ly, false));
+    this.drawPanels();
 
     // The sky only where nothing else is.
     const sky = this.programs.sky;

@@ -14,6 +14,8 @@
  TTRoyaleLogic.h  battle royale   ──►  TTRoyale
  TTShareLogic.h   text, links     ──►  TTMenu, TTHUD
  TTPhotoLogic.h   poses, stamp    ──►  TTMenu, TTHUD, TTHumanAnim, TTStoryDirector
+ TTStreetLogic.h  signs, posters, ──►  TTCityGenerator, TTHUD                     Scripts/pictures.py
+                  icons
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
                   ranks, lessons,      TTHUD
                   age regions
@@ -22,7 +24,7 @@
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of ten headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of eleven headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
 **No maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
@@ -55,6 +57,10 @@ the first step of each tier in one row and mixes the steps between them, so 25 l
 
 **Five kinds of walls.** `TTStory::WallsFor` gives each tier its material, its line of light and its top; `ATTMazeMission::DressWalls` and `dress()` in `render.mjs` put them on.
 Both editions use the same surfaces, made by `Scripts/walls.py`.
+
+**What hangs in the streets.** `Scripts/drawings` holds 18 shop signs, 4 billboards, 12 posters, 26 icons and 3 pictures of the game modes as vector graphics; `Scripts/pictures.py` prints them on
+four sheets. `TTStreetLogic.h` and its port `street.mjs` choose from the number of a house what hangs there and know the place of each drawing on its sheet, so both editions show the same street and the
+same icons. In the game a sign is one instance of a flat board with five numbers of its own: which part of the sheet, and how much light. Everything together needs four textures and five layers.
 
 **Nobody crosses an empty maze.** `TTMaze::PlaceRobbers` puts one machine on the way soon after the gate and one half-way; the others are
 spread out. A beam of light over the box, a marker and the map tell where things are, never how to get there. The map draws

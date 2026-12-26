@@ -628,7 +628,7 @@ void ATTStoryDirector::PutOn(int32 Item)
 	if (GM)
 	{
 		const ATTPlayerController* PC = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController());
-		GM->ShowMessage(FString::Printf(TEXT("YOU PUT ON: %s     %s"), UTF8_TO_TCHAR(TTWardrobe::Choices(Where.Slot)[Where.Choice].Name), PC && PC->IsUsingGamepad() ? TEXT("[View] your things") : TEXT("[C] your things     [G] put it down")), 3.f, FLinearColor(0.93f, 0.72f, 1.f));
+		GM->ShowFound(FString::Printf(TEXT("YOU PUT ON: %s     %s"), UTF8_TO_TCHAR(TTWardrobe::Choices(Where.Slot)[Where.Choice].Name), PC && PC->IsUsingGamepad() ? TEXT("[View] your things") : TEXT("[C] your things     [G] put it down")), 3.f, FLinearColor(0.93f, 0.72f, 1.f), TTWardrobe::Choices(Where.Slot)[Where.Choice].A);
 	}
 }
 
@@ -761,7 +761,7 @@ bool ATTStoryDirector::PutDown(int32 Item)
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPutDown), false, Player);
 	const bool bWall = GetWorld()->LineTraceSingleByChannel(Hit, Here, There + Ahead * 40.f, ECC_Visibility, Params);
 	ATTPickup::SpawnClothes(GetWorld(), (bWall ? Here : There) - FVector(0.f, 0.f, 45.f), C.A, 0.f, true);
-	GM->ShowMessage(FString::Printf(TEXT("YOU PUT DOWN: %s"), UTF8_TO_TCHAR(C.Name)), 2.f, FLinearColor(0.93f, 0.72f, 1.f));
+	GM->ShowFound(FString::Printf(TEXT("YOU PUT DOWN: %s"), UTF8_TO_TCHAR(C.Name)), 2.f, FLinearColor(0.93f, 0.72f, 1.f), C.A);
 	return true;
 }
 

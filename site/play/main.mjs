@@ -5,6 +5,7 @@ import {BODY, PLACE, SELFIE, nextPose, photoCard, photoWords, stance} from './ph
 import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, cleanName, clock as time, jobFor, linesFor, nextSeed, personal, regionFor} from './rules.mjs';
 import {Game, LESSONS} from './game.mjs';
 import {placeOf} from './clothes.mjs';
+import {thingIcon, weaponIcon} from './street.mjs';
 import {BACK, CAP, GUNS, THINGS, checkFound, checkLook, isThing, slotToEmpty, dress, isOpen, opened, nextChoice, slots, tiles, toggled} from './wardrobe.mjs';
 import {crowdFor, crowdIndex, nextCrowd, royaleLines} from './royale.mjs';
 import * as C from './city.mjs';
@@ -60,7 +61,7 @@ function show(title, html, list, {big = false, wide = false, escape = null, at =
   const was = framed;
   framed = pose && mode === 'pause' && canChange() ? framed || frameHero() : null;
   if (was && !framed && mode === 'pause') renderer.draw(game, 0); // the game as it was left
-  const grid = list.map((i, k) => i.tile ? `${k && list[k - 1].tile.slot === i.tile.slot ? '' : `<b>${WARDROBE[i.tile.slot].name}</b>`}<button class="item tile${i.tile.worn ? ' worn' : ''}${i.tile.owned ? '' : ' missing'}" data-k="${k}" aria-pressed="${i.tile.worn}"><i style="background:rgb(${WARDROBE[i.tile.slot].choices[i.tile.choice].color.map(v => Math.round(Math.pow(clamp(v, 0, 1), 1 / 2.2) * 255)).join()})">${i.tile.owned ? '' : '?'}</i>${i.label}</button>` : '').join('');
+  const grid = list.map((i, k) => i.tile ? `${k && list[k - 1].tile.slot === i.tile.slot ? '' : `<b>${WARDROBE[i.tile.slot].name}</b>`}<button class="item tile${i.tile.worn ? ' worn' : ''}${i.tile.owned ? '' : ' missing'}" data-k="${k}" aria-pressed="${i.tile.worn}"><i class="icon" style="${thingIcon(i.tile.id)}">${i.tile.owned ? '' : '?'}</i>${i.label}</button>` : '').join('');
   // The same page with a new value stays where it is, also when it is higher than the screen.
   const stay = page.dataset.title === title ? [menu.scrollTop, page.scrollTop] : [0, 0];
   page.dataset.title = title;
@@ -84,8 +85,16 @@ function use(k, by) {
   sound.click();
   if (items[k]) items[k].act(by);
 }
-/** An item that changes something: the page is built again with the new value. */
-const value = (label, text, change, again) => ({label, value: text, act: by => { const at = items.findIndex(i => i.label === label); change(by || 1); save(); apply(); again(at); }});
+/** An item that changes something: the page is built again with the new value, and the item stays chosen, also when others came or went above it. */
+const value = (label, text, change, again) => ({label, value: text, act: by => {
+  const place = () => items.findIndex(i => i.label === label), at = place();
+  change(by || 1);
+  save();
+  apply();
+  again(at);
+  const now = place(), button = now >= 0 && now !== at && page.querySelector(`.item[data-k="${now}"]`);
+  if (button) button.focus({focusVisible: false, preventScroll: true});
+}});
 const percent = v => Math.round(v * 100) + ' %', onOff = v => v ? 'ON' : 'OFF', stepped = (v, by, size, a, b) => clamp(Math.round((v + by * size) / size) * size, a, b);
 
 function agePage() {
@@ -281,11 +290,11 @@ const MODES = {heist: ['HEIST', 'Armed guard machines in the maze, a living city
   zombies: ['ZOMBIES', 'The clock has stopped, and everybody in the streets with it. Hordes instead of guard machines: they carry no weapons, but they come to noise and to the light of your torch. No traffic, no police.'],
   royale: ['BATTLE ROYALE', 'You against 50 to 500 armed machines, spread over the whole city. They also fight each other, and nobody has a Time Torch. Find weapons, stay inside the closing ring, and be the last one standing. The level decides how well they aim, how much they take and how much they care about you.']};
 /** During a game only the two modes with vaults can be changed; a match is started from the title. */
+const openModes = () => mode === 'pause' ? ['heist', 'zombies'] : Object.keys(MODES);
 const modeItem = again => isExplorer() || (mode === 'pause' && game.royale) ? [] : [{...value('GAME MODE', MODES[state.game][0], by => {
-  const all = mode === 'pause' ? ['heist', 'zombies'] : Object.keys(MODES);
-  state.game = all[(all.indexOf(state.game) + by + all.length) % all.length];
+  state.game = openModes()[(openModes().indexOf(state.game) + by + openModes().length) % openModes().length];
   if (mode === 'pause') { game.setMode(isExplorer(), isZombies()); remember(); } else setStage();
-}, again), more: () => `<p>${MODES[state.game][1]}</p>${mode === 'pause' ? '<p class="gold">A change starts the vault again. BATTLE ROYALE starts from the title.</p>' : ''}`},
+}, again), more: () => `<figure class="mode"><img src="pic/${state.game}.jpg" width="960" height="540" alt=""><figcaption>${MODES[state.game][0]}<span>${openModes().map(k => `<i${k === state.game ? ' class="on"' : ''}></i>`).join('')}</span></figcaption></figure><p>${MODES[state.game][1]}</p>${mode === 'pause' ? '<p class="gold">A change starts the vault again. BATTLE ROYALE starts from the title.</p>' : ''}`},
   ...(isRoyale() ? [{...value('RIVALS', String(state.rivals), by => { state.rivals = nextCrowd(state.rivals, by); }, again), more: () => `<p>${['A match of about 4 minutes.', 'A crowded city, a match of about 6 minutes, and half as many points again.', 'Somebody at every second corner, a match of about 7 minutes, and twice the points.', 'The whole city is full of them. A match of about 8 minutes, and two and a half times the points.', 'Three hundred. A match of about 9 minutes, and three times the points.', 'Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points.'][crowdIndex(state.rivals)]}</p>`}] : [])];
 const levelItem = again => ({...value('DIFFICULTY', LEVELS[state.level].name, by => { state.level = (state.level + by + LEVELS.length) % LEVELS.length; }, again), more: () => {
   const b = bests()[state.level];
@@ -374,7 +383,7 @@ function ratings(from) {
 function credits(from) {
   show('CREDITS', `<p>Idea and direction: the author of Time Torch.</p>
     <p>Code, shaders, figures, story and tests: written with Claude Code (Claude Opus 5.5 and 5.6, Anthropic). Voices, sound effects and music: made with ElevenLabs. No image or 3D generator was used.</p>
-    <p>This browser edition is a separate program in JavaScript and WebGL, without Unreal Engine and without any content of Epic Games. It uses the same levels, jobs, city plan and scores as the <a href="../">Windows version</a>; both are tested to build exactly the same mazes and streets. Only text, sound recordings and five pictures of maze walls are loaded, and those were calculated as well: no surface or figure comes from an image generator.</p>
+    <p>This browser edition is a separate program in JavaScript and WebGL, without Unreal Engine and without any content of Epic Games. It uses the same levels, jobs, city plan and scores as the <a href="../">Windows version</a>; both are tested to build exactly the same mazes and streets. Only text, sound recordings and pictures of maze walls, signs, posters and icons are loaded, and those were calculated or drawn by code as well: nothing comes from an image generator.</p>
     <p>No account, no cookies, no tracking. Settings and results stay in this browser.</p>
     <p class="dim">Copyright 2026 The Time Torch authors. <a href="https://github.com/lightgo-la/Time-Torch">Source code</a> under the Apache License 2.0. All people, shops and places are invented. The Bitcoin in the story is only a prop.</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
@@ -790,7 +799,7 @@ function putOn(id) {
   lastPutOn = slot;
   game.outfit = dress(state.look);
   save();
-  handle({type: 'message', text: `YOU PUT ON: ${WARDROBE[slot].choices[choice].name}${touch.used ? '' : usingPad ? '     [View] your things' : '     [C] your things     [G] put it down'}`, seconds: 3, tone: NEWS});
+  handle({type: 'message', text: `YOU PUT ON: ${WARDROBE[slot].choices[choice].name}${touch.used ? '' : usingPad ? '     [View] your things' : '     [C] your things     [G] put it down'}`, seconds: 3, tone: NEWS, icon: thingIcon(id)});
 }
 /** Takes the last item off and puts it on the ground. */
 function putDown(item = -1) {
@@ -804,14 +813,14 @@ function putDown(item = -1) {
   // In the character window it lies beside and behind the player, not between the camera and the player.
   if (framed) game.clothes.putDown(id, framed.yaw, [1.9, -1.9, 2.5, -2.5, Math.PI]); else game.clothes.putDown(id);
   save();
-  handle({type: 'message', text: `YOU PUT DOWN: ${c.name}`, seconds: 2, tone: NEWS});
+  handle({type: 'message', text: `YOU PUT DOWN: ${c.name}`, seconds: 2, tone: NEWS, icon: thingIcon(id)});
 }
 
 function handle(e) {
   renderer.event(e, game);
   sound.event(e, {x: game.cam.x, y: game.cam.y, yaw: look.yaw});
   switch (e.type) {
-    case 'message': write('message', e.text); $('message').className = e.tone; messageUntil = game.real + e.seconds; break;
+    case 'message': write('message', e.text); $('message').className = e.tone + (e.icon ? ' found' + (e.wide ? ' wide' : '') : ''); $('message').style = e.icon || ''; messageUntil = game.real + e.seconds; break;
     case 'radio': say(e.lines, e.interrupt); break;
     case 'hit': hitUntil = game.real + (e.killed ? 0.3 : 0.12); $('hitMark').className = e.killed ? 'kill' : ''; break;
     case 'hurt': hurtUntil = game.real + 1; hurtFrom = e.from; if (navigator.vibrate && touch.used) navigator.vibrate(40); break;
@@ -976,7 +985,7 @@ function drawHud(dt) {
   write('gunName', w.name);
   write('mag', String(a.mag));
   write('reserve', a.reserve < 0 ? '/ unlimited' : `/ ${a.reserve}`);
-  [...$('slots').children].forEach((e, k) => { e.className = k === p.weapon ? 'on' : p.owned[k] ? 'has' : ''; });
+  [...$('slots').children].forEach((e, k) => { e.className = 'icon' + (k === p.weapon ? ' on' : p.owned[k] ? ' has' : ''); });
   const cross = $('cross').style;
   cross.setProperty('--gap', p.aiming ? '4px' : '7px'); cross.setProperty('--len', p.aiming ? '9px' : '6px'); cross.setProperty('--a', p.aiming ? 0.95 : 0.6);
 

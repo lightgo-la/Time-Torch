@@ -66,6 +66,7 @@ void FTTMenu::Open(ETTScreen New)
 	Profile()->Worn = Profile()->Look;
 	Screen = New;
 	Selected = 0;
+	bSure = false;
 	Note.Reset();
 	if (Screen == ETTScreen::Photo)
 	{
@@ -150,6 +151,7 @@ void FTTMenu::Back()
 	{
 		return;
 	}
+	bSure = false;
 	LeaveWardrobe();
 	if (Screen == ETTScreen::Hero)
 	{
@@ -407,6 +409,14 @@ void FTTMenu::Build()
 			Close();
 			Story()->StartGame();
 		});
+		if (P->GetAudience() == TTStory::Audience::OldEnough && P->bExplorer)
+		{
+			Button(FullGameLabel(), [this, P](int32)
+			{
+				P->bExplorer = false;
+				ShowMode();
+			});
+		}
 		Mode();
 		Level();
 		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
@@ -534,6 +544,21 @@ void FTTMenu::Build()
 			{
 				P->bExplorer = !P->bExplorer;
 				ShowMode();
+			});
+		}
+		// Also the way to answer the first question again.
+		if (!P->bAskAge)
+		{
+			Button(bSure ? SureLabel() : DeleteLabel(), [this](int32)
+			{
+				if (!bSure)
+				{
+					bSure = true;
+				}
+				else if (ATTGameMode* GM = ATTGameMode::Get(Owner))
+				{
+					GM->AskAgain(true);
+				}
 			});
 		}
 		Button(TEXT("BACK"), [this](int32) { Back(); });
@@ -677,6 +702,7 @@ void FTTMenu::Act(int32 Direction)
 	// The action may rebuild the list, so nothing of the item is used afterwards.
 	const TFunction<void(int32)> Action = Items[Selected].Act;
 	const ETTScreen Before = Screen;
+	bSure &= Items[Selected].Label == SureLabel();
 	const bool bToggle = Direction == 0 && Items[Selected].bAdjustable && (Screen == ETTScreen::Settings || Screen == ETTScreen::Photo);
 	Note = Screen == ETTScreen::Things ? FString() : Note;
 	Action(bToggle ? 1 : Direction);

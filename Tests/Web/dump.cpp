@@ -13,6 +13,7 @@
 #include "../../Source/TimeTorch/TTPhotoLogic.h"
 #include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
+#include "../../Source/TimeTorch/TTStreetLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 
 #include <cmath>
@@ -409,9 +410,20 @@ int main(int Argc, char** Argv)
 			Heists.Add(S.At);
 			Heists.Add(S.Along * 100.0);
 		}
+	Hash Hangs;
+	for (int I = 0; I < 16; ++I)
+		for (int J = 0; J < 16; ++J)
+		{
+			const uint32_t House = City::Hash(I, J, 1337);
+			for (int Side = 0; Side < 2; ++Side)
+				for (int Bay = 0; Bay < 4; ++Bay)
+					for (int At : {TTStreet::ShopAt(House, Side, Bay), TTStreet::PosterAt(House, Side, Bay), TTStreet::StopPoster(House, Side)}) Hangs.Add((uint32_t)At);
+			for (int Floors : {3, 9, 10}) Hangs.Add((uint32_t)TTStreet::BoardAt(House, Floors));
+			Hangs.Add((uint32_t)TTStreet::BoardSide(House));
+		}
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
-	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H);
+	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H);
 	std::fclose(F);
 	// Whole matches: the player stands at the start or runs into the ring, and hits whoever is nearest now and then.
 	F = std::fopen(Argv[4], "wb");

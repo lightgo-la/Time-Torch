@@ -9,6 +9,7 @@ class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UPrimitiveComponent;
 class UStaticMesh;
+class UTexture2D;
 
 namespace TTArt
 {
@@ -16,6 +17,9 @@ namespace TTArt
 	UStaticMesh* Mesh(const TCHAR* Name, const TCHAR* Fallback = TT::CubePath());
 	/** /Game/TT/Materials/<Name>; BasicShapeMaterial when the art has not been generated. */
 	UMaterialInterface* Material(const TCHAR* Name);
+
+	/** /Game/TT/Materials/<Name>, a picture for the HUD; null when the art has not been generated. */
+	UTexture2D* Picture(const TCHAR* Name);
 
 	/** Surface values for M_Solid and its relatives; negative = keep the material's default. */
 	struct FFinish

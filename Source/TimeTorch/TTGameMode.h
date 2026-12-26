@@ -70,6 +70,10 @@ public:
 	APawn* GetPlayerPawn() const;
 
 	void ShowMessage(const FString& Text, float Seconds, const FLinearColor& Color = FLinearColor::White);
+	/** The same with a picture above it: a thing by its number, or a weapon by its slot. */
+	void ShowFound(const FString& Text, float Seconds, const FLinearColor& Color, int32 Thing, int32 Weapon = INDEX_NONE);
+	int32 GetMessageThing() const { return MessageThing; }
+	int32 GetMessageWeapon() const { return MessageWeapon; }
 	const FString& GetMessage() const { return MessageText; }
 	FLinearColor GetMessageColor() const { return MessageColor; }
 	/** 1 while the message is fully visible, fading to 0 at the end. */
@@ -82,6 +86,8 @@ public:
 	FString RewindText(const TCHAR* Start) const;
 	/** Same maze from the start, with the player at its gate. */
 	void RestartVault();
+	/** Everything about the player is forgotten, and the first question comes again. bDeleteAll: also the settings and the file. */
+	void AskAgain(bool bDeleteAll);
 	void OnPlayerArrested(ATTPlayerCharacter* Player);
 	bool IsPlayerRespawning() const { return RespawnTimer > 0.f; }
 	/** Another mode puts the player somewhere else. */
@@ -99,6 +105,7 @@ private:
 	TObjectPtr<APlayerStart> StartSpot;
 
 	FString MessageText;
+	int32 MessageThing = INDEX_NONE, MessageWeapon = INDEX_NONE;
 	FLinearColor MessageColor = FLinearColor::White;
 	double MessageStart = -100.0;
 	float MessageDuration = 0.f;

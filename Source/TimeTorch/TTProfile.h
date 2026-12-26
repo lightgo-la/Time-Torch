@@ -25,6 +25,8 @@ public:
 	void Save() const;
 	/** Shared screens: the next player is asked again. */
 	void ForgetPlayer();
+	/** Results and settings as in a new game, and no file any more. The region stays as the first suggestion. */
+	void DeleteSaved();
 
 	TTStory::Audience GetAudience() const { return static_cast<TTStory::Audience>(Audience); }
 	void SetAudience(TTStory::Audience A) { Audience = static_cast<uint8>(A); }
