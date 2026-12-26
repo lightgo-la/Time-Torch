@@ -1250,7 +1250,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		Y += 14.f * UIScale;
 		Text(GM->Story->IsRoyale() ? TEXT("The Time Torch does not burn in this mode: everybody has the same time.") : TEXT("The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank."), Pale, 20.f);
 		Text(GM->Story->IsRoyale() ? TEXT("Battle royale: one life, no rewind. Outside the ring of light your health runs out. Machines with red lights are after you; the others fight each other.")
-			: TEXT("If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank."), Dim, 19.f);
+			: TEXT("If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank. From the third try on, the damage you do stays."), Dim, 19.f);
 		break;
 	case ETTScreen::Ratings:
 		Row(TEXT("REGION"), TEXT("RECOMMENDED AGE"), TEXT(""), true);

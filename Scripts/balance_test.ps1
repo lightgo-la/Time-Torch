@@ -20,7 +20,7 @@ if ($Root -match '\\OneDrive') { $Root = $WorkDir }
 $Games = foreach ($Level in $Levels) {
     $Log = Join-Path $Root "Saved\Logs\Balance$Level.log"
     Remove-Item $Log -ErrorAction SilentlyContinue
-    $GameArgs = @("`"$Root\TimeTorch.uproject`"", '-game', '-nullrhi', '-unattended', '-nosplash', '-nosound', '-SkipIntro', '-benchmark', '-fps=40', "-BalanceLevel=$Level", "-BalanceRuns=$Runs", "-BalanceTries=$Tries", "-BalanceVault=$Vault",
+    $GameArgs = @("`"$Root\TimeTorch.uproject`"", '-game', '-nullrhi', '-unattended', '-nosplash', '-nosound', '-SkipIntro', '-benchmark', '-fps=40', "-ModelContextProtocolPort=$(8100 + $Level)", "-BalanceLevel=$Level", "-BalanceRuns=$Runs", "-BalanceTries=$Tries", "-BalanceVault=$Vault",
         '-ExecCmds="Automation RunTests TimeTorch.Balance; Quit"', "-abslog=`"$Log`"")
     [pscustomobject]@{ Log = $Log; Process = Start-Process (Join-Path $EngineDir 'Engine\Binaries\Win64\UnrealEditor.exe') -ArgumentList $GameArgs -PassThru }
 }

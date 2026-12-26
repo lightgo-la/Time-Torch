@@ -47,6 +47,8 @@ public:
 
 	/** Place in the crew of this maze. */
 	int32 GetNumber() const { return Number; }
+	/** Begins with this share of its health: the damage of an earlier try. */
+	void Wear(float Share) { Health = MaxHealth * FMath::Clamp(Share, 0.05f, 1.f); }
 	bool IsHunting() const { return State == ETTRobberState::Hunt; }
 	TTWeapons::RobberType GetType() const { return Type; }
 

@@ -354,6 +354,13 @@ namespace TTStory
 		return LevelFor(LevelIndex).Par * (12.0 + RoundTripSteps * TTMaze::CellSize / 400.0 * 1.35 + 3.5 * Robbers + 8.0 * Tokens);
 	}
 
+	/** Does a machine that goes down now stay away after the next rewind, and keep its damage if it does not? On the upper levels always, below them from the third try on: one unlucky maze must not hold anybody for long. */
+	constexpr int RewindsUntilHelp = 2;
+	inline bool StaysHome(int LevelIndex, int Rewinds)
+	{
+		return LevelFor(LevelIndex).bStaysHome || Rewinds >= RewindsUntilHelp;
+	}
+
 	inline Rank RankFor(double Seconds, double Par, int Rewinds)
 	{
 		if (Seconds <= 0.0 || Par <= 0.0) return Rank::None;

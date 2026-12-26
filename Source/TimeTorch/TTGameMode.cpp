@@ -129,6 +129,12 @@ float ATTGameMode::GetMessageAlpha() const
 	return FMath::Clamp((MessageDuration - Age) / 0.5f, 0.f, 1.f);
 }
 
+FString ATTGameMode::RewindText(const TCHAR* Start) const
+{
+	const bool bHelp = Story && Mission && Story->GetRewinds() == TTStory::RewindsUntilHelp && !TTStory::StaysHome(Mission->GetLevel(), 0) && Mission->GetRobbersTotal() > 0;
+	return bHelp ? FString(Start) + TEXT(" - WHAT GOES DOWN NOW STAYS DOWN") : FString(Start);
+}
+
 void ATTGameMode::OnGateShut()
 {
 	ATTPlayerCharacter* Player = GetPlayerCharacter();
@@ -140,7 +146,7 @@ void ATTGameMode::OnGateShut()
 	{
 		Story->OnRewind(true);
 	}
-	BeginRespawn(Player, Mission->GetEntranceLocation(), TEXT("THE GATE IS SHUT - TIME REWINDS"), FLinearColor(1.f, 0.7f, 0.25f), 2.2f);
+	BeginRespawn(Player, Mission->GetEntranceLocation(), RewindText(TEXT("THE GATE IS SHUT - TIME REWINDS")), FLinearColor(1.f, 0.7f, 0.25f), 2.2f);
 }
 
 void ATTGameMode::OnPlayerDown(ATTPlayerCharacter* Player)
@@ -160,7 +166,7 @@ void ATTGameMode::OnPlayerDown(ATTPlayerCharacter* Player)
 			{
 				Story->OnRewind();
 			}
-			BeginRespawn(Player, Mission->GetEntranceLocation(), TEXT("TIME REWINDS"), FLinearColor(1.f, 0.7f, 0.25f), 2.2f);
+			BeginRespawn(Player, Mission->GetEntranceLocation(), RewindText(TEXT("TIME REWINDS")), FLinearColor(1.f, 0.7f, 0.25f), 2.2f);
 			return;
 		}
 		BeginRespawn(Player, City->GetHospitalLocation(), TEXT("YOU WENT DOWN"), FLinearColor(1.f, 0.55f, 0.3f));

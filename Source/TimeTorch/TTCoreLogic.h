@@ -492,3 +492,83 @@ namespace TTLogic
 		return T;
 	}
 } // namespace TTLogic
+
+/** How finely the Windows version draws. AUTO measures the frames and chooses one of the four itself. */
+namespace TTPicture
+{
+	/** Groups of the engine's own quality settings, 0 (low) to 3. Cost: work of the graphics card compared with LOW, measured in the city at 1080p (4.6 ms on an RTX 4060 Ti). */
+	struct Quality
+	{
+		const char* Name;
+		double Sharpness; // percent of the dots of a side that are really calculated
+		int Light;
+		int Reflections;
+		int Shadows;
+		int Effects;
+		int Rest;
+		double Cost;
+	};
+	constexpr Quality Qualities[] = {
+		{"LOW", 50.0, 0, 0, 1, 1, 0, 1.0},
+		{"MEDIUM", 67.0, 1, 1, 1, 1, 1, 1.3},
+		{"HIGH", 83.0, 2, 2, 2, 2, 2, 1.85},
+		{"BEST", 100.0, 3, 3, 3, 3, 3, 2.95},
+	};
+	constexpr int Count = 4;
+	constexpr int Best = Count - 1;
+	/** The choice of the player: one of the four, or this. */
+	constexpr int Auto = Count;
+
+	/** The time the graphics card may take for a frame. Nobody has to see more than 60 pictures a second to keep the finest ones. */
+	inline double Budget(int MaxFps)
+	{
+		return 1000.0 / (MaxFps <= 0 ? 60 : std::max(30, std::min(60, MaxFps)));
+	}
+
+	/** Which quality fits when the graphics card needs BusyMs for a frame drawn with Now. A slow processor is no reason: a simpler picture would not help it. Between "too slow" and "much faster than needed" it stays. */
+	inline int Fitting(int Now, double BusyMs, double BudgetMs)
+	{
+		Now = std::max(0, std::min(Best, Now));
+		if (!(BusyMs > 0.0)) return Now;
+		const auto Expected = [&](int K) { return BusyMs * Qualities[K].Cost / Qualities[Now].Cost; };
+		if (BusyMs > BudgetMs * 1.15)
+		{
+			int K = Now;
+			while (K > 0 && Expected(K) > BudgetMs) --K;
+			return K;
+		}
+		int K = Now;
+		while (K < Best && Expected(K + 1) < BudgetMs * 0.8) ++K;
+		return K;
+	}
+
+	/** Watches one session. Other programs use the graphics card too, so one slow look changes nothing, and a quality that was too slow does not come back. */
+	struct Watch
+	{
+		int Now = Best;
+		int Ceiling = Best;
+		int SlowLooks = 0;
+		double Budget = 0.0;
+
+		/** One look at the time of a frame; true when the quality changes. */
+		bool Look(double BusyMs, double BudgetMs)
+		{
+			if (BudgetMs != Budget) // another frame limit: everything may be tried again
+			{
+				Budget = BudgetMs;
+				Ceiling = Best;
+				SlowLooks = 0;
+			}
+			const int Was = Now;
+			const int Next = Fitting(Now, BusyMs, BudgetMs);
+			if (Next < Now)
+			{
+				if (++SlowLooks < 2) return false;
+				Ceiling = Now - 1;
+			}
+			SlowLooks = 0;
+			Now = std::max(0, std::min(Next, Ceiling));
+			return Now != Was;
+		}
+	};
+} // namespace TTPicture

@@ -26,7 +26,8 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 - **A rank for every vault** (C to S). Going down rewinds you to the gate of the same maze, but costs the S.
 - **25 levels**: five tiers (Beginner, Normal, Hard, Very Hard, Master) of five steps. Every step has a larger maze, from 13 x 13
   to 61 x 61 cells, and more machines that are also bigger, tougher and faster. From Hard on they share what they see and cut off your way;
-  from Very Hard on they close in while they shoot. There a machine you have switched off stays off when the torch rewinds you.
+  from Very Hard on they close in while they shoot. There a machine you have switched off stays off when the torch rewinds you, and the others keep their damage;
+  on the lower levels this starts with the third try.
 
 | Tier | Maze | Machines, first vault to ninth | Size of the machines | Vault guards |
 |---|---|---|---|---|
@@ -85,7 +86,8 @@ and nothing from Unreal Engine; its only picture files are the five wall surface
 
 **Download:** unpack the Windows build from the [Releases page](https://github.com/lightgo-la/Time-Torch/releases/latest) and start `TimeTorch.exe`. It needs Windows 10/11 and a
 graphics card with DirectX 12. The full lighting needs Shader Model 6;
-older cards fall back to a simpler picture. Tested on an RTX 4060 Ti only. No account, no payment, no internet connection.
+older cards fall back to a simpler picture. In the first seconds the game chooses one of four picture qualities that your computer can keep fluent;
+*Settings > Picture* changes it. Tested on an RTX 4060 Ti only. No account, no payment, no internet connection.
 The program is not signed, so Windows may show "Windows protected your PC" at the first start: choose *More info*, then *Run anyway*.
 
 **On a Mac:** `TimeTorch-...-Mac.zip` on the same page is the browser edition in an app of its own, for Apple and Intel processors with macOS 13 or newer. It plays without a network. It is not the Unreal version, whose build needs

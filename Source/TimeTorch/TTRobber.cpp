@@ -608,6 +608,10 @@ void ATTRobber::OnDamaged(float Amount, AController* EventInstigator, AActor* Da
 	{
 		return;
 	}
+	if (ATTMazeMission* M = Mission.Get())
+	{
+		M->OnRobberHurt(this);
+	}
 	const APawn* Shooter = EventInstigator ? EventInstigator->GetPawn() : nullptr;
 	if (Heist.IsValid() && Shooter && Shooter->IsPlayerControlled())
 	{

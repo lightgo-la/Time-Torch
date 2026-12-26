@@ -120,6 +120,29 @@ class Model:
         unreal.log(f'TTART mesh {name}: {asset.get_num_triangles(0)} triangles')
         return asset
 
+    def save_far(self, asset, lod):
+        """Adds this model to a saved mesh as its simpler shape for far away."""
+        o = G.GeometryScriptCopyMeshToAssetOptions()
+        o.set_editor_property('enable_recompute_normals', False)
+        o.set_editor_property('enable_recompute_tangents', True)
+        to = G.GeometryScriptMeshWriteLOD()
+        to.set_editor_property('lod_index', lod)
+        G.GeometryScript_AssetUtils.copy_mesh_to_static_mesh(self.mesh, asset, o, to)
+
+
+def far_shapes(asset, models, sizes):
+    """Simpler shapes, used when the thing covers less than this share of the screen."""
+    for k, m in enumerate(models):
+        m.save_far(asset, k + 1)
+    tool = unreal.get_default_object(unreal.StaticMeshEditorSubsystem)   # without a window there is no other one
+    if not tool.set_lod_screen_sizes(asset, [1.0, *sizes]):
+        raise RuntimeError(f'{asset.get_name()}: could not set the distances of the far shapes')
+    unreal.EditorAssetLibrary.save_loaded_asset(asset)
+    count = [asset.get_num_triangles(k) for k in range(asset.get_num_lods())]
+    if len(count) != len(models) + 1 or any(b * 2 > a for a, b in zip(count, count[1:])):
+        raise RuntimeError(f'{asset.get_name()}: the far shapes are not simpler: {count}')
+    unreal.log(f'TTART far shapes {asset.get_name()}: {count} triangles')
+
 
 def add_buffers(p, verts, tris, normals=None, colors=None):
     b = G.GeometryScriptSimpleMeshBuffers()
@@ -136,11 +159,17 @@ def add_buffers(p, verts, tris, normals=None, colors=None):
 # ------------------------------------------------------------------------------------------- nature
 
 def tree(name, seed, height, spread, blobs, leaves):
-    """A tapered trunk with branches and a crown of thousands of small leaves with crown-shaped normals."""
+    """Thousands of small leaves near the player; far away fewer and larger ones. Most trees are far away."""
+    asset = tree_shape(seed, height, spread, blobs, leaves).save(name, ('M_Prop', 'M_Leaf'))
+    far_shapes(asset, [tree_shape(seed, height, spread, blobs, leaves // 5, 1.9, 4), tree_shape(seed, height, spread, blobs, leaves // 28, 3.6, 3)], (.2, .075))
+
+
+def tree_shape(seed, height, spread, blobs, leaves, large=1.0, steps=5):
+    """A tapered trunk with branches and a crown of leaves with crown-shaped normals."""
     rnd = random.Random(seed)
     m = Model()
     bark = (.085, .055, .035)
-    m.cyl(17, height * .52, (0, 0, -10), bark, top=10, steps=12)
+    m.cyl(17, height * .52, (0, 0, -10), bark, top=10, steps=12 if large == 1 else 6)
     centres = []
     for i in range(blobs):
         a = 2.4 * i + rnd.random()
@@ -153,7 +182,7 @@ def tree(name, seed, height, spread, blobs, leaves):
             d = [centres[-1][k] - base[k] for k in range(3)]
             ln = math.sqrt(sum(q * q for q in d))
             pitch, yaw = math.degrees(math.acos(d[2] / ln)), math.degrees(math.atan2(d[1], d[0]))
-            m.cyl(6.5, ln * .9, base, bark, rot=(0, -pitch, yaw), top=2, steps=7)
+            m.cyl(6.5, ln * .9, base, bark, rot=(0, -pitch, yaw), top=2, steps=7 if large == 1 else 3)
     crown = unreal.DynamicMesh()
     verts, tris, normals, colors = [], [], [], []
     for _ in range(leaves):
@@ -165,7 +194,7 @@ def tree(name, seed, height, spread, blobs, leaves):
         p = (cx + n[0] * r * depth, cy + n[1] * r * depth, cz + n[2] * r * .8 * depth)
         if any((p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + ((p[2] - c[2]) / .8) ** 2 < (c[3] * .72) ** 2 for c in centres):
             continue   # hidden inside the crown
-        size = rnd.uniform(13, 23)
+        size = rnd.uniform(13, 23) * large
         a = [rnd.gauss(0, 1) + n[k] * -.2 for k in range(3)]
         d = sum(a[k] * n[k] for k in range(3)) * .75
         a = [a[k] - d * n[k] for k in range(3)]
@@ -186,8 +215,8 @@ def tree(name, seed, height, spread, blobs, leaves):
     G.GeometryScript_Materials.remap_material_i_ds(crown, 0, 1)
     EDIT.append_mesh(m.mesh, crown, xf())
     for c in centres:
-        m.ball(c[3] * .74, (c[0], c[1], c[2]), (1, .12, 1), slot=1, scale=(1, 1, .8), steps=5)
-    m.save(name, ('M_Prop', 'M_Leaf'))
+        m.ball(c[3] * .74, (c[0], c[1], c[2]), (1, .12, 1), slot=1, scale=(1, 1, .8), steps=steps)
+    return m
 
 
 def grass_tuft():
@@ -209,11 +238,15 @@ def grass_tuft():
 
 def hedge():
     """A 2 m piece of clipped hedge, 90 cm high."""
+    far_shapes(hedge_shape(1500).save('SM_Hedge', ('M_Leaf',)), [hedge_shape(300, 2.0, 0), hedge_shape(60, 4.0, 0)], (.09, .04))
+
+
+def hedge_shape(leaves, large=1.0, bevel=8):
     rnd = random.Random(9)
     m = Model()
-    m.box((196, 52, 80), (0, 0, 42), (1, .1, 1), bevel=8)
+    m.box((196, 52, 80), (0, 0, 42), (1, .1, 1), bevel=bevel)
     verts, tris, normals, colors = [], [], [], []
-    for _ in range(1500):
+    for _ in range(leaves):
         f = rnd.choice(('x', 'y', 'y', 'z', 'z'))
         s = rnd.choice((-1, 1))
         p = [rnd.uniform(-100, 100), rnd.uniform(-28, 28), rnd.uniform(2, 86)]
@@ -224,11 +257,11 @@ def hedge():
         a = [rnd.gauss(0, 1) for _ in range(3)]; b = [rnd.gauss(0, 1) for _ in range(3)]
         k = len(verts)
         for fa, fb in ((-4.5, 0), (0, -2.3), (4.5, 0), (0, 2.3)):
-            verts.append(tuple(p[q] + a[q] * fa * .6 + b[q] * fb * .6 for q in range(3)))
+            verts.append(tuple(p[q] + (a[q] * fa + b[q] * fb) * .6 * large for q in range(3)))
             normals.append((n[0] * .8, n[1] * .8, n[2] * .8 + .5)); colors.append((1, rnd.uniform(.35, .95), 1, 1))
         tris += [(k, k + 1, k + 2), (k, k + 2, k + 3)]
     add_buffers(m.mesh, verts, tris, normals, colors)
-    m.save('SM_Hedge', ('M_Leaf',))
+    return m
 
 
 # ------------------------------------------------------------------------------------------- street

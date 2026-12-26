@@ -94,6 +94,7 @@ export class Game {
     this.walls = new Walls(this.maze);
     this.seen = new Uint8Array(this.maze.open.length);
     this.sentHome = new Set();
+    this.worn = new Map(); // what the others have left of their health, 0 to 1
     this.rewinds = 0;
     const p = this.player;
     if (p && !p.dead && this.respawn <= 0 && this.maze.inside(p.x, p.y, 1.5)) { // a larger maze may reach to where the player stands
@@ -117,7 +118,12 @@ export class Game {
     const crew = this.explorer || this.rivals ? [] : this.zombies ? R.hordeFor(this.vault, this.level) : R.crewFor(this.vault, this.level), spots = R.placeRobbers(m, crew.length, this.seed);
     this.crewSize = spots.length;
     this.machines = [];
-    spots.forEach((c, k) => { if (!this.sentHome.has(k)) this.machines.push(new Machine(m, k, crew[k], c, skill, this.zombies)); });
+    spots.forEach((c, k) => {
+      if (this.sentHome.has(k)) return;
+      const one = new Machine(m, k, crew[k], c, skill, this.zombies);
+      one.health *= this.worn.get(k) ?? 1; // a vault guard must not be whole again after every try
+      this.machines.push(one);
+    });
     this.alive = this.machines.length;
     this.postGuards();
     this.par = R.parSeconds(R.tourSteps(m, job.pieces ? [...tokens, m.box] : tokens, m.box), this.zombies ? R.forVault(this.vault, this.level).robbers : this.crewSize, this.level, this.tokensTotal);
@@ -424,12 +430,16 @@ export class Game {
     if (byPlayer) this.tell('hit', {killed: m.health <= 0});
     if (byPlayer && m.street) m.provoked = this.time + 6; // knows where the shots come from, also from far away
     if (m.health > 0 && m.street) { if (m.wild) this.streets.notice(m, this.player.x, this.player.y); return; }
-    if (m.health > 0) { this.alert(m, this.player.x, this.player.y, true); return; }
+    if (m.health > 0) {
+      if (R.staysHome(this.level, this.rewinds)) this.worn.set(m.number, Math.max(0.05, m.health / m.maxHealth));
+      this.alert(m, this.player.x, this.player.y, true);
+      return;
+    }
     m.dead = true;
     m.deadAt = this.time;
     m.aiming = false;
     if (!m.street) --this.alive;
-    if (R.LEVELS[this.level].staysHome && !m.street) this.sentHome.add(m.number);
+    if (R.staysHome(this.level, this.rewinds) && !m.street) this.sentHome.add(m.number);
     this.tell('down', {x: m.x, y: m.y, size: m.size, zombie: m.zombie});
     const g = m.spec.gun, boss = m.type === 4, until = this.time + 120;
     if (m.zombie) { const l = R.zombieLoot(m.number, m.type); if (l.amount) this.things.push({...l, x: m.x, y: m.y, until}); }
@@ -659,7 +669,8 @@ export class Game {
     ++this.rewinds;
     this.torch.refill(1);
     this.respawn = 2.2;
-    this.say(gateShut ? 'THE GATE IS SHUT - TIME REWINDS' : 'TIME REWINDS', 2.2);
+    const help = this.rewinds === R.REWINDS_UNTIL_HELP && !R.staysHome(this.level, 0) && this.crewSize > 0; // the third try says that things get easier now
+    this.say((gateShut ? 'THE GATE IS SHUT - TIME REWINDS' : 'TIME REWINDS') + (help ? ' - WHAT GOES DOWN NOW STAYS DOWN' : ''), help ? 3.4 : 2.2);
     this.radio(gateShut ? 'gateShut' : 'rewind', true);
     this.tell('rewind');
   }
@@ -681,6 +692,7 @@ export class Game {
     if (level !== this.level) { this.level = level; this.open(); }
     this.rewinds = 0;
     this.sentHome.clear();
+    this.worn.clear();
     this.comeBack();
   }
   begin() {

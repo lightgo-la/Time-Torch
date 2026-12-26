@@ -22,6 +22,7 @@ public class TimeTorch : ModuleRules
 			"SlateCore",
 			"ApplicationCore", // clipboard
 			"RenderCore", // GWhiteTexture
+			"RHI", // time of the graphics card, for the choice of the picture
 		});
 	}
 }

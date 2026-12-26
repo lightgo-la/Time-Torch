@@ -1189,6 +1189,76 @@ static void TestRoyale()
 	for (const std::string& Id : Ids) CHECK(Id.rfind("Roy", 0) == 0, "their own recordings");
 }
 
+/** The picture of the Windows version: AUTO finds a quality that is fast enough and does not swing between two of them. */
+static void TestSecondChance()
+{
+	for (int L = 0; L < TTStory::LevelCount; ++L)
+	{
+		const bool bUpper = TTStory::LevelFor(L).bStaysHome;
+		CHECK(TTStory::StaysHome(L, 0) == bUpper && TTStory::StaysHome(L, 1) == bUpper, "the first two tries meet the whole crew, except on the upper levels");
+		CHECK(TTStory::StaysHome(L, 2) && TTStory::StaysHome(L, 9), "from the third try on nobody has to beat the same machine again");
+	}
+}
+
+static void TestPicture()
+{
+	using namespace TTPicture;
+	CHECK(Budget(60) == 1000.0 / 60 && Budget(0) == Budget(144) && Budget(30) == 1000.0 / 30, "a frame has the time of the limit, at least that of 60 pictures");
+	for (int K = 0; K < Count; ++K)
+	{
+		const Quality& Q = Qualities[K];
+		CHECK(Q.Sharpness >= 50.0 && Q.Sharpness <= 100.0 && Q.Shadows >= 1 && Q.Cost >= 1.0, "every quality keeps shadows and a readable picture");
+		CHECK(K == 0 || (Q.Cost > Qualities[K - 1].Cost && Q.Sharpness > Qualities[K - 1].Sharpness), "a finer quality costs more");
+		CHECK(Fitting(K, 0.0, 16.7) == K && Fitting(K, 16.7, 16.7) == K && Fitting(K, 18.5, 16.7) == K, "what is nearly fast enough stays");
+	}
+	CHECK(Fitting(Best, 200.0, 16.7) == 0 && Fitting(0, 200.0, 16.7) == 0, "a very slow computer gets the simplest picture at once");
+	CHECK(Fitting(0, 1.0, 16.7) == Best, "a fast computer gets the finest one");
+	CHECK(Fitting(-3, 200.0, 16.7) == 0 && Fitting(99, 5.0, 16.7) == Best, "a damaged value does no harm");
+	// Computers of every speed, starting with every quality, at every frame limit: it comes to rest, and what it chose is fast enough or the simplest.
+	for (const int Limit : {30, 60, 144, 0})
+	{
+		for (int Start = 0; Start < Count; ++Start)
+		{
+			for (double Speed = 0.5; Speed < 80.0; Speed *= 1.03)
+			{
+				const double Time = Budget(Limit);
+				int Now = Start, Changes = 0;
+				for (int Look = 0; Look < 12; ++Look)
+				{
+					// The measured time is up to a tenth away from the table.
+					const int Next = Fitting(Now, Speed * Qualities[Now].Cost * (Look % 2 ? 1.1 : 0.9), Time);
+					Changes += Next != Now;
+					Now = Next;
+				}
+				CHECK(Changes <= 2, "the quality comes to rest");
+				CHECK(Now == 0 || Speed * Qualities[Now].Cost * 0.9 <= Time * 1.15, "the quality is fast enough");
+			}
+		}
+	}
+	// An hour of play on a computer that also does other work: single slow moments change nothing, long ones do so only a few times.
+	for (double Speed = 0.5; Speed < 80.0; Speed *= 1.1)
+	{
+		Watch Calm;
+		int CalmChanges = 0;
+		for (int Look = 0; Look < 500; ++Look)
+		{
+			CalmChanges += Calm.Look(Speed * Qualities[Calm.Now].Cost * (Look % 7 == 3 ? 12.0 : 1.0), Budget(60));
+		}
+		CHECK(CalmChanges <= 1, "one slow moment does not change the picture");
+		CHECK(Calm.Now == 0 || Speed * Qualities[Calm.Now].Cost <= Budget(60) * 1.15, "the quality of a session is fast enough");
+		Watch Busy;
+		int BusyChanges = 0;
+		for (int Look = 0; Look < 500; ++Look)
+		{
+			BusyChanges += Busy.Look(Speed * Qualities[Busy.Now].Cost * (Look / 5 % 2 ? 9.0 : 1.0), Budget(60));
+		}
+		CHECK(BusyChanges <= 6, "the picture does not go up and down all the time");
+		const int Before = Busy.Now;
+		Busy.Look(Speed * Qualities[Busy.Now].Cost, Budget(30));
+		CHECK(Busy.Now >= Before && Busy.Ceiling == Best, "another frame limit is another chance");
+	}
+}
+
 int main()
 {
 	std::printf("Time Torch offline logic tests\n");
@@ -1203,6 +1273,8 @@ int main()
 	TestPhoto();
 	TestZombies();
 	TestRoyale();
+	TestPicture();
+	TestSecondChance();
 	TestSteering();
 	TestMaze();
 	TestLevelMazes();

@@ -58,6 +58,17 @@ UTTProfile* UTTProfile::LoadOrCreate()
 	P->LookSpeed = FMath::Clamp(P->LookSpeed, 0.2f, 3.f);
 	P->TextScale = FMath::Clamp(P->TextScale, 1.f, 1.5f);
 	P->MaxFps = P->MaxFps <= 0 ? 0 : FMath::Clamp(P->MaxFps, 30, 240);
+	P->Picture = FMath::Clamp(P->Picture, 0, TTPicture::Auto);
+	P->FoundPicture = FMath::Clamp(P->FoundPicture, 0, TTPicture::Best);
+	if (bSkip)
+	{
+		// Tests and measurements always draw the same way.
+		P->Picture = TTPicture::Best;
+	}
+	if (int32 Asked = 0; FParse::Value(FCommandLine::Get(), TEXT("Picture="), Asked))
+	{
+		P->Picture = FMath::Clamp(Asked, 0, TTPicture::Auto);
+	}
 	P->BestRank = FMath::Min<uint8>(P->BestRank, 4);
 	if (P->LevelSteps == 0)
 	{

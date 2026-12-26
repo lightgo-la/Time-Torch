@@ -78,6 +78,8 @@ public:
 	void OnPlayerDown(ATTPlayerCharacter* Player);
 	/** Too late: the gate of the vault closed before the player was out. */
 	void OnGateShut();
+	/** The words of a rewind; the third try says that things get easier now. */
+	FString RewindText(const TCHAR* Start) const;
 	/** Same maze from the start, with the player at its gate. */
 	void RestartVault();
 	void OnPlayerArrested(ATTPlayerCharacter* Player);

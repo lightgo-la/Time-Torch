@@ -48,6 +48,7 @@ public:
 	void OnBoxTaken(ATTPlayerCharacter* Player);
 	/** A key card or a piece of the coin was picked up. */
 	void OnTokenTaken(ATTPlayerCharacter* Player, const FVector& Where);
+	void OnRobberHurt(const ATTRobber* Robber);
 	void OnRobberKilled(ATTRobber* Robber);
 	/** Gunfire anywhere: robbers within earshot come to investigate. */
 	void OnPlayerShot(const FVector& Where);
@@ -164,8 +165,10 @@ private:
 
 	TTMaze::Maze Maze;
 	TArray<bool> SeenCells;
-	/** Numbers of the machines that stay away after a rewind (Level::bStaysHome). */
+	/** Numbers of the machines that stay away after a rewind (TTStory::StaysHome). */
 	TSet<int32> SentHome;
+	/** What the others have left of their health (0 to 1), by the same rule: a vault guard must not be whole again after every try. */
+	TMap<int32, float> Worn;
 	uint32 CurrentSeed = 1;
 	ETTMissionState State = ETTMissionState::GoToMaze;
 	int32 RobbersTotal = 0;

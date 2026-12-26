@@ -331,6 +331,10 @@ void ATTMazeMission::Populate()
 		if (R)
 		{
 			R->Setup(Roster[K], Spots[K], this, Skill, static_cast<int32>(K));
+			if (const float* Left = Worn.Find(static_cast<int32>(K)))
+			{
+				R->Wear(*Left);
+			}
 			Robbers.Add(R);
 		}
 	}
@@ -397,6 +401,7 @@ void ATTMazeMission::StartRun(uint32 Seed)
 	Maze = TTStory::MazeFor(Seed, Level);
 	SeenCells.Init(false, Maze.W * Maze.H);
 	SentHome.Reset();
+	Worn.Reset();
 	// A larger maze may reach to where the player stands.
 	if (const ATTGameMode* GM = ATTGameMode::Get(this))
 	{
@@ -421,6 +426,7 @@ void ATTMazeMission::RestartRun()
 		return;
 	}
 	SentHome.Reset();
+	Worn.Reset();
 	ResetRun();
 }
 
@@ -741,9 +747,24 @@ void ATTMazeMission::TakeCoin()
 	AlertRobbers(Pawn ? Pawn->GetActorLocation() : CellWorld(Maze.Box), static_cast<float>(TTStory::CoinAlarm(Job, Level)), nullptr, false);
 }
 
+/** Does what the player does to a machine now outlast the next rewind? */
+static bool Lasts(const ATTMazeMission* Mission, int32 Level)
+{
+	const ATTGameMode* Mode = ATTGameMode::Get(Mission);
+	return TTStory::StaysHome(Level, Mode && Mode->Story ? Mode->Story->GetRewinds() : 0);
+}
+
+void ATTMazeMission::OnRobberHurt(const ATTRobber* Robber)
+{
+	if (Robber && Lasts(this, Level))
+	{
+		Worn.Add(Robber->GetNumber(), Robber->GetHealth() / Robber->GetMaxHealth());
+	}
+}
+
 void ATTMazeMission::OnRobberKilled(ATTRobber* Robber)
 {
-	if (Robber && TTStory::LevelFor(Level).bStaysHome)
+	if (Robber && Lasts(this, Level))
 	{
 		SentHome.Add(Robber->GetNumber());
 	}

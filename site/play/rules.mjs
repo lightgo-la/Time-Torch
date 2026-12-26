@@ -239,6 +239,9 @@ export function hitChance(type, distance) {
 
 export const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 export const RANKS = ['-', 'C', 'B', 'A', 'S'];
+/** Does a machine that goes down now stay away after the next rewind, and keep its damage if it does not? On the upper levels always, below them from the third try on. */
+export const REWINDS_UNTIL_HELP = 2;
+export const staysHome = (level, rewinds) => LEVELS[level].staysHome || rewinds >= REWINDS_UNTIL_HELP;
 export function rankFor(seconds, par, rewinds) {
   if (seconds <= 0 || par <= 0) return 0;
   const r = seconds / par + 0.35 * Math.max(0, rewinds);

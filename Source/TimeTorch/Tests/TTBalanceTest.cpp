@@ -35,6 +35,7 @@ namespace
 		int32 Runs = 2;
 		int32 MaxTries = 8;
 		int32 Only = 0;        // one vault (1 to 5) instead of all
+		int32 First = 0;       // begins with this maze: to look at one again
 
 		int32 Vault = 0;
 		int32 Run = 0;
@@ -42,6 +43,7 @@ namespace
 		double Clock = 0.0;    // the player's own time in this run
 		double NextTrace = 0.0;
 		double RunTime = 0.0;  // over all tries
+		double TryBegan = 0.0;
 		bool bWaiting = false;
 		int32 Cleared = 0, Played = 0, SumTries = 0, FirstTry = 0;
 		int32 DownBefore = 0, DownAfter = 0, GateShut = 0; // why tries failed: shot before or with the coin, or too late at the gate
@@ -225,7 +227,7 @@ namespace
 		{
 			Release();
 			Path.clear();
-			Clock = RunTime = NextTrace = 0.0;
+			Clock = RunTime = NextTrace = TryBegan = 0.0;
 			LastEnemy = NextClick = NextPath = NextAim = MoveUntil = -1.0;
 			Tries = 1;
 			DownBefore = DownAfter = GateShut = 0;
@@ -256,7 +258,7 @@ namespace
 			AllShut += GateShut;
 			if (++Run >= Runs)
 			{
-				Run = 0;
+				Run = First;
 				Vault = Only > 0 ? TTStory::Chapters : Vault + 1;
 			}
 		}
@@ -281,6 +283,11 @@ namespace
 				if (!bWaiting)
 				{
 					bWaiting = true;
+					const ATTRobber* Last = Enemy.Get();
+					UE_LOG(LogTemp, Display, TEXT("BALANCE try %d of vault %d maze %d over after %.0f s with %d of %d machines down, %.0f m from the gate; the last one was a %s with %.0f of %.0f health"), Tries, Vault + 1, Run, RunTime - TryBegan,
+						GM->Mission->GetRobbersTotal() - GM->Mission->GetRobbersAlive(), GM->Mission->GetRobbersTotal(), FVector::Dist2D(Player()->GetActorLocation(), GM->Mission->GetEntranceLocation()) / 100.0,
+						Last ? UTF8_TO_TCHAR(TTWeapons::Robber(Last->GetType()).Name) : TEXT("-"), Last ? Last->GetHealth() : 0.f, Last ? Last->GetMaxHealth() : 0.f);
+					TryBegan = RunTime;
 					(Player()->GetHealth() > 0.f ? GateShut : bCarried ? DownAfter : DownBefore) += 1; // not shot: the gate was faster
 					Release();
 					if (++Tries > MaxTries)
@@ -311,7 +318,7 @@ namespace
 					Release();
 					UE_LOG(LogTemp, Display, TEXT("BALANCE result %s: cleared %d of %d, first try %d, %.1f tries on average, %.2f of the good time; failed: %d before the coin, %d with it, %d gate shut"), UTF8_TO_TCHAR(TTStory::LevelFor(Level).Name), Cleared, Played, FirstTry,
 						static_cast<double>(SumTries) / Played, SumShare / FMath::Max(1, Cleared), AllBefore, AllAfter, AllShut);
-					Test->TestTrue(TEXT("every vault was played"), Played == (Only > 0 ? 1 : TTStory::Chapters) * Runs);
+					Test->TestTrue(TEXT("every vault was played"), Played == (Only > 0 ? 1 : TTStory::Chapters) * (Runs - First));
 					Test->TestTrue(TEXT("at least half of the vaults can be cleared"), Cleared * 2 >= Played);
 					return true;
 				}
@@ -351,6 +358,11 @@ bool FTTBalanceTest::RunTest(const FString& Parameters)
 	FParse::Value(FCommandLine::Get(), TEXT("BalanceRuns="), B->Runs);
 	FParse::Value(FCommandLine::Get(), TEXT("BalanceTries="), B->MaxTries);
 	FParse::Value(FCommandLine::Get(), TEXT("BalanceVault="), B->Only);
+	if (FParse::Value(FCommandLine::Get(), TEXT("BalanceFirst="), B->First))
+	{
+		B->Run = B->First;
+		B->Runs += B->First;
+	}
 	B->Only = FMath::Clamp(B->Only, 0, TTStory::Chapters);
 	B->Vault = FMath::Max(0, B->Only - 1);
 	FMath::RandInit(4242);

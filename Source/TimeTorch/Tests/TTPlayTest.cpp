@@ -43,6 +43,8 @@
 #include "TTWantedSystem.h"
 #include "TTZombie.h"
 #include "TTZombieLogic.h"
+#include "DynamicRHI.h"
+#include "Scalability.h"
 #include "UnrealClient.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1283,6 +1285,32 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("a click on the right arrow raises the music"), S->GM->Story->GetProfile()->MusicVolume > Music, FString::Printf(TEXT("%.1f -> %.1f"), Music, S->GM->Story->GetProfile()->MusicVolume));
 	});
 	Shot(TEXT("m8_settings"));
+	Do(TEXT("picture quality"), 0.2f, nullptr, [=]()
+	{
+		UTTProfile* Profile = S->GM->Story->GetProfile();
+		const int32 Row = PC->Menu.Items.IndexOfByPredicate([](const FTTMenuItem& I) { return I.Label == TEXT("PICTURE"); });
+		const bool bThere = Row != INDEX_NONE && Profile->Picture == TTPicture::Auto && PC->Menu.Items[Row].Value.StartsWith(TEXT("AUTO ("));
+		S->Check(TEXT("the picture can be chosen, and AUTO is the first choice"), bThere, FString());
+		if (!bThere)
+		{
+			return;
+		}
+		PC->Menu.Selected = Row;
+		bool bAll = true;
+		FString Seen;
+		for (int32 K = 0; K < TTPicture::Count; ++K)
+		{
+			Tap(EKeys::Right);
+			const Scalability::FQualityLevels Now = Scalability::GetQualityLevels();
+			bAll &= Profile->Picture == K && PC->Menu.Items[Row].Value == UTF8_TO_TCHAR(TTPicture::Qualities[K].Name)
+				&& FMath::IsNearlyEqual(Now.ResolutionQuality, static_cast<float>(TTPicture::Qualities[K].Sharpness), 0.6f) && Now.GlobalIlluminationQuality == TTPicture::Qualities[K].Light && Now.ShadowQuality == TTPicture::Qualities[K].Shadows;
+			Seen += FString::Printf(TEXT("%s %.0f %d %d  "), *PC->Menu.Items[Row].Value, Now.ResolutionQuality, Now.GlobalIlluminationQuality, Now.ShadowQuality);
+		}
+		S->Check(TEXT("every quality reaches the engine"), bAll, Seen);
+		Tap(EKeys::Right);
+		S->Check(TEXT("after the finest one comes AUTO again"), Profile->Picture == TTPicture::Auto, FString());
+		PC->Menu.Selected = 0;
+	});
 	Do(TEXT("calm effects"), 0.2f, nullptr, [=]()
 	{
 		ATTEffects* FX = ATTEffects::Get(S->World);
@@ -2033,6 +2061,41 @@ bool FTTRepairTest::RunTest(const FString& Parameters)
 		Mission->StartRun(79);
 		S->Teleport(Mission->CellWorld(Mission->GetMaze().Entrance));
 	});
+	Do(TEXT("second chance"), 0.3f, nullptr, [=]()
+	{
+		// The same machine goes down in every try; from the third one on it stays away.
+		S->GM->Story->ClearRewinds();
+		FString Seen, Wounds;
+		bool bRight = true, bWorn = true;
+		auto Boss = [S]() -> ATTRobber*
+		{
+			for (TActorIterator<ATTRobber> It(S->World); It; ++It) if (It->GetType() == TTWeapons::RobberType::Boss && It->GetNumber() == 0 && !It->IsDead() && !It->IsActorBeingDestroyed()) return *It;
+			return nullptr;
+		};
+		for (int32 Try = 0; Try < 4; ++Try)
+		{
+			if (ATTRobber* B = Boss()) B->TakeDamage(40.f, FDamageEvent(), PC, S->Player());
+			const int32 Before = Mission->GetRobbersAlive();
+			Guard(Mission->CellWorld(Mission->GetMaze().Entrance));
+			if (N->Foe.IsValid()) N->Foe->TakeDamage(100000.f, FDamageEvent(), PC, S->Player());
+			const int32 Down = Mission->GetRobbersAlive();
+			S->GM->Story->OnRewind();
+			Mission->ResetRun();
+			const int32 After = Mission->GetRobbersAlive();
+			bRight &= Down == Before - 1 && After == (Try < TTStory::RewindsUntilHelp ? Before : Before - 1);
+			Seen += FString::Printf(TEXT("%d>%d>%d "), Before, Down, After);
+			const float Lost = Boss() ? Boss()->GetMaxHealth() - Boss()->GetHealth() : -1.f;
+			bWorn &= FMath::IsNearlyEqual(Lost, 40.f * FMath::Max(0, Try + 1 - TTStory::RewindsUntilHelp), 0.1f);
+			Wounds += FString::Printf(TEXT("%.0f "), Lost);
+		}
+		S->GM->Story->ClearRewinds();
+		S->Check(TEXT("from the third try on a machine that goes down stays down"), bRight, Seen);
+		S->Check(TEXT("from the third try on the vault guard keeps its damage"), bWorn, Wounds);
+		Mission->RestartRun();
+		S->Check(TEXT("a restarted vault has a whole vault guard"), Boss() && Boss()->GetHealth() == Boss()->GetMaxHealth(), Boss() ? FString::SanitizeFloat(Boss()->GetHealth()) : FString());
+		Mission->StartRun(79);
+		S->Teleport(Mission->CellWorld(Mission->GetMaze().Entrance));
+	});
 	Do(TEXT("looking through the modes"), 0.6f, nullptr, [=]()
 	{
 		auto Next = [PC]() { for (FTTMenuItem& I : PC->Menu.Items) if (I.Label == FTTMenu::ModeLabel()) { const TFunction<void(int32)> Act = I.Act; Act(1); break; } };
@@ -2739,6 +2802,89 @@ bool FTTSoakTest::RunTest(const FString& Parameters)
 	S->GM = ATTGameMode::Get(S->World);
 	FParse::Value(FCommandLine::Get(), TEXT("SoakMinutes="), S->Minutes);
 	ADD_LATENT_AUTOMATION_COMMAND(FTTSoakCommand(S));
+	return true;
+}
+
+/** How long a frame takes with every quality of the picture, in the city and in the maze. With -Shots=folder it also keeps the pictures. The costs in TTPicture come from here. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTPictureTest, "TimeTorch.Picture", EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTTPictureTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> S = MakeShared<FPlay>();
+	S->Test = this;
+	S->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), S->World))
+	{
+		return false;
+	}
+	S->GM = ATTGameMode::Get(S->World);
+	S->bRealTime = true;
+	S->Player()->SetCanBeDamaged(false);
+	GEngine->SetMaxFPS(0.f);
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	struct FSeen
+	{
+		double Times[2][TTPicture::Count] = {};
+		uint64 Frame = 0;
+		double Since = 0.0;
+	};
+	TSharedPtr<FSeen> Seen = MakeShared<FSeen>();
+	const FVector Street = S->Player()->GetActorLocation();
+	// What the graphics card has to draw: triangles of all things that stand in large numbers.
+	TArray<TPair<int64, FString>> Layers;
+	for (TActorIterator<AActor> It(S->World); It; ++It)
+	{
+		It->ForEachComponent<UInstancedStaticMeshComponent>(false, [&](const UInstancedStaticMeshComponent* C)
+		{
+			if (C->GetStaticMesh() && C->IsVisible())
+			{
+				const int64 One = C->GetStaticMesh()->GetNumTriangles(0);
+				Layers.Emplace(One * C->GetInstanceCount(), FString::Printf(TEXT("%s: %d x %lld"), *C->GetName(), C->GetInstanceCount(), One));
+			}
+		});
+	}
+	Layers.Sort([](const TPair<int64, FString>& A, const TPair<int64, FString>& B) { return A.Key > B.Key; });
+	for (int32 K = 0; K < FMath::Min(16, Layers.Num()); ++K)
+	{
+		UE_LOG(LogTemp, Display, TEXT("PICTURE triangles %lld  %s"), Layers[K].Key, *Layers[K].Value);
+	}
+	for (int32 Place = 0; Place < 2; ++Place)
+	{
+		for (int32 K = TTPicture::Count - 1; K >= 0; --K)
+		{
+			S->Steps.Add({TEXT("change"), [=]()
+			{
+				if (K == TTPicture::Best)
+				{
+					S->Teleport(Place ? S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Entrance) : Street, 0.f);
+				}
+				S->GM->Story->GetProfile()->Picture = K;
+				S->GM->Story->ApplySettings();
+			}, 4.f, [=]() { Seen->Frame = GFrameCounter; Seen->Since = FPlatformTime::Seconds(); }});
+			S->Steps.Add({TEXT("measure"), nullptr, 3.f, [=]()
+			{
+				const double Time = 1000.0 * (FPlatformTime::Seconds() - Seen->Since) / FMath::Max<uint64>(1, GFrameCounter - Seen->Frame);
+				Seen->Times[Place][K] = Time;
+				const double Card = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+				UE_LOG(LogTemp, Display, TEXT("PICTURE %s %s: %.1f ms, %.1f ms of them on the graphics card"), Place ? TEXT("maze") : TEXT("city"), UTF8_TO_TCHAR(TTPicture::Qualities[K].Name), Time, Card);
+				if (!Folder.IsEmpty())
+				{
+					FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("q%d_%d.png"), Place, K), false, false);
+				}
+			}});
+		}
+	}
+	S->Steps.Add({TEXT("compare"), nullptr, 0.5f, [=]()
+	{
+		for (int32 Place = 0; Place < 2; ++Place)
+		{
+			const double* T = Seen->Times[Place];
+			// In a small window the four differ by less than the clock is exact.
+			const bool bLarge = GEngine->GameViewport && GEngine->GameViewport->Viewport && GEngine->GameViewport->Viewport->GetSizeXY().Y >= 1000;
+			S->Check(bLarge ? TEXT("every simpler picture is faster") : TEXT("the simplest picture is faster than the finest"), bLarge ? T[0] < T[1] && T[1] < T[2] && T[2] < T[3] : T[0] < T[3], FString::Printf(TEXT("%.1f %.1f %.1f %.1f ms"), T[0], T[1], T[2], T[3]));
+		}
+	}});
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(S));
 	return true;
 }
 

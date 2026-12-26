@@ -7,11 +7,14 @@
 #include "Components/AudioComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PointLightComponent.h"
+#include "DynamicRHI.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/WorldSettings.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
+#include "Scalability.h"
 #include "TTEffects.h"
 #include "TTEnvironment.h"
 #include "TTGameMode.h"
@@ -296,6 +299,22 @@ void ATTStoryDirector::ApplySettings()
 	if (!Profile->bSkipIntro && GEngine)
 	{
 		GEngine->SetMaxFPS(static_cast<float>(Profile->MaxFps));
+	}
+	const TTPicture::Quality& Q = TTPicture::Qualities[Profile->GetPicture()];
+	Scalability::FQualityLevels Levels;
+	Levels.SetFromSingleQualityLevel(Q.Rest);
+	Levels.ResolutionQuality = static_cast<float>(Q.Sharpness);
+	Levels.GlobalIlluminationQuality = Q.Light;
+	Levels.ReflectionQuality = Q.Reflections;
+	Levels.ShadowQuality = Q.Shadows;
+	Levels.EffectsQuality = Q.Effects;
+	// Cars and people have to be seen from as far as on every other computer, and the textures are small.
+	Levels.ViewDistanceQuality = Levels.TextureQuality = Levels.FoliageQuality = 3;
+	if (Scalability::GetQualityLevels() != Levels)
+	{
+		Scalability::SetQualityLevels(Levels);
+		BusyFrames.Reset();
+		PictureSince = FPlatformTime::Seconds();
 	}
 	if (ATTPlayerController* PC = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController()))
 	{
@@ -1029,4 +1048,47 @@ void ATTStoryDirector::Tick(float DeltaSeconds)
 		UpdateClothes(RealSeconds);
 	}
 	UpdateMusic(RealSeconds);
+	UpdatePicture();
+}
+
+void ATTStoryDirector::UpdatePicture()
+{
+	// With a fixed step (films, tests) the clock says nothing about the computer.
+	if (Profile->Picture != TTPicture::Auto || !FApp::CanEverRender() || FApp::IsBenchmarking())
+	{
+		return;
+	}
+	static const bool bNoWindow = FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"));
+	const double Now = FPlatformTime::Seconds();
+	// The first seconds after the start or a change load shaders and say nothing.
+	if (PictureSince <= 0.0)
+	{
+		PictureSince = Now;
+	}
+	if (Now - PictureSince < 4.0 || (!bNoWindow && !FApp::HasFocus()))
+	{
+		BusyFrames.Reset();
+		return;
+	}
+	// Only the work of the graphics card counts, not the waiting for the screen. A card that does not tell is judged by the whole frame.
+	const double Card = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+	BusyFrames.Add(static_cast<float>(Card > 0.0 ? Card : (FApp::GetCurrentTime() - FApp::GetLastTime() - FApp::GetIdleTime()) * 1000.0));
+	if (Now - PictureSince < 7.0 || BusyFrames.Num() < 30)
+	{
+		return;
+	}
+	// The middle one: a single long frame does not count.
+	BusyFrames.Sort();
+	const float Busy = BusyFrames[BusyFrames.Num() / 2];
+	BusyFrames.Reset();
+	PictureWatch.Now = Profile->FoundPicture;
+	const bool bChange = PictureWatch.Look(Busy, TTPicture::Budget(Profile->MaxFps));
+	PictureSince = PictureWatch.SlowLooks > 0 ? Now - 4.0 : Now; // too slow: look again at once
+	if (bChange)
+	{
+		UE_LOG(LogTimeTorch, Display, TEXT("Picture: %.1f ms on the graphics card with %s, now %s"), Busy, UTF8_TO_TCHAR(TTPicture::Qualities[Profile->FoundPicture].Name), UTF8_TO_TCHAR(TTPicture::Qualities[PictureWatch.Now].Name));
+		Profile->FoundPicture = PictureWatch.Now;
+		Profile->Save();
+		ApplySettings();
+	}
 }

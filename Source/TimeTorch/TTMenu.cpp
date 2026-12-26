@@ -521,6 +521,10 @@ void FTTMenu::Build()
 			}
 			P->MaxFps = Limits[(K + (D < 0 ? 5 : 1)) % 6];
 		});
+		Value(TEXT("PICTURE"), P->Picture == TTPicture::Auto ? FString::Printf(TEXT("AUTO (%s)"), UTF8_TO_TCHAR(TTPicture::Qualities[P->GetPicture()].Name)) : FString(UTF8_TO_TCHAR(TTPicture::Qualities[P->Picture].Name)), [P](int32 D)
+		{
+			P->Picture = (P->Picture + (D < 0 ? TTPicture::Auto : 1)) % (TTPicture::Auto + 1);
+		});
 		Mode();
 		Level();
 		// Younger players always play in explorer mode, so there is nothing to choose.

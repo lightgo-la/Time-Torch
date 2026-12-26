@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/SaveGame.h"
+#include "TTCoreLogic.h"
 #include "TTHeroLogic.h"
 #include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
@@ -69,6 +70,11 @@ public:
 	UPROPERTY() float LookSpeed = 1.f;
 	UPROPERTY() float TextScale = 1.f;
 	UPROPERTY() int32 MaxFps = 60;
+	/** One of TTPicture::Qualities, or TTPicture::Auto. */
+	UPROPERTY() int32 Picture = TTPicture::Auto;
+	/** What AUTO has found on this computer. The next start begins with it. */
+	UPROPERTY() int32 FoundPicture = TTPicture::Best;
+	int32 GetPicture() const { return Picture == TTPicture::Auto ? FoundPicture : Picture; }
 	UPROPERTY() bool bInvertY = false;
 	UPROPERTY() bool bSubtitles = true;
 	/** Softer flashes and no colour fringes while the torch burns. */

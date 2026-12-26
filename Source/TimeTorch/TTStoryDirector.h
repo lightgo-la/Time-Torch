@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TTCoreLogic.h"
 #include "TTPhotoLogic.h"
 #include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
@@ -189,6 +190,12 @@ private:
 	void UpdateTorch(float RealSeconds);
 	void UpdateLesson(float RealSeconds);
 	void UpdateMusic(float RealSeconds);
+	/** AUTO: looks how long the frames take, and draws less finely when they take too long. */
+	void UpdatePicture();
+	/** Milliseconds of the latest frames, without the waiting for the frame limit. */
+	TArray<float> BusyFrames;
+	double PictureSince = 0.0;
+	TTPicture::Watch PictureWatch;
 	void StartLesson(TTStory::Lesson Next);
 
 	UPROPERTY(Transient)

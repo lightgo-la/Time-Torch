@@ -277,3 +277,27 @@ test('guard machines on MASTER do not follow into the city', () => {
   for (let t = 0; t < 12; t += 1 / 40) { g.update(1 / 40, STILL); g.events.length = 0; Object.assign(p, {x: -30, y: 0, health: 1e9}); }
   for (const m of crew) assert.ok(m.x > -18, `machine at ${m.x.toFixed(1)}`);
 });
+
+test('from the third try on a machine that goes down stays down and the others keep their damage, on the upper levels at once', () => {
+  for (const [level, help] of [[5, 2], [10, 2], [15, 0], [24, 0]]) {
+    const g = new Game({level, seed: 9, lesson: LESSONS.length}), crew = g.machines.length;
+    let gone = 0, hurt = 0;
+    for (let turn = 0; turn < 4; ++turn) {
+      g.hurtMachine(g.machines.find(m => m.type !== 4), 1e6);
+      g.hurtMachine(g.machines.find(m => m.number === 0), 30);
+      if (turn >= help) { ++gone; hurt += 30; }
+      g.rewind(false);
+      const words = g.events.filter(e => e.type === 'say').map(e => e.text).join(' ') || JSON.stringify(g.events);
+      assert.equal(words.includes('STAYS DOWN'), help > 0 && turn + 1 === help, `level ${level}, try ${turn}: ${words.slice(0, 200)}`);
+      g.events.length = 0;
+      g.respawn = 0;
+      g.comeBack();
+      assert.equal(g.machines.length, crew - gone, `level ${level}, try ${turn}`);
+      const guard = g.machines.find(m => m.number === 0);
+      assert.ok(Math.abs(guard.maxHealth - guard.health - hurt) < 1e-6, `level ${level}, try ${turn}: the vault guard has ${guard.health} of ${guard.maxHealth}`);
+    }
+    g.restart();
+    assert.equal(g.machines.length, crew);
+    assert.ok(g.machines.every(m => m.health === m.maxHealth));
+  }
+});

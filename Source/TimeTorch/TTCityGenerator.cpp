@@ -175,6 +175,11 @@ void ATTCityGenerator::CreateLayers()
 	{
 		Flat->SetCastShadow(false);
 	}
+	// Four thousand trees outside: nobody sees their leaves move, but the graphics card would draw all of them twice.
+	for (UInstancedStaticMeshComponent* Wood : L.FarTrees)
+	{
+		Wood->SetEvaluateWorldPositionOffset(false);
+	}
 	// Flat slabs have useless distance fields: near their edges Lumen would see a wall that is not there.
 	for (UInstancedStaticMeshComponent* Slab : {L.Pavement, L.Kerb, L.Path, L.Yellow, L.White, L.Grass, L.Sand, L.Water, L.Tuft, L.Parapet, L.OuterRoad, L.Field, L.FarTrees[0], L.FarTrees[1], L.FarTrees[2]})
 	{

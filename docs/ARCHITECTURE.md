@@ -4,7 +4,8 @@
  rules (plain C++, no engine)          game (Unreal C++)                         generated at build time
  ─────────────────────────────         ──────────────────────────────            ────────────────────────
  TTCoreLogic.h    roads, wanted,  ──►  TTCityGenerator, TTTrafficManager,   ◄──  Scripts/art/meshes.py
-                  tyre physics         TTVehicle, TTWantedSystem                 Scripts/art/materials.py
+                  tyre physics,        TTVehicle, TTWantedSystem,                Scripts/art/materials.py
+                  picture quality      TTStoryDirector
  TTMazeLogic.h    maze, weapons,  ──►  TTMazeMission, TTRobber, TTPickup         Scripts/art/heads.py
                   guard machines                                                 Scripts/art/audio.py
  TTHeroLogic.h    name, takes     ──►  TTProfile, TTMenu
@@ -62,10 +63,17 @@ only corridors the player has walked (`TTMazeMission::WasSeen`).
 **Balance is measured.** `Tests/TTBalanceTest.cpp` is an automatic player with a reaction time and an unsteady hand that plays all vaults
 on 6 of the 25 levels with key presses. `Scripts/balance_test.ps1` prints how often it gets out.
 It showed that nobody beats forty machines in one go, so on Very Hard and Master a machine that was switched off stays off after a
-rewind (`Level::bStaysHome`, `TTMazeMission::SentHome`). A restarted vault has its whole crew again.
+rewind (`Level::bStaysHome`, `TTMazeMission::SentHome`). On Hard 1 it needed one try in nine of fifteen vaults, but seven and more in two unlucky mazes:
+it wore the vault guard down again and again, and every rewind made it whole. So the others keep their damage as well (`TTMazeMission::Worn`), and on the lower
+levels both start with the third try (`TTStory::StaysHome`). Then 14 of the hardest mazes took four tries at most. A restarted vault has its whole crew again.
 
 **Light.** Lumen and virtual shadow maps need Shader Model 6, so `DefaultEngine.ini` asks for it. Without that line the engine silently
 falls back to distance field shadows, which leave streaks behind fast cars.
+
+**The picture fits the computer.** `TTPicture` holds four qualities and what each costs, measured by the test `TimeTorch.Picture`. With *Picture: Auto*
+`TTStoryDirector::UpdatePicture` reads the time of the graphics card, takes the median of a few seconds and lets `TTPicture::Fitting` choose the finest quality that
+stays within the frame limit. The choice is kept for the next start, and a player can always set the quality. Trees and hedges have two simpler shapes for far away
+(`far_shapes` in `meshes.py`): of 40 million triangles most were leaves of woods outside the city.
 
 **The level belongs to a run.** `TTMazeMission` keeps the level it was opened with, so changing it in the middle cannot turn an easy
 run into a Master score.
