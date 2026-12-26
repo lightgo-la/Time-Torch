@@ -52,6 +52,6 @@ if ($Release) {
         catch { if ($Try -ge 10) { throw }; Start-Sleep -Seconds 6 }
     }
     $Hash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
-    Set-Content -Path "$Zip.sha256" -Value "$Hash  $(Split-Path $Zip -Leaf)" -Encoding ascii
+    Set-Content -Path "$Zip.sha256" -Value "$Hash  $(Split-Path $Zip -Leaf)`n" -NoNewline -Encoding ascii   # one plain line end: sha256sum -c reads it
     Write-Host ("Release: {0} ({1:N0} MB)" -f $Zip, ((Get-Item $Zip).Length / 1MB))
 }
