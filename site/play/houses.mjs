@@ -176,6 +176,50 @@ function around(b, from, to) {
   }
   return best;
 }
+/** Away from a box that somebody stands right at, or null. */
+function off(b, p, more = BODY - 6) {
+  const m = BODY + 10, side = [p[0] - b.x0, b.x1 - p[0], p[1] - b.y0, b.y1 - p[1]], least = side.indexOf(Math.min(...side));
+  return side[least] > -more ? [[b.x0 - m, p[1]], [b.x1 + m, p[1]], [p[0], b.y0 - m], [p[0], b.y1 + m]][least] : null;
+}
+
+/**
+ * The ways between the houses of a block, from corner to corner. All houses together: whoever went round them one at a time walked to
+ * and fro for ever where two stand close to each other.
+ */
+const AT_CORNER = 12, WIDE = BODY - 6 + AT_CORNER; // who is this close to a corner goes on to the next one; the ways between corners are wider by that
+export class Yard {
+  constructor(houses) {
+    const m = BODY + 10;
+    this.boxes = houses.map(h => ({x0: h.x - h.sx * 0.5, x1: h.x + h.sx * 0.5, y0: h.y - h.sy * 0.5, y1: h.y + h.sy * 0.5}));
+    this.corners = this.boxes.flatMap(b => [[b.x0 - m, b.y0 - m], [b.x1 + m, b.y0 - m], [b.x1 + m, b.y1 + m], [b.x0 - m, b.y1 + m]]).filter(c => !this.boxes.some(b => off(b, c, WIDE)));
+    const n = this.corners.length;
+    this.far = this.corners.map(a => this.corners.map(b => this.clear(a, b, WIDE) ? dist(a, b) : 1e12));
+    this.via = this.corners.map(() => this.corners.map((_, b) => b));
+    for (let k = 0; k < n; ++k) for (let a = 0; a < n; ++a) for (let b = 0; b < n; ++b)
+      if (this.far[a][k] + this.far[k][b] < this.far[a][b] - 0.001) { this.far[a][b] = this.far[a][k] + this.far[k][b]; this.via[a][b] = this.via[a][k]; }
+  }
+  clear(p, q, more = BODY - 6) { return this.boxes.every(b => enters(b, more, p, q) > 1.5); }
+  /** Where to walk next, and how far it is altogether. */
+  way(from, to) {
+    let start = from, goal = to;
+    for (const b of this.boxes) { start = off(b, start) || start; goal = off(b, goal, WIDE) || goal; }
+    const direct = this.clear(start, goal);
+    // Right at a wall: first away from it, but not in front of somebody who leans on it.
+    if (start !== from && (goal === to || !direct)) return {next: start, far: dist(from, start) + dist(start, to)};
+    if (direct) return {next: start === from && goal !== to && dist(from, goal) >= AT_CORNER ? goal : to, far: dist(from, to)};
+    const last = this.corners.map(c => this.clear(c, goal, WIDE) ? dist(c, goal) : 1e12);
+    let next = to, short = 1e11;
+    this.corners.forEach((c, a) => {
+      if (!this.clear(from, c)) return;
+      const first = dist(from, c);
+      last.forEach((l, b) => {
+        const far = first + this.far[a][b] + l;
+        if (far < short) { short = far; next = first >= AT_CORNER ? c : a === b ? goal : this.corners[this.via[a][b]]; }
+      });
+    });
+    return {next, far: short};
+  }
+}
 
 const CELL = 25;
 export class Room {
@@ -234,16 +278,18 @@ export class Room {
     }
     return best;
   }
-  outdoors(p, q) {
+  outdoors(p, q, yard) {
+    if (yard) return yard.way(p, q).far;
     let way = 0;
     for (let k = 0; k < 4; ++k) { const n = around(this.whole, p, q); way += dist(n, p); p = n; if (dist(p, q) < 1) break; }
     return way;
   }
-  /** Where somebody walks next who is at from and wants to go to to: through the doors, round the furniture and round the house. */
-  next(from, to) {
+  /** Where somebody walks next who is at from and wants to go to to: through the doors, round the furniture and round the houses. */
+  next(from, to, yard = null) {
     const {h, open} = this, here = contains(h, from), there = contains(h, to);
     if (!open.length) return to;
-    if (!here && !there) return around(this.whole, from, to);
+    const round = q => yard ? yard.way(from, q).next : around(this.whole, from, q);
+    if (!here && !there) return round(to);
     const depth = d => (d.x - from[0]) * d.ox + (d.y - from[1]) * d.oy, beside = d => Math.abs(d.side ? from[0] - d.x : from[1] - d.y);
     if (here && there) {
       for (const d of open) if (depth(d) < WALL + 45 && beside(d) < DOOR * 0.5) return d.inside;
@@ -253,12 +299,12 @@ export class Room {
     }
     let best = 0, short = Infinity;
     open.forEach((d, k) => {
-      const steps = this.toDoor[k][this.near(here ? from : to)], way = (steps < 0 ? 1e9 : steps * CELL * 0.85) + this.outdoors(here ? to : from, d.outside);
+      const steps = this.toDoor[k][this.near(here ? from : to)], way = (steps < 0 ? 1e9 : steps * CELL * 0.85) + this.outdoors(here ? to : from, d.outside, yard);
       if (way < short) { short = way; best = k; }
     });
     const d = open[best], front = beside(d) < DOOR * 0.5 - 30;
     if (here) return front && depth(d) < WALL + 170 ? d.outside : this.follow(this.toDoor[best], from, d.inside);
     if (front && depth(d) > -190) return d.inside;
-    return around(this.whole, from, d.outside);
+    return round(d.outside);
   }
 }

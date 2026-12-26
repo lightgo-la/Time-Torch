@@ -72,6 +72,16 @@ void ATTHouses::Begin(ATTCityGenerator* InCity)
 			ByBlock[Block].push_back(K);
 		}
 	}
+	Yards.clear();
+	for (const std::vector<int32>& Block : ByBlock)
+	{
+		std::vector<TTHouse::House> Here;
+		for (const int32 K : Block)
+		{
+			Here.push_back(All[K]);
+		}
+		Yards.emplace_back(Here);
+	}
 	Leaves->MarkRenderStateDirty();
 	UE_LOG(LogTimeTorch, Log, TEXT("Houses to enter: %d"), Num());
 }
@@ -105,15 +115,22 @@ int32 ATTHouses::At(const FVector& Where, double More) const
 
 FVector ATTHouses::Way(const FVector& From, const FVector& To)
 {
-	auto Next = [&](int32 House, const FVector& Aim) { return TT::ToVector(RoomOf(House).Next(TT::ToVec2(From), TT::ToVec2(Aim)), To.Z); };
-	if (const int32 Here = At(From); Here != INDEX_NONE)
+	const auto YardAt = [&](double X, double Y) { const int32 Block = BlockAt(X, Y); return Block == INDEX_NONE || Yards.empty() ? nullptr : &Yards[Block]; };
+	const int32 Here = At(From), House = Here != INDEX_NONE ? Here : At(To);
+	const TTHouse::Yard* Mine = YardAt(From.X, From.Y);
+	const TTHouse::Yard* Its = House == INDEX_NONE ? nullptr : YardAt(States[House].H.At.X, States[House].H.At.Y);
+	const TTLogic::Vec2 P = TT::ToVec2(From);
+	TTLogic::Vec2 Aim = TT::ToVec2(To);
+	if (House != INDEX_NONE)
 	{
-		return Next(Here, To);
+		Aim = RoomOf(House).Next(P, Aim, Its);
 	}
-	const int32 There = At(To);
-	const FVector Aim = There == INDEX_NONE ? To : Next(There, To);
-	const int32 Beside = At(From, 90.0);
-	return Beside != INDEX_NONE && Beside != There ? Next(Beside, Aim) : Aim;
+	// On the way to another block: round the houses of this one first.
+	if (Mine && Here == INDEX_NONE && Mine != Its)
+	{
+		Aim = Mine->Way(P, Aim).Next;
+	}
+	return TT::ToVector(Aim, To.Z);
 }
 
 double ATTHouses::EyeShare(const FVector& Where, const FVector& Eye) const

@@ -335,6 +335,103 @@ namespace TTHouse
 		return Best;
 	}
 
+	/** Whether somebody stands right at a box, and where they get away from it. */
+	inline bool Off(const Box& B, const Vec2& P, Vec2& Away, double More = Body - 6.0)
+	{
+		const double M = Body + 10.0;
+		const double Side[4] = {P.X - B.X0, B.X1 - P.X, P.Y - B.Y0, B.Y1 - P.Y};
+		const int Least = static_cast<int>(std::min_element(Side, Side + 4) - Side);
+		if (Side[Least] <= -More) return false;
+		Away = Least == 0 ? Vec2(B.X0 - M, P.Y) : Least == 1 ? Vec2(B.X1 + M, P.Y) : Least == 2 ? Vec2(P.X, B.Y0 - M) : Vec2(P.X, B.Y1 + M);
+		return true;
+	}
+
+	/**
+	 * The ways between the houses of a block, from corner to corner. All houses together: whoever went round them one at a time walked to
+	 * and fro for ever where two stand close to each other.
+	 */
+	class Yard
+	{
+	public:
+		struct Path
+		{
+			Vec2 Next;
+			double Far = 0.0;
+		};
+
+		explicit Yard(const std::vector<House>& Houses)
+		{
+			const double M = Body + 10.0;
+			for (const House& H : Houses) Boxes.push_back({H.At.X - H.SizeX * 0.5, H.At.X + H.SizeX * 0.5, H.At.Y - H.SizeY * 0.5, H.At.Y + H.SizeY * 0.5, 0, 0});
+			for (const Box& B : Boxes)
+				for (const Vec2& C : {Vec2(B.X0 - M, B.Y0 - M), Vec2(B.X1 + M, B.Y0 - M), Vec2(B.X1 + M, B.Y1 + M), Vec2(B.X0 - M, B.Y1 + M)})
+				{
+					Vec2 Away;
+					if (std::none_of(Boxes.begin(), Boxes.end(), [&](const Box& Other) { return Off(Other, C, Away, Wide); })) Corners.push_back(C);
+				}
+			const int N = (int)Corners.size();
+			Far.resize(N * N);
+			Via.resize(N * N);
+			for (int A = 0; A < N; ++A) for (int B = 0; B < N; ++B)
+			{
+				Far[A * N + B] = Clear(Corners[A], Corners[B], Wide) ? (Corners[B] - Corners[A]).Length() : NoWay;
+				Via[A * N + B] = B;
+			}
+			for (int K = 0; K < N; ++K) for (int A = 0; A < N; ++A) for (int B = 0; B < N; ++B)
+				if (Far[A * N + K] + Far[K * N + B] < Far[A * N + B] - 0.001)
+				{
+					Far[A * N + B] = Far[A * N + K] + Far[K * N + B];
+					Via[A * N + B] = Via[A * N + K];
+				}
+		}
+
+		/** Where to walk next, and how far it is altogether. */
+		Path Way(const Vec2& From, const Vec2& To) const
+		{
+			Vec2 Start = From, Goal = To, Away;
+			bool bAtWall = false, bLeans = false;
+			for (const Box& B : Boxes)
+			{
+				if (Off(B, Start, Away)) { Start = Away; bAtWall = true; }
+				if (Off(B, Goal, Away, Wide)) { Goal = Away; bLeans = true; }
+			}
+			const bool bDirect = Clear(Start, Goal);
+			// Right at a wall: first away from it, but not in front of somebody who leans on it.
+			if (bAtWall && (!bLeans || !bDirect)) return {Start, (Start - From).Length() + (To - Start).Length()};
+			if (bDirect) return {!bAtWall && bLeans && (Goal - From).Length() >= AtCorner ? Goal : To, (To - From).Length()};
+			const int N = (int)Corners.size();
+			std::vector<double> Last(N);
+			for (int B = 0; B < N; ++B) Last[B] = Clear(Corners[B], Goal, Wide) ? (Goal - Corners[B]).Length() : NoWay;
+			Path Best{To, NoWay * 0.1};
+			for (int A = 0; A < N; ++A)
+			{
+				if (!Clear(From, Corners[A])) continue;
+				const double First = (Corners[A] - From).Length();
+				for (int B = 0; B < N; ++B)
+				{
+					const double Way = First + Far[A * N + B] + Last[B];
+					if (Way < Best.Far) Best = {First >= AtCorner ? Corners[A] : A == B ? Goal : Corners[Via[A * N + B]], Way};
+				}
+			}
+			return Best;
+		}
+
+	private:
+		static constexpr double NoWay = 1e12;
+		/** Who is this close to a corner goes on to the next one; the ways between corners are wider by that. */
+		static constexpr double AtCorner = 12.0, Wide = Body - 6.0 + AtCorner;
+		std::vector<Box> Boxes;
+		std::vector<Vec2> Corners;
+		std::vector<double> Far;
+		std::vector<int> Via;
+
+		bool Clear(const Vec2& P, const Vec2& Q, double More = Body - 6.0) const
+		{
+			for (const Box& B : Boxes) if (Enters(B, More, P, Q) < 1.5) return false;
+			return true;
+		}
+	};
+
 	/**
 	 * How much of the way from somebody to the eye behind them is on their side of the walls, 0 to 1. Without it the eye would still stand
 	 * in the street when they have just come in, and the frame of the door would hide half of the picture. It stays at least 110 cm away.
@@ -381,12 +478,13 @@ namespace TTHouse
 			for (const Door& D : Open) ToDoor.push_back(Field(D.Inside()));
 		}
 
-		/** Where somebody walks next who is at From and wants to go to To: through the doors, round the furniture and round the house. */
-		Vec2 Next(const Vec2& From, const Vec2& To)
+		/** Where somebody walks next who is at From and wants to go to To: through the doors, round the furniture and round the houses. */
+		Vec2 Next(const Vec2& From, const Vec2& To, const Yard* Ways = nullptr)
 		{
+			const auto Round = [&](const Vec2& Q) { return Ways ? Ways->Way(From, Q).Next : Around(Whole(), From, Q); };
 			const bool bHere = Contains(H, From), bThere = Contains(H, To);
 			if (Open.empty()) return To;
-			if (!bHere && !bThere) return Around(Whole(), From, To);
+			if (!bHere && !bThere) return Round(To);
 			if (bHere && bThere)
 			{
 				for (const Door& D : Open) if (Depth(D, From) < Wall + 45.0 && Beside(D, From) < DoorWidth * 0.5) return D.Inside(); // still in the opening
@@ -400,14 +498,14 @@ namespace TTHouse
 			{
 				const Vec2& In = bHere ? From : To, &Out = bHere ? To : From;
 				const int Steps = ToDoor[K][Near(In)];
-				const double Way = (Steps < 0 ? 1e9 : Steps * Cell * 0.85) + Outdoors(Out, Open[K].Outside());
+				const double Way = (Steps < 0 ? 1e9 : Steps * Cell * 0.85) + (Ways ? Ways->Way(Out, Open[K].Outside()).Far : Outdoors(Out, Open[K].Outside()));
 				if (Way < Short) { Short = Way; Best = K; }
 			}
 			const Door& D = Open[Best];
 			const bool bInFront = Beside(D, From) < DoorWidth * 0.5 - 30.0;
 			if (bHere) return bInFront && Depth(D, From) < Wall + 170.0 ? D.Outside() : Follow(ToDoor[Best], From, D.Inside());
 			if (bInFront && Depth(D, From) > -190.0) return D.Inside();
-			return Around(Whole(), From, D.Outside());
+			return Round(D.Outside());
 		}
 		/** Steps of 25 cm between two places in the room, -1 = no way. */
 		int Steps(const Vec2& From, const Vec2& To) const { return Field(To)[Near(From)]; }

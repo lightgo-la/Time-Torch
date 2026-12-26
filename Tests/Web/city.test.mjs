@@ -88,6 +88,14 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
       houses.cm(r.next(from, p)); houses.cm(r.next(p, from)); houses.cm(r.next(r.open[s % r.open.length].inside, p));
     });
   }
+  for (let i = 0; i < 12; ++i) { // the ways between four houses that stand close together
+    const four = [0, 1, 2, 3].map(k => ({x: k % 2 * (1900 + i * 7) - 3000, y: Math.floor(k / 2) * (1890 - i * 5) + 1000, sx: 1700 - (k * 37 + i * 11) % 90, sy: 1720 - (k * 53 + i * 17) % 110, signX: k % 2 ? 1 : -1, signY: k > 1 ? 1 : -1, pick: C.hash(i, k, 1337), floors: 4, hospital: false, station: false}));
+    const yard = new H.Yard(four), room = new H.Room(four[i % 4]);
+    for (let a = 0; a < 24; ++a) for (let b = 0; b < 24; ++b) {
+      const from = [-4150 + a * 180, -100 + a * 7 % 24 * 173], to = [-4150 + b * 5 % 24 * 180, -100 + b * 173], path = yard.way(from, to);
+      houses.cm(path.next); houses.add(Math.floor(Math.min(path.far, 1e6) + 0.5)); houses.cm(room.next(from, room.lie[b % room.lie.length], yard));
+    }
+  }
   for (const [name, h] of Object.entries({houses, hangs, lanes, ways, signals, blocks, roads, numbers, crimes, spread, heists, heroes, shares})) assert.equal(h.value, golden[name], name);
 });
 
