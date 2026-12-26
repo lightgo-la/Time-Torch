@@ -106,6 +106,14 @@ ATTPickup* ATTPickup::SpawnPickup(UWorld* World, const FVector& Location, ETTPic
 	return P;
 }
 
+void ATTPickup::LiesIndoors()
+{
+	Glow->SetAttenuationRadius(200.f);
+	Glow->MaxDrawDistance = 3500.f;
+	Glow->MaxDistanceFadeRange = 800.f;
+	Glow->MarkRenderStateDirty();
+}
+
 /** The player may already be standing on it. */
 void ATTPickup::CollectAtOnce()
 {

@@ -285,6 +285,7 @@ export class Royale {
       const m = makeMachine(X(r.x), Y(r.y), r.number, r.type);
       return Object.assign(m, {rival: r.number, street: true, z: groundAt(X(r.x), Y(r.y)), stuck: 0, aside: 0});
     });
+    game.indoors.clear();
     game.things = this.match.supplies.map(s => ({kind: s.kind, weapon: s.weapon, amount: s.amount, x: X(s.x), y: Y(s.y)}));
   }
   get alive() { return this.match.alive; }

@@ -364,7 +364,7 @@ export class Traffic {
         let [x, y] = c.ball(k);
         const done = new Set();
         for (const ox of [-0.5, 0.5]) for (const oy of [-0.5, 0.5]) for (const b of g.walls.near(x + ox, y + oy)) {
-          if (done.has(b)) continue;
+          if (done.has(b) || b.kind === 'inner') continue; // the whole house stops a car
           done.add(b);
           const px = clamp(x, b.x0, b.x1), py = clamp(y, b.y0, b.y1);
           let nx = x - px, ny = y - py, d = Math.hypot(nx, ny), deep;
@@ -422,8 +422,10 @@ export class Traffic {
   // ---- people ----------------------------------------------------------------------------------
 
   step(o, x, y, dt, speed) {
-    const dx = x - o.x, dy = y - o.y, d = Math.hypot(dx, dy);
-    if (d < 0.05) return d;
+    const left = Math.hypot(x - o.x, y - o.y);
+    if (left < 0.05) return left;
+    [x, y] = this.game.indoors.way(o.x, o.y, x, y);
+    const dx = x - o.x, dy = y - o.y, d = Math.hypot(dx, dy) || 1;
     o.yaw = turn(o.yaw, Math.atan2(dy, dx), 7 * dt);
     let sx = 0, sy = 0;
     const away = (ox, oy, need) => { const ex = o.x - ox, ey = o.y - oy, e = Math.hypot(ex, ey); if (e < need && e > 1e-4) { sx += (ex / e - ey / e * 0.4) * (need - e); sy += (ey / e + ex / e * 0.4) * (need - e); } };
@@ -436,7 +438,7 @@ export class Traffic {
     for (const c of this.cars) if (Math.abs(c.x - o.x) < 3 && Math.abs(c.y - o.y) < 3 && c.fast < 2.5) this.shove(c, o, 0.35);
     o.speed = Math.hypot(o.x - px, o.y - py) / dt;
     o.walked += o.speed * dt;
-    return d;
+    return left;
   }
   walk(o, dt) {
     o.speed = 0;
@@ -577,7 +579,10 @@ export class Traffic {
     }
     if (d <= (armed ? 6 : 1.1) && free) { o.yaw = turn(o.yaw, Math.atan2(p.y - o.y, p.x - o.x), 10 * dt); return; }
     let x = Math.min(p.x, -2), y = p.y;
-    if (!free) {
+    // Into a house, or out of it, through the door.
+    const house = g.indoors.at(p.x, p.y), here = g.indoors.at(o.x, o.y);
+    if (house && !here) [x, y] = g.indoors.door(house, o.x, o.y);
+    if (!free && !here && !(house && Math.hypot(x - o.x, y - o.y) < 34)) {
       // Around the houses: the corner that is seen from here and brings them closer.
       if (!o.via || this.time > o.viaAt || Math.hypot(o.via[0] - o.x, o.via[1] - o.y) < 1.2) {
         const [i, j] = C.blockOf(o.x, o.y);
@@ -589,7 +594,7 @@ export class Traffic {
         }
       }
       if (o.via) [x, y] = o.via;
-    } else o.via = null;
+    } else { o.via = null; if (house) [x, y] = [p.x, p.y]; }
     this.step(o, x, y, dt, 5.4);
   }
   shoot(o) {

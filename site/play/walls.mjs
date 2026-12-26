@@ -66,6 +66,7 @@ export class Walls {
       o.x = clamp(o.x + dx / steps, SOUTH + 1, this.north - 1);
       o.y = clamp(o.y + dy / steps, -SIDE + 1, SIDE - 1);
       for (let pass = 0; pass < 2; ++pass) for (const b of this.near(o.x, o.y)) {
+        if (b.low > 1.9) continue; // over the head
         const px = clamp(o.x, b.x0, b.x1), py = clamp(o.y, b.y0, b.y1), ex = o.x - px, ey = o.y - py, d = Math.hypot(ex, ey);
         if (d >= r) continue;
         if (d > 1e-6) { o.x = px + ex / d * r; o.y = py + ey / d * r; continue; }
@@ -88,6 +89,7 @@ export class Walls {
       last = list;
       for (const b of list) {
         if (!thin && b.kind === 'post') continue;
+        const low = b.low || 0;
         let a = 0, e = t, axis = -1, sign = 0;
         if (Math.abs(dx) < 1e-9) { if (x < b.x0 || x > b.x1) continue; } else {
           const t0 = ((dx > 0 ? b.x0 : b.x1) - x) / dx, t1 = ((dx > 0 ? b.x1 : b.x0) - x) / dx;
@@ -99,8 +101,8 @@ export class Walls {
           if (t0 > a) { a = t0; axis = 1; sign = dy > 0 ? -1 : 1; }
           if (t1 < e) e = t1;
         }
-        if (Math.abs(dz) < 1e-9) { if (z < 0 || z > b.h) continue; } else {
-          const t0 = ((dz > 0 ? 0 : b.h) - z) / dz, t1 = ((dz > 0 ? b.h : 0) - z) / dz;
+        if (Math.abs(dz) < 1e-9) { if (z < low || z > b.h) continue; } else {
+          const t0 = ((dz > 0 ? low : b.h) - z) / dz, t1 = ((dz > 0 ? b.h : low) - z) / dz;
           if (t0 > a) { a = t0; axis = 2; sign = dz > 0 ? -1 : 1; }
           if (t1 < e) e = t1;
         }

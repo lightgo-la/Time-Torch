@@ -16,6 +16,7 @@
 #include "TimeTorch.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
+#include "TTHouses.h"
 #include "TTMazeMission.h"
 #include "TTArt.h"
 #include "TTPhotoLogic.h"
@@ -639,7 +640,14 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 	}
 
 	// Camera: tighter over-the-shoulder view while aiming.
-	const float TargetArm = bAiming ? 190.f : 380.f;
+	float TargetArm = bAiming ? 190.f : 380.f;
+	if (const ATTHouses* Houses = ATTHouses::Get(this))
+	{
+		// In a doorway it comes to the side of the wall where the player is.
+		const FRotationMatrix View(GetControlRotation());
+		const FVector Behind = View.GetScaledAxis(EAxis::X) * -TargetArm + View.GetScaledAxis(EAxis::Y) * 55.0;
+		TargetArm *= static_cast<float>(Houses->EyeShare(GetActorLocation(), GetActorLocation() + Behind));
+	}
 	CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetArm, DeltaSeconds, 10.f);
 	const FVector TargetOffset = bAiming ? FVector(0.f, 65.f, 15.f) : FVector(0.f, 55.f, 20.f);
 	CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetOffset, DeltaSeconds, 10.f);

@@ -256,6 +256,7 @@ export class Sound {
       case 'torchOn': this.hiss(own(0.5), t, 0.5, 0.6, 'bandpass', 300, 2600, 1.4); this.tone(own(0.4), t, 0.7, 0.6, 320, 90); break;
       case 'torchOff': this.hiss(own(0.3), t, 0.4, 0.5, 'bandpass', 1800, 300, 1.4); this.tone(own(0.25), t, 0.4, 0.5, 110, 260); break;
       case 'crash': { const to = this.place(e, ear, 0.75 * e.hard, 14); this.hiss(to, t, 0.35, 0.9, 'lowpass', 2600, 200); this.tone(to, t, 0.22, 0.9, 120, 45); this.hiss(to, t + 0.04, 0.3, 0.35, 'bandpass', 4200, 2600, 2); break; }
+      case 'shopDoor': this.hiss(this.place(e, ear, 0.3, 6), t, 0.22, 0.35, 'lowpass', 1400, 500); this.tone(this.place(e, ear, 0.16, 7), t + 0.05, 0.35, 0.5, 1320, 1310); this.tone(this.place(e, ear, 0.12, 7), t + 0.17, 0.45, 0.5, 990, 985); break;
       case 'door': this.hiss(this.place(e, ear, 0.4, 7), t, 0.09, 0.9, 'lowpass', 900, 160); this.tone(this.place(e, ear, 0.4, 7), t + 0.02, 0.1, 0.8, 110, 60); break;
       case 'horn': { const to = this.place(e, ear, 0.3, 14); this.tone(to, t, 0.4, 0.5, 420, 420, 'square'); this.tone(to, t, 0.4, 0.5, 510, 510, 'square'); break; }
       case 'skid': this.hiss(own(0.22), t, 0.55, 0.8, 'bandpass', 1700, 1250, 6); this.hiss(own(0.14), t, 0.5, 0.8, 'bandpass', 2500, 1900, 7); break;

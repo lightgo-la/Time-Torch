@@ -1,0 +1,498 @@
+#pragma once
+// The ground floors of the houses: where the doors are, what stands inside, where things lie and how somebody gets in and out.
+// Plain C++ without Unreal headers, also built by Tests/Offline and Tests/Web. site/play/houses.mjs is its port. Units: cm.
+
+#include "TTCoreLogic.h"
+#include "TTMazeLogic.h"
+#include "TTStreetLogic.h"
+
+namespace TTHouse
+{
+	using TTLogic::Vec2;
+
+	constexpr double Wall = 30.0;         // thickness of the walls of a ground floor
+	constexpr double DoorWidth = 170.0, DoorHeight = 245.0;
+	constexpr double Storey = 340.0;      // up to here a house is hollow
+	constexpr double Ceiling = 316.0;     // clear height of the room
+	constexpr double BayWidth = 480.0;    // shop windows are about this wide, as in M_Facade
+	constexpr double Body = 42.0;         // radius of somebody who walks
+
+	enum class Kind : uint8_t { Shop, Cafe, Lobby, Store, Hospital, Station };
+	constexpr int Kinds = 6;
+
+	/** A house in the city. Sign: the sides to the street, +1 or -1 along X and Y; 0 = no door on that axis. */
+	struct House
+	{
+		Vec2 At;
+		double SizeX = 0.0, SizeY = 0.0;
+		int SignX = 1, SignY = 1;
+		uint32_t Pick = 0;
+		int Floors = 1;
+		bool bHospital = false, bStation = false;
+	};
+
+	// ---- doors ---------------------------------------------------------------------------------------------------------------
+
+	inline int BaysOf(double Width) { return std::max(1, (int)std::floor(Width / BayWidth + 0.5)); }
+
+	/** The shop window that is a door. Benches stand in front of the middle, so it is the first or the last one; the hospital and the station have theirs in the middle. */
+	inline int DoorBay(const House& H, int Side)
+	{
+		const int Bays = BaysOf(Side ? H.SizeX : H.SizeY);
+		if (H.bHospital || H.bStation) return Bays / 2;
+		return (H.Pick / (Side ? 41u : 37u)) % 2 ? Bays - 1 : 0;
+	}
+	/** Every door has the name of a shop above it. */
+	inline int DoorShop(const House& H, int Side) { return static_cast<int>(TTStreet::Sum(H.Pick / 11, Side, DoorBay(H, Side), 5, 7) % TTStreet::Shops); }
+
+	struct Door
+	{
+		int Side = 0;      // 0 = the front that looks along X, 1 = along Y
+		double Along = 0;  // from the middle of that front
+		Vec2 At, Out;      // the middle of the opening on the outer face, and the direction to the street
+		Vec2 Outside() const { return At + Out * 110.0; }
+		Vec2 Inside() const { return At - Out * (Wall + 80.0); }
+	};
+	inline std::vector<Door> Doors(const House& H)
+	{
+		std::vector<Door> All;
+		for (int Side = 0; Side < 2; ++Side)
+		{
+			const int Sign = Side ? H.SignY : H.SignX;
+			if (!Sign) continue;
+			const double Width = Side ? H.SizeX : H.SizeY, Bay = Width / BaysOf(Width);
+			Door D;
+			D.Side = Side;
+			D.Along = (DoorBay(H, Side) + 0.5) * Bay - Width * 0.5;
+			D.Out = Side ? Vec2(0, Sign) : Vec2(Sign, 0);
+			D.At = H.At + (Side ? Vec2(D.Along, Sign * H.SizeY * 0.5) : Vec2(Sign * H.SizeX * 0.5, D.Along));
+			All.push_back(D);
+		}
+		return All;
+	}
+
+	inline Kind KindOf(const House& H)
+	{
+		if (H.bHospital) return Kind::Hospital;
+		if (H.bStation) return Kind::Station;
+		if (H.Floors > 16) return Kind::Lobby;
+		// By the name over the door to X, in the order of Scripts/drawings/street.py.
+		static const Kind ByShop[TTStreet::Shops] = {Kind::Shop, Kind::Cafe, Kind::Shop, Kind::Cafe, Kind::Shop, Kind::Store, Kind::Cafe, Kind::Shop, Kind::Cafe,
+			Kind::Shop, Kind::Cafe, Kind::Shop, Kind::Cafe, Kind::Lobby, Kind::Lobby, Kind::Shop, Kind::Store, Kind::Shop};
+		return ByShop[DoorShop(H, 0)];
+	}
+
+	// ---- walls ---------------------------------------------------------------------------------------------------------------
+
+	struct Box
+	{
+		double X0 = 0, X1 = 0, Y0 = 0, Y1 = 0, Z0 = 0, Z1 = 0; // Z from the floor
+	};
+	/** The four walls between two depths below the outer face, with holes for the doors. */
+	inline std::vector<Box> Walls(const House& H, double From, double To, double Height)
+	{
+		std::vector<Box> All;
+		const std::vector<Door> Open = Doors(H);
+		const double HX = H.SizeX * 0.5, HY = H.SizeY * 0.5;
+		for (int Side = 0; Side < 2; ++Side) for (int Sign = -1; Sign <= 1; Sign += 2)
+		{
+			// The walls to X take the corners, those to Y end at them.
+			const double Half = Side ? HX - To : HY - From, Near = (Side ? HY : HX) - From, Far = (Side ? HY : HX) - To;
+			auto Add = [&](double A0, double A1, double Z0, double Z1)
+			{
+				if (A1 - A0 < 1e-6 || Z1 - Z0 < 1e-6) return;
+				const double N0 = std::min(Sign * Near, Sign * Far), N1 = std::max(Sign * Near, Sign * Far);
+				All.push_back(Side ? Box{H.At.X + A0, H.At.X + A1, H.At.Y + N0, H.At.Y + N1, Z0, Z1} : Box{H.At.X + N0, H.At.X + N1, H.At.Y + A0, H.At.Y + A1, Z0, Z1});
+			};
+			const Door* Hole = nullptr;
+			for (const Door& D : Open) if (D.Side == Side && (Side ? D.Out.Y : D.Out.X) == Sign) Hole = &D;
+			if (!Hole) { Add(-Half, Half, 0, Height); continue; }
+			Add(-Half, Hole->Along - DoorWidth * 0.5, 0, Height);
+			Add(Hole->Along + DoorWidth * 0.5, Half, 0, Height);
+			Add(Hole->Along - DoorWidth * 0.5, Hole->Along + DoorWidth * 0.5, DoorHeight, Height);
+		}
+		return All;
+	}
+
+	// ---- furniture -----------------------------------------------------------------------------------------------------------
+
+	enum class Thing : uint8_t { Shelf, Island, Counter, Table, Sofa, Crates, Plant, Bed, Locker };
+	constexpr int Things = 9;
+	struct Size { double Along, Deep, High; };
+	inline const Size& SizeOf(Thing T)
+	{
+		static const Size All[Things] = {{200, 45, 205}, {200, 90, 145}, {220, 70, 106}, {190, 80, 76}, {190, 85, 80}, {150, 95, 150}, {60, 60, 150}, {205, 95, 78}, {200, 50, 195}};
+		return All[static_cast<int>(T)];
+	}
+	/** Turn: quarter turns; with 0 its front looks to +X and it is long along Y. */
+	struct Piece
+	{
+		Thing What = Thing::Shelf;
+		Vec2 At;
+		int Turn = 0;
+		Box Space() const
+		{
+			const Size& S = SizeOf(What);
+			const double X = (Turn % 2 ? S.Along : S.Deep) * 0.5, Y = (Turn % 2 ? S.Deep : S.Along) * 0.5;
+			return {At.X - X, At.X + X, At.Y - Y, At.Y + Y, 0, S.High};
+		}
+	};
+
+	/** What stands along the walls and what in the middle, by the kind of the house. */
+	struct Style { Thing Walls[3]; Thing Middle; int Rows; };
+	inline const Style& StyleOf(Kind K)
+	{
+		static const Style All[Kinds] = {
+			{{Thing::Shelf, Thing::Shelf, Thing::Shelf}, Thing::Island, 2},
+			{{Thing::Sofa, Thing::Shelf, Thing::Plant}, Thing::Table, 3},
+			{{Thing::Sofa, Thing::Plant, Thing::Sofa}, Thing::Sofa, 1},
+			{{Thing::Crates, Thing::Shelf, Thing::Crates}, Thing::Crates, 2},
+			{{Thing::Bed, Thing::Locker, Thing::Bed}, Thing::Sofa, 2},
+			{{Thing::Locker, Thing::Locker, Thing::Sofa}, Thing::Table, 2}};
+		return All[static_cast<int>(K)];
+	}
+
+	inline std::vector<Piece> Furniture(const House& H)
+	{
+		std::vector<Piece> All;
+		const Kind K = KindOf(H);
+		const Style& S = StyleOf(K);
+		const std::vector<Door> Open = Doors(H);
+		const double RX = H.SizeX * 0.5 - Wall, RY = H.SizeY * 0.5 - Wall;
+		TTMaze::Rng R(H.Pick * 2654435761u + 11u);
+		for (int I = 0; I < 3; ++I) R.Next();
+		// The way in stays free: 2.6 m behind a door and a metre to its sides.
+		auto Free = [&](const Box& B)
+		{
+			for (const Door& D : Open)
+			{
+				const Vec2 A = D.At, E = D.At - D.Out * (Wall + 260.0);
+				const double W = DoorWidth * 0.5 + 25.0, X0 = std::min(A.X, E.X) - (D.Side ? W : 0), X1 = std::max(A.X, E.X) + (D.Side ? W : 0), Y0 = std::min(A.Y, E.Y) - (D.Side ? 0 : W), Y1 = std::max(A.Y, E.Y) + (D.Side ? 0 : W);
+				if (B.X0 < X1 && B.X1 > X0 && B.Y0 < Y1 && B.Y1 > Y0) return false;
+			}
+			return true;
+		};
+		// The counter stands before the wall that has no door on Y (or X), with its back to it.
+		const int Back = H.SignY ? 1 : 0, BackSign = Back ? -H.SignY : (H.SignX ? -H.SignX : 1);
+		const double Desk = (Back ? RY : RX) - 45.0 - 85.0 - 35.0;
+		{
+			Piece P;
+			P.What = Thing::Counter;
+			P.Turn = Back ? (BackSign > 0 ? 3 : 1) : (BackSign > 0 ? 2 : 0);
+			P.At = H.At + (Back ? Vec2(0, BackSign * Desk) : Vec2(BackSign * Desk, 0));
+			All.push_back(P);
+		}
+		// Along the walls, one beside the other.
+		for (int Side = 0; Side < 2; ++Side) for (int Sign = -1; Sign <= 1; Sign += 2)
+		{
+			const double Long = (Side ? RX : RY) - (Side ? 100.0 : 0.0), Deep = Side ? RY : RX;
+			double A = -Long + 8.0;
+			while (A < Long)
+			{
+				const bool bBehind = Side == Back && Sign == BackSign && A < 160.0 && A > -330.0;
+				const Thing T = bBehind ? (K == Kind::Hospital || K == Kind::Station ? Thing::Locker : Thing::Shelf) : S.Walls[R.Range(3)];
+				const Size& Z = SizeOf(T);
+				if (A + Z.Along > Long) break;
+				Piece P;
+				P.What = T;
+				P.Turn = Side ? (Sign > 0 ? 3 : 1) : (Sign > 0 ? 2 : 0);
+				const double M = A + Z.Along * 0.5, N = Sign * (Deep - Z.Deep * 0.5 - 2.0);
+				P.At = H.At + (Side ? Vec2(M, N) : Vec2(N, M));
+				if (Free(P.Space())) All.push_back(P);
+				A += Z.Along + (T == Thing::Shelf || T == Thing::Locker ? 6.0 : 40.0 + 10.0 * R.Range(6));
+			}
+		}
+		// In the middle: rows with room to walk on all sides.
+		const Size& Z = SizeOf(S.Middle);
+		const double StepA = Z.Along + 150.0, StepD = Z.Deep + 190.0, RoomA = RX - 210.0, RoomD = RY - 210.0;
+		const int NA = std::max(1, std::min(4, (int)std::floor((2 * RoomA + 150.0) / StepA))), ND = std::max(1, std::min(S.Rows, (int)std::floor((2 * RoomD + 190.0) / StepD)));
+		for (int I = 0; I < NA; ++I) for (int J = 0; J < ND; ++J)
+		{
+			Piece P;
+			P.What = S.Middle;
+			P.Turn = 1;
+			P.At = H.At + Vec2((I - (NA - 1) * 0.5) * StepA, (J - (ND - 1) * 0.5) * StepD);
+			Box B = P.Space();
+			B.X0 -= 95; B.X1 += 95; B.Y0 -= 95; B.Y1 += 95;
+			bool bRoom = Free(P.Space());
+			for (const Piece& O : All) { const Box C = O.Space(); if (B.X0 < C.X1 && B.X1 > C.X0 && B.Y0 < C.Y1 && B.Y1 > C.Y0) bRoom = false; }
+			// Neighbours of the middle keep their own distance.
+			if (bRoom) All.push_back(P);
+		}
+		return All;
+	}
+
+	// ---- things to find ------------------------------------------------------------------------------------------------------
+
+	constexpr int Spots = 3;
+	/** Places on the floor where things lie: nothing stands there, away from the doors and from each other. */
+	inline std::vector<Vec2> SpotsOf(const House& H, const std::vector<Piece>& Inside)
+	{
+		std::vector<Vec2> Good, Out;
+		const std::vector<Door> Open = Doors(H);
+		const double RX = H.SizeX * 0.5 - Wall - 95.0, RY = H.SizeY * 0.5 - Wall - 95.0;
+		for (double X = -RX; X <= RX; X += 75.0) for (double Y = -RY; Y <= RY; Y += 75.0)
+		{
+			const Vec2 P = H.At + Vec2(X, Y);
+			bool bFree = true;
+			for (const Piece& F : Inside) { const Box B = F.Space(); if (P.X > B.X0 - 60 && P.X < B.X1 + 60 && P.Y > B.Y0 - 60 && P.Y < B.Y1 + 60) { bFree = false; break; } }
+			for (const Door& D : Open) if ((P - D.At).Length() < 380.0) bFree = false;
+			if (bFree) Good.push_back(P);
+		}
+		TTMaze::Rng R(H.Pick * 2654435761u + 23u);
+		for (int I = 0; I < 3; ++I) R.Next();
+		for (int Try = 0; Try < 60 && (int)Out.size() < Spots && !Good.empty(); ++Try)
+		{
+			const Vec2 P = Good[R.Range((int)Good.size())];
+			const double Apart = Try < 30 ? 420.0 : 250.0;
+			bool bFar = true;
+			for (const Vec2& O : Out) if ((O - P).Length() < Apart) bFar = false;
+			if (bFar) Out.push_back(P);
+		}
+		return Out;
+	}
+
+	enum class Find : uint8_t { Nothing, Rounds, Medkit, Clothes };
+	struct Loot
+	{
+		Find What = Find::Nothing;
+		TTWeapons::Weapon Gun = TTWeapons::Weapon::SMG;
+		int Amount = 0;
+	};
+	/**
+	 * What lies on a place of a house. Round changes when a house is filled again. bArmed: false in explorer mode, where there are only clothes.
+	 * bRoyale: more of it, because there everybody begins with a pistol. Level: 0 = the easiest; the harder, the emptier.
+	 */
+	inline Loot LootAt(const House& H, int Spot, int Round, bool bArmed, bool bRoyale, int Level)
+	{
+		TTMaze::Rng R(H.Pick * 2654435761u + static_cast<uint32_t>(Spot * 977 + Round * 7919) + 31u);
+		for (int I = 0; I < 4; ++I) R.Next();
+		const int Dice = R.Range(100), Which = R.Range(100);
+		const Kind K = KindOf(H);
+		if (!bArmed) return Dice < 34 ? Loot{Find::Clothes, TTWeapons::Weapon::Pistol, 1} : Loot{};
+		const int Empty = std::max(0, std::min(70, (bRoyale ? 8 : 30) + Level));
+		if (Dice < Empty) return {};
+		const int Share = (Dice - Empty) * 100 / (100 - Empty);
+		const int Med = K == Kind::Hospital ? 80 : K == Kind::Cafe ? 45 : K == Kind::Station ? 15 : 28, Wear = K == Kind::Shop ? 14 : K == Kind::Lobby ? 12 : 5;
+		if (Share < Med) return {Find::Medkit, TTWeapons::Weapon::Pistol, K == Kind::Hospital ? 60 : 40};
+		if (Share < Med + Wear) return {Find::Clothes, TTWeapons::Weapon::Pistol, 1};
+		if (Which < 50) return {Find::Rounds, TTWeapons::Weapon::SMG, 30};
+		if (Which < 80) return {Find::Rounds, TTWeapons::Weapon::Shotgun, 8};
+		return {Find::Rounds, TTWeapons::Weapon::Rifle, K == Kind::Station ? 30 : 20};
+	}
+	constexpr double RefillSeconds = 240.0; // a house that was left is filled again after this time
+
+	// ---- the way in and out --------------------------------------------------------------------------------------------------
+
+	inline bool Contains(const House& H, const Vec2& P, double More = 0.0) { return std::fabs(P.X - H.At.X) < H.SizeX * 0.5 + More && std::fabs(P.Y - H.At.Y) < H.SizeY * 0.5 + More; }
+
+	/** A door between somebody and the eye that looks after them: it stays open, its dark glass would hide everything. */
+	inline bool Between(const Door& D, const Vec2& P, const Vec2& Eye)
+	{
+		auto Outwards = [&](const Vec2& V) { return (V.X - D.At.X) * D.Out.X + (V.Y - D.At.Y) * D.Out.Y; };
+		auto Sideways = [&](const Vec2& V) { return (V.Y - D.At.Y) * D.Out.X - (V.X - D.At.X) * D.Out.Y; };
+		const double A = Outwards(P), B = Outwards(Eye);
+		if (std::fabs(A) > 700.0 || std::fabs(B) > 700.0 || (A * B > 0.0 && std::fabs(B) > 50.0)) return false;
+		const double Share = A * B > 0.0 ? 1.0 : A / (A - B);
+		return std::fabs(Sideways(P) + (Sideways(Eye) - Sideways(P)) * Share) < 110.0;
+	}
+
+	/** Where a line enters a box, 0 to 1; 2 = not at all. */
+	inline double Enters(const Box& B, double More, const Vec2& P, const Vec2& Q)
+	{
+		double A = 0.0, E = 1.0;
+		const double S[2] = {P.X, P.Y}, D[2] = {Q.X - P.X, Q.Y - P.Y}, L[2] = {B.X0 - More, B.Y0 - More}, U[2] = {B.X1 + More, B.Y1 + More};
+		for (int K = 0; K < 2; ++K)
+		{
+			if (std::fabs(D[K]) < 1e-9) { if (S[K] <= L[K] || S[K] >= U[K]) return 2.0; continue; }
+			double T0 = (L[K] - S[K]) / D[K], T1 = (U[K] - S[K]) / D[K];
+			if (T0 > T1) std::swap(T0, T1);
+			A = std::max(A, T0);
+			E = std::min(E, T1);
+		}
+		return A < E ? A : 2.0;
+	}
+	/** The next point on the way round a box: straight on when it is not in the way. */
+	inline Vec2 Around(const Box& B, const Vec2& From, const Vec2& To)
+	{
+		if (Enters(B, Body - 6.0, From, To) > 1.5) return To;
+		const double M = Body + 10.0;
+		const double Side[4] = {From.X - B.X0, B.X1 - From.X, From.Y - B.Y0, B.Y1 - From.Y};
+		const int Least = static_cast<int>(std::min_element(Side, Side + 4) - Side);
+		if (Side[Least] > 6.0 - Body) // right at the box: first away from it
+		{
+			return Least == 0 ? Vec2(B.X0 - M, From.Y) : Least == 1 ? Vec2(B.X1 + M, From.Y) : Least == 2 ? Vec2(From.X, B.Y0 - M) : Vec2(From.X, B.Y1 + M);
+		}
+		const Vec2 Corner[4] = {{B.X0 - M, B.Y0 - M}, {B.X1 + M, B.Y0 - M}, {B.X1 + M, B.Y1 + M}, {B.X0 - M, B.Y1 + M}};
+		Vec2 Best = To;
+		double Short = 1e18;
+		for (const Vec2& C : Corner)
+		{
+			if ((C - From).Length() < 12.0 || Enters(B, Body - 6.0, From, C) < 1.5) continue;
+			const double Way = (C - From).Length() + (To - C).Length();
+			if (Way < Short) { Short = Way; Best = C; }
+		}
+		return Best;
+	}
+
+	/**
+	 * How much of the way from somebody to the eye behind them is on their side of the walls, 0 to 1. Without it the eye would still stand
+	 * in the street when they have just come in, and the frame of the door would hide half of the picture. It stays at least 110 cm away.
+	 */
+	inline double EyeShare(const House& H, const Vec2& P, const Vec2& Eye)
+	{
+		const double Far = (Eye - P).Length();
+		if (Far < 110.0) return 1.0;
+		double Share = 1.0;
+		if (Contains(H, P))
+		{
+			const double HX = H.SizeX * 0.5 - Wall - 20.0, HY = H.SizeY * 0.5 - Wall - 20.0, D[2] = {Eye.X - P.X, Eye.Y - P.Y}, S[2] = {P.X - H.At.X, P.Y - H.At.Y}, L[2] = {HX, HY};
+			for (int K = 0; K < 2; ++K) if (std::fabs(S[K] + D[K]) > L[K] && std::fabs(D[K]) > 1e-9) Share = std::min(Share, ((D[K] > 0.0 ? L[K] : -L[K]) - S[K]) / D[K]);
+		}
+		else Share = std::min(1.0, Enters({H.At.X - H.SizeX * 0.5, H.At.X + H.SizeX * 0.5, H.At.Y - H.SizeY * 0.5, H.At.Y + H.SizeY * 0.5, 0, 0}, 20.0, P, Eye));
+		return std::max(Share, 110.0 / Far);
+	}
+
+	/** A furnished ground floor and the ways through it, on a grid of 25 cm. */
+	class Room
+	{
+	public:
+		House H;
+		std::vector<Piece> Inside;
+		std::vector<Box> Blocks;
+		std::vector<Door> Open;
+		std::vector<Vec2> Lie; // where things can be found
+
+		explicit Room(const House& In) : H(In), Inside(Furniture(In)), Open(Doors(In)), Lie(SpotsOf(In, Inside))
+		{
+			for (const Piece& P : Inside) Blocks.push_back(P.Space());
+			NX = (int)std::ceil(H.SizeX / Cell);
+			NY = (int)std::ceil(H.SizeY / Cell);
+			Full.assign(NX * NY, 0);
+			std::vector<Box> Solid = Blocks;
+			for (const Box& W : Walls(H, 0.0, Wall, Storey)) if (W.Z0 < 180.0) Solid.push_back(W);
+			for (const Box& B : Solid)
+				for (int I = std::max(0, CellX(B.X0 - Body)); I <= std::min(NX - 1, CellX(B.X1 + Body)); ++I)
+					for (int J = std::max(0, CellY(B.Y0 - Body)); J <= std::min(NY - 1, CellY(B.Y1 + Body)); ++J)
+					{
+						const Vec2 P = Middle(I * NY + J);
+						if (P.X > B.X0 - Body && P.X < B.X1 + Body && P.Y > B.Y0 - Body && P.Y < B.Y1 + Body) Full[I * NY + J] = 1;
+					}
+			for (const Door& D : Open) ToDoor.push_back(Field(D.Inside()));
+		}
+
+		/** Where somebody walks next who is at From and wants to go to To: through the doors, round the furniture and round the house. */
+		Vec2 Next(const Vec2& From, const Vec2& To)
+		{
+			const bool bHere = Contains(H, From), bThere = Contains(H, To);
+			if (Open.empty()) return To;
+			if (!bHere && !bThere) return Around(Whole(), From, To);
+			if (bHere && bThere)
+			{
+				for (const Door& D : Open) if (Depth(D, From) < Wall + 45.0 && Beside(D, From) < DoorWidth * 0.5) return D.Inside(); // still in the opening
+				const int Aim = Near(To);
+				if (Aim != Goal) { Goal = Aim; ToGoal = Field(To); }
+				return Follow(ToGoal, From, To);
+			}
+			int Best = 0;
+			double Short = 1e18;
+			for (int K = 0; K < (int)Open.size(); ++K)
+			{
+				const Vec2& In = bHere ? From : To, &Out = bHere ? To : From;
+				const int Steps = ToDoor[K][Near(In)];
+				const double Way = (Steps < 0 ? 1e9 : Steps * Cell * 0.85) + Outdoors(Out, Open[K].Outside());
+				if (Way < Short) { Short = Way; Best = K; }
+			}
+			const Door& D = Open[Best];
+			const bool bInFront = Beside(D, From) < DoorWidth * 0.5 - 30.0;
+			if (bHere) return bInFront && Depth(D, From) < Wall + 170.0 ? D.Outside() : Follow(ToDoor[Best], From, D.Inside());
+			if (bInFront && Depth(D, From) > -190.0) return D.Inside();
+			return Around(Whole(), From, D.Outside());
+		}
+		/** Steps of 25 cm between two places in the room, -1 = no way. */
+		int Steps(const Vec2& From, const Vec2& To) const { return Field(To)[Near(From)]; }
+
+	private:
+		static constexpr double Cell = 25.0;
+		int NX = 0, NY = 0, Goal = -1;
+		std::vector<uint8_t> Full;
+		std::vector<int> ToGoal;
+		std::vector<std::vector<int>> ToDoor;
+
+		static double Depth(const Door& D, const Vec2& P) { return -(P - D.At).Dot(D.Out); }
+		static double Beside(const Door& D, const Vec2& P) { return std::fabs(D.Side ? P.X - D.At.X : P.Y - D.At.Y); }
+		Box Whole() const { return {H.At.X - H.SizeX * 0.5, H.At.X + H.SizeX * 0.5, H.At.Y - H.SizeY * 0.5, H.At.Y + H.SizeY * 0.5, 0, 0}; }
+		/** How far it is round the house. */
+		double Outdoors(Vec2 P, const Vec2& Q) const
+		{
+			double Way = 0.0;
+			for (int K = 0; K < 4; ++K)
+			{
+				const Vec2 N = Around(Whole(), P, Q);
+				Way += (N - P).Length();
+				P = N;
+				if ((P - Q).Length() < 1.0) break;
+			}
+			return Way;
+		}
+		int CellX(double X) const { return (int)std::floor((X - H.At.X + H.SizeX * 0.5) / Cell); }
+		int CellY(double Y) const { return (int)std::floor((Y - H.At.Y + H.SizeY * 0.5) / Cell); }
+		Vec2 Middle(int C) const { return H.At + Vec2((C / NY + 0.5) * Cell - H.SizeX * 0.5, (C % NY + 0.5) * Cell - H.SizeY * 0.5); }
+		/** The free cell next to a place. */
+		int Near(const Vec2& P) const
+		{
+			const int I = std::max(0, std::min(NX - 1, CellX(P.X))), J = std::max(0, std::min(NY - 1, CellY(P.Y)));
+			int Best = I * NY + J;
+			double Short = 1e18;
+			for (int R = 0; R < 8 && Short > 1e17; ++R)
+				for (int A = std::max(0, I - R); A <= std::min(NX - 1, I + R); ++A)
+					for (int B = std::max(0, J - R); B <= std::min(NY - 1, J + R); ++B)
+					{
+						const int C = A * NY + B;
+						const double Way = (Middle(C) - P).Length();
+						if (!Full[C] && Way < Short) { Short = Way; Best = C; }
+					}
+			return Best;
+		}
+		/** Steps to a place from every cell. */
+		std::vector<int> Field(const Vec2& To) const
+		{
+			std::vector<int> Far(NX * NY, -1), Queue;
+			Queue.reserve(NX * NY);
+			Queue.push_back(Near(To));
+			Far[Queue[0]] = 0;
+			for (size_t K = 0; K < Queue.size(); ++K)
+			{
+				const int C = Queue[K], I = C / NY, J = C % NY;
+				const int Beside4[4] = {I + 1 < NX ? C + NY : -1, J + 1 < NY ? C + 1 : -1, I > 0 ? C - NY : -1, J > 0 ? C - 1 : -1};
+				for (int N : Beside4) if (N >= 0 && !Full[N] && Far[N] < 0) { Far[N] = Far[C] + 1; Queue.push_back(N); }
+			}
+			return Far;
+		}
+		bool Clear(const Vec2& P, const Vec2& Q) const
+		{
+			for (const Box& B : Blocks) if (Enters(B, Body - 6.0, P, Q) < 1.5) return false;
+			return true;
+		}
+		/** Down the field as far as the line to it is clear. */
+		Vec2 Follow(const std::vector<int>& Far, const Vec2& From, const Vec2& To) const
+		{
+			if (Clear(From, To)) return To;
+			int C = Near(From);
+			Vec2 Best = Middle(C);
+			for (int K = 0; K < 60 && Far[C] > 0; ++K)
+			{
+				const int I = C / NY, J = C % NY;
+				const int Beside4[4] = {I + 1 < NX ? C + NY : -1, J + 1 < NY ? C + 1 : -1, I > 0 ? C - NY : -1, J > 0 ? C - 1 : -1};
+				// In turns along X and Y, so that the way runs across the room and not along two sides of it.
+				int To4 = -1;
+				for (int N = 0; N < 4; ++N) { const int Q = Beside4[(N + K) % 4]; if (Q >= 0 && Far[Q] >= 0 && Far[Q] < Far[C]) { To4 = Q; break; } }
+				if (To4 < 0) break;
+				C = To4;
+				if (!Clear(From, Middle(C))) break;
+				Best = Middle(C);
+			}
+			return Best;
+		}
+	};
+}

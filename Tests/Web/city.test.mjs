@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as C from '../../site/play/city.mjs';
+import * as Houses from '../../site/play/houses.mjs';
 import * as Street from '../../site/play/street.mjs';
 import {Game, LESSONS} from '../../site/play/game.mjs';
 import {Quest, crewFor, findSpot} from '../../site/play/heist.mjs';
@@ -17,6 +18,7 @@ class Hash {
   h = 2166136261;
   add(...numbers) { for (const v of numbers) for (let k = 0; k < 4; ++k) this.h = Math.imul(this.h ^ (v >>> (8 * k) & 255), 16777619); return this; }
   at(p) { return this.add(Math.floor((p[0] - C.CX) * 100 + 0.5 + 1e-6), Math.floor(p[1] * 100 + 0.5 + 1e-6)); }
+  cm(p) { return this.add(Math.floor(p[0] + 0.5), Math.floor(p[1] + 0.5)); }
   get value() { return this.h >>> 0; }
 }
 
@@ -74,7 +76,19 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
     for (const side of [0, 1]) for (let bay = 0; bay < 4; ++bay) hangs.add(Street.shopAt(house, side, bay), Street.posterAt(house, side, bay), Street.stopPoster(house, side));
     hangs.add(...[3, 9, 10].map(floors => Street.boardAt(house, floors)), Street.boardSide(house));
   }
-  for (const [name, h] of Object.entries({hangs, lanes, ways, signals, blocks, roads, numbers, crimes, spread, heists, heroes, shares})) assert.equal(h.value, golden[name], name);
+  const houses = new Hash(), H = Houses;
+  for (let i = 0; i < 16; ++i) for (let j = 0; j < 16; ++j) {
+    const h = {x: i * 1900 - 9000, y: j * 1900, sx: 1560 + i * 16, sy: 1800 - j * 16, signX: i % 2 ? 1 : -1, signY: j % 2 ? 1 : -1, pick: C.hash(i, j, 1337), floors: 2 + i * j % 30, hospital: i === 3 && j === 5, station: i === 5 && j === 3}, r = new H.Room(h);
+    for (const p of r.inside) { houses.add(p.what, p.turn); houses.cm([p.x, p.y]); }
+    for (const b of H.walls(h, 18, H.WALL, H.CEILING)) { houses.cm([b.x0, b.y0]); houses.cm([b.x1, b.y1]); houses.add(b.z1); }
+    r.lie.forEach((p, s) => {
+      houses.cm(p);
+      for (const round of [0, 1]) for (const way of [0, 1, 2]) { const l = H.lootAt(h, s, round, way > 0, way > 1, round * 25); houses.add(l ? {ammo: 1, health: 2, clothes: 3}[l.what] : 0, l ? l.amount : 0); }
+      const from = [h.x + h.signX * (h.sx * 0.5 + 300), h.y + (s - 1) * h.sy * 0.6];
+      houses.cm(r.next(from, p)); houses.cm(r.next(p, from)); houses.cm(r.next(r.open[s % r.open.length].inside, p));
+    });
+  }
+  for (const [name, h] of Object.entries({houses, hangs, lanes, ways, signals, blocks, roads, numbers, crimes, spread, heists, heroes, shares})) assert.equal(h.value, golden[name], name);
 });
 
 test('the name of the player: cleaned like in C++, and every take of every line was recorded', () => {
@@ -120,7 +134,8 @@ function drive(game, seconds) {
     if (!p.car) {
       if (p.x > -30 && way) return {all, t};
       const car = game.traffic.cars.filter(c => !c.driver).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0], d = Math.hypot(car.x - p.x, car.y - p.y);
-      input.yaw = Math.atan2(car.y - p.y, car.x - p.x);
+      const [ax, ay] = game.indoors.way(p.x, p.y, car.x, car.y); // round the houses, not into them
+      input.yaw = Math.atan2(ay - p.y, ax - p.x);
       if (d > 3.5) input.forward = 1; else input.use = Math.round(t * 10) % 2 === 0;
     } else {
       const c = p.car;
@@ -187,7 +202,7 @@ test('ten minutes of traffic: it keeps moving, nobody stands in a wall, it costs
       passes += !!c.pass;
       stands.set(c, c.fast < 0.3 ? (stands.get(c) || 0) + 1 : 0);
     }
-    for (const o of T.people) for (const b of game.walls.near(o.x, o.y)) assert.ok(!(o.x > b.x0 && o.x < b.x1 && o.y > b.y0 && o.y < b.y1), 'nobody stands in a wall');
+    for (const o of T.people) for (const b of game.walls.near(o.x, o.y)) assert.ok(b.low > 1.9 || !(o.x > b.x0 && o.x < b.x1 && o.y > b.y0 && o.y < b.y1), 'nobody stands in a wall');
   }
   const share = (performance.now() - start) / 600000, mean = moved / samples;
   console.log(`  mean speed ${(mean * 3.6).toFixed(0)} km/h, longest stop ${Math.max(...stands.values())} s, ${(share * 100).toFixed(1)}% of one core`);

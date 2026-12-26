@@ -8,6 +8,7 @@ import {Heist} from './heist.mjs';
 import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
 import {Clothes} from './clothes.mjs';
+import {Indoors} from './indoors.mjs';
 import {ROYALE} from './data.mjs';
 import {weaponIcon} from './street.mjs';
 import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt} from './city.mjs';
@@ -55,8 +56,9 @@ export class Game {
       x, y, z: groundAt(x, y), car: null, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, speed: 0, walked: 0, turned: 0, steps: 0, own: 0,
       health: PLAYER_HEALTH, maxHealth: PLAYER_HEALTH, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, ready: false, held: false,
       weapon: 0, owned: [true, true, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
-      arm: 3.8, side: 0.55, zoom: 1};
+      arm: 3.8, side: 0.55, zoom: 1, room: 1};
     this.clothes = new Clothes(this, found);
+    this.indoors = new Indoors(this);
     this.open();
     // The machines of a robbery in the city stand outside the maze and have no cell.
     this.heist = new Heist(this, (px, py, k, type) => new Machine({x: () => px, y: () => py}, k, type, 0, R.forVault(this.vault, this.level)));
@@ -115,6 +117,7 @@ export class Game {
     this.gateEnd = 0;
     this.gateTotal = 1;
     const tokens = R.placeTokens(m, this.tokensTotal);
+    this.indoors.refresh();
     this.things = tokens.map(c => ({kind: job.keys ? 'key' : 'piece', x: m.x(c), y: m.y(c)}));
     const crew = this.explorer || this.rivals ? [] : this.zombies ? R.hordeFor(this.vault, this.level) : R.crewFor(this.vault, this.level), spots = R.placeRobbers(m, crew.length, this.seed);
     this.crewSize = spots.length;
@@ -250,6 +253,7 @@ export class Game {
     });
     for (const t of this.things) if (t.until && this.time > t.until) t.gone = true;
     if (playing && !p.car) this.collect();
+    this.indoors.update(dt);
     this.clothes.step(dt, playing && !p.car);
     if (this.things.some(t => t.gone)) this.things = this.things.filter(t => !t.gone);
     if (playing) this.mission();
@@ -323,8 +327,9 @@ export class Game {
     const c = Math.cos(p.yaw), s = Math.sin(p.yaw), cp = Math.cos(p.pitch), sp = Math.sin(p.pitch);
     const forward = [c * cp, s * cp, sp], right = [-s, c, 0], up = [-c * sp, -s * sp, cp];
     const off = [0, 1, 2].map(i => -forward[i] * p.arm + right[i] * p.side + up[i] * 0.2), l = Math.hypot(...off);
-    const free = this.walls.ray(p.x, p.y, pivot, off[0] / l, off[1] / l, off[2] / l, l + 0.3, false).t, want = clamp((free - 0.3) / l, 0.1, 1);
-    // It comes closer at once and goes away slowly.
+    const free = this.walls.ray(p.x, p.y, pivot, off[0] / l, off[1] / l, off[2] / l, l + 0.3, false).t, want = Math.min(clamp((free - 0.3) / l, 0.1, 1), p.room);
+    // In a doorway it comes to the side of the wall where the player is. Otherwise it comes closer at once and goes away slowly.
+    p.room += ((p.car ? 1 : this.indoors.eyeShare(p.x, p.y, p.x + off[0], p.y + off[1])) - p.room) * k;
     p.zoom = want < p.zoom ? want : Math.min(want, p.zoom + 2.5 * dt);
     this.cam = {x: p.x + off[0] * p.zoom, y: p.y + off[1] * p.zoom, z: Math.max(0.25 + p.z, pivot + off[2] * p.zoom), forward, right, up, distance: l * p.zoom};
   }
@@ -525,9 +530,10 @@ export class Game {
     return false;
   }
   walk(m, x, y, dt, speed, face) {
+    if (Math.hypot(x - m.x, y - m.y) < 0.05) return;
+    [x, y] = this.indoors.way(m.x, m.y, x, y);
     let dx = x - m.x, dy = y - m.y;
-    const d = Math.hypot(dx, dy);
-    if (d < 0.05) return;
+    const d = Math.hypot(dx, dy) || 1;
     dx /= d; dy /= d;
     if (face) m.yaw = turn(m.yaw, Math.atan2(dy, dx), 10 * dt);
     // Keeps a little distance to the others.

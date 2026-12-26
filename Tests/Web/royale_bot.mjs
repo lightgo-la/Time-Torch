@@ -11,10 +11,10 @@ export function playRoyale(match) {
   try { return play(match); } finally { Math.random = random; }
 }
 /** skill 0 to 1: how fast and how well it aims. Returns {game, events, seconds}. */
-function play({level, rivals, seed, skill = 0.6, limit = 900, each = null}) {
+function play({level, rivals, seed, skill = 0.6, limit = 900, farm = false, each = null}) {
   const game = new Game({level, rivals, seed, place: 'city', lesson: 99}), p = game.player, events = [], dt = 1 / 40, at = k => cornerLine(k) / 100;
   const input = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1};
-  let i = nearestLine((p.x - CX) * 100), j = nearestLine(p.y * 100), foe = null, since = 0, wait = 0, off = [0, 0];
+  let i = nearestLine((p.x - CX) * 100), j = nearestLine(p.y * 100), foe = null, find = null, since = 0, wait = 0, off = [0, 0];
   for (let t = 0; t < limit && game.state !== 'complete'; t += dt) {
     const ring = game.royale.ring, far = m => Math.hypot(m.x - p.x, m.y - p.y), inside = (a, b) => Math.hypot(at(a) + CX - ring.nextX, at(b) - ring.nextY) < ring.next;
     if (Math.round(t / dt) % 8 === 0) {
@@ -31,7 +31,15 @@ function play({level, rivals, seed, skill = 0.6, limit = 900, each = null}) {
       a = Math.max(0, Math.min(15, a)); b = Math.max(0, Math.min(15, b));
       if (late || inside(a, b)) { i = a; j = b; }
     }
-    const walk = Math.atan2(at(j) - p.y, at(i) + CX - p.x);
+    let aim = [at(i) + CX, at(j)];
+    // Two who see each other through two doors could shoot for ever: after a while it goes there. With farm it also looks into the houses.
+    if (foe && t - since > 12) aim = game.indoors.way(p.x, p.y, foe.x, foe.y);
+    else if (farm && !foe && !late) {
+      if (!find || find.gone || Math.hypot(find.x - p.x, find.y - p.y) > 40) find = game.things.filter(o => o.indoors && !o.gone && Math.hypot(o.x - p.x, o.y - p.y) < 25 && (o.kind !== 'health' || p.health < 100)).sort((c, d) => Math.hypot(c.x - p.x, c.y - p.y) - Math.hypot(d.x - p.x, d.y - p.y))[0] || null;
+      if (find) aim = game.indoors.way(p.x, p.y, find.x, find.y);
+    }
+    if (!find && aim[0] === at(i) + CX) aim = game.indoors.way(p.x, p.y, ...aim);
+    const walk = Math.atan2(aim[1] - p.y, aim[0] - p.x);
     input.fire = input.aim = false;
     if (foe && !foe.dead) {
       const c = game.cam, dx = foe.x - c.x, dy = foe.y - c.y;
@@ -41,7 +49,7 @@ function play({level, rivals, seed, skill = 0.6, limit = 900, each = null}) {
       input.fire = t - since > 0.7 - 0.45 * skill && t * 10 % 2 < 1;
     } else { input.yaw = walk; input.pitch = -0.05; }
     input.sprint = !foe || late;
-    const go = left < 0.4 ? 0 : 1;
+    const go = left < 0.4 && Math.hypot(aim[0] - tx, aim[1] - ty) < 0.1 ? 0 : 1;
     input.forward = Math.cos(walk - input.yaw) * go;
     input.right = Math.sin(walk - input.yaw) * go;
     input.weapon = (foe && far(foe) < 9 ? [2, 1, 3, 0] : [3, 1, 0, 2]).find(k => p.owned[k] && p.ammo[k].mag + Math.max(0, p.ammo[k].reserve) > 0) ?? 0;

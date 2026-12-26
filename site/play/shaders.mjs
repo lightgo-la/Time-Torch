@@ -18,6 +18,9 @@ uniform vec3 uMazeInfo; // cells per side, west edge, 1 = there is a maze
 uniform vec4 uLamps[6]; // place and reach
 uniform vec3 uLampColors[6];
 uniform int uLampCount;
+uniform vec4 uRooms[4]; // ground floors of the houses close by: middle and half size
+uniform vec3 uRoomLights[4];
+uniform int uRoomCount;
 const float CELL = 4.2;
 #define SUN mix(vec3(1.0, 0.82, 0.57) * 2.3, vec3(0.34, 0.27, 0.17), uNight)
 #define SKY mix(vec3(0.50, 0.61, 0.80) * 0.58, vec3(0.115, 0.15, 0.145), uNight)
@@ -82,16 +85,37 @@ float reaches(vec3 lamp, vec3 p, vec3 n) {
   bool back = (x && (e >> (d.y > 0 ? 3u : 1u) & 1u) == 1u) || (y && (e >> (d.x > 0 ? 2u : 0u) & 1u) == 1u);
   return back ? 1.0 : 0.0;
 }
+int roomAt(vec3 p) {
+  if (p.z > 3.34) return -1;
+  for (int k = 0; k < uRoomCount; ++k) { vec2 d = abs(p.xy - uRooms[k].xy) - uRooms[k].zw; if (max(d.x, d.y) < 0.03) return k; }
+  return -1;
+}
+// Four lamps below the ceiling, and the light the walls give back.
+vec3 roomLight(int k, vec3 p, vec3 n, vec3 v, vec3 albedo, vec3 f0, float rough) {
+  vec2 q = p.xy - uRooms[k].xy, wall = uRooms[k].zw - abs(q);
+  vec3 c = albedo * (0.30 + 0.07 * n.z) * mix(0.72, 1.0, smoothstep(0.0, 0.9, min(wall.x, wall.y) + (abs(n.z) < 0.5 ? 0.9 : 0.0))) * mix(0.75, 1.0, smoothstep(0.1, 1.1, p.z));
+  for (int i = 0; i < 4; ++i) {
+    vec3 to = vec3((vec2(i & 1, i >> 1) - 0.5) * uRooms[k].zw - q, 3.12 - p.z);
+    float l2 = dot(to, to);
+    vec3 b = to / sqrt(l2 + 1e-4);
+    c += (albedo * max(dot(n, b), 0.0) * 1.7 + f0 * pow(max(dot(n, normalize(v + b)), 0.0), mix(60.0, 12.0, rough)) * 1.4) / (1.4 + l2 * 0.42);
+  }
+  return c * uRoomLights[k];
+}
 vec3 lit(vec3 p, vec3 n, vec3 albedo, float rough, float metal, float open) {
   vec3 v = normalize(uEye - p), h = normalize(v + uSun), f0 = mix(vec3(0.04), albedo, metal);
   float nl = max(dot(n, uSun), 0.0), nv = max(dot(n, v), 0.02), nh = max(dot(n, h), 0.0);
   float s = nl > 0.0 ? shade(p, n) : 0.0, a = rough * rough, a2 = a * a, d = a2 / (3.1416 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
   vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0) * (1.0 - rough * 0.8);
   vec3 c = SUN * nl * s * (albedo * (1.0 - metal) * 0.318 * 3.1 + f0 * min(d, 12.0) * 0.25);
-  vec3 ambient = mix(BOUNCE, SKY, n.z * 0.5 + 0.5) * open;
-  c += ambient * albedo * (1.0 - metal);
+  int room = roomAt(p + n * 0.02);
   vec3 r = reflect(-v, n);
-  c += fresnel * mix(BOUNCE, skyColor(r), smoothstep(-0.25, 0.35, r.z)) * open * mix(1.0, 0.35, rough);
+  if (room >= 0) c += roomLight(room, p, n, v, albedo * (1.0 - metal * 0.6), f0, rough) + fresnel * uRoomLights[room] * mix(0.3, 0.08, rough);
+  else {
+    vec3 ambient = mix(BOUNCE, SKY, n.z * 0.5 + 0.5) * open;
+    c += ambient * albedo * (1.0 - metal);
+    c += fresnel * mix(BOUNCE, skyColor(r), smoothstep(-0.25, 0.35, r.z)) * open * mix(1.0, 0.35, rough);
+  }
   for (int k = 0; k < uLampCount; ++k) {
     vec3 to = uLamps[k].xyz - p;
     float l = length(to), reach = uLamps[k].w;
@@ -245,6 +269,25 @@ void main() {
       if (way) { c = slabs(p.xy, vec3(0.42, 0.36, 0.27), 0.6, rough); } else c = grass(p.xy, n, rough);
     } else c = slabs(p.xy, vec3(0.36, 0.35, 0.33), 0.6, rough);
     open = 0.94;
+  } else if (vKind >= 13) { // ground floors; vColor.r: what kind of house
+    int house = int(vColor.r * 255.0 + 0.5);
+    float f = texture(uNoise, p.xy * 0.31 + p.z * 0.2).r, g = texture(uNoise, vec2(p.x + p.y, p.z) * 1.3).g;
+    if (vKind == 13) {
+      c = house == 0 ? vec3(0.62, 0.56, 0.45) : house == 1 ? vec3(0.50, 0.30, 0.19) : house == 2 ? vec3(0.55, 0.55, 0.56) : house == 3 ? vec3(0.42, 0.41, 0.39) : house == 4 ? vec3(0.66, 0.72, 0.68) : vec3(0.48, 0.54, 0.62);
+      float low = 1.0 - smoothstep(1.08, 1.085, p.z);
+      vec3 base = house == 1 ? vec3(0.17, 0.095, 0.05) : house == 3 ? c * 0.8 : c * vec3(0.50, 0.56, 0.58);
+      if (house == 1) { vec2 q = vec2((p.x + p.y) / 0.13, 0.0); base *= 1.0 - 0.5 * line(q.x, 1.0, 0.05); }
+      c = mix(c, base, low) * (0.88 + 0.16 * f + 0.08 * g);
+      c *= 1.0 - 0.5 * smoothstep(0.02, 0.0, abs(p.z - 1.10) - 0.012) * step(0.5, abs(float(house) - 3.0));
+      if (p.z < 0.29) c = vec3(0.10, 0.09, 0.08);
+    } else if (vKind == 14) {
+      if (house < 2) { // planks
+        vec2 q = p.yx / vec2(0.17, 1.9); q.y += fract(sin(floor(q.x) * 12.9898) * 437.5); vec2 id = floor(q);
+        c = (house == 0 ? vec3(0.34, 0.22, 0.12) : vec3(0.22, 0.13, 0.075)) * (0.75 + 0.5 * fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453)) * (0.85 + 0.3 * texture(uNoise, p.xy * vec2(0.5, 4.0)).g);
+        c *= 1.0 - 0.6 * max(line(p.y, 0.17, 0.004), line(q.y, 1.0, 0.002)); rough = 0.5;
+      } else if (house == 3) { c = vec3(0.32, 0.315, 0.30) * (0.7 + 0.5 * f) * (0.9 + 0.2 * g); rough = 0.7; }
+      else { vec2 id = floor(p.xy / 0.6); c = mix(vec3(0.60, 0.59, 0.56), vec3(0.40, 0.42, 0.44), house == 5 ? 0.9 : mod(id.x + id.y, 2.0) * 0.55) * (0.92 + 0.12 * f); c *= 1.0 - 0.5 * max(line(p.x, 0.6, 0.004), line(p.y, 0.6, 0.004)); rough = 0.3; }
+    } else { c = vec3(0.68, 0.67, 0.64) * (1.0 - 0.35 * max(line(p.x, 0.6, 0.008), line(p.y, 0.6, 0.008))); }
   } else if (vKind == 10) { float f = texture(uNoise, p.xy * 0.05).r; c = mix(vec3(0.46, 0.37, 0.25), vec3(0.58, 0.49, 0.34), f) * (0.86 + 0.28 * texture(uNoise, p.xy * 1.7).g); rough = 0.95; }
   else if (vKind == 11) { // the sea
     vec2 g = vec2(0.0);
@@ -304,19 +347,23 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec4 aPlace;  // middle of the foot, height
 layout(location = 3) in vec4 aSize;   // x, y, style, seed
 layout(location = 4) in vec4 aColor;  // w: share of lit rooms
+layout(location = 5) in vec4 aLow;    // the part of the house that is drawn, as places on the cube
+layout(location = 6) in vec4 aHigh;
 uniform mat4 uView;
 out vec3 vPos;
 flat out vec3 vNormal;
 flat out vec4 vPlace, vSize, vColor;
 void main() {
-  vPos = vec3(aPlace.xy + aPos.xy * aSize.xy * 0.5, aPlace.z + aPos.z * aPlace.w);
+  vec3 part = mix(aLow.xyz, aHigh.xyz, aPos * vec3(0.5, 0.5, 1.0) + vec3(0.5, 0.5, 0.0));
+  vPos = vec3(aPlace.xy + part.xy * aSize.xy * 0.5, aPlace.z + part.z * aPlace.w);
   vNormal = aNormal; vPlace = aPlace; vSize = aSize; vColor = aColor;
   gl_Position = uView * vec4(vPos, 1.0);
 }`;
 export const SHADOW_HOUSE_VS = HEAD + `
 layout(location = 0) in vec3 aPos; layout(location = 2) in vec4 aPlace; layout(location = 3) in vec4 aSize;
+layout(location = 5) in vec4 aLow; layout(location = 6) in vec4 aHigh;
 uniform mat4 uView;
-void main() { gl_Position = uView * vec4(aPlace.xy + aPos.xy * aSize.xy * 0.5, aPlace.z + aPos.z * aPlace.w, 1.0); }`;
+void main() { vec3 p = mix(aLow.xyz, aHigh.xyz, aPos * vec3(0.5, 0.5, 1.0) + vec3(0.5, 0.5, 0.0)); gl_Position = uView * vec4(aPlace.xy + p.xy * aSize.xy * 0.5, aPlace.z + p.z * aPlace.w, 1.0); }`;
 
 export const HOUSE_FS = HEAD + LIGHT + `
 in vec3 vPos;

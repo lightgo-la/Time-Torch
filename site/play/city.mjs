@@ -2,6 +2,7 @@
 // A port of Source/TimeTorch/TTCoreLogic.h and TTCityGenerator.cpp in metres; the gate of the maze is at (0, 0).
 import {Rng} from './rules.mjs';
 import {boardAt, boardSide, posterAt, shopAt, stopPoster} from './street.mjs';
+import * as House from './houses.mjs';
 
 export const LINES = 9, BLOCKS = 8, PITCH = 60, ROAD = 14, LANE = 3.5, PARK = 5.6, WALK = 4, KERB = 0.15;
 export const HALF = 240, EDGE = HALF + ROAD / 2, CLEAR = ROAD / 2 + 1.5;
@@ -128,12 +129,23 @@ const SAND = 0, SLATE = 1, BRICK = 2, CONCRETE = 3;
 /** The same city every time. Lists for the picture and solids for walls.mjs. panels: what is drawn on a picture, {kind, k, x, y, z, yaw, w, h}. */
 function build() {
   const r = new Rng(1337), rand = (a, b) => a + (b - a) * r.unit();
-  const city = {buildings: [], parks: [], trees: [], items: [], signs: [], panels: [], solids: [], roofs: []};
+  const city = {buildings: [], parks: [], trees: [], items: [], signs: [], panels: [], solids: [], roofs: [], houses: []};
   const solid = (x, y, sx, sy, h, kind) => city.solids.push({x0: x - sx, x1: x + sx, y0: y - sy, y1: y + sy, h, kind});
   const tree = (x, y, z, size) => { city.trees.push({x, y, z, size, turn: r.unit() * 6.28, tone: 0.8 + 0.5 * r.unit(), kind: r.range(3)}); solid(x, y, 0.18 * size, 0.18 * size, 3, 'post'); };
   const item = (kind, x, y, yaw, z = KERB, size = 1) => city.items.push({kind, x, y, z, yaw, size});
   const panel = (kind, k, x, y, z, yaw, w, h) => { if (k >= 0) city.panels.push({kind, k, x, y, z, yaw, w, h}); };
-  const building = (x, y, z, sx, sy, h, style, color, lit, seed) => { city.buildings.push({x, y, z, sx, sy, h, style, color, lit, seed}); };
+  const building = (x, y, z, sx, sy, h, style, color, lit, seed, house = null) => { city.buildings.push({x, y, z, sx, sy, h, style, color, lit, seed, house}); };
+  /** A house that can be entered: its ground floor has walls with doors, furniture and things to find. h: its height. */
+  const enter = (x, y, sx, sy, h, more) => {
+    const plan = {x: x * 100, y: y * 100, sx: sx * 100, sy: sy * 100, signX: 1, signY: 1, pick: 0, floors: 1, hospital: false, station: false, ...more}, house = {plan, x, y, sx, sy, n: city.houses.length, kind: House.kindOf(plan), doors: House.doors(plan), inside: House.furniture(plan), room: null};
+    const put = (b, kind) => city.solids.push({x0: b.x0 / 100, x1: b.x1 / 100, y0: b.y0 / 100, y1: b.y1 / 100, low: b.z0 ? KERB + b.z0 / 100 : 0, h: KERB + b.z1 / 100, kind});
+    city.solids.push({x0: x - sx / 2, x1: x + sx / 2, y0: y - sy / 2, y1: y + sy / 2, low: KERB + House.CEILING / 100, h: KERB + h, kind: 'house'});
+    for (const b of House.walls(plan, 0, House.WALL, House.CEILING)) put(b, 'inner');
+    for (const p of house.inside) put(House.space(p), 'inner');
+    for (const d of house.doors) item('doorframe', d.x / 100, d.y / 100, Math.atan2(d.oy, d.ox));
+    city.houses.push(house);
+    return house;
+  };
   const roof = (x, y, z, sx, sy, style) => {
     const units = [];
     for (let k = 0; k < 3; ++k) units.push([x + rand(-0.28, 0.28) * sx, y + (k - 1) * 0.27 * sy, rand(0.8, 1.25), r.range(2)]);
@@ -158,13 +170,13 @@ function build() {
       if (!park) for (const t of [0.3, 0.7]) if (r.unit() < 0.5) item('bench', ...at(t, WALK + 0.05), yaw);
     }
     if (i === HOSPITAL[0] && j === HOSPITAL[1]) {
-      building(mx, my, KERB, 30, 26, 7 * FLOOR, CONCRETE, [0.78, 0.79, 0.78], 0.7, 11); roof(mx, my, KERB + 7 * FLOOR, 30, 26, CONCRETE); solid(mx, my, 15, 13, 7 * FLOOR, 'house');
+      building(mx, my, KERB, 30, 26, 7 * FLOOR, CONCRETE, [0.78, 0.79, 0.78], 0.7, 11, enter(mx, my, 30, 26, 7 * FLOOR, {signY: 0, pick: 11, floors: 7, hospital: true})); roof(mx, my, KERB + 7 * FLOOR, 30, 26, CONCRETE);
       city.signs.push({x: mx + 17.6, y: my, z: KERB + 3.55, yaw: 0, text: 0, size: 0.95});
       item('cross', mx + 15.06, my, 0, KERB + 19.8); item('canopy', mx + 16.2, my, 0, KERB + 3.05);
       continue;
     }
     if (i === STATION[0] && j === STATION[1]) {
-      building(mx, my, KERB, 32, 30, 4 * FLOOR, CONCRETE, [0.35, 0.41, 0.5], 0.7, 12); roof(mx, my, KERB + 4 * FLOOR, 32, 30, CONCRETE); solid(mx, my, 16, 15, 4 * FLOOR, 'house');
+      building(mx, my, KERB, 32, 30, 4 * FLOOR, CONCRETE, [0.35, 0.41, 0.5], 0.7, 12, enter(mx, my, 32, 30, 4 * FLOOR, {signX: -1, signY: 0, pick: 12, floors: 4, station: true})); roof(mx, my, KERB + 4 * FLOOR, 32, 30, CONCRETE);
       city.signs.push({x: mx - 16.2, y: my, z: KERB + 4 * FLOOR - 1.2, yaw: Math.PI, text: 1, size: 1.5});
       item('band', mx - 16.06, my, Math.PI, KERB + 4 * FLOOR - 1.2); item('canopy', mx - 17, my, Math.PI, KERB + 3.05);
       continue;
@@ -185,12 +197,12 @@ function build() {
       const sx = lot - 2 * rand(0.5, 1.7), sy = lot - 2 * rand(0.5, 1.7), x = x0 + WALK + lot * (a + 0.5), y = y0 + WALK + lot * (b + 0.5);
       const floors = clamp(Math.round(rand(3, 14) * (1 + 2.2 * downtown)), 2, 42), pick = hash(i * 2 + a, j * 2 + b, 1337);
       const style = floors > 16 ? (pick % 3 === 0 ? CONCRETE : SLATE) : floors > 9 ? pick % 4 : [SAND, BRICK, CONCRETE][pick % 3], k = rand(0.88, 1.1), color = TINTS[style][Math.floor(pick / 7) % 3].map(v => v * k), h = floors * FLOOR, seed = pick % 97 + 1;
-      solid(x, y, sx / 2, sy / 2, KERB + h, 'house');
+      const house = enter(x, y, sx, sy, h, {signX: a ? 1 : -1, signY: b ? 1 : -1, pick, floors});
       if (floors > 18) {
         const low = Math.round(floors * 0.62) * FLOOR;
-        building(x, y, KERB, sx, sy, low, style, color, rand(0.2, 0.45), seed); roof(x, y, KERB + low, sx, sy, SLATE);
+        building(x, y, KERB, sx, sy, low, style, color, rand(0.2, 0.45), seed, house); roof(x, y, KERB + low, sx, sy, SLATE);
         building(x, y, KERB + low, sx * 0.72, sy * 0.72, h - low, style, color, rand(0.2, 0.45), seed + 1); roof(x, y, KERB + h, sx * 0.72, sy * 0.72, style);
-      } else { building(x, y, KERB, sx, sy, h, style, color, rand(0.2, 0.45), seed); roof(x, y, KERB + h, sx, sy, style); }
+      } else { building(x, y, KERB, sx, sy, h, style, color, rand(0.2, 0.45), seed, house); roof(x, y, KERB + h, sx, sy, style); }
       // Shop signs over every other window on the two sides to the street, posters in some of the others.
       const ox = a ? 1 : -1, oy = b ? 1 : -1;
       const hang = (kind, k, side, along, out, z, w, h) => side ? panel(kind, k, x + along, y + oy * (sy / 2 + out), z, oy * Math.PI / 2, w, h) : panel(kind, k, x + ox * (sx / 2 + out), y + along, z, ox > 0 ? 0 : Math.PI, w, h);
@@ -198,8 +210,9 @@ function build() {
         const wide = side ? sx : sy, bays = Math.max(1, Math.round(wide / 4.8)), bay = wide / bays, sign = Math.min(4.4, bay - 0.48);
         for (let q = 0; q < bays; ++q) {
           const along = (q + 0.5) * bay - wide / 2;
-          hang('shop', shopAt(pick, side, q), side, along, 0.05, KERB + 3, sign, sign / 8);
-          hang('window', posterAt(pick, side, q), side, along + (q + side & 1 ? 1 : -1) * bay * 0.25, 0.03, KERB + 1.44, 0.99, 1.32);
+          const door = q === House.doorBay(house.plan, side);
+          hang('shop', door ? House.doorShop(house.plan, side) : shopAt(pick, side, q), side, along, 0.05, KERB + 3, sign, sign / 8);
+          hang('window', door ? -1 : posterAt(pick, side, q), side, along + (q + side & 1 ? 1 : -1) * bay * 0.25, 0.03, KERB + 1.44, 0.99, 1.32);
         }
       }
       // A billboard on the roof of a low house.
