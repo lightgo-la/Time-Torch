@@ -135,7 +135,7 @@ test('items lie in the streets and in the maze, are taken by walking over them a
     g.clothes.putDown(c.id); g.events.length = 0;
     run(g, 0.5);
     assert.ok(!g.events.some(e => e.type === 'clothes'), 'it stays on the ground at first');
-    const at = g.clothes.list.find(k => k.id === c.id);
+    const at = g.clothes.list.find(k => k.id === c.id && k.held); // the same may lie somewhere else as well
     assert.ok(at && Math.hypot(at.x - g.player.x, at.y - g.player.y) < 2);
     g.player.x += 4; run(g, 0.1);
     Object.assign(g.player, {x: at.x, y: at.y}); run(g, 0.1);
