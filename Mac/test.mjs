@@ -1,5 +1,6 @@
 // Starts the finished app and plays for some seconds: node test.mjs [path of the app] [folder for pictures]
-// HALF=x86_64 plays the half for Intel processors; Rosetta runs it on an Apple processor.
+// HALF=x86_64 plays the half for Intel processors; Rosetta runs it on an Apple processor. Rosetta translates the program
+// while it runs, so that half gets more time for the same checks.
 import {spawn} from 'node:child_process';
 import {existsSync, mkdirSync, readdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -11,7 +12,7 @@ mkdirSync(pictures, {recursive: true});
 const game = half ? spawn('arch', ['-' + half, program, ...options], {stdio: 'inherit'}) : spawn(program, options, {stdio: 'inherit'});
 let failed = 0;
 const check = (what, good, more = '') => { console.log(good ? 'ok  ' : 'FAIL', what, more); if (!good) ++failed; };
-const stop = setTimeout(() => { console.log('FAIL too slow'); game.kill(); process.exit(1); }, 300000);
+const stop = setTimeout(() => { console.log('FAIL too slow'); game.kill(); process.exit(1); }, half ? 840000 : 300000);
 
 let target;
 for (let k = 0; k < 240 && !target; ++k) { await wait(500); try { target = (await (await fetch('http://127.0.0.1:9400/json')).json()).find(t => t.type === 'page' && t.url.startsWith('timetorch:')); } catch {} }
@@ -46,6 +47,8 @@ const press = async label => {
   if (!at) { check('a line ' + label, false); return; }
   for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', {type, ...at, button: 'left', clickCount: 1});
 };
+// Asks until the answer is yes, or the time is up.
+const until = async (expression, seconds) => { for (const end = Date.now() + (half ? 60 : seconds) * 1000; ;) { if (await evaluate(expression)) return true; if (Date.now() > end) return false; await wait(250); } };
 const key = async (code, text) => { for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', {type, code, key: text, text: type === 'keyDown' ? text : undefined}); };
 for (const domain of ['Runtime', 'Page']) await call(domain + '.enable');
 
@@ -68,9 +71,8 @@ await press('START IN THE CITY');
 for (let k = 0; k < 60 && await evaluate('timeTorch.mode') !== 'play'; ++k) await wait(500);
 await wait(2000);
 check('the game runs', await evaluate('timeTorch.mode') === 'play', await evaluate('timeTorch.mode'));
-check('the mouse belongs to the game', await evaluate(`document.pointerLockElement === document.getElementById('view')`));
-// Rosetta translates the program while it runs, so the first seconds of the Intel half are slow.
-const before = await evaluate('timeTorch.game.real'), begun = Date.now(), patience = half ? 45000 : 3000;
+check('the mouse belongs to the game', await until(`document.pointerLockElement === document.getElementById('view')`, 3));
+const before = await evaluate('timeTorch.game.real'), begun = Date.now(), patience = half ? 60000 : 3000;
 let passed = 0;
 while (passed < 1 && Date.now() - begun < patience) { await wait(500); passed = await evaluate('timeTorch.game.real') - before; }
 check('time goes on', passed >= 1, `${passed.toFixed(1)} s in ${((Date.now() - begun) / 1000).toFixed(1)} s`);
@@ -78,7 +80,7 @@ await picture('3_city', 60);
 check('sound can be read', await evaluate(`fetch('sound/B_Down1.mp3').then(r => r.arrayBuffer()).then(b => new OfflineAudioContext(1, 1, 44100).decodeAudioData(b)).then(b => b.duration > 0, () => false)`));
 await key('KeyV', 'v');
 await wait(1500);
-check('a photo can be taken', /^TAKE A PHOTO/.test(await evaluate(`document.getElementById('page').innerText`)));
+check('a photo can be taken', await until(`/^TAKE A PHOTO/.test(document.getElementById('page').innerText)`, 3));
 await picture('4_photo', 60);
 check('no errors', !errors.length, errors.slice(0, 5).join('\n'));
 clearTimeout(stop);
