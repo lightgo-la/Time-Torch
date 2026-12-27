@@ -44,7 +44,7 @@ test('shops, roles, guests and places equal the C++ version', () => {
   }
   for (const what of WARES) for (let v = 0; v < 8; ++v) all.words(F.useless(what, v & 1 ? 1 : 0.4, v & 2 ? 1 : 0.4, v & 4 ? 2 : 0));
   for (let v = -25; v < 60; ++v) all.add(F.roleOf(v));
-  for (let kind = 0; kind < KINDS; ++kind) { all.add(F.guests(kind, 0), F.guests(kind, 1)); for (let v = -4; v < 9; ++v) all.add(F.guestOf(kind, v)); }
+  for (let kind = 0; kind < KINDS; ++kind) { for (let level = 0; level < 12; ++level) all.add(F.guests(kind, level)); for (let v = -4; v < 9; ++v) all.add(F.guestOf(kind, v)); }
   for (let i = 0; i < C.BLOCKS; ++i) for (let j = 0; j < C.BLOCKS; ++j) { const b = F.buskerAt(i, j); all.at(b.x, b.y).at(...b.front).add(b.turn); }
   for (let level = 0; level < LEVELS.length; ++level) for (let rank = 0; rank < 5; ++rank) all.add(F.forVault(level, rank));
   for (const v of [-60, -10, 5, 9990]) all.add(F.purse(40, v));
@@ -83,8 +83,8 @@ test('a keeper stands behind every kind of counter, says hello once and sells', 
     s.g.update(1 / 30, {...STILL, use: true});
     assert.equal(s.events('shop').length, 1, 'the use key opens the shop');
     assert.ok(s.g.folk.offers(s.keeper).length >= 2);
-    assert.equal(s.g.traffic.people.filter(o => o.house === s.h && !o.keeper && !o.up).length, F.guests(kind, 0));
-    assert.equal(s.g.traffic.people.filter(o => o.house === s.h && o.up).length, F.guests(kind, 1));
+    assert.equal(s.g.traffic.people.filter(o => o.house === s.h && !o.keeper && !o.level).length, F.guests(kind, 0));
+    assert.equal(s.g.traffic.people.filter(o => o.house === s.h && o.level === 1).length, F.guests(kind, 1));
   }
 });
 
@@ -145,7 +145,7 @@ test('guests walk about, stay in their house and run from shots; the keeper hide
   const s = shopping(CAFE), guests = s.g.traffic.people.filter(o => o.house === s.h && !o.keeper), from = guests.map(o => [o.x, o.y]);
   s.p.x += 0; run(s.g, 40);
   assert.ok(guests.some((o, k) => Math.hypot(o.x - from[k][0], o.y - from[k][1]) > 1), 'they walk');
-  for (const o of guests) assert.ok(Math.abs(o.x - s.h.x) < s.h.sx / 2 && Math.abs(o.y - s.h.y) < s.h.sy / 2 && Math.abs(o.z - (o.up ? C.KERB + 3.4 : C.KERB)) < 0.3, `${o.x} ${o.y} ${o.z}`);
+  for (const o of guests) assert.ok(Math.abs(o.x - s.h.x) < s.h.sx / 2 && Math.abs(o.y - s.h.y) < s.h.sy / 2 && Math.abs(o.z - (C.KERB + 3.4 * (o.level || 0))) < 0.3, `${o.x} ${o.y} ${o.z}`);
   s.g.traffic.panicAround(s.p.x, s.p.y, 30);
   assert.ok(guests.every(o => o.state === 'flee') && s.keeper.state === 'flee');
   assert.equal(s.g.folk.near(), null, 'nobody sells now');

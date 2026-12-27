@@ -2,7 +2,7 @@
 import {CELL, WALL_HEIGHT, Rng} from './rules.mjs';
 import {LEVELS, WALLS, WEAPONS} from './data.mjs';
 import {APRON} from './walls.mjs';
-import {UPSTAIRS} from './indoors.mjs';
+import {ALWAYS, floorAt, homeOf} from './indoors.mjs';
 import * as C from './city.mjs';
 import * as House from './houses.mjs';
 import * as S from './shaders.mjs';
@@ -49,6 +49,31 @@ class Builder {
 const PLAIN = dress(checkLook([], {ranks: {}}));
 /** The hands of a street musician at the guitar, as poses in PHOTO: ahead, outwards, up from the shoulder, the same for the elbow, the turn of the hand. */
 const strum = time => [[0.24, 0.24 + 0.03 * Math.sin(Math.floor(time / 1.8) * 2.1), -0.29, -0.25, 1, -0.75, -60], [0.25, -0.14, -0.33 + 0.045 * Math.sin(time * 9.5), -0.3, 1, -0.35, 30]];
+
+/** One floor of a house: walls, floor and ceiling, and the edge of the opening for the stairs that lead on. */
+function storey(b, h, level, place) {
+  const q = h.plan, part = House.partOf(q, level), color = [House.lookOf(q, level), 0, 0, 0], z = floorAt(level), up = z + House.CEILING / 100, next = floorAt(level + 1) + 0.02;
+  const flat = (s, z, way, kind) => b.quad([[s.x0 / 100, s.y0 / 100, z], [s.x1 / 100, s.y0 / 100, z], [s.x1 / 100, s.y1 / 100, z], [s.x0 / 100, s.y1 / 100, z]], [0, 0, way], kind, color, place);
+  for (const w of House.walls(part, 18, House.WALL, House.CEILING, level ? [] : undefined)) b.box(w.x0 / 100, w.y0 / 100, z + w.z0 / 100, w.x1 / 100, w.y1 / 100, z + w.z1 / 100, KIND.room, color, place);
+  for (const s of level ? House.slabs(q, level, 18) : [{x0: q.x - q.sx / 2 + House.WALL, x1: q.x + q.sx / 2 - House.WALL, y0: q.y - q.sy / 2 + House.WALL, y1: q.y + q.sy / 2 - House.WALL}]) flat(s, z + 0.02, 1, KIND.floor);
+  for (const s of House.slabs(q, level + 1, 18, true)) flat(s, up, -1, KIND.ceiling);
+  if (level + 1 >= q.floors) return;
+  const s = House.space(House.stairs(q, level)), [x0, x1, y0, y1] = [s.x0 / 100, s.x1 / 100, s.y0 / 100, s.y1 / 100];
+  b.quad([[x0, y0, up], [x1, y0, up], [x1, y0, next], [x0, y0, next]], [0, 1, 0], KIND.ceiling, color, place);
+  b.quad([[x0, y1, up], [x1, y1, up], [x1, y1, next], [x0, y1, next]], [0, -1, 0], KIND.ceiling, color, place);
+  b.quad([[x0, y0, up], [x0, y1, up], [x0, y1, next], [x0, y0, next]], [1, 0, 0], KIND.ceiling, color, place);
+  b.quad([[x1, y0, up], [x1, y1, up], [x1, y1, next], [x1, y0, next]], [-1, 0, 0], KIND.ceiling, color, place);
+}
+/** What stands on it, and its lamps. The colour of cloth and labels is another in every house. */
+function furnish(h, level, inside) {
+  const out = [], part = House.partOf(h.plan, level), z = floorAt(level), lamp = z + House.CEILING / 100, tone = [[0.9, 0.35, 0.25], [0.35, 0.6, 0.75], [0.85, 0.65, 0.3], [0.45, 0.6, 0.4], [0.75, 0.72, 0.66], [0.5, 0.4, 0.6]][(h.n + (level < ALWAYS ? 0 : level)) % 6];
+  for (const p of inside) if (p.what !== House.STAIRS || p.from === level) out.push({name: House.THINGS[p.what], row: made(frame(p.x / 100, p.y / 100, z + 0.02, p.turn * Math.PI / 2, 1), tone), x: p.x / 100, y: p.y / 100, z: z + 1, reach: 38, r: p.what === House.STAIRS ? 4.5 : 1.6, room: h, floor: level});
+  for (const a of [-1, 1]) for (const b of [-1, 1]) {
+    const x = h.x + a * (part.sx / 200 - 0.3) / 2, y = h.y + b * (part.sy / 200 - 0.3) / 2;
+    out.push({name: 'ceilinglamp', row: made(frame(x, y, lamp, 0, 1)), x, y, z: lamp, reach: REACH.ceilinglamp[0], r: REACH.ceilinglamp[1], room: h, floor: level});
+  }
+  return out;
+}
 
 export class Renderer {
   constructor(canvas) {
@@ -369,16 +394,7 @@ export class Renderer {
       for (const [x, y, size, way] of r.units) item('unit', x, y, r.z + 0.5, way * Math.PI / 2, size);
       if (r.tank) item('tank', ...r.tank, r.z + 0.5, 0.3, 0.85);
     }
-    // What stands in the houses. The colour of cloth and labels is another in every house.
-    for (const h of plan.houses) {
-      const tone = [[0.9, 0.35, 0.25], [0.35, 0.6, 0.75], [0.85, 0.65, 0.3], [0.45, 0.6, 0.4], [0.75, 0.72, 0.66], [0.5, 0.4, 0.6]][h.n % 6];
-      for (const [list, floor, lift] of [[h.inside, 0, C.KERB], [h.above.slice(1), 1, UPSTAIRS]])
-        for (const p of list) out.push({name: House.THINGS[p.what], row: made(frame(p.x / 100, p.y / 100, lift + 0.02, p.turn * Math.PI / 2, 1), tone), x: p.x / 100, y: p.y / 100, z: lift + 1, reach: 38, r: p.what === House.STAIRS ? 4.5 : 1.6, room: h, floor});
-      for (const lift of [C.KERB, UPSTAIRS]) for (const a of [-1, 1]) for (const b of [-1, 1]) {
-        item('ceilinglamp', h.x + a * (h.sx / 2 - 0.3) / 2, h.y + b * (h.sy / 2 - 0.3) / 2, lift + House.CEILING / 100, 0);
-        if (lift === UPSTAIRS) Object.assign(out[out.length - 1], {room: h, floor: 1});
-      }
-    }
+    for (const h of plan.houses) for (const [level, inside] of [h.inside, h.above].entries()) out.push(...furnish(h, level, inside));
     for (const t of plan.trees) out.push(this.tree(t));
     return out;
   }
@@ -411,7 +427,6 @@ export class Renderer {
     flat(A.x0, -A.y, 0, A.y, 0, KIND.apron);
     flat(A.x0, A.y, 0, side, 0, KIND.grass); flat(A.x0, -side, 0, -A.y, 0, KIND.grass);
     flat(0, half, north, side, 0, KIND.grass); flat(0, -side, north, -half, 0, KIND.grass); flat(far, -half, north, half, 0, KIND.grass);
-    const b1 = (q, z, color, name) => b.box(q.x0 / 100, q.y0 / 100, z + q.z0 / 100, q.x1 / 100, q.y1 / 100, z + q.z1 / 100, KIND.room, color, name);
     // The city: streets, and the blocks a kerb higher.
     const south = C.CX - C.EDGE, top = C.CX + C.EDGE;
     flat(south, -C.EDGE, top, C.EDGE, 0, KIND.street, 'streets');
@@ -419,25 +434,10 @@ export class Renderer {
       const x = C.nodeX(C.node(i, j)) + C.ROAD / 2, y = C.nodeY(C.node(i, j)) + C.ROAD / 2, w = C.PITCH - C.ROAD;
       b.box(x, y, 0, x + w, y + w, C.KERB, KIND.block, [C.isPark(i, j) ? 255 : 0, 0, 0, 0], `b${i >> 1},${j >> 1}`);
     }
-    // The two open floors of the houses.
+    // The first two floors of all houses. Those above are made around the player.
     for (const h of C.cityPlan().houses) {
-      const q = h.plan, color = [h.kind, 0, 0, 0], name = 'house' + h.n, w = House.WALL / 100, z = C.KERB, up = z + House.CEILING / 100, x0 = h.x - h.sx / 2, x1 = h.x + h.sx / 2, y0 = h.y - h.sy / 2, y1 = h.y + h.sy / 2;
-      for (const b of House.walls(q, 18, House.WALL, House.CEILING)) b1(b, z, color, name);
-      const above = House.STOREY / 100, last = up + above;
-      for (const b of House.walls(q, 18, House.WALL, House.CEILING, [])) b1(b, z + above, color, name);
-      b.quad([[x0 + w, y0 + w, z + 0.02], [x1 - w, y0 + w, z + 0.02], [x1 - w, y1 - w, z + 0.02], [x0 + w, y1 - w, z + 0.02]], [0, 0, 1], KIND.floor, color, name);
-      b.quad([[x0 + w / 2, y0 + w / 2, last], [x1 - w / 2, y0 + w / 2, last], [x1 - w / 2, y1 - w / 2, last], [x0 + w / 2, y1 - w / 2, last]], [0, 0, -1], KIND.ceiling, color, name);
-      // The floor between them has an opening above the stairs.
-      for (const s of House.slabs(q, 18)) {
-        const [a0, a1, b0, b1_] = [s.x0 / 100, s.x1 / 100, s.y0 / 100, s.y1 / 100], top = z + above + 0.02;
-        b.quad([[a0, b0, top], [a1, b0, top], [a1, b1_, top], [a0, b1_, top]], [0, 0, 1], KIND.floor, color, name);
-        b.quad([[a0, b0, up], [a1, b0, up], [a1, b1_, up], [a0, b1_, up]], [0, 0, -1], KIND.ceiling, color, name);
-      }
-      const s = House.space(h.stairs), [a0, a1, b0, b1_] = [s.x0 / 100, s.x1 / 100, s.y0 / 100, s.y1 / 100], top = z + above + 0.02;
-      b.quad([[a0, b0, up], [a1, b0, up], [a1, b0, top], [a0, b0, top]], [0, 1, 0], KIND.ceiling, color, name);
-      b.quad([[a0, b1_, up], [a1, b1_, up], [a1, b1_, top], [a0, b1_, top]], [0, -1, 0], KIND.ceiling, color, name);
-      b.quad([[a0, b0, up], [a0, b1_, up], [a0, b1_, top], [a0, b0, top]], [1, 0, 0], KIND.ceiling, color, name);
-      b.quad([[a1, b0, up], [a1, b1_, up], [a1, b1_, top], [a1, b0, top]], [-1, 0, 0], KIND.ceiling, color, name);
+      const name = 'house' + h.n;
+      for (let level = 0; level < ALWAYS; ++level) storey(b, h, level, name);
       Object.assign(b.chunks.get(name), {house: h});
     }
     flat(south, C.EDGE, top, side, 0, KIND.grass); flat(south, -side, top, -C.EDGE, 0, KIND.grass);
@@ -449,36 +449,23 @@ export class Renderer {
     flat(-2600, -2200, shore + 2, 2200, -0.45, KIND.sea, 'sea');
     flat(north, -1700, north + 1500, 1700, -0.08, KIND.land, 'land'); flat(south - 11, side, north, 1700, -0.08, KIND.land, 'land'); flat(south - 11, -1700, north, -side, -0.08, KIND.land, 'land');
 
-    if (this.world) { gl.deleteVertexArray(this.world.vao); this.world.buffers.forEach(x => gl.deleteBuffer(x)); }
-    const vao = gl.createVertexArray(), buffers = [0, 1, 2].map(() => gl.createBuffer()), chunks = [...b.chunks.values()];
-    let quads = 0;
-    for (const c of chunks) { c.first = quads * 6; c.count = c.pos.length / 2; quads += c.pos.length / 12; }
-    const pos = new Float32Array(quads * 12), more = new Uint8Array(quads * 32), idx = new Uint32Array(quads * 6);
-    let at = 0;
-    for (const c of chunks) { pos.set(c.pos, at * 12); more.set(c.more.map(v => v & 255), at * 32); at += c.pos.length / 12; c.pos = c.more = null; }
-    for (let q = 0; q < quads; ++q) idx.set([q * 4, q * 4 + 1, q * 4 + 2, q * 4, q * 4 + 2, q * 4 + 3], q * 6);
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffers[0]); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffers[1]); gl.bufferData(gl.ARRAY_BUFFER, more, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.BYTE, false, 8, 0);
-    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 8, 4);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers[2]); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
-    gl.bindVertexArray(null);
-    this.world = {vao, buffers, chunks};
+    this.world = this.solid(b, this.world);
 
     // Houses of the city, then a ring of villages and towers in the haze.
     const houses = [], r = new Rng(77), rand = (a, z) => a + (z - a) * r.unit(), put1 = (x, y, z, h, sx, sy, style, seed, color, share, low = [-1, -1, 0], high = [1, 1, 1]) => houses.push(x, y, z, h, sx, sy, style, seed, ...color, share, ...low, 0, ...high, 0);
     for (const h of C.cityPlan().buildings) {
-      const part = (low, high) => put1(h.x, h.y, h.z, h.h, h.sx, h.sy, h.style, h.seed, h.color, h.lit, low, high), up = 2 * C.FLOOR / h.h;
-      if (!h.house) { part(); continue; }
-      // Two floors are hollow: only their walls, with holes for the doors. They look as if the house were whole.
-      part([-1, -1, up], [1, 1, 1]);
-      const q = h.house.plan;
-      for (const [list, lift] of [[House.walls(q, 0, 18, House.STOREY), 0], [House.walls(q, 0, 18, House.STOREY, []), House.STOREY]])
-        for (const b of list) part([(b.x0 - q.x) / q.sx * 2, (b.y0 - q.y) / q.sy * 2, (b.z0 + lift) / 100 / h.h], [(b.x1 - q.x) / q.sx * 2, (b.y1 - q.y) / q.sy * 2, (b.z1 + lift) / 100 / h.h]);
+      const part = (low, high) => put1(h.x, h.y, h.z, h.h, h.sx, h.sy, h.style, h.seed, h.color, h.lit, low, high);
+      // They are hollow, only walls with holes for the doors, but look as if they were whole.
+      const q = h.house.plan, lift = h.z - C.KERB;
+      for (const b of [...(h.top ? [] : House.walls(q, 0, 18, House.STOREY)), ...House.shell(q, 18, h.top)])
+        part([(b.x0 - q.x) / h.sx / 50, (b.y0 - q.y) / h.sy / 50, (b.z0 / 100 - lift) / h.h], [(b.x1 - q.x) / h.sx / 50, (b.y1 - q.y) / h.sy / 50, (b.z1 / 100 - lift) / h.h]);
     }
-    for (const f of C.cityPlan().roofs) put1(f.x, f.y, f.z - 0.12, 0.62, f.sx + 0.34, f.sy + 0.34, 4, 0, [0.30, 0.29, 0.27], 0);
+    for (const f of C.cityPlan().roofs) {
+      const plate = (x0, x1, y0, y1) => put1((x0 + x1) / 2, (y0 + y1) / 2, f.z - 0.12, 0.62, x1 - x0, y1 - y0, 4, 0, [0.30, 0.29, 0.27], 0), X = f.sx / 2 + 0.17, Y = f.sy / 2 + 0.17;
+      if (!f.ring) { plate(f.x - X, f.x + X, f.y - Y, f.y + Y); continue; }
+      const u = f.ring[0] / 2 - 0.05, v = f.ring[1] / 2 - 0.05; // the tower goes on in the middle
+      plate(f.x - X, f.x - u, f.y - Y, f.y + Y); plate(f.x + u, f.x + X, f.y - Y, f.y + Y); plate(f.x - u, f.x + u, f.y - Y, f.y - v); plate(f.x - u, f.x + u, f.y + v, f.y + Y);
+    }
     const close = houses.length / 20, woods = [];
     const free = (x, y, m) => x > north + m || Math.abs(y) > side + m;
     for (let k = 0; k < 260; ++k) {
@@ -503,6 +490,38 @@ export class Renderer {
     for (let y = -side + 1; y < side; y += 2.9) hedges.push(hedge(north - 0.6, y, 0));
     this.items = [...this.fixed, ...hedges, ...game.walls.trees.map(t => this.tree(t)), ...woods.map(t => this.tree(t))];
     this.farPlace = null;
+  }
+
+  /** Puts what a builder has made on the graphics card, in place of what was there before. */
+  solid(b, old) {
+    const gl = this.gl;
+    if (old) { gl.deleteVertexArray(old.vao); old.buffers.forEach(x => gl.deleteBuffer(x)); }
+    const vao = gl.createVertexArray(), buffers = [0, 1, 2].map(() => gl.createBuffer()), chunks = [...b.chunks.values()];
+    let quads = 0;
+    for (const c of chunks) { c.first = quads * 6; c.count = c.pos.length / 2; quads += c.pos.length / 12; }
+    const pos = new Float32Array(quads * 12), more = new Uint8Array(quads * 32), idx = new Uint32Array(quads * 6);
+    let at = 0;
+    for (const c of chunks) { pos.set(c.pos, at * 12); more.set(c.more.map(v => v & 255), at * 32); at += c.pos.length / 12; c.pos = c.more = null; }
+    for (let q = 0; q < quads; ++q) idx.set([q * 4, q * 4 + 1, q * 4 + 2, q * 4, q * 4 + 2, q * 4 + 3], q * 6);
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers[0]); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers[1]); gl.bufferData(gl.ARRAY_BUFFER, more, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.BYTE, false, 8, 0);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 8, 4);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers[2]); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    return {vao, buffers, chunks};
+  }
+  /** The upper floors around the player, as indoors.mjs has built them. */
+  climb(game) {
+    const built = game.indoors.built;
+    if (this.upper && this.upper.built === built) return;
+    if (this.upper && this.upper.world && !built) { this.gl.deleteVertexArray(this.upper.world.vao); this.upper.world.buffers.forEach(x => this.gl.deleteBuffer(x)); }
+    if (!built) { this.upper = {built, world: null, items: []}; return; }
+    const b = new Builder(), items = [];
+    for (let k = built.from; k <= built.to; ++k) { storey(b, built.house, k, 'floor' + k); items.push(...furnish(built.house, k, homeOf(built.house).on(k).inside)); }
+    this.upper = {built, world: this.solid(b, this.upper && this.upper.world), items};
   }
 
   // ---- effects ---------------------------------------------------------------------------------
@@ -661,10 +680,11 @@ export class Renderer {
       return true;
     };
     const inReach = c => !c.house || (Math.abs(c.house.x - eye[0]) < 70 && Math.abs(c.house.y - eye[1]) < 70);
-    const drawWorld = test => {
-      gl.bindVertexArray(this.world.vao);
-      for (const c of this.world.chunks) if (inReach(c) && test(c)) gl.drawElements(gl.TRIANGLES, c.count, gl.UNSIGNED_INT, c.first * 4);
+    const drawWorld = (test, world = this.world) => {
+      gl.bindVertexArray(world.vao);
+      for (const c of world.chunks) if (inReach(c) && test(c)) gl.drawElements(gl.TRIANGLES, c.count, gl.UNSIGNED_INT, c.first * 4);
     };
+    this.climb(game);
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
@@ -715,7 +735,15 @@ export class Renderer {
     this.bind(1, this.noise);
     this.bind(2, this.mazeTexture);
     if (this.dressed) { this.bind(7, this.pictures[0]); this.bind(8, this.pictures[1]); }
-    const rooms = (game.indoors.close || []).map(h => [Math.hypot(Math.max(0, Math.abs(h.x - eye[0]) - h.sx / 2), Math.max(0, Math.abs(h.y - eye[1]) - h.sy / 2)), h]).sort((a, b) => a[0] - b[0]).slice(0, 4).map(a => a[1]);
+    const rooms = (game.indoors.close || []).map(h => [Math.hypot(Math.max(0, Math.abs(h.x - eye[0]) - h.sx / 2), Math.max(0, Math.abs(h.y - eye[1]) - h.sy / 2)), h]).sort((a, b) => a[0] - b[0]).slice(0, 4).flatMap(([, h]) => {
+      // {middle, half size, the heights it reaches from and to, light}; a tower is narrower from the step on, that part counts for who is up there.
+      const all = [], low = House.lowFloors(h.plan.floors), tall = low < h.plan.floors, light = ROOM_LIGHT[h.kind].map(v => v * (game.zombies ? 0.62 : 1));
+      for (const top of tall && Math.abs(h.x - eye[0]) < h.sx / 2 && Math.abs(h.y - eye[1]) < h.sy / 2 && eye[2] > floorAt(low - 2) ? [true, false] : [false]) {
+        const part = House.partOf(h.plan, top ? low : 0);
+        all.push({place: [h.x, h.y, part.sx / 200 - 0.3, part.sy / 200 - 0.3], span: [top ? floorAt(low) - 0.1 : -1, floorAt(top ? h.plan.floors : low) - (tall && !top ? 0.1 : 0.2)], light});
+      }
+      return all;
+    });
     const time = game.real, places = new Float32Array(24), colors = new Float32Array(18);
     lamps.slice(0, 6).forEach((l, k) => { places.set([l.x, l.y, l.z, l.reach], k * 4); colors.set(l.color, k * 3); });
     for (const {p: program, u} of this.lit) {
@@ -729,7 +757,7 @@ export class Renderer {
       if (u.uLampCount) gl.uniform1i(u.uLampCount, Math.min(6, lamps.length));
       if (u.uLamps) gl.uniform4fv(u.uLamps, places);
       if (u.uLampColors) gl.uniform3fv(u.uLampColors, colors);
-      if (u.uRoomCount) { gl.uniform1i(u.uRoomCount, rooms.length); if (rooms.length) { gl.uniform4fv(u.uRooms, rooms.flatMap(h => [h.x, h.y, h.sx / 2 - 0.3, h.sy / 2 - 0.3])); gl.uniform3fv(u.uRoomLights, rooms.flatMap(h => ROOM_LIGHT[h.kind].map(v => v * (game.zombies ? 0.62 : 1)))); } }
+      if (u.uRoomCount) { gl.uniform1i(u.uRoomCount, rooms.length); if (rooms.length) { gl.uniform4fv(u.uRooms, rooms.flatMap(q => q.place)); gl.uniform2fv(u.uRoomSpans, rooms.flatMap(q => q.span)); gl.uniform3fv(u.uRoomLights, rooms.flatMap(q => q.light)); } }
       if (u.uNight) gl.uniform1f(u.uNight, game.zombies ? 1 : 0);
       if (u.uTrim) gl.uniform1f(u.uTrim, 1);
       if (u.uPicture) gl.uniform1f(u.uPicture, this.dressed);
@@ -749,7 +777,9 @@ export class Renderer {
     gl.useProgram(this.programs.house.p);
     this.drawHouses();
     gl.useProgram(this.programs.world.p);
-    drawWorld(c => visible(c, eye, cam.forward, cam.right, cam.up, lx, ly, false));
+    const seen = c => visible(c, eye, cam.forward, cam.right, cam.up, lx, ly, false);
+    drawWorld(seen);
+    if (this.upper.world) drawWorld(seen, this.upper.world);
     this.drawPanels();
 
     // The sky only where nothing else is.
@@ -856,10 +886,10 @@ export class Renderer {
     };
 
     // What stands in the city.
-    const k = this.low ? 0.6 : 1, deep = eye[0] > 40 && eye[2] < 5, home = game.indoors.at(eye[0], eye[1]), aloft = eye[2] > UPSTAIRS && home;
-    for (const i of this.items) {
+    const k = this.low ? 0.6 : 1, deep = eye[0] > 40 && eye[2] < 5, home = game.indoors.at(eye[0], eye[1]), level = home ? Math.max(0, Math.floor((eye[2] - C.KERB) / C.FLOOR)) : 0;
+    for (const list of [this.items, this.upper.items]) for (const i of list) {
       if (deep && i.x < -20 && !i.tree) continue;
-      if (i.room && i.room !== home && (i.floor || aloft)) continue; // the upper floor is only seen from inside
+      if (i.room && (i.room === home ? Math.abs(i.floor - level) > 2 : i.floor || level)) continue; // the upper floors are only seen from inside
       const d = shown(i.x, i.y, i.z, i.r, i.reach * k);
       if (!d || (i.tree && d < i.r * 0.75 && eye[2] > i.r * 0.35)) continue; // not from inside the leaves
       if (i.light) i.row[15] = C.signal(i.light.node, i.light.dir, time);

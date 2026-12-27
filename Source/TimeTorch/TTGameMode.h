@@ -40,7 +40,7 @@ public:
 	UPROPERTY(Transient)
 	TObjectPtr<ATTCityGenerator> City;
 
-	/** Doors and things on the ground floors. */
+	/** Doors, upper floors and things in the houses. */
 	UPROPERTY(Transient)
 	TObjectPtr<ATTHouses> Houses;
 

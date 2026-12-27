@@ -55,6 +55,12 @@ export class Walls {
       if (this.grid[k] === NONE) this.grid[k] = [b]; else this.grid[k].push(b);
     }
   }
+  /** Takes solids away again. */
+  remove(list) {
+    const gone = new Set(list), cells = new Set();
+    for (const b of list) for (let i = this.ci(b.x0 - 0.6); i <= this.ci(b.x1 + 0.6); ++i) for (let j = this.cj(b.y0 - 0.6); j <= this.cj(b.y1 + 0.6); ++j) cells.add(i * this.ny + j);
+    for (const k of cells) this.grid[k] = this.grid[k].filter(b => !gone.has(b));
+  }
   ci(x) { return clamp(Math.floor((x - X0) / CELL), 0, this.nx - 1); }
   cj(y) { return clamp(Math.floor((y - Y0) / CELL), 0, this.ny - 1); }
   near(x, y) { return this.grid[this.ci(x) * this.ny + this.cj(y)]; }

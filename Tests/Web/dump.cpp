@@ -481,26 +481,43 @@ int main(int Argc, char** Argv)
 				Houses.Add(R.Next(R.Lie[S], From));
 				Houses.Add(R.Next(R.Open[S % R.Open.size()].Inside(), R.Lie[S]));
 			}
-			// Upstairs: stairs, furniture, places, and the ways from every fifth of the house to every other one on both floors.
+			// Every floor above: stairs, furniture, places and what lies there, floors and ceilings, the front.
 			TTHouse::Home Home(H);
-			for (const TTHouse::Piece& P : Home.High.Inside) { Houses.Add((uint32_t)P.What); Houses.Add((uint32_t)P.Turn); Houses.Add(P.At); }
-			for (const std::vector<TTHouse::Box>& List : {Home.Up.Rails(), TTHouse::Slabs(H)})
-				for (const TTHouse::Box& B : List) { Houses.Add(City::Vec2(B.X0, B.Y0)); Houses.Add(City::Vec2(B.X1, B.Y1)); Houses.Add((uint32_t)B.Z0); Houses.Add((uint32_t)B.Z1); }
-			for (int S = 0; S < (int)Home.High.Lie.size(); ++S)
+			const auto Boxes = [&](const std::vector<TTHouse::Box>& All)
 			{
-				Houses.Add(Home.High.Lie[S]);
-				const TTHouse::Loot L = TTHouse::LootAt(H, TTHouse::Spots + S, I, J % 4 > 0, J % 4 > 2, J * 5);
-				Houses.Add((uint32_t)L.What);
-				Houses.Add((uint32_t)L.Amount);
+				for (const TTHouse::Box& B : All) { Houses.Add(City::Vec2(B.X0, B.Y0)); Houses.Add(City::Vec2(B.X1, B.Y1)); Houses.Add((uint32_t)B.Z0); Houses.Add((uint32_t)B.Z1); }
+			};
+			for (int Level = 1; Level < H.Floors; ++Level)
+			{
+				const std::vector<TTHouse::Piece> Inside = TTHouse::Furniture(H, Level);
+				for (const TTHouse::Piece& P : Inside) { Houses.Add((uint32_t)P.What); Houses.Add((uint32_t)P.Turn); Houses.Add(P.At); }
+				Houses.Add((uint32_t)TTHouse::LookOf(H, Level));
+				Boxes(TTHouse::StairsOf(H, Level - 1).Rails());
+				Boxes(TTHouse::Slabs(H, Level, 18.0));
+				const std::vector<City::Vec2> Lie = TTHouse::SpotsOf(H, Inside, Level);
+				for (int S = 0; S < (int)Lie.size(); ++S)
+				{
+					Houses.Add(Lie[S]);
+					const TTHouse::Loot L = TTHouse::LootAt(H, TTHouse::FirstSpot(Level) + S, I, J % 4 > 0, J % 4 > 2, J * 5);
+					Houses.Add((uint32_t)L.What);
+					Houses.Add((uint32_t)L.Amount);
+				}
 			}
+			const int Low = TTHouse::LowFloors(H.Floors);
+			Boxes(TTHouse::Slabs(H, Low, 18.0, true));
+			Boxes(TTHouse::Slabs(H, H.Floors, 18.0));
+			Boxes(TTHouse::Shell(H, 18.0));
+			if (Low < H.Floors) Boxes(TTHouse::Shell(H, 18.0, true));
 			const TTHouse::Post Post = TTHouse::KeeperAt(H);
 			Houses.Add(Post.At);
 			Houses.Add(Post.Front);
-			for (int A = 0; A < 25; ++A)
+			// The ways between the first two floors, and between any two.
+			for (int A = 0; A < 32; ++A)
 			{
 				auto Place = [&](int K) { return H.At + City::Vec2((K % 5 - 2) * H.SizeX * 0.23, (K / 5 - 2) * H.SizeY * 0.23); };
-				const City::Vec2 From = Place(A), To = Place((A * 7 + I) % 25);
-				const double Z = A % 2 ? 340.0 : 0.0, ToZ = (A / 2) % 2 ? 340.0 : 0.0;
+				const City::Vec2 From = Place(A % 25), To = Place((A * 7 + I) % 25);
+				const int Here = A < 25 ? A % 2 : (A * 5 + J) % H.Floors, There = A < 25 ? (A / 2) % 2 : (A * 11 + I) % H.Floors;
+				const double Z = Here * 340.0, ToZ = There * 340.0 + (A % 3 == 2 ? 150.0 : 0.0);
 				Houses.Add(Home.Next(From, Z, To, ToZ));
 				Houses.Add((uint32_t)std::floor(Home.Floor(From, Z) + 0.5));
 			}
@@ -548,7 +565,7 @@ int main(int Argc, char** Argv)
 	for (int V = -25; V < 60; ++V) Folk.Add((uint32_t)TTFolk::RoleOf(V));
 	for (int K = 0; K < TTHouse::Kinds; ++K)
 	{
-		for (int Level = 0; Level < 2; ++Level) Folk.Add((uint32_t)TTFolk::Guests((TTHouse::Kind)K, Level));
+		for (int Level = 0; Level < 12; ++Level) Folk.Add((uint32_t)TTFolk::Guests((TTHouse::Kind)K, Level));
 		for (int V = -4; V < 9; ++V) Folk.Add((uint32_t)TTFolk::GuestOf((TTHouse::Kind)K, V));
 	}
 	for (int I = 0; I < TTLogic::Blocks; ++I)

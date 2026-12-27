@@ -16,6 +16,7 @@
 #include "TTCityGenerator.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
+#include "TTHouses.h"
 #include "TTHeistQuest.h"
 #include "TTRobber.h"
 #include "TTMazeMission.h"
@@ -350,7 +351,14 @@ void ATTHUD::DrawVitals(const ATTGameMode* GM, const ATTPlayerCharacter* Player,
 	const float Health = Player->GetMaxHealth() > 0.f ? Player->GetHealth() / Player->GetMaxHealth() : 0.f;
 	Bar(X, Y, W, H, Health, Health < 0.35f ? FLinearColor(0.95f, 0.28f, 0.15f) : Pale);
 
-	if (GM->Story->IsRoyale() && !TTRoyale::bTorchBurns)
+	const bool bMatch = GM->Story->IsRoyale() && !TTRoyale::bTorchBurns;
+	// Up in a house: on which floor. It stands above the money, where no subtitle comes.
+	const int32 House = GM->Houses && !Player->IsInVehicle() ? GM->Houses->At(Player->GetActorLocation()) : INDEX_NONE, Level = House == INDEX_NONE ? 0 : GM->Houses->LevelAt(House, Player->GetActorLocation());
+	if (Level > 0)
+	{
+		Label(FString::Printf(TEXT("FLOOR %d OF %d"), Level + 1, GM->Houses->GetHouse(House).Floors), X, Y - (bMatch ? 30.f : 58.f) * UIScale, 18.f, Pale, true);
+	}
+	if (bMatch)
 	{
 		return;
 	}

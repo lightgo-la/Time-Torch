@@ -21,6 +21,8 @@ namespace
 	constexpr double PutWithin = 4500.0, TakeBeyond = 6200.0;
 	/** Doors open for whoever is this close. */
 	constexpr double DoorReach = 260.0;
+	/** So many floors are built in one picture; things lie so many floors above and below the player. */
+	constexpr int32 FloorsAtOnce = 2, ThingsNear = 1;
 
 	int32 BlockAt(double X, double Y)
 	{
@@ -59,6 +61,10 @@ void ATTHouses::Begin(ATTCityGenerator* InCity)
 		S.H = All[K];
 		S.Doors = TTHouse::Doors(S.H);
 		S.Round = FMath::RandRange(0, 999);
+		S.Taken.assign(TTHouse::SpotsIn(S.H), 0);
+		S.Put = S.Taken;
+		S.Things.resize(S.Taken.size());
+		S.Floors.assign(FMath::Max(1, S.H.Floors), 0);
 		S.Leaf = Leaves->GetInstanceCount();
 		for (int32 D = 0; D < static_cast<int32>(S.Doors.size()) * 2; ++D)
 		{
@@ -139,10 +145,89 @@ FVector ATTHouses::Way(const FVector& From, const FVector& To)
 	return TT::ToVector(Aim, To.Z);
 }
 
+int32 ATTHouses::LevelAt(int32 House, const FVector& Where) const
+{
+	return FMath::Clamp(FMath::FloorToInt32(AboveGround(Where.Z) / TTHouse::Storey + 0.5), 0, FMath::Max(1, States[House].H.Floors) - 1);
+}
+
+int32 ATTHouses::GetFloorsBuilt(int32 House) const
+{
+	for (const FOpen& O : OpenNow)
+	{
+		if (O.House == House)
+		{
+			return O.Built;
+		}
+	}
+	return FMath::Min(ATTCityGenerator::AlwaysBuilt, States[House].H.Floors);
+}
+
+void ATTHouses::SendDown(int32 House) const
+{
+	const TTHouse::Flight Up = TTHouse::StairsOf(States[House].H);
+	for (TActorIterator<ATTHumanBase> It(GetWorld()); It; ++It)
+	{
+		if (!It->IsPlayerControlled() && At(It->GetActorLocation()) == House && LevelAt(House, It->GetActorLocation()) >= ATTCityGenerator::AlwaysBuilt)
+		{
+			It->SetActorLocation(TT::ToVector(Up.Foot(), ATTCityGenerator::RoomFloor + 98.0), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+	}
+}
+
+void ATTHouses::BuildFloors(int32 Inside)
+{
+	if (Inside == INDEX_NONE || States[Inside].H.Floors <= ATTCityGenerator::AlwaysBuilt)
+	{
+		return;
+	}
+	static_assert(UE_ARRAY_COUNT(OpenNow) == ATTCityGenerator::OpenHouses);
+	int32 Slot = INDEX_NONE;
+	for (int32 K = 0; K < ATTCityGenerator::OpenHouses; ++K)
+	{
+		if (OpenNow[K].House == Inside)
+		{
+			Slot = K;
+		}
+	}
+	if (Slot == INDEX_NONE)
+	{
+		// In place of the one where the player was last the longest time ago.
+		Slot = 0;
+		for (int32 K = 1; K < ATTCityGenerator::OpenHouses; ++K)
+		{
+			if (OpenNow[K].Used < OpenNow[Slot].Used)
+			{
+				Slot = K;
+			}
+		}
+		if (OpenNow[Slot].House != INDEX_NONE)
+		{
+			SendDown(OpenNow[Slot].House);
+			City->ClearFloors(Slot);
+		}
+		OpenNow[Slot].House = Inside;
+		OpenNow[Slot].Built = ATTCityGenerator::AlwaysBuilt;
+	}
+	FOpen& O = OpenNow[Slot];
+	O.Used = FPlatformTime::Seconds();
+	for (int32 K = 0; K < FloorsAtOnce && O.Built < States[Inside].H.Floors; ++K)
+	{
+		City->BuildFloor(Slot, Inside, O.Built++);
+	}
+}
+
+void ATTHouses::Open(int32 House)
+{
+	while (GetFloorsBuilt(House) < States[House].H.Floors)
+	{
+		BuildFloors(House);
+	}
+}
+
 double ATTHouses::EyeShare(const FVector& Where, const FVector& Eye) const
 {
 	const int32 Here = At(Where), House = Here != INDEX_NONE ? Here : At(Eye, 20.0);
-	return House == INDEX_NONE ? 1.0 : TTHouse::EyeShare(States[House].H, TT::ToVec2(Where), TT::ToVec2(Eye));
+	return House == INDEX_NONE ? 1.0 : TTHouse::EyeShare(TTHouse::PartOf(States[House].H, LevelAt(House, Where)), TT::ToVec2(Where), TT::ToVec2(Eye));
 }
 
 void ATTHouses::HangDoor(const FState& S, int32 Door)
@@ -223,27 +308,39 @@ void ATTHouses::SlideDoors(float DeltaSeconds)
 
 void ATTHouses::NoteTaken(FState& S) const
 {
-	for (int32 K = 0; K < TTHouse::AllSpots; ++K)
+	for (size_t K = 0; K < S.Things.size(); ++K)
 	{
-		if (S.bPut[K] && !S.Things[K].IsValid())
+		if (S.Put[K] && !S.Things[K].IsValid())
 		{
-			S.bTaken[K] = true;
-			S.bPut[K] = false;
+			S.Taken[K] = 1;
+			S.Put[K] = 0;
 		}
 	}
 }
 
-void ATTHouses::Empty(FState& S)
+void ATTHouses::EmptyFloor(FState& S, int32 Level)
 {
-	NoteTaken(S);
-	for (int32 K = 0; K < TTHouse::AllSpots; ++K)
+	for (int32 K = TTHouse::FirstSpot(Level); K < TTHouse::FirstSpot(Level + 1); ++K)
 	{
 		if (ATTPickup* Thing = S.Things[K].Get())
 		{
 			Thing->Destroy();
 		}
 		S.Things[K] = nullptr;
-		S.bPut[K] = false;
+		S.Put[K] = 0;
+	}
+	S.Floors[Level] = 0;
+}
+
+void ATTHouses::Empty(FState& S)
+{
+	NoteTaken(S);
+	for (int32 Level = 0; Level < static_cast<int32>(S.Floors.size()); ++Level)
+	{
+		if (S.Floors[Level])
+		{
+			EmptyFloor(S, Level);
+		}
 	}
 	S.bFilled = false;
 	S.Left = GetWorld()->GetTimeSeconds();
@@ -257,10 +354,7 @@ void ATTHouses::Clear()
 		{
 			Empty(S);
 		}
-		for (bool& bTaken : S.bTaken)
-		{
-			bTaken = false;
-		}
+		std::fill(S.Taken.begin(), S.Taken.end(), static_cast<uint8>(0));
 		S.Round += 7;
 	}
 	FillTimer = 0.f;
@@ -268,45 +362,48 @@ void ATTHouses::Clear()
 
 void ATTHouses::Fill(FState& S)
 {
-	const ATTGameMode* GM = ATTGameMode::Get(this);
-	const bool bAnyTaken = std::any_of(std::begin(S.bTaken), std::end(S.bTaken), [](bool b) { return b; });
+	const bool bAnyTaken = std::any_of(S.Taken.begin(), S.Taken.end(), [](uint8 b) { return b != 0; });
 	if (bAnyTaken && GetWorld()->GetTimeSeconds() - S.Left > TTHouse::RefillSeconds)
 	{
-		std::fill(std::begin(S.bTaken), std::end(S.bTaken), false);
+		std::fill(S.Taken.begin(), S.Taken.end(), static_cast<uint8>(0));
 		++S.Round;
 	}
 	S.bFilled = true;
-	const TTHouse::Home& Home = HomeOf(static_cast<int32>(&S - States.data()));
-	const bool bArmed = !GM->Story->IsExplorer(), bRoyale = GM->Royale->IsOn();
-	for (int32 K = 0; K < TTHouse::AllSpots; ++K)
+	for (int32 Level = 0; Level < FMath::Min(ATTCityGenerator::AlwaysBuilt, S.H.Floors); ++Level)
 	{
-		const bool bUp = K >= TTHouse::Spots;
-		const std::vector<TTLogic::Vec2>& Lie = bUp ? Home.High.Lie : Home.Low.Lie;
-		const int32 Place = bUp ? K - TTHouse::Spots : K;
-		if (Place >= static_cast<int32>(Lie.size()))
+		FillFloor(S, Level);
+	}
+}
+
+void ATTHouses::FillFloor(FState& S, int32 Level)
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	S.Floors[Level] = 1;
+	const std::vector<TTLogic::Vec2>& Lie = HomeOf(static_cast<int32>(&S - States.data())).On(Level).Lie;
+	const bool bArmed = !GM->Story->IsExplorer(), bRoyale = GM->Royale->IsOn();
+	for (int32 K = TTHouse::FirstSpot(Level); K < TTHouse::FirstSpot(Level + 1); ++K)
+	{
+		const int32 Place = K - TTHouse::FirstSpot(Level);
+		if (Place >= static_cast<int32>(Lie.size()) || S.Taken[K])
 		{
 			continue;
 		}
-		if (S.bTaken[K])
-		{
-			continue;
-		}
-		const TTHouse::Loot L = TTHouse::LootAt(S.H, K, S.Round, bArmed, bRoyale, GM->Story->GetProfile()->Level);
-		const FVector Where = TT::ToVector(Lie[Place], ATTCityGenerator::RoomFloor + 50.0 + (bUp ? TTHouse::Storey : 0.0));
+		const TTHouse::Loot Found = TTHouse::LootAt(S.H, K, S.Round, bArmed, bRoyale, GM->Story->GetProfile()->Level);
+		const FVector Where = TT::ToVector(Lie[Place], ATTCityGenerator::RoomFloor + 50.0 + Level * TTHouse::Storey);
 		ATTPickup* Thing = nullptr;
-		switch (L.What)
+		switch (Found.What)
 		{
 		case TTHouse::Find::Rounds:
-			Thing = ATTPickup::SpawnPickup(GetWorld(), Where, ETTPickupKind::Ammo, L.Gun, L.Amount, 0.f);
+			Thing = ATTPickup::SpawnPickup(GetWorld(), Where, ETTPickupKind::Ammo, Found.Gun, Found.Amount, 0.f);
 			break;
 		case TTHouse::Find::Medkit:
-			Thing = ATTPickup::SpawnPickup(GetWorld(), Where, ETTPickupKind::Health, L.Gun, L.Amount, 0.f);
+			Thing = ATTPickup::SpawnPickup(GetWorld(), Where, ETTPickupKind::Health, Found.Gun, Found.Amount, 0.f);
 			break;
 		case TTHouse::Find::Clothes:
 			Thing = ATTPickup::SpawnClothes(GetWorld(), Where, GM->Story->ChooseItem(), 0.f);
 			break;
 		case TTHouse::Find::Cash:
-			Thing = ATTPickup::SpawnPickup(GetWorld(), Where, ETTPickupKind::Cash, L.Gun, L.Amount, 0.f);
+			Thing = ATTPickup::SpawnPickup(GetWorld(), Where, ETTPickupKind::Cash, Found.Gun, Found.Amount, 0.f);
 			break;
 		default:
 			break;
@@ -315,7 +412,7 @@ void ATTHouses::Fill(FState& S)
 		{
 			Thing->LiesIndoors();
 			S.Things[K] = Thing;
-			S.bPut[K] = true;
+			S.Put[K] = 1;
 		}
 	}
 }
@@ -342,6 +439,9 @@ void ATTHouses::Tick(float DeltaSeconds)
 		return;
 	}
 	SlideDoors(DeltaSeconds);
+	const FVector Here = Pawn->GetActorLocation();
+	const int32 Inside = At(Here);
+	BuildFloors(Inside);
 	if ((FillTimer -= DeltaSeconds) > 0.f)
 	{
 		return;
@@ -354,7 +454,6 @@ void ATTHouses::Tick(float DeltaSeconds)
 		Clear();
 	}
 	City->SetRoomLight(GM->Story->IsZombies() ? 0.62f : 1.f);
-	const FVector Here = Pawn->GetActorLocation();
 	for (FState& S : States)
 	{
 		const double Away = FVector::Dist2D(Here, TT::ToVector(S.H.At));
@@ -364,6 +463,22 @@ void ATTHouses::Tick(float DeltaSeconds)
 			if (Away > TakeBeyond)
 			{
 				Empty(S);
+				continue;
+			}
+			// Higher up things lie only around the player.
+			const bool bIn = Inside != INDEX_NONE && &S == &States[Inside];
+			const int32 Mine = bIn ? LevelAt(Inside, Here) : 0;
+			for (int32 Level = ATTCityGenerator::AlwaysBuilt; Level < S.H.Floors; ++Level)
+			{
+				const int32 Off = bIn ? FMath::Abs(Level - Mine) : MAX_int32;
+				if (!S.Floors[Level] && Off <= ThingsNear)
+				{
+					FillFloor(S, Level);
+				}
+				else if (S.Floors[Level] && Off > ThingsNear + 1)
+				{
+					EmptyFloor(S, Level);
+				}
 			}
 		}
 		else if (Away < PutWithin)

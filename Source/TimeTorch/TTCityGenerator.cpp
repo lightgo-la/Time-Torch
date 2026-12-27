@@ -25,6 +25,14 @@ namespace
 
 	/** Of the walls of a ground floor (TTHouse::Wall) this much is the front, the rest is the wall of the room. */
 	constexpr double OuterWall = 18.0;
+	/** The front of a house: the walls of its ground floor with holes for the doors, those above it, and the roof. */
+	std::vector<TTHouse::Box> ShellOf(const TTHouse::House& H)
+	{
+		std::vector<TTHouse::Box> All = TTHouse::Walls(H, 0.0, OuterWall, TTHouse::Storey);
+		const std::vector<TTHouse::Box> Above = TTHouse::Shell(H, OuterWall);
+		All.insert(All.end(), Above.begin(), Above.end());
+		return All;
+	}
 	/** Default of the parameter Light of M_Interior. */
 	constexpr float RoomLight = 0.5f;
 }
@@ -61,10 +69,13 @@ void ATTCityGenerator::AddBox(UInstancedStaticMeshComponent* Layer, const FVecto
 
 void ATTCityGenerator::Place(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, float Scale)
 {
-	Layer->AddInstance(FTransform(FRotator(0.f, Yaw, 0.f), Where, FVector(Scale)), true);
+	if (Layer)
+	{
+		Layer->AddInstance(FTransform(FRotator(0.f, Yaw, 0.f), Where, FVector(Scale)), true);
+	}
 }
 
-void ATTCityGenerator::AddBuilding(const FVector& Base, const FVector& Size, int32 Style, const FLinearColor& Color, float LitShare, bool bCollision, const TTHouse::House* Hollow)
+void ATTCityGenerator::AddBuilding(const FVector& Base, const FVector& Size, int32 Style, const FLinearColor& Color, float LitShare, bool bCollision, const std::vector<TTHouse::Box>* Shell)
 {
 	UInstancedStaticMeshComponent* Layer = bCollision ? L.Facade : L.Skyline;
 	const int32 Number = bCollision ? Facades++ : Layer->GetInstanceCount();
@@ -79,94 +90,123 @@ void ATTCityGenerator::AddBuilding(const FVector& Base, const FVector& Size, int
 		const int32 Index = Layer->AddInstance(FTransform(FRotator::ZeroRotator, Middle, Full / 100.0), true);
 		Layer->SetCustomData(Index, MakeArrayView(Data), false);
 	};
-	const double Low = Hollow ? 2.0 * TTHouse::Storey : 0.0;
-	Part(Base + FVector(0, 0, (Low + Size.Z) * 0.5), FVector(Size.X, Size.Y, Size.Z - Low));
-	if (Hollow)
+	if (!Shell)
 	{
-		// Two floors are hollow. Upstairs there is no door.
-		for (const double Lift : {0.0, TTHouse::Storey})
-		{
-			for (const TTHouse::Box& B : TTHouse::Walls(*Hollow, 0.0, OuterWall, TTHouse::Storey, Lift == 0.0))
-			{
-				Part(FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, Base.Z + Lift + (B.Z0 + B.Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, B.Z1 - B.Z0));
-			}
-		}
+		Part(Base + FVector(0, 0, Size.Z * 0.5), Size);
+		return;
+	}
+	for (const TTHouse::Box& B : *Shell)
+	{
+		Part(FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, TTLogic::SidewalkHeight + (B.Z0 + B.Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, B.Z1 - B.Z0));
 	}
 }
 
-void ATTCityGenerator::AddRoom(const FVector& Base, const TTHouse::House& H)
+void ATTCityGenerator::AddRoom(const TTHouse::House& H)
 {
-	const float Number = static_cast<float>(Homes.size());
+	const int32 Number = static_cast<int32>(Homes.size());
 	Homes.push_back(H);
-	const double HalfX = H.SizeX * 0.5 - TTHouse::Wall, HalfY = H.SizeY * 0.5 - TTHouse::Wall;
+	for (int32 Level = 0; Level < FMath::Min(AlwaysBuilt, H.Floors); ++Level)
+	{
+		AddFloor(L.Low, Number, Level);
+	}
+	for (const TTHouse::Door& D : TTHouse::Doors(H))
+	{
+		Place(L.DoorFrames, TT::ToVector(D.At, TTLogic::SidewalkHeight), static_cast<float>(TT::ToVector(D.Out).Rotation().Yaw), 1.f);
+	}
+	// No car fits through a door, but a fast one could break through the thin wall beside it.
+	AddBox(L.CarStops, TT::ToVector(H.At, TTLogic::SidewalkHeight + TTHouse::Storey * 0.5), FVector(H.SizeX, H.SizeY, TTHouse::Storey));
+}
+
+void ATTCityGenerator::AddFloor(const FRoomLayers& To, int32 House, int32 Level)
+{
+	const TTHouse::House& H = Homes[House];
+	const TTHouse::House Part = TTHouse::PartOf(H, Level);
+	const double HalfX = Part.SizeX * 0.5 - TTHouse::Wall, HalfY = Part.SizeY * 0.5 - TTHouse::Wall;
+	const double Z = TTLogic::SidewalkHeight + Level * TTHouse::Storey, Stand = RoomFloor + Level * TTHouse::Storey;
 	enum ESurface { Thing, Wall, Floor, Ceiling }; // as in M_Interior
-	int32 Level = 0; // the floor that the next pieces belong to
 	auto Note = [&](UInstancedStaticMeshComponent* Layer, const FTransform& Where, ESurface Surface)
 	{
 		const int32 Index = Layer->AddInstance(Where, true);
-		const float Data[9] = {static_cast<float>(H.At.X), static_cast<float>(H.At.Y), static_cast<float>(Base.Z + Level * TTHouse::Storey), static_cast<float>(HalfX), static_cast<float>(HalfY),
-			static_cast<float>(Surface), static_cast<float>(TTHouse::KindOf(H)), Number, static_cast<float>(Level)};
+		const float Data[9] = {static_cast<float>(H.At.X), static_cast<float>(H.At.Y), static_cast<float>(Z), static_cast<float>(HalfX), static_cast<float>(HalfY),
+			static_cast<float>(Surface), static_cast<float>(TTHouse::LookOf(H, Level)), static_cast<float>(House + (Level < AlwaysBuilt ? 0 : Level)), static_cast<float>(Level)};
 		Layer->SetCustomData(Index, MakeArrayView(Data), false);
 	};
-	auto Slab = [&](double X0, double X1, double Y0, double Y1, double Z0, double Z1, ESurface Surface)
+	auto Slab = [&](const TTHouse::Box& B, double Z0, double Z1, ESurface Surface)
 	{
-		Note(L.Rooms, FTransform(FRotator::ZeroRotator, FVector((X0 + X1) * 0.5, (Y0 + Y1) * 0.5, (Z0 + Z1) * 0.5), FVector(X1 - X0, Y1 - Y0, Z1 - Z0) / 100.0), Surface);
+		Note(To.Rooms, FTransform(FRotator::ZeroRotator, FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, (Z0 + Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, Z1 - Z0) / 100.0), Surface);
 	};
-	const double In = OuterWall + 1.0, Between = 14.0; // the lower part of the floor between them is a ceiling
-	const TTHouse::Flight Up = TTHouse::StairsOf(H);
-	for (Level = 0; Level < 2; ++Level)
+	const double In = OuterWall + 1.0, Between = 14.0; // the lower part of what is between two floors is a ceiling
+	for (const TTHouse::Box& B : TTHouse::Walls(Part, OuterWall, TTHouse::Wall, TTHouse::Ceiling, !Level))
 	{
-		const double Z = Base.Z + Level * TTHouse::Storey;
-		for (const TTHouse::Box& B : TTHouse::Walls(H, OuterWall, TTHouse::Wall, TTHouse::Ceiling, !Level))
+		Slab(B, Z + B.Z0, Z + B.Z1, Wall);
+	}
+	if (Level)
+	{
+		for (const TTHouse::Box& B : TTHouse::Slabs(H, Level, In))
 		{
-			Slab(B.X0, B.X1, B.Y0, B.Y1, Z + B.Z0, Z + B.Z1, Wall);
-		}
-		for (const TTHouse::Box& B : TTHouse::Slabs(H, In))
-		{
-			if (Level)
-			{
-				Slab(B.X0, B.X1, B.Y0, B.Y1, Base.Z + B.Z0 + Between, RoomFloor + TTHouse::Storey, Floor);
-			}
-			else
-			{
-				Slab(B.X0, B.X1, B.Y0, B.Y1, Base.Z + B.Z0, Base.Z + B.Z0 + Between, Ceiling);
-			}
-		}
-		for (const TTHouse::Piece& P : TTHouse::Furniture(H, Level))
-		{
-			if (P.What == TTHouse::Thing::Stairs)
-			{
-				continue;
-			}
-			const double Stand = RoomFloor + Level * TTHouse::Storey;
-			Note(L.Furniture[static_cast<int32>(P.What)], FTransform(FRotator(0.f, P.Turn * 90.f, 0.f), TT::ToVector(P.At, Stand)), Thing);
-			const TTHouse::Box B = P.Space();
-			AddBox(L.Stops, FVector(P.At.X, P.At.Y, Stand + B.Z1 * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, B.Z1));
-		}
-		for (const double SX : {-0.5, 0.5}) for (const double SY : {-0.5, 0.5})
-		{
-			Place(L.RoomLamps, FVector(H.At.X + SX * HalfX, H.At.Y + SY * HalfY, Z + TTHouse::Ceiling), 0.f, 1.f);
+			Slab(B, Z - TTHouse::Storey + B.Z0 + Between, Stand, Floor);
 		}
 	}
-	Level = 0;
-	Slab(H.At.X - H.SizeX * 0.5 + In, H.At.X + H.SizeX * 0.5 - In, H.At.Y - H.SizeY * 0.5 + In, H.At.Y + H.SizeY * 0.5 - In, Base.Z - 4.0, RoomFloor, Floor);
+	else
+	{
+		Slab({H.At.X - H.SizeX * 0.5 + In, H.At.X + H.SizeX * 0.5 - In, H.At.Y - H.SizeY * 0.5 + In, H.At.Y + H.SizeY * 0.5 - In, 0, 0}, Z - 4.0, Stand, Floor);
+	}
+	for (const TTHouse::Box& B : TTHouse::Slabs(H, Level + 1, In, true))
+	{
+		Slab(B, Z + B.Z0, Z + B.Z0 + Between, Ceiling);
+	}
+	for (const TTHouse::Piece& P : TTHouse::Furniture(H, Level))
+	{
+		if (P.What == TTHouse::Thing::Stairs)
+		{
+			continue;
+		}
+		Note(To.Furniture[static_cast<int32>(P.What)], FTransform(FRotator(0.f, P.Turn * 90.f, 0.f), TT::ToVector(P.At, Stand)), Thing);
+		const TTHouse::Box B = P.Space();
+		AddBox(To.Stops, FVector(P.At.X, P.At.Y, Stand + B.Z1 * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, B.Z1));
+	}
+	for (const double SX : {-0.5, 0.5}) for (const double SY : {-0.5, 0.5})
+	{
+		Place(To.Lamps, FVector(H.At.X + SX * HalfX, H.At.Y + SY * HalfY, Z + TTHouse::Ceiling), 0.f, 1.f);
+	}
+	if (Level + 1 >= H.Floors)
+	{
+		return;
+	}
 	// The stairs: one mesh, a slope below its steps to walk on, and walls at its sides.
-	Note(L.Furniture[static_cast<int32>(TTHouse::Thing::Stairs)], FTransform(FRotator(0.f, Up.Turn * 90.f, 0.f), TT::ToVector(Up.At, RoomFloor)), Thing);
+	const TTHouse::Flight Up = TTHouse::StairsOf(H, Level);
+	Note(To.Furniture[static_cast<int32>(TTHouse::Thing::Stairs)], FTransform(FRotator(0.f, Up.Turn * 90.f, 0.f), TT::ToVector(Up.At, Stand)), Thing);
 	const double Long = 2.0 * TTHouse::Flight::HalfLong, Slope = FMath::Atan2(TTHouse::Storey, Long), Thick = 20.0;
-	L.Stops->AddInstance(FTransform(FRotator(FMath::RadiansToDegrees(Slope), Up.Turn * 90.0 + 180.0, 0.0),
-		TT::ToVector(Up.At, RoomFloor + TTHouse::Storey * 0.5 - Thick * 0.5 / FMath::Cos(Slope)), FVector(Long / FMath::Cos(Slope), 2.0 * TTHouse::Flight::HalfWide, Thick) / 100.0), true);
+	To.Stops->AddInstance(FTransform(FRotator(FMath::RadiansToDegrees(Slope), Up.Turn * 90.0 + 180.0, 0.0),
+		TT::ToVector(Up.At, Stand + TTHouse::Storey * 0.5 - Thick * 0.5 / FMath::Cos(Slope)), FVector(Long / FMath::Cos(Slope), 2.0 * TTHouse::Flight::HalfWide, Thick) / 100.0), true);
 	for (const TTHouse::Box& B : Up.Rails())
 	{
-		AddBox(L.Stops, FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, RoomFloor + (B.Z0 + B.Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, B.Z1 - B.Z0));
+		AddBox(To.Stops, FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, Stand + (B.Z0 + B.Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, B.Z1 - B.Z0));
 	}
-	Level = 1;
-	Slab(H.At.X - H.SizeX * 0.5 + In, H.At.X + H.SizeX * 0.5 - In, H.At.Y - H.SizeY * 0.5 + In, H.At.Y + H.SizeY * 0.5 - In, Base.Z + TTHouse::Storey + TTHouse::Ceiling, Base.Z + 2.0 * TTHouse::Storey, Ceiling);
-	for (const TTHouse::Door& D : TTHouse::Doors(H))
+}
+
+void ATTCityGenerator::BuildFloor(int32 Slot, int32 House, int32 Level)
+{
+	AddFloor(L.High[Slot], House, Level);
+	const FRoomLayers& To = L.High[Slot];
+	To.Rooms->MarkRenderStateDirty();
+	To.Lamps->MarkRenderStateDirty();
+	for (UInstancedStaticMeshComponent* Piece : To.Furniture)
 	{
-		Place(L.DoorFrames, TT::ToVector(D.At, Base.Z), static_cast<float>(TT::ToVector(D.Out).Rotation().Yaw), 1.f);
+		Piece->MarkRenderStateDirty();
 	}
-	// No car fits through a door, but a fast one could break through the thin wall beside it.
-	AddBox(L.CarStops, Base + FVector(0, 0, TTHouse::Storey * 0.5), FVector(H.SizeX, H.SizeY, TTHouse::Storey));
+}
+
+void ATTCityGenerator::ClearFloors(int32 Slot)
+{
+	const FRoomLayers& To = L.High[Slot];
+	To.Rooms->ClearInstances();
+	To.Stops->ClearInstances();
+	To.Lamps->ClearInstances();
+	for (UInstancedStaticMeshComponent* Piece : To.Furniture)
+	{
+		Piece->ClearInstances();
+	}
 }
 
 void ATTCityGenerator::SetRoomLight(float Share)
@@ -177,7 +217,7 @@ void ATTCityGenerator::SetRoomLight(float Share)
 	}
 }
 
-void ATTCityGenerator::AddRoof(const FVector& Top, double SizeX, double SizeY, int32 Style, FRandomStream& Rng)
+void ATTCityGenerator::AddRoof(const FVector& Top, double SizeX, double SizeY, int32 Style, FRandomStream& Rng, bool bUnits)
 {
 	// Parapet, then machinery and sometimes a water tank.
 	const double W = 24.0, H = 95.0;
@@ -187,7 +227,7 @@ void ATTCityGenerator::AddRoof(const FVector& Top, double SizeX, double SizeY, i
 	AddBox(L.Parapet, Top + FVector(0, -SizeY * 0.5 + W * 0.5 - 5, H * 0.5 - 12), FVector(SizeX - 2 * W + 10, W, H));
 	for (int32 K = 0; K < 3; ++K)
 	{
-		Place(L.RoofUnit, Top + FVector(Rng.FRandRange(-0.28f, 0.28f) * SizeX, (K - 1) * 0.27 * SizeY, 0), Rng.RandRange(0, 3) * 90.f, Rng.FRandRange(0.8f, 1.25f));
+		Place(bUnits ? L.RoofUnit : nullptr, Top + FVector(Rng.FRandRange(-0.28f, 0.28f) * SizeX, (K - 1) * 0.27 * SizeY, 0), Rng.RandRange(0, 3) * 90.f, Rng.FRandRange(0.8f, 1.25f));
 	}
 	if (Style == Brick && Rng.FRand() < 0.6f)
 	{
@@ -265,6 +305,33 @@ void ATTCityGenerator::AddSign(const FVector& Where, float Yaw, const TCHAR* Tex
 	AddInstanceComponent(Sign);
 }
 
+void ATTCityGenerator::MakeRoomLayers(FRoomLayers& To, const TCHAR* Name, bool bHigh)
+{
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TT::CubePath());
+	const auto Named = [Name](const TCHAR* What) { return FString(Name) + What; };
+	To.Rooms = TTArt::Layer(this, *Named(TEXT("Rooms")), Cube, RoomMaterial, true);
+	To.Rooms->SetNumCustomDataFloats(9);
+	To.Stops = TTArt::Layer(this, *Named(TEXT("Stops")), Cube, nullptr, true);
+	To.Stops->SetVisibility(false);
+	To.Lamps = TTArt::Layer(this, *Named(TEXT("Lamps")), TTArt::Mesh(TEXT("SM_InLamp")), nullptr, false);
+	static const TCHAR* Pieces[TTHouse::Things] = {TEXT("SM_InShelf"), TEXT("SM_InIsland"), TEXT("SM_InCounter"), TEXT("SM_InTable"), TEXT("SM_InSofa"), TEXT("SM_InCrates"),
+		TEXT("SM_InPlant"), TEXT("SM_InBed"), TEXT("SM_InLocker"), TEXT("SM_InStairs")};
+	// The rooms have light of their own and are only seen from close by; those above, one house, only from the floors next to them.
+	To.Rooms->SetCastShadow(false);
+	To.Rooms->SetCullDistances(0, bHigh ? 4000 : 9000);
+	To.Lamps->SetCastShadow(false);
+	To.Lamps->SetCullDistances(0, bHigh ? 3500 : 6000);
+	To.Lamps->SetAffectDistanceFieldLighting(false);
+	for (int32 K = 0; K < TTHouse::Things; ++K)
+	{
+		UInstancedStaticMeshComponent* Piece = To.Furniture[K] = TTArt::Layer(this, *Named(Pieces[K]), TTArt::Mesh(Pieces[K]), RoomMaterial, false);
+		Piece->SetNumCustomDataFloats(9);
+		Piece->SetCastShadow(false);
+		Piece->SetCullDistances(bHigh ? 3000 : 3800, bHigh ? 3500 : 5000);
+		Piece->SetAffectDistanceFieldLighting(false);
+	}
+}
+
 void ATTCityGenerator::CreateLayers()
 {
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TT::CubePath());
@@ -285,19 +352,13 @@ void ATTCityGenerator::CreateLayers()
 	L.Parapet = TTArt::Layer(this, TEXT("Parapet"), Cube, Solid(FLinearColor(0.33f, 0.32f, 0.30f), 0.85f), true);
 	L.Blocker = TTArt::Layer(this, TEXT("Blocker"), Cube, nullptr, true);
 	RoomMaterial = TTArt::Make(this, TEXT("M_Interior"), FLinearColor::White);
-	L.Rooms = TTArt::Layer(this, TEXT("Rooms"), Cube, RoomMaterial, true);
-	L.Rooms->SetNumCustomDataFloats(9);
-	L.Stops = TTArt::Layer(this, TEXT("Stops"), Cube, nullptr, true);
-	L.CarStops = TTArt::Layer(this, TEXT("CarStops"), Cube, nullptr, true);
-	static const TCHAR* Pieces[TTHouse::Things] = {TEXT("SM_InShelf"), TEXT("SM_InIsland"), TEXT("SM_InCounter"), TEXT("SM_InTable"), TEXT("SM_InSofa"), TEXT("SM_InCrates"),
-		TEXT("SM_InPlant"), TEXT("SM_InBed"), TEXT("SM_InLocker"), TEXT("SM_InStairs")};
-	for (int32 K = 0; K < TTHouse::Things; ++K)
+	MakeRoomLayers(L.Low, TEXT("Low"), false);
+	for (int32 K = 0; K < OpenHouses; ++K)
 	{
-		L.Furniture[K] = TTArt::Layer(this, Pieces[K], TTArt::Mesh(Pieces[K]), RoomMaterial, false);
-		L.Furniture[K]->SetNumCustomDataFloats(9);
+		MakeRoomLayers(L.High[K], K ? TEXT("High2") : TEXT("High1"), true);
 	}
+	L.CarStops = TTArt::Layer(this, TEXT("CarStops"), Cube, nullptr, true);
 	L.DoorFrames = Own(TEXT("SM_DoorFrame"));
-	L.RoomLamps = Own(TEXT("SM_InLamp"));
 	TTArt::FFinish Glow;
 	Glow.Emissive = 1.5f;
 	L.Cross = TTArt::Layer(this, TEXT("Cross"), Cube, TTArt::Make(this, TEXT("M_Solid"), FLinearColor(0.85f, 0.03f, 0.03f), Glow), false);
@@ -347,25 +408,12 @@ void ATTCityGenerator::CreateLayers()
 	// Things you bump into but never see: tree trunks, lamp posts and the edge of the world.
 	L.Blocker->SetVisibility(false);
 	L.Blocker->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
-	L.Stops->SetVisibility(false);
 	L.CarStops->SetVisibility(false);
 	// Of this type no question about bullets, eyes or wheels asks (TTShared.h).
 	L.CarStops->SetCollisionObjectType(ECC_WorldDynamic);
 	L.CarStops->SetCollisionResponseToAllChannels(ECR_Ignore);
 	L.CarStops->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Block);
-	// The rooms have light of their own and are only seen from close by.
-	L.Rooms->SetCastShadow(false);
-	L.Rooms->SetCullDistances(0, 9000);
-	L.RoomLamps->SetCullDistances(0, 6000);
-	L.RoomLamps->SetCastShadow(false);
-	L.RoomLamps->SetAffectDistanceFieldLighting(false);
 	L.DoorFrames->SetCullDistances(0, 16000);
-	for (UInstancedStaticMeshComponent* Piece : L.Furniture)
-	{
-		Piece->SetCastShadow(false);
-		Piece->SetCullDistances(3800, 5000);
-		Piece->SetAffectDistanceFieldLighting(false);
-	}
 	for (UInstancedStaticMeshComponent* Flat : {L.Road, L.Yellow, L.White, L.Path, L.Water, L.Skyline, L.Tuft, L.Grass, L.Sand, L.OuterRoad, L.Field,
 		L.FarTrees[0], L.FarTrees[1], L.FarTrees[2]})
 	{
@@ -742,8 +790,9 @@ void ATTCityGenerator::Build(int32 Seed)
 				H.Pick = 11;
 				H.Floors = 7;
 				H.bHospital = true;
-				AddBuilding(FVector(C.X, C.Y, SH), FVector(H.SizeX, H.SizeY, Hgt), Concrete, FLinearColor(0.78f, 0.79f, 0.78f), 0.7f, true, &H);
-				AddRoom(FVector(C.X, C.Y, SH), H);
+				const std::vector<TTHouse::Box> Shell = ShellOf(H);
+				AddBuilding(FVector(C.X, C.Y, SH), FVector(H.SizeX, H.SizeY, Hgt), Concrete, FLinearColor(0.78f, 0.79f, 0.78f), 0.7f, true, &Shell);
+				AddRoom(H);
 				AddRoof(FVector(C.X, C.Y, SH + Hgt), 3000, 2600, Concrete, Rng);
 				// Red cross on the +X facade, facing the road.
 				const FVector Face(C.X + 1506, C.Y, SH + 1980);
@@ -766,8 +815,9 @@ void ATTCityGenerator::Build(int32 Seed)
 				H.Pick = 12;
 				H.Floors = 4;
 				H.bStation = true;
-				AddBuilding(FVector(C.X, C.Y, SH), FVector(H.SizeX, H.SizeY, Hgt), Concrete, FLinearColor(0.35f, 0.41f, 0.5f), 0.7f, true, &H);
-				AddRoom(FVector(C.X, C.Y, SH), H);
+				const std::vector<TTHouse::Box> Shell = ShellOf(H);
+				AddBuilding(FVector(C.X, C.Y, SH), FVector(H.SizeX, H.SizeY, Hgt), Concrete, FLinearColor(0.35f, 0.41f, 0.5f), 0.7f, true, &Shell);
+				AddRoom(H);
 				AddRoof(FVector(C.X, C.Y, SH + Hgt), 3200, 3000, Concrete, Rng);
 				AddBox(L.Blue, FVector(C.X - 1606, C.Y, SH + Hgt - 120), FVector(16, 1900, 190));
 				AddBox(L.Blue, FVector(C.X - 1700, C.Y, SH + 305), FVector(220, 1000, 40));
@@ -807,21 +857,24 @@ void ATTCityGenerator::Build(int32 Seed)
 					H.SignY = LJ ? 1 : -1;
 					H.Pick = Pick;
 					H.Floors = Floors;
-					if (Floors > 18)
+					const std::vector<TTHouse::Box> Shell = ShellOf(H);
+					if (const int32 Low = TTHouse::LowFloors(Floors); Low < Floors)
 					{
 						// Towers step back once.
-						const double LowH = FMath::RoundToDouble(Floors * 0.62) * FloorHeight;
-						AddBuilding(Base, FVector(FX, FY, LowH), Style, Tint, Rng.FRandRange(0.2f, 0.45f), true, &H);
-						AddRoof(Base + FVector(0, 0, LowH), FX, FY, Slate, Rng);
-						AddBuilding(Base + FVector(0, 0, LowH - 1), FVector(FX * 0.72, FY * 0.72, Hgt - LowH), Style, Tint, Rng.FRandRange(0.2f, 0.45f), true);
-						AddRoof(Base + FVector(0, 0, Hgt - 1), FX * 0.72, FY * 0.72, Style, Rng);
+						const double LowH = Low * FloorHeight;
+						const TTHouse::House Tip = TTHouse::PartOf(H, Low);
+						const std::vector<TTHouse::Box> TipShell = TTHouse::Shell(H, OuterWall, true);
+						AddBuilding(Base, FVector(FX, FY, LowH), Style, Tint, Rng.FRandRange(0.2f, 0.45f), true, &Shell);
+						AddRoof(Base + FVector(0, 0, LowH), FX, FY, Slate, Rng, false);
+						AddBuilding(Base + FVector(0, 0, LowH), FVector(Tip.SizeX, Tip.SizeY, Hgt - LowH), Style, Tint, Rng.FRandRange(0.2f, 0.45f), true, &TipShell);
+						AddRoof(Base + FVector(0, 0, Hgt), Tip.SizeX, Tip.SizeY, Style, Rng);
 					}
 					else
 					{
-						AddBuilding(Base, FVector(FX, FY, Hgt), Style, Tint, Rng.FRandRange(0.2f, 0.45f), true, &H);
+						AddBuilding(Base, FVector(FX, FY, Hgt), Style, Tint, Rng.FRandRange(0.2f, 0.45f), true, &Shell);
 						AddRoof(Base + FVector(0, 0, Hgt), FX, FY, Style, Rng);
 					}
-					AddRoom(Base, H);
+					AddRoom(H);
 					AddShops(Base, H);
 				}
 			}

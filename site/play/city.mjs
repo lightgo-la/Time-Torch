@@ -126,6 +126,21 @@ const TINTS = [[[0.56, 0.48, 0.37], [0.62, 0.57, 0.50], [0.50, 0.36, 0.27]], [[0
 export const FLOOR = 3.4;
 const SAND = 0, SLATE = 1, BRICK = 2, CONCRETE = 3;
 
+/** What is solid on a floor of a house: the floor itself, furniture, the stairs that lead on, or the last ceiling. The walls belong to the whole house. */
+export function storey(plan, level, inside = House.furniture(plan, level)) {
+  const all = [], lift = level * House.STOREY;
+  const put = (b, kind, up = lift) => all.push({x0: b.x0 / 100, x1: b.x1 / 100, y0: b.y0 / 100, y1: b.y1 / 100, low: b.z0 + up ? KERB + (b.z0 + up) / 100 : 0, h: KERB + (b.z1 + up) / 100, kind});
+  if (level) for (const b of House.slabs(plan, level)) put(b, 'inner', lift - House.STOREY);
+  if (level + 1 < plan.floors) {
+    const s = House.stairs(plan, level);
+    for (const b of House.rails(s)) put(b, 'inner');
+    for (const b of House.steps(s, 10)) put(b, 'steps');
+    if (level + 1 === House.lowFloors(plan.floors)) for (const b of House.slabs(plan, level + 1, House.WALL, true)) put(b, 'inner'); // where a tower steps back, the ceiling is wider than the floor above it
+  } else for (const b of House.slabs(plan, level + 1)) put(b, 'inner');
+  for (const p of inside) if (p.what !== House.STAIRS) put(House.space(p), 'inner');
+  return all;
+}
+
 /** The same city every time. Lists for the picture and solids for walls.mjs. panels: what is drawn on a picture, {kind, k, x, y, z, yaw, w, h}. */
 function build() {
   const r = new Rng(1337), rand = (a, b) => a + (b - a) * r.unit();
@@ -134,26 +149,24 @@ function build() {
   const tree = (x, y, z, size) => { city.trees.push({x, y, z, size, turn: r.unit() * 6.28, tone: 0.8 + 0.5 * r.unit(), kind: r.range(3)}); solid(x, y, 0.18 * size, 0.18 * size, 3, 'post'); };
   const item = (kind, x, y, yaw, z = KERB, size = 1) => city.items.push({kind, x, y, z, yaw, size});
   const panel = (kind, k, x, y, z, yaw, w, h) => { if (k >= 0) city.panels.push({kind, k, x, y, z, yaw, w, h}); };
-  const building = (x, y, z, sx, sy, h, style, color, lit, seed, house = null) => { city.buildings.push({x, y, z, sx, sy, h, style, color, lit, seed, house}); };
-  /** A house that can be entered: two floors with stairs between them, furniture and things to find. h: its height. */
+  const building = (x, y, z, sx, sy, h, style, color, lit, seed, house = null, top = false) => { city.buildings.push({x, y, z, sx, sy, h, style, color, lit, seed, house, top}); };
+  /** A house that can be entered. Its first two floors are always solid, those above only around the player (indoors.mjs). h: its height. */
   const enter = (x, y, sx, sy, h, more) => {
     const plan = {x: x * 100, y: y * 100, sx: sx * 100, sy: sy * 100, signX: 1, signY: 1, pick: 0, floors: 1, hospital: false, station: false, ...more}, house = {plan, x, y, sx, sy, n: city.houses.length, kind: House.kindOf(plan), doors: House.doors(plan), inside: House.furniture(plan), above: House.furniture(plan, 1), stairs: House.stairs(plan), home: null};
-    const put = (b, kind, lift = 0) => city.solids.push({x0: b.x0 / 100, x1: b.x1 / 100, y0: b.y0 / 100, y1: b.y1 / 100, low: b.z0 + lift ? KERB + (b.z0 + lift) / 100 : 0, h: KERB + (b.z1 + lift) / 100, kind});
-    city.solids.push({x0: x - sx / 2, x1: x + sx / 2, y0: y - sy / 2, y1: y + sy / 2, low: KERB + (House.STOREY + House.CEILING) / 100, h: KERB + h, kind: 'house'});
-    for (const b of House.walls(plan, 0, House.WALL, House.STOREY)) put(b, 'inner');
-    for (const b of House.walls(plan, 0, House.WALL, House.CEILING, [])) put(b, 'inner', House.STOREY);
-    for (const b of [...House.slabs(plan), ...House.rails(house.stairs)]) put(b, 'inner');
-    for (const b of House.steps(house.stairs, 10)) put(b, 'steps');
-    for (const p of house.inside.slice(1)) put(House.space(p), 'inner');
-    for (const p of house.above.slice(1)) put(House.space(p), 'inner', House.STOREY);
+    const wall = b => city.solids.push({x0: b.x0 / 100, x1: b.x1 / 100, y0: b.y0 / 100, y1: b.y1 / 100, low: b.z0 ? KERB + b.z0 / 100 : 0, h: KERB + b.z1 / 100, kind: 'inner'});
+    for (const b of [...House.walls(plan, 0, House.WALL, House.STOREY), ...House.shell(plan, House.WALL), ...(House.lowFloors(plan.floors) < plan.floors ? House.shell(plan, House.WALL, true) : [])]) wall(b);
+    city.solids.push(...storey(plan, 0, house.inside), ...storey(plan, 1, house.above));
+    // For cars, which ask nobody about heights, the house is one box.
+    city.solids.push({x0: x - sx / 2, x1: x + sx / 2, y0: y - sy / 2, y1: y + sy / 2, low: KERB + h - 0.1, h: KERB + h, kind: 'house'});
     for (const d of house.doors) item('doorframe', d.x / 100, d.y / 100, Math.atan2(d.oy, d.ox));
     city.houses.push(house);
     return house;
   };
-  const roof = (x, y, z, sx, sy, style) => {
+  /** ring: the size of the part of a tower that goes on above it. There is no machinery then. */
+  const roof = (x, y, z, sx, sy, style, ring = null) => {
     const units = [];
     for (let k = 0; k < 3; ++k) units.push([x + rand(-0.28, 0.28) * sx, y + (k - 1) * 0.27 * sy, rand(0.8, 1.25), r.range(2)]);
-    city.roofs.push({x, y, z, sx, sy, units, tank: style === BRICK && r.unit() < 0.6 ? [x + sx * 0.24, y + sy * 0.08] : null});
+    city.roofs.push({x, y, z, sx, sy, ring, units: ring ? [] : units, tank: style === BRICK && r.unit() < 0.6 ? [x + sx * 0.24, y + sy * 0.08] : null});
   };
 
   for (let i = 0; i < BLOCKS; ++i) for (let j = 0; j < BLOCKS; ++j) {
@@ -203,9 +216,9 @@ function build() {
       const style = floors > 16 ? (pick % 3 === 0 ? CONCRETE : SLATE) : floors > 9 ? pick % 4 : [SAND, BRICK, CONCRETE][pick % 3], k = rand(0.88, 1.1), color = TINTS[style][Math.floor(pick / 7) % 3].map(v => v * k), h = floors * FLOOR, seed = pick % 97 + 1;
       const house = enter(x, y, sx, sy, h, {signX: a ? 1 : -1, signY: b ? 1 : -1, pick, floors});
       if (floors > 18) {
-        const low = Math.round(floors * 0.62) * FLOOR;
-        building(x, y, KERB, sx, sy, low, style, color, rand(0.2, 0.45), seed, house); roof(x, y, KERB + low, sx, sy, SLATE);
-        building(x, y, KERB + low, sx * 0.72, sy * 0.72, h - low, style, color, rand(0.2, 0.45), seed + 1); roof(x, y, KERB + h, sx * 0.72, sy * 0.72, style);
+        const low = House.lowFloors(floors) * FLOOR, tip = [sx * House.NARROW, sy * House.NARROW];
+        building(x, y, KERB, sx, sy, low, style, color, rand(0.2, 0.45), seed, house); roof(x, y, KERB + low, sx, sy, SLATE, tip);
+        building(x, y, KERB + low, ...tip, h - low, style, color, rand(0.2, 0.45), seed + 1, house, true); roof(x, y, KERB + h, ...tip, style);
       } else { building(x, y, KERB, sx, sy, h, style, color, rand(0.2, 0.45), seed, house); roof(x, y, KERB + h, sx, sy, style); }
       // Shop signs over every other window on the two sides to the street, posters in some of the others.
       const ox = a ? 1 : -1, oy = b ? 1 : -1;

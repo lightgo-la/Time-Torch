@@ -11,8 +11,9 @@ class ATTPickup;
 class UInstancedStaticMeshComponent;
 
 /**
- * The houses while somebody plays: doors that open for everybody on foot, things to find on both floors and the way
- * through the doors and up the stairs. The city generator builds them, the rules are in TTHouseLogic.h.
+ * The houses while somebody plays: doors that open for everybody on foot, things to find on every floor and the way
+ * through the doors and up the stairs. The city generator builds them, the rules are in TTHouseLogic.h. The floors from the
+ * third on are built when the player comes into a house, and stay until another house needs their place.
  */
 UCLASS()
 class TIMETORCH_API ATTHouses : public AActor
@@ -42,10 +43,16 @@ public:
 	TTHouse::Home& HomeOf(int32 House);
 	/** Height above the ground floor of the feet of somebody whose middle is at Z. */
 	static double AboveGround(double Z);
+	/** The floor of a house that somebody is on, 0 = the ground floor. */
+	int32 LevelAt(int32 House, const FVector& Where) const;
+	/** So many floors of a house are there now. */
+	int32 GetFloorsBuilt(int32 House) const;
+	/** All floors of a house at once. */
+	void Open(int32 House);
 	/** 0 = shut, 1 = open. */
 	float GetDoor(int32 House, int32 Door) const { return States[House].Slide[Door]; }
 	/** What lies on the places of a house now; null = nothing. */
-	ATTPickup* GetThing(int32 House, int32 Spot) const { return States[House].Things[Spot].Get(); }
+	ATTPickup* GetThing(int32 House, int32 Spot) const { return Spot < static_cast<int32>(States[House].Things.size()) ? States[House].Things[Spot].Get() : nullptr; }
 
 private:
 	struct FState
@@ -58,9 +65,10 @@ private:
 		int32 Leaf = 0;                      // its first door leaf
 		int32 Round = 0;
 		bool bFilled = false;
-		bool bTaken[TTHouse::AllSpots] = {};
-		bool bPut[TTHouse::AllSpots] = {};
-		TWeakObjectPtr<ATTPickup> Things[TTHouse::AllSpots];
+		// By place, from the ground up.
+		std::vector<uint8> Taken, Put;
+		std::vector<TWeakObjectPtr<ATTPickup>> Things;
+		std::vector<uint8> Floors; // where things lie now
 		double Left = -1.0e9;
 	};
 
@@ -69,6 +77,13 @@ private:
 	void Fill(FState& S);
 	/** Takes its things away; what was collected stays away until the house is filled again. */
 	void Empty(FState& S);
+	/** The same for one of its floors. */
+	void FillFloor(FState& S, int32 Level);
+	void EmptyFloor(FState& S, int32 Level);
+	/** Builds the floors of the house the player is in, a few in every picture. */
+	void BuildFloors(int32 Inside);
+	/** Who is still up there in a house that loses its upper floors goes on at the foot of the stairs. */
+	void SendDown(int32 House) const;
 	void NoteTaken(FState& S) const;
 	/** Tells once that the houses can be entered. */
 	void Tell(const FVector& Here);
@@ -83,6 +98,13 @@ private:
 	std::vector<std::vector<int32>> ByBlock;
 	/** The ways between the houses of each block. */
 	std::vector<TTHouse::Yard> Yards;
+	/** The houses whose upper floors are there. */
+	struct FOpen
+	{
+		int32 House = INDEX_NONE, Built = 0;
+		double Used = 0.0;
+	};
+	FOpen OpenNow[2];
 	float LookTimer = 0.f, FillTimer = 0.f;
 	bool bTold = false;
 	/** What the things depend on: when it changes, the houses are filled anew. */

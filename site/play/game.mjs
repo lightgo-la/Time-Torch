@@ -334,7 +334,7 @@ export class Game {
     const off = [0, 1, 2].map(i => -forward[i] * p.arm + right[i] * p.side + up[i] * 0.2), l = Math.hypot(...off);
     const free = this.walls.ray(p.x, p.y, pivot, off[0] / l, off[1] / l, off[2] / l, l + 0.3, false).t, want = Math.min(clamp((free - 0.3) / l, 0.1, 1), p.room);
     // In a doorway it comes to the side of the wall where the player is. Otherwise it comes closer at once and goes away slowly.
-    p.room += ((p.car ? 1 : this.indoors.eyeShare(p.x, p.y, p.x + off[0], p.y + off[1])) - p.room) * k;
+    p.room += ((p.car ? 1 : this.indoors.eyeShare(p.x, p.y, p.x + off[0], p.y + off[1], p.z)) - p.room) * k;
     p.zoom = want < p.zoom ? want : Math.min(want, p.zoom + 2.5 * dt);
     this.cam = {x: p.x + off[0] * p.zoom, y: p.y + off[1] * p.zoom, z: Math.max(0.25 + p.z, pivot + off[2] * p.zoom), forward, right, up, distance: l * p.zoom};
   }

@@ -96,12 +96,25 @@ namespace
 		FVector Mark = FVector::ZeroVector;
 		float HealthMark = 0.f;
 		float LowestHealth = 0.f;
-		int32 PedCount = 0;
+		TSet<uint32> Known; // see KnowPeople
 
 		int32 CountPeds() const
 		{
 			int32 N = 0;
 			for (TActorIterator<ATTPedestrian> It(World); It; ++It) N += It->IsDead() ? 0 : 1;
+			return N;
+		}
+		/** Everybody who is in the city now, to tell later who is new. */
+		void KnowPeople()
+		{
+			Known.Reset();
+			for (TActorIterator<ATTPedestrian> It(World); It; ++It) Known.Add(It->GetUniqueID());
+		}
+		/** New people near a place. The city fills its streets only far away from the player. */
+		int32 CountNewPeople(const FVector& Where, float Range) const
+		{
+			int32 N = 0;
+			for (TActorIterator<ATTPedestrian> It(World); It; ++It) N += !It->IsDead() && !Known.Contains(It->GetUniqueID()) && FVector::Dist2D(It->GetActorLocation(), Where) < Range ? 1 : 0;
 			return N;
 		}
 
@@ -419,7 +432,7 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("a driver stops for the player"), V && V->HasAIDriver() && V->GetSpeedKmh() < 5.f, V ? FString::Printf(TEXT("%.0f km/h, %.0f cm away"), V->GetSpeedKmh(), FVector::Dist2D(V->GetActorLocation(), S->Player()->GetActorLocation())) : TEXT("no car found"));
 		if (!V) return;
 		S->Teleport(V->GetExitLocation(true) + FVector(0.f, 0.f, 60.f));
-		S->PedCount = S->CountPeds();
+		S->KnowPeople();
 	}});
 	S->Steps.Add({TEXT("at the door"), nullptr, 0.4f, [S]() { S->Key(EKeys::F, IE_Pressed); }});
 	S->Steps.Add({TEXT("jack"), nullptr, 0.5f, [S]()
@@ -427,7 +440,8 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 		S->Key(EKeys::F, IE_Released);
 		const ATTVehicle* V = S->Car.Get();
 		S->Check(TEXT("F takes the car from its driver"), V && V->GetPlayerDriver() == S->Player() && !V->HasAIDriver(), FString());
-		S->Check(TEXT("the driver is thrown out"), S->CountPeds() == S->PedCount + 1, FString::Printf(TEXT("%d -> %d people"), S->PedCount, S->CountPeds()));
+		const int32 Thrown = V ? S->CountNewPeople(V->GetActorLocation(), 1200.f) : 0;
+		S->Check(TEXT("the driver is thrown out"), Thrown == 1, FString::Printf(TEXT("%d new people next to the car"), Thrown));
 		S->Check(TEXT("stealing it in front of people is a crime"), S->GM->Wanted->GetWantedLevel() >= 1, FString::Printf(TEXT("level %d"), S->GM->Wanted->GetWantedLevel()));
 		S->Mark = S->Player()->GetActorLocation();
 		S->Key(EKeys::W, IE_Pressed);
@@ -1793,7 +1807,7 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 		if (Folder.IsEmpty()) return;
 		S->Steps.Add({TEXT("picture"), [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); }, 0.4f, nullptr});
 	};
-	struct FNotes { int32 House = INDEX_NONE; FVector Spot = FVector::ZeroVector; float Widest = 0.f; double Nearest = 1e9; int32 Rounds = 0; int32 Highest = 0; TWeakObjectPtr<ATTPoliceOfficer> Officer; };
+	struct FNotes { int32 House = INDEX_NONE; FVector Spot = FVector::ZeroVector; float Widest = 0.f; double Nearest = 1e9; int32 Rounds = 0; int32 Highest = 0; TWeakObjectPtr<ATTPoliceOfficer> Officer; TWeakObjectPtr<ATTPedestrian> Walker; };
 	TSharedPtr<FNotes> N = MakeShared<FNotes>();
 
 	// The whole city: somebody fits through every door and onto every place, and the walls hold.
@@ -1831,31 +1845,52 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("the walls beside the doors hold"), Open == 0, FString::FromInt(Open));
 	}
 
-	// Upstairs, in every house: nothing stands in the way on the stairs and on the places, and the floor carries.
+	// All other floors of every house: nothing stands in the way on the stairs and on the places, the floors carry, walls and ceilings are closed.
 	{
-		int32 Blocked = 0, Full = 0, Holes = 0, Spots = 0;
+		int32 Blocked = 0, Full = 0, Holes = 0, Gaps = 0, Spots = 0, Floors = 0, Most = 0;
+		double Slowest = 0.0, Together = 0.0;
 		const FCollisionShape Body = FCollisionShape::MakeCapsule(34.f, 84.f);
 		for (int32 K = 0; K < H->Num(); ++K)
 		{
-			const TTHouse::Flight Up = TTHouse::StairsOf(All[K]);
-			for (int32 Step = -1; Step <= 11; ++Step)
+			const double Began = FPlatformTime::Seconds();
+			H->Open(K);
+			const double Took = 1000.0 * (FPlatformTime::Seconds() - Began);
+			Slowest = FMath::Max(Slowest, Took);
+			Together += Took;
+			Most = FMath::Max(Most, All[K].Floors);
+			for (int32 Level = 1; Level < All[K].Floors; ++Level)
 			{
-				const TTLogic::Vec2 At = Up.At + Up.Front() * (TTHouse::Flight::HalfLong * (1.0 - Step * 0.2));
-				Blocked += S->World->OverlapAnyTestByObjectType(TT::ToVector(At, ATTCityGenerator::RoomFloor + Up.Rise(At) + 84.0 + 32.0), FQuat::Identity, TT::StaticObjects(), Body);
-			}
-			for (const TTLogic::Vec2& At : TTHouse::SpotsOf(All[K], TTHouse::Furniture(All[K], 1), 1))
-			{
-				++Spots;
-				const double Z = ATTCityGenerator::RoomFloor + TTHouse::Storey;
-				Full += S->World->OverlapAnyTestByObjectType(TT::ToVector(At, Z + 92.0), FQuat::Identity, TT::StaticObjects(), Body);
+				++Floors;
+				const double Z = ATTCityGenerator::RoomFloor + Level * TTHouse::Storey;
+				const TTHouse::Flight Up = TTHouse::StairsOf(All[K], Level - 1);
+				for (int32 Step = -1; Step <= 11; ++Step)
+				{
+					const TTLogic::Vec2 At = Up.At + Up.Front() * (TTHouse::Flight::HalfLong * (1.0 - Step * 0.2));
+					Blocked += S->World->OverlapAnyTestByObjectType(TT::ToVector(At, Z - TTHouse::Storey + Up.Rise(At) + 84.0 + 32.0), FQuat::Identity, TT::StaticObjects(), Body);
+				}
 				FHitResult Hit;
-				Holes += !S->World->LineTraceSingleByObjectType(Hit, TT::ToVector(At, Z + 60.0), TT::ToVector(At, Z - 60.0), TT::StaticObjects()) || FMath::Abs(Hit.ImpactPoint.Z - Z) > 4.0;
+				for (const TTLogic::Vec2& At : TTHouse::SpotsOf(All[K], TTHouse::Furniture(All[K], Level), Level))
+				{
+					++Spots;
+					Full += S->World->OverlapAnyTestByObjectType(TT::ToVector(At, Z + 92.0), FQuat::Identity, TT::StaticObjects(), Body);
+					Holes += !S->World->LineTraceSingleByObjectType(Hit, TT::ToVector(At, Z + 60.0), TT::ToVector(At, Z - 60.0), TT::StaticObjects()) || FMath::Abs(Hit.ImpactPoint.Z - Z) > 4.0;
+				}
+				// Bullets go neither through the walls nor through the last ceiling.
+				const TTHouse::House Part = TTHouse::PartOf(All[K], Level);
+				for (const FVector& Out : {FVector(1, 0, 0), FVector(-1, 0, 0), FVector(0, 1, 0), FVector(0, -1, 0)})
+				{
+					const FVector From = TT::ToVector(All[K].At, Z + 240.0) + FVector(Out.X * (Part.SizeX * 0.5 - 45.0), Out.Y * (Part.SizeY * 0.5 - 45.0), 0.0);
+					Gaps += !S->World->LineTraceSingleByObjectType(Hit, From, From + Out * 90.0, TT::ShotObjects());
+				}
+				const FVector Middle = TT::ToVector(All[K].At, Z + 250.0);
+				Gaps += Level + 1 == All[K].Floors && !S->World->LineTraceSingleByObjectType(Hit, Middle, Middle + FVector(0, 0, 120.0), TT::ShotObjects());
 			}
 		}
-		S->Check(TEXT("every house has a second floor with places"), Spots >= H->Num(), FString::FromInt(Spots));
+		S->Check(TEXT("every floor of every house has its places"), Floors > 1500 && Spots == Floors * TTHouse::SpotsUp, FString::Printf(TEXT("%d floors above the ground floors, the highest house has %d; %d places; a house is built in %.1f ms, the slowest in %.1f"), Floors, Most, Spots, Together / H->Num(), Slowest));
 		S->Check(TEXT("nothing stands on the stairs"), Blocked == 0, FString::FromInt(Blocked));
 		S->Check(TEXT("nothing stands on the places upstairs"), Full == 0, FString::FromInt(Full));
-		S->Check(TEXT("the floor upstairs carries"), Holes == 0, FString::FromInt(Holes));
+		S->Check(TEXT("the floors upstairs carry"), Holes == 0, FString::FromInt(Holes));
+		S->Check(TEXT("walls and roofs are closed"), Gaps == 0, FString::FromInt(Gaps));
 	}
 
 	auto DoorOf = [N, S](int32 K) { return TTHouse::Doors(S->GM->City->GetHouses()[N->House])[K]; };
@@ -1866,9 +1901,9 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 		for (int32 K = 0; K < H->Num(); ++K)
 		{
 			const double Away = FVector::Dist2D(TT::ToVector(All[K].At), S->Player()->GetActorLocation());
-			if (Away < Least && (H->GetThing(K, 0) || H->GetThing(K, 1) || H->GetThing(K, 2))) { Least = Away; N->House = K; }
+			if (Away < Least && All[K].Floors >= 5 && All[K].Floors <= 14 && (H->GetThing(K, 0) || H->GetThing(K, 1) || H->GetThing(K, 2))) { Least = Away; N->House = K; }
 		}
-		if (N->House == INDEX_NONE) N->House = 0;
+		for (int32 K = 0; K < H->Num() && N->House == INDEX_NONE; ++K) if (All[K].Floors >= 5 && All[K].Floors <= 14) N->House = K;
 		const TTHouse::Door D = DoorOf(0);
 		S->Teleport(TT::ToVector(D.At + D.Out * 420.0, 115.0), static_cast<float>(TT::ToVector(D.Out * -1.0).Rotation().Yaw));
 	}, [=]()
@@ -1935,7 +1970,7 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 		N->Rounds = TTHouse::Spots;
 		const std::vector<TTLogic::Vec2> Lie = TTHouse::SpotsOf(All[N->House], TTHouse::Furniture(All[N->House], 1), 1);
 		N->Spot = TT::ToVector(Lie[0], ATTCityGenerator::RoomFloor + TTHouse::Storey + 95.0);
-		for (int32 K = TTHouse::Spots; K < TTHouse::AllSpots; ++K)
+		for (int32 K = TTHouse::FirstSpot(1); K < TTHouse::FirstSpot(2); ++K)
 		{
 			if (const ATTPickup* Thing = H->GetThing(N->House, K))
 			{
@@ -1955,6 +1990,44 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("a thing upstairs is taken"), !H->GetThing(N->House, N->Rounds), N->Spot.ToString());
 	});
 
+	// On foot to the last floor, along the way that everybody takes, with the key only.
+	Do(TEXT("before the second flight"), 0.5f, [=]()
+	{
+		const TTHouse::Flight Up = TTHouse::StairsOf(All[N->House], 1);
+		S->Teleport(TT::ToVector(Up.Foot(), ATTCityGenerator::RoomFloor + TTHouse::Storey + 95.0), static_cast<float>(TT::ToVector(Up.Front() * -1.0).Rotation().Yaw));
+	}, [=]()
+	{
+		S->Check(TEXT("all floors are there"), H->GetFloorsBuilt(N->House) == All[N->House].Floors, FString::Printf(TEXT("%d of %d"), H->GetFloorsBuilt(N->House), All[N->House].Floors));
+	});
+	Shot(TEXT("h_second_flight.png"));
+	S->Steps.Add({TEXT("go"), [=]() { S->Key(EKeys::W, IE_Pressed); N->Rounds = 0; }, 0.05f, nullptr});
+	for (int32 K = 0; K < 500; ++K)
+	{
+		S->Steps.Add({TEXT("climb"), [=]()
+		{
+			const FVector At = S->Player()->GetActorLocation();
+			const int32 Last = All[N->House].Floors - 1;
+			const FVector Aim = TT::ToVector(H->HomeOf(N->House).On(Last).Lie[0], ATTCityGenerator::RoomFloor + Last * TTHouse::Storey + 96.0);
+			if (N->Rounds || (FVector::Dist2D(At, Aim) < 80.0 && FMath::Abs(At.Z - Aim.Z) < 40.0)) { if (!N->Rounds) { N->Rounds = K + 1; S->Key(EKeys::W, IE_Released); } return; }
+			S->World->GetFirstPlayerController()->SetControlRotation(FRotator(-8.f, static_cast<float>((H->Way(At, Aim) - At).Rotation().Yaw), 0.f));
+		}, 0.08f, nullptr});
+	}
+	Do(TEXT("up there"), 0.6f, nullptr, [=]()
+	{
+		S->Key(EKeys::W, IE_Released);
+		const FVector At = S->Player()->GetActorLocation(), Eye = S->World->GetFirstPlayerController()->PlayerCameraManager->GetCameraLocation();
+		const int32 Last = All[N->House].Floors - 1;
+		S->Check(TEXT("the player walked up to the last floor"), N->Rounds > 0 && H->LevelAt(N->House, At) == Last && FMath::Abs(ATTHouses::AboveGround(At.Z) - Last * TTHouse::Storey) < 8.0, FString::Printf(TEXT("on floor %d of %d after %.0f s, %s"), H->LevelAt(N->House, At) + 1, Last + 1, N->Rounds * 0.08, *At.ToCompactString()));
+		S->Check(TEXT("the camera is in the room"), H->At(Eye) == N->House && H->LevelAt(N->House, Eye - FVector(0, 0, 60)) == Last && Eye.Z < TTLogic::SidewalkHeight + Last * TTHouse::Storey + TTHouse::Ceiling, Eye.ToCompactString());
+		int32 Things = 0, People = 0;
+		for (int32 K = TTHouse::FirstSpot(Last - 1); K < TTHouse::SpotsIn(All[N->House]); ++K) Things += H->GetThing(N->House, K) != nullptr;
+		for (const TWeakObjectPtr<ATTGuest>& G : S->GM->Folk->GetPeople()) People += G.IsValid() && G->GetHouse() == N->House && G->GetLevel() >= Last - 2;
+		S->Check(TEXT("things lie up there"), Things > 0, FString::Printf(TEXT("%d things, %d people"), Things, People));
+	});
+	Shot(TEXT("h_last_floor.png"));
+	Do(TEXT("on the fourth floor"), 0.8f, [=]() { S->Teleport(TT::ToVector(H->HomeOf(N->House).On(3).Lie[0], ATTCityGenerator::RoomFloor + 3 * TTHouse::Storey + 95.0), 0.f); }, nullptr);
+	Shot(TEXT("h_fourth_floor.png"));
+
 	// The police come in and up the stairs, to a player who stands there.
 	Do(TEXT("a crime"), 0.5f, [=]()
 	{
@@ -1965,22 +2038,52 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 			if (!It->IsDead() && It->TeleportTo(TT::ToVector(D.Outside() + D.Out * 800.0, 120.0), FRotator::ZeroRotator)) N->Officer = *It;
 		}
 	}, nullptr);
-	for (int32 K = 0; K < 30; ++K)
+	for (int32 K = 0; K < 45; ++K)
 	{
 		Do(TEXT("they come"), 1.f, [=]() { if (N->Nearest > 900.0) S->GM->Wanted->ReportCrime(TTLogic::Crime::ShotsFired, S->Player()->GetActorLocation()); }, [=]()
 		{
 			N->Highest = FMath::Max(N->Highest, S->GM->Wanted->GetWantedLevel());
 			for (TActorIterator<ATTPoliceOfficer> It(S->World); It; ++It)
 			{
-				if (!It->IsDead() && H->At(It->GetActorLocation()) == N->House && ATTHouses::AboveGround(It->GetActorLocation().Z) > TTHouse::Storey - 60.0) N->Nearest = FMath::Min(N->Nearest, FVector::Dist2D(It->GetActorLocation(), S->Player()->GetActorLocation()));
+				if (!It->IsDead() && H->At(It->GetActorLocation()) == N->House && ATTHouses::AboveGround(It->GetActorLocation().Z) > 3 * TTHouse::Storey - 60.0) N->Nearest = FMath::Min(N->Nearest, FVector::Dist2D(It->GetActorLocation(), S->Player()->GetActorLocation()));
 			}
 			if (S->GM->IsPlayerRespawning()) N->Nearest = FMath::Min(N->Nearest, 100.0);
 		});
 	}
 	Do(TEXT("they were there"), 0.1f, nullptr, [=]()
 	{
-		S->Check(TEXT("the police come into the house and up the stairs"), N->Nearest < 900.0, FString::Printf(TEXT("nearest %.0f cm, wanted level %d, the one outside is at %s"), N->Nearest, N->Highest, N->Officer.IsValid() ? *N->Officer->GetActorLocation().ToString() : TEXT("-")));
+		S->Check(TEXT("the police come into the house and up to the fourth floor"), N->Nearest < 900.0, FString::Printf(TEXT("nearest %.0f cm, wanted level %d, the one outside is at %s"), N->Nearest, N->Highest, N->Officer.IsValid() ? *N->Officer->GetActorLocation().ToString() : TEXT("-")));
 		S->GM->Wanted->Clear(false);
+	});
+
+	// The upper floors go when two other houses have been visited. Who was up there is not lost.
+	TSharedPtr<TArray<int32>> Others = MakeShared<TArray<int32>>();
+	for (int32 K = 0; K < H->Num() && Others->Num() < 2; ++K) if (All[K].Floors > 18) Others->Add(K);
+	for (int32 K = 0; K < 2; ++K)
+	{
+		Do(TEXT("another house"), 1.2f, [=]()
+		{
+			if (!K) for (TActorIterator<ATTPedestrian> It(S->World); It; ++It) if (!It->IsDead() && !It->IsA<ATTGuest>())
+			{
+				N->Walker = *It;
+				It->SetActorLocation(TT::ToVector(H->HomeOf(N->House).On(4).Lie[0], ATTCityGenerator::RoomFloor + 4 * TTHouse::Storey + 95.0), false, nullptr, ETeleportType::TeleportPhysics);
+				break;
+			}
+			const int32 Last = All[(*Others)[K]].Floors - 1;
+			H->Open((*Others)[K]);
+			S->Teleport(TT::ToVector(H->HomeOf((*Others)[K]).On(Last).Lie[0], ATTCityGenerator::RoomFloor + Last * TTHouse::Storey + 95.0), 0.f);
+		}, [=]()
+		{
+			const FVector At = S->Player()->GetActorLocation();
+			S->Check(TEXT("the last floor of a tower carries"), H->LevelAt((*Others)[K], At) == All[(*Others)[K]].Floors - 1, FString::Printf(TEXT("floor %d of %d"), H->LevelAt((*Others)[K], At) + 1, All[(*Others)[K]].Floors));
+		});
+		Shot(K ? TEXT("h_tower2.png") : TEXT("h_tower1.png"));
+	}
+	Do(TEXT("the first one is shut"), 0.3f, nullptr, [=]()
+	{
+		S->Check(TEXT("only two houses have their upper floors"), H->GetFloorsBuilt(N->House) == 2 && H->GetFloorsBuilt((*Others)[0]) > 18 && H->GetFloorsBuilt((*Others)[1]) > 18, FString::FromInt(H->GetFloorsBuilt(N->House)));
+		const ATTPedestrian* Who = N->Walker.Get();
+		S->Check(TEXT("who was up there is downstairs now"), !Who || Who->IsDead() || ATTHouses::AboveGround(Who->GetActorLocation().Z) < TTHouse::Storey * 1.2, Who ? Who->GetActorLocation().ToCompactString() : FString(TEXT("gone")));
 	});
 
 	// A fast car does not break in.
@@ -2003,7 +2106,7 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 	Do(TEXT("far away"), 2.f, [=]() { S->Teleport(TT::ToVector(TTLogic::NodePos(TTLogic::Node(0, 0)) + TTLogic::Vec2(420.0, 420.0), 115.0), 45.f); }, [=]()
 	{
 		int32 Left = 0, Here = 0;
-		for (int32 K = 0; K < H->Num(); ++K) for (int32 Spot = 0; Spot < TTHouse::AllSpots; ++Spot) if (const ATTPickup* Thing = H->GetThing(K, Spot))
+		for (int32 K = 0; K < H->Num(); ++K) for (int32 Spot = 0; Spot < TTHouse::SpotsIn(All[K]); ++Spot) if (const ATTPickup* Thing = H->GetThing(K, Spot))
 		{
 			++Here;
 			Left += FVector::Dist2D(Thing->GetActorLocation(), S->Player()->GetActorLocation()) > 8000.0;
@@ -2048,6 +2151,28 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 					S->World->GetFirstPlayerController()->SetViewTarget(Eye);
 				}, nullptr);
 				Shot(Names[Kind]);
+				break;
+			}
+		}
+		static const TCHAR* Upper[TTHouse::UpperFloors] = {TEXT("h_up0.png"), TEXT("h_up1.png"), TEXT("h_up2.png"), TEXT("h_up3.png"), TEXT("h_up4.png"), TEXT("h_up5.png"), TEXT("h_up6.png"), TEXT("h_up7.png")};
+		int32 Tall = INDEX_NONE;
+		for (int32 K = 0; K < H->Num() && Tall == INDEX_NONE; ++K) if (All[K].Floors >= 12 && All[K].Floors <= 18) Tall = K;
+		for (int32 Look = 0; Look < TTHouse::UpperFloors && Tall != INDEX_NONE; ++Look)
+		{
+			for (int32 Level = 2; Level < 10; ++Level)
+			{
+				if (TTHouse::UpperFloor(All[Tall], Level) != Look) continue;
+				Do(TEXT("view"), 1.5f, [=]()
+				{
+					H->Open(Tall);
+					const double Z = ATTCityGenerator::RoomFloor + Level * TTHouse::Storey;
+					S->Teleport(TT::ToVector(H->HomeOf(Tall).On(Level).Lie[0], Z + 95.0), 0.f);
+					const TTHouse::Flight Up = TTHouse::StairsOf(All[Tall], Level);
+					const FVector From = TT::ToVector(All[Tall].At * 2.0 - Up.At, Z + 205.0) + TT::ToVector(Up.Front() * 480.0);
+					Eye->SetActorLocationAndRotation(From, (TT::ToVector(All[Tall].At, Z + 95.0) - From).Rotation());
+					S->World->GetFirstPlayerController()->SetViewTarget(Eye);
+				}, nullptr);
+				Shot(Upper[Look]);
 				break;
 			}
 		}
@@ -3544,7 +3669,7 @@ bool FTTPictureTest::RunTest(const FString& Parameters)
 	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
 	struct FSeen
 	{
-		double Times[2][TTPicture::Count] = {}, Cards[2][TTPicture::Count] = {};
+		double Times[3][TTPicture::Count] = {}, Cards[3][TTPicture::Count] = {};
 		uint64 Frame = 0;
 		double Since = 0.0;
 	};
@@ -3579,7 +3704,10 @@ bool FTTPictureTest::RunTest(const FString& Parameters)
 		}, 0.5f, nullptr});
 	}
 	S->Steps.Add({TEXT("stores"), nullptr, 0.5f, [=]() { S->Check(TEXT("the graphics card stands new stores for the shadows"), true, FString::FromInt(Stores)); }});
-	for (int32 Place = 0; Place < 2; ++Place)
+	int32 Tower = 0;
+	for (int32 K = 0; K < S->GM->Houses->Num(); ++K) if (S->GM->Houses->GetHouse(K).Floors > S->GM->Houses->GetHouse(Tower).Floors) Tower = K;
+	const int32 Middle = S->GM->Houses->GetHouse(Tower).Floors / 3;
+	for (int32 Place = 0; Place < 3; ++Place)
 	{
 		for (int32 K = TTPicture::Count - 1; K >= 0; --K)
 		{
@@ -3587,7 +3715,8 @@ bool FTTPictureTest::RunTest(const FString& Parameters)
 			{
 				if (K == TTPicture::Best)
 				{
-					S->Teleport(Place ? S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Entrance) : Street, 0.f);
+					if (Place == 2) S->GM->Houses->Open(Tower);
+					S->Teleport(Place == 2 ? TT::ToVector(S->GM->Houses->HomeOf(Tower).On(Middle).Lie[0], ATTCityGenerator::RoomFloor + Middle * TTHouse::Storey + 95.0) : Place ? S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Entrance) : Street, 0.f);
 				}
 				S->GM->Story->GetProfile()->Picture = K;
 				S->GM->Story->ApplySettings();
@@ -3597,7 +3726,7 @@ bool FTTPictureTest::RunTest(const FString& Parameters)
 				const double Time = 1000.0 * (FPlatformTime::Seconds() - Seen->Since) / FMath::Max<uint64>(1, GFrameCounter - Seen->Frame);
 				Seen->Times[Place][K] = Time;
 				const double Card = Seen->Cards[Place][K] = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
-				UE_LOG(LogTemp, Display, TEXT("PICTURE %s %s: %.1f ms, %.1f ms of them on the graphics card"), Place ? TEXT("maze") : TEXT("city"), UTF8_TO_TCHAR(TTPicture::Qualities[K].Name), Time, Card);
+				UE_LOG(LogTemp, Display, TEXT("PICTURE %s %s: %.1f ms, %.1f ms of them on the graphics card"), Place == 2 ? TEXT("tower") : Place ? TEXT("maze") : TEXT("city"), UTF8_TO_TCHAR(TTPicture::Qualities[K].Name), Time, Card);
 				if (!Folder.IsEmpty())
 				{
 					FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("q%d_%d.png"), Place, K), false, false);
@@ -3607,7 +3736,7 @@ bool FTTPictureTest::RunTest(const FString& Parameters)
 	}
 	S->Steps.Add({TEXT("compare"), nullptr, 0.5f, [=]()
 	{
-		for (int32 Place = 0; Place < 2; ++Place)
+		for (int32 Place = 0; Place < 3; ++Place)
 		{
 			const double* T = Seen->Times[Place];
 			const double* C = Seen->Cards[Place];

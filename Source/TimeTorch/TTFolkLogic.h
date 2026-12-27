@@ -199,8 +199,10 @@ namespace TTFolk
 
 	// ---- guests ----------------------------------------------------------------------------------------------------------------
 
+	/** So many are on a floor. Higher up there is nobody on every fourth one. */
 	inline int Guests(TTHouse::Kind K, int Level)
 	{
+		if (Level > 1) { const int At = (Level + static_cast<int>(K)) % 4; return At == 0 ? 0 : At == 1 ? 2 : 1; }
 		constexpr int Down[TTHouse::Kinds] = {2, 3, 1, 1, 2, 1}, Up[TTHouse::Kinds] = {1, 2, 2, 1, 1, 1};
 		return (Level ? Up : Down)[static_cast<int>(K)];
 	}

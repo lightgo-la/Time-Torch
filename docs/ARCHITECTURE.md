@@ -16,7 +16,7 @@
  TTPhotoLogic.h   poses, stamp    ──►  TTMenu, TTHUD, TTHumanAnim, TTStoryDirector
  TTStreetLogic.h  signs, posters, ──►  TTCityGenerator, TTHUD                     Scripts/pictures.py
                   icons
- TTHouseLogic.h   both floors     ──►  TTCityGenerator, TTHouses, TTHumanBase
+ TTHouseLogic.h   all floors      ──►  TTCityGenerator, TTHouses, TTHumanBase
  TTFolkLogic.h    people, shops,  ──►  TTFolk, TTPedestrian, TTMenu
                   money
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
@@ -37,13 +37,18 @@ meshes (about 70,000 instances in 37 layers). Rooms behind windows exist only in
 builds the walls with holes for the doors; each piece of the front carries the numbers of the whole house, so that `M_Facade` draws it as if it were one box. The rooms have light of
 their own in `M_Interior`, because 202 lit rooms would be too much for the graphics card. `ATTHouses` turns the doors and puts things only into the houses around the player.
 Everybody who walks asks it for the next point of the way (`TTHouse::Room`: a grid of 25 cm with the distance to every door), so police, zombies and rivals come in through the door.
-Cars see every house as one closed box. The browser edition has the same rules in `houses.mjs`, and `Tests/Web/houses.test.mjs` walks to every place in every house.
+Cars see every house as one closed box. The browser edition has the same rules in `houses.mjs`, and `Tests/Web/houses.test.mjs` and `floors.test.mjs` walk to every place on the first two floors and up to the last floor of every house and back.
 
-**Two floors.** The stairs (`TTHouse::Flight`) are a piece of furniture along a wall without a door, and the floor above has an opening of the same size. `TTHouse::Home` joins the grids of both floors:
-who wants to go to somebody upstairs is sent to the foot of the stairs, up, and on. A place in a house is therefore always a point and a height.
+**All floors.** The stairs (`TTHouse::Flight`) are pieces of furniture in two lanes along a wall without a door; they go up in turns to one end and to the other, so that who comes up one stands beside the
+foot of the next. The floor above has an opening of the same size. `TTHouse::Home` joins the grids of all floors, each made when somebody asks for it: who wants to go to somebody upstairs is sent to the foot
+of the stairs, up, and on. A place in a house is therefore always a point and a height. Towers step back once, and their upper floors are smaller (`PartOf`).
+
+The city has more than 2,000 floors with some 27 pieces of furniture each, too many to keep. The first two of every house are always there. Those above are built when the player comes in, two in every picture,
+into one of two sets of instances (`ATTCityGenerator::BuildFloor`); a third house takes the place of the one that was left first, and who is still up there goes on at the foot of the stairs. The front of a
+house is a shell of walls and roofs with the windows of the whole house, so nobody sees from outside which floors are there. The browser edition keeps only the two floors above and below the player.
 
 **People with a task.** `TTFolk` holds everything that is said and sold: who stands behind which counter, what is on it, what it costs, the clothes and the pace of every character, and where musicians stand.
-`ATTFolk` puts keepers and guests only into the houses around the player, those upstairs only into the house the player is in, plays one voice at a time and hands over what is bought. `folk.mjs` is the port
+`ATTFolk` puts keepers and guests only into the houses around the player, those upstairs only on the floors around the player, plays one voice at a time and hands over what is bought. `folk.mjs` is the port
 for the browser; one number in `Tests/Web/city.json` proves that both editions sell the same things at the same prices.
 
 **Two clocks.** The torch sets the global time dilation to 0.32 and gives the player a time of their own, so they run at 0.8.

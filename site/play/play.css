@@ -19,6 +19,7 @@ h2{font-size:1em;font-weight:700}
 .bar{position:relative;height:calc(8*var(--u));background:#000a;margin-top:calc(6*var(--u))}
 .bar i{position:absolute;inset:0;transform-origin:left;background:#e0533a}
 #torch i{background:var(--gold)}
+#floor{font-weight:700;color:var(--pale);font-size:calc(18*var(--u));letter-spacing:.04em;white-space:nowrap;margin:0 0 calc(4*var(--u))}
 #purse{font-weight:700;color:var(--good);font-size:calc(22*var(--u));white-space:nowrap;margin:0 0 calc(4*var(--u))}
 #purse small{font-size:calc(16*var(--u));font-weight:400;color:var(--pale);margin-left:.7em}
 #torch b{position:absolute;left:calc(100% + 8*var(--u));top:50%;transform:translateY(-50%);font-size:calc(17*var(--u));color:var(--gold);white-space:nowrap}
