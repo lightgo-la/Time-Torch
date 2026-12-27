@@ -26,6 +26,28 @@ test('every step is explained for keys, gamepad and touch, and Wick says somethi
   for (const [n] of L.STEPS.entries()) assert.ok(!L.done(n, {}), `step ${n} does not end by itself`);
 });
 
+test('the marker never shows a thing or somebody behind the wall to the neighbours', () => {
+  const {g, run, put} = make();
+  run(1);
+  const seen = {things: 0, people: 0, elsewhere: 0};
+  for (const house of g.indoors.houses.filter((_, k) => k % 7 === 0)) {
+    for (let level = 0; level < Math.min(3, homeOf(house).floors); ++level) {
+      const p = homeOf(house).on(level).lie[0];
+      if (!p) continue;
+      put(p[0] / 100, p[1] / 100, floorAt(level)); run(0.3);
+      for (const title of ['TAKE SOMETHING', 'TALK TO SOMEBODY']) {
+        g.learn.step = L.STEPS.findIndex(s => s.title === title) - L.PARTS[L.CITY].first;
+        const goal = g.learn.find(house, level), where = goal && g.indoors.at(goal.x, goal.y);
+        if (!goal) continue;
+        assert.ok(where === house || !where, `${title}: in this house, or outside`);
+        if (where) ++seen[title[1] === 'A' && title[2] === 'K' ? 'things' : 'people']; else ++seen.elsewhere;
+      }
+      g.learn.step = 0;
+    }
+  }
+  assert.ok(seen.things > 20 && seen.people > 5, JSON.stringify(seen));
+});
+
 test('the part about the city: a house, the stairs, a thing, a talk, a shop, clothes and a photo', () => {
   const {g, run, put, title, told} = make(), money = g.folk.money;
   assert.equal(title(), 'GO INSIDE', 'it begins by itself after the first vault');

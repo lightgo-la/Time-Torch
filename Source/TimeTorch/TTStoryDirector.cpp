@@ -626,13 +626,13 @@ bool ATTStoryDirector::FindPartGoal(int32 House, int32 Level, FVector& Out) cons
 			Out = At;
 		}
 	};
-	const auto Doors = [&](bool bShops)
+	const auto Doors = [&](bool bShops, int32 Not = INDEX_NONE)
 	{
 		for (int32 K = 0; K < (GM->Houses ? GM->Houses->Num() : 0); ++K)
 		{
 			const TTHouse::House& H = GM->Houses->GetHouse(K);
 			// Making out the doors of all houses takes a moment; those far away need none.
-			if (FVector::Dist2D(TT::ToVector(H.At), Here) > Nearest + 6000.0 || (bShops && static_cast<int32>(TTHouse::KindOf(H)) >= 2))
+			if (K == Not || FVector::Dist2D(TT::ToVector(H.At), Here) > Nearest + 6000.0 || (bShops && static_cast<int32>(TTHouse::KindOf(H)) >= 2))
 			{
 				continue;
 			}
@@ -661,32 +661,53 @@ bool ATTStoryDirector::FindPartGoal(int32 House, int32 Level, FVector& Out) cons
 			Try(TT::ToVector(TTHouse::StairsOf(GM->Houses->GetHouse(House)).Foot(), Here.Z + 30.0));
 		}
 		break;
-	case TTLesson::Step::Take: case TTLesson::Step::Arm:
-	{
-		const bool bArm = GetStep() == TTLesson::Step::Arm;
-		if (!bArm && !bInside)
+	case TTLesson::Step::Take:
+		if (!bInside)
 		{
 			Doors(false);
 			break;
 		}
-		for (TActorIterator<ATTPickup> It(GetWorld()); It; ++It)
+		// On this floor, or else on another one of this house. When nothing is left the marker shows the next house,
+		// but never something behind the wall to the neighbours.
+		for (int32 Round = 0; Round < 2 && Nearest > 1e11; ++Round)
 		{
-			if (It->IsActorBeingDestroyed() || It->IsToken() || FMath::Abs(It->GetActorLocation().Z - Here.Z) > 170.0
-				|| (bArm && (It->GetKind() != ETTPickupKind::Ammo || GM->GetPlayerCharacter()->OwnsWeapon(It->GetWeapon()))))
+			for (TActorIterator<ATTPickup> It(GetWorld()); It; ++It)
 			{
-				continue;
+				const FVector At = It->GetActorLocation();
+				if (!It->IsActorBeingDestroyed() && !It->IsToken() && GM->Houses->At(At) == House && (Round > 0 || GM->Houses->LevelAt(House, At) == Level))
+				{
+					Try(At + FVector(0.0, 0.0, 50.0));
+				}
 			}
-			Try(It->GetActorLocation() + FVector(0.0, 0.0, 50.0), bArm ? 16000.0 : 4000.0);
+		}
+		if (Nearest > 1e11)
+		{
+			Doors(false, House);
 		}
 		break;
-	}
-	case TTLesson::Step::Talk:
-		for (TActorIterator<ATTPedestrian> It(GetWorld()); It; ++It)
+	case TTLesson::Step::Arm:
+		for (TActorIterator<ATTPickup> It(GetWorld()); It; ++It)
 		{
-			const ATTGuest* Guest = Cast<ATTGuest>(*It);
-			if (!It->IsDead() && !It->IsDown() && It->GetState() != ETTPedState::Flee && !(Guest && Guest->GetTask() == ETTTask::Keeper) && FMath::Abs(It->GetActorLocation().Z - Here.Z) < 170.0)
+			if (!It->IsActorBeingDestroyed() && !It->IsToken() && FMath::Abs(It->GetActorLocation().Z - Here.Z) < 170.0
+				&& It->GetKind() == ETTPickupKind::Ammo && !GM->GetPlayerCharacter()->OwnsWeapon(It->GetWeapon()))
 			{
-				Try(It->GetActorLocation() + FVector(0.0, 0.0, 120.0), 8000.0);
+				Try(It->GetActorLocation() + FVector(0.0, 0.0, 50.0), 16000.0);
+			}
+		}
+		break;
+	case TTLesson::Step::Talk:
+		// In the same way: on this floor or in the street with the player, then in the rest of the house, then in the street.
+		for (int32 Round = 0; Round < 3 && Nearest > 1e11; ++Round)
+		{
+			for (TActorIterator<ATTPedestrian> It(GetWorld()); It; ++It)
+			{
+				const ATTGuest* Guest = Cast<ATTGuest>(*It);
+				const FVector At = It->GetActorLocation();
+				if (!It->IsDead() && !It->IsDown() && It->GetState() != ETTPedState::Flee && !(Guest && Guest->GetTask() == ETTTask::Keeper)
+					&& (GM->Houses ? GM->Houses->At(At) : INDEX_NONE) == (Round < 2 ? House : INDEX_NONE) && (Round > 0 || FMath::Abs(At.Z - Here.Z) < 170.0))
+				{
+					Try(At + FVector(0.0, 0.0, 120.0), 8000.0);
+				}
 			}
 		}
 		break;

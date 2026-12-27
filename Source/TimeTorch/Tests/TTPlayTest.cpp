@@ -1604,8 +1604,12 @@ bool FTTLessonTest::RunTest(const FString& Parameters)
 	Do(TEXT("a thing"), 2.f, [=]()
 	{
 		const FVector* Goal = Story->GetPartGoal();
-		S->Check(TEXT("the marker shows a thing on this floor"), Goal && S->GM->Houses->At(*Goal) == N->House && S->GM->Houses->LevelAt(N->House, *Goal) == 1, Goal ? Goal->ToCompactString() : TEXT("none"));
-		if (Goal) S->Teleport(FVector(Goal->X, Goal->Y, 115.0 + TTHouse::Storey));
+		// A floor may be empty; then the marker shows another one of this house, never the neighbours.
+		int32 Here = 0;
+		for (TActorIterator<ATTPickup> It(S->World); It; ++It) Here += !It->IsToken() && S->GM->Houses->At(It->GetActorLocation()) == N->House && S->GM->Houses->LevelAt(N->House, It->GetActorLocation()) == 1 ? 1 : 0;
+		const int32 Level = Goal ? S->GM->Houses->LevelAt(N->House, *Goal) : -1;
+		S->Check(TEXT("the marker shows a thing in this house, on this floor if there is one"), Goal && S->GM->Houses->At(*Goal) == N->House && (Level == 1 || Here == 0), FString::Printf(TEXT("%s, floor %d, %d things on this one"), Goal ? *Goal->ToCompactString() : TEXT("none"), Level, Here));
+		if (Goal) S->Teleport(FVector(Goal->X, Goal->Y, 115.0 + Level * TTHouse::Storey));
 	}, [=]() { Is(TEXT("a thing is taken"), Step::Talk); });
 	Do(TEXT("next to somebody"), 1.4f, [=]()
 	{

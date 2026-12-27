@@ -112,8 +112,18 @@ export class Learning {
     switch (step) {
       case INSIDE: case COVER: return house ? null : doors(g.indoors.houses);
       case CLIMB: { if (!house) return doors(g.indoors.houses); if (level) return null; const f = foot(homeOf(house).flights[0]); return {x: f[0] / 100, y: f[1] / 100, z: KERB + 1.2}; }
-      case TAKE: return house ? nearest(g.things.filter(t => !t.gone && Math.abs((t.z || 0) - floorAt(level)) < 1.7).map(t => ({x: t.x, y: t.y, z: floorAt(level) + 0.9})), 40) : doors(g.indoors.houses);
-      case TALK: return nearest(g.folk.here.filter(o => !o.keeper && !o.cop && !o.down && o.state !== 'flee' && Math.abs(o.z - p.z) < 1.7).map(o => ({x: o.x, y: o.y, z: o.z + 2.1})), 80);
+      case TAKE: {
+        if (!house) return doors(g.indoors.houses);
+        // On this floor, or else on another one of this house. When nothing is left the marker shows the next house, but never something behind the wall to the neighbours.
+        const here = g.things.filter(t => !t.gone && g.indoors.at(t.x, t.y) === house).map(t => ({x: t.x, y: t.y, on: g.indoors.level(house, t.z || 0)})).map(t => ({...t, z: floorAt(t.on) + 0.9}));
+        return nearest(here.filter(t => t.on === level)) || nearest(here) || doors(g.indoors.houses.filter(h => h !== house));
+      }
+      case TALK: {
+        // In the same way: on this floor or in the street with the player, then in the rest of the house, then in the street.
+        const all = g.folk.here.filter(o => !o.keeper && !o.cop && !o.down && o.state !== 'flee').map(o => ({x: o.x, y: o.y, z: o.z + 2.1, near: Math.abs(o.z - p.z) < 1.7, house: g.indoors.at(o.x, o.y)}));
+        const here = all.filter(o => o.house === (house || null));
+        return nearest(here.filter(o => o.near), 80) || nearest(here, 80) || nearest(all.filter(o => !o.house), 80);
+      }
       case SHOP: {
         const at = house && !level && g.folk.here.find(o => o.keeper && o.house === house);
         return at ? {x: at.front[0], y: at.front[1], z: KERB + 1.6} : doors(g.indoors.houses.filter(h => h.kind < 2));
