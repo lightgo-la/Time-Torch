@@ -351,7 +351,14 @@ void ATTHUD::DrawVitals(const ATTGameMode* GM, const ATTPlayerCharacter* Player,
 	const float Health = Player->GetMaxHealth() > 0.f ? Player->GetHealth() / Player->GetMaxHealth() : 0.f;
 	Bar(X, Y, W, H, Health, Health < 0.35f ? FLinearColor(0.95f, 0.28f, 0.15f) : Pale);
 
-	if (GM->Story->IsRoyale() && !TTRoyale::bTorchBurns)
+	const bool bMatch = GM->Story->IsRoyale() && !TTRoyale::bTorchBurns;
+	// Up in a house: on which floor. It stands above the money, where no subtitle comes.
+	const int32 House = GM->Houses && !Player->IsInVehicle() ? GM->Houses->At(Player->GetActorLocation()) : INDEX_NONE, Level = House == INDEX_NONE ? 0 : GM->Houses->LevelAt(House, Player->GetActorLocation());
+	if (Level > 0)
+	{
+		Label(FString::Printf(TEXT("FLOOR %d OF %d"), Level + 1, GM->Houses->GetHouse(House).Floors), X, Y - (bMatch ? 30.f : 58.f) * UIScale, 18.f, Pale, true);
+	}
+	if (bMatch)
 	{
 		return;
 	}
@@ -696,15 +703,6 @@ void ATTHUD::DrawPrompt(const ATTPlayerCharacter* Player, const APawn* Pawn)
 	{
 		Label(Key + TEXT("Get out"), Canvas->ClipX - 40.f * UIScale, Canvas->ClipY - 148.f * UIScale, 18.f, Dim, false, 1.f);
 		return;
-	}
-	// Up in a house: on which floor.
-	if (const ATTHouses* Houses = ATTHouses::Get(this))
-	{
-		const int32 House = Houses->At(Player->GetActorLocation()), Level = House == INDEX_NONE ? 0 : Houses->LevelAt(House, Player->GetActorLocation());
-		if (Level > 0)
-		{
-			Label(FString::Printf(TEXT("FLOOR %d OF %d"), Level + 1, Houses->GetHouse(House).Floors), Canvas->ClipX * 0.5f, Canvas->ClipY * 0.72f + 48.f * UIScale, 18.f, Dim, true, 0.5f);
-		}
 	}
 	const ATTVehicle* Near = Player->GetNearbyVehicle();
 	const ATTFolk* Folk = ATTFolk::Get(this);
