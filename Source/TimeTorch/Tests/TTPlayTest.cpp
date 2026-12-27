@@ -26,6 +26,7 @@
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTEnvironment.h"
+#include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
 #include "TTHouses.h"
@@ -1830,6 +1831,33 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("the walls beside the doors hold"), Open == 0, FString::FromInt(Open));
 	}
 
+	// Upstairs, in every house: nothing stands in the way on the stairs and on the places, and the floor carries.
+	{
+		int32 Blocked = 0, Full = 0, Holes = 0, Spots = 0;
+		const FCollisionShape Body = FCollisionShape::MakeCapsule(34.f, 84.f);
+		for (int32 K = 0; K < H->Num(); ++K)
+		{
+			const TTHouse::Flight Up = TTHouse::StairsOf(All[K]);
+			for (int32 Step = -1; Step <= 11; ++Step)
+			{
+				const TTLogic::Vec2 At = Up.At + Up.Front() * (TTHouse::Flight::HalfLong * (1.0 - Step * 0.2));
+				Blocked += S->World->OverlapAnyTestByObjectType(TT::ToVector(At, ATTCityGenerator::RoomFloor + Up.Rise(At) + 84.0 + 32.0), FQuat::Identity, TT::StaticObjects(), Body);
+			}
+			for (const TTLogic::Vec2& At : TTHouse::SpotsOf(All[K], TTHouse::Furniture(All[K], 1), 1))
+			{
+				++Spots;
+				const double Z = ATTCityGenerator::RoomFloor + TTHouse::Storey;
+				Full += S->World->OverlapAnyTestByObjectType(TT::ToVector(At, Z + 92.0), FQuat::Identity, TT::StaticObjects(), Body);
+				FHitResult Hit;
+				Holes += !S->World->LineTraceSingleByObjectType(Hit, TT::ToVector(At, Z + 60.0), TT::ToVector(At, Z - 60.0), TT::StaticObjects()) || FMath::Abs(Hit.ImpactPoint.Z - Z) > 4.0;
+			}
+		}
+		S->Check(TEXT("every house has a second floor with places"), Spots >= H->Num(), FString::FromInt(Spots));
+		S->Check(TEXT("nothing stands on the stairs"), Blocked == 0, FString::FromInt(Blocked));
+		S->Check(TEXT("nothing stands on the places upstairs"), Full == 0, FString::FromInt(Full));
+		S->Check(TEXT("the floor upstairs carries"), Holes == 0, FString::FromInt(Holes));
+	}
+
 	auto DoorOf = [N, S](int32 K) { return TTHouse::Doors(S->GM->City->GetHouses()[N->House])[K]; };
 	Do(TEXT("in front of a door"), 1.5f, [=]()
 	{
@@ -1884,7 +1912,50 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 	Do(TEXT("it stays away"), 1.5f, nullptr, [=]() { S->Check(TEXT("and does not come back at once"), !H->GetThing(N->House, N->Rounds), FString()); });
 	Shot(TEXT("h_room.png"));
 
-	// The police come in to a player who stands there.
+	// Up the stairs on foot, with the key only.
+	Do(TEXT("before the stairs"), 0.5f, [=]()
+	{
+		const TTHouse::Flight Up = TTHouse::StairsOf(All[N->House]);
+		S->Teleport(TT::ToVector(Up.Foot(), 115.0), static_cast<float>(TT::ToVector(Up.Front() * -1.0).Rotation().Yaw));
+	}, nullptr);
+	Shot(TEXT("h_stairs.png"));
+	Do(TEXT("up"), 1.1f, [=]() { S->Key(EKeys::W, IE_Pressed); }, nullptr);
+	Shot(TEXT("h_climb.png"));
+	Do(TEXT("up"), 0.9f, nullptr, [=]()
+	{
+		S->Key(EKeys::W, IE_Released);
+		const FVector At = S->Player()->GetActorLocation(), Eye = S->World->GetFirstPlayerController()->PlayerCameraManager->GetCameraLocation();
+		S->Check(TEXT("the player walked up the stairs"), H->At(At) == N->House && FMath::Abs(ATTHouses::AboveGround(At.Z) - TTHouse::Storey) < 8.0, FString::Printf(TEXT("%.0f cm above the ground floor"), ATTHouses::AboveGround(At.Z)));
+		S->Check(TEXT("the camera stays below the ceiling upstairs"), Eye.Z < TTLogic::SidewalkHeight + TTHouse::Storey * 2.0, Eye.ToString());
+	});
+	Shot(TEXT("h_upstairs.png"));
+	Do(TEXT("take a thing upstairs"), 0.6f, [=]()
+	{
+		N->Spot = FVector::ZeroVector;
+		N->Rounds = TTHouse::Spots;
+		const std::vector<TTLogic::Vec2> Lie = TTHouse::SpotsOf(All[N->House], TTHouse::Furniture(All[N->House], 1), 1);
+		N->Spot = TT::ToVector(Lie[0], ATTCityGenerator::RoomFloor + TTHouse::Storey + 95.0);
+		for (int32 K = TTHouse::Spots; K < TTHouse::AllSpots; ++K)
+		{
+			if (const ATTPickup* Thing = H->GetThing(N->House, K))
+			{
+				N->Rounds = K;
+				S->Check(TEXT("things lie on the floor upstairs"), FMath::Abs(Thing->GetActorLocation().Z - ATTCityGenerator::RoomFloor - TTHouse::Storey) < 100.0, Thing->GetActorLocation().ToString());
+				N->Spot = Thing->GetActorLocation();
+				N->Spot.Z = ATTCityGenerator::RoomFloor + TTHouse::Storey + 95.0;
+			}
+		}
+		FDamageEvent Hurt;
+		S->Player()->SetCanBeDamaged(true);
+		S->Player()->TakeDamage(30.f, Hurt, nullptr, nullptr);
+		S->Player()->SetCanBeDamaged(false);
+		S->Teleport(N->Spot, 0.f);
+	}, [=]()
+	{
+		S->Check(TEXT("a thing upstairs is taken"), !H->GetThing(N->House, N->Rounds), N->Spot.ToString());
+	});
+
+	// The police come in and up the stairs, to a player who stands there.
 	Do(TEXT("a crime"), 0.5f, [=]()
 	{
 		for (TActorIterator<ATTPoliceOfficer> It(S->World); It && !N->Officer.IsValid(); ++It)
@@ -1901,14 +1972,14 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 			N->Highest = FMath::Max(N->Highest, S->GM->Wanted->GetWantedLevel());
 			for (TActorIterator<ATTPoliceOfficer> It(S->World); It; ++It)
 			{
-				if (!It->IsDead() && H->At(It->GetActorLocation()) == N->House) N->Nearest = FMath::Min(N->Nearest, FVector::Dist2D(It->GetActorLocation(), S->Player()->GetActorLocation()));
+				if (!It->IsDead() && H->At(It->GetActorLocation()) == N->House && ATTHouses::AboveGround(It->GetActorLocation().Z) > TTHouse::Storey - 60.0) N->Nearest = FMath::Min(N->Nearest, FVector::Dist2D(It->GetActorLocation(), S->Player()->GetActorLocation()));
 			}
 			if (S->GM->IsPlayerRespawning()) N->Nearest = FMath::Min(N->Nearest, 100.0);
 		});
 	}
 	Do(TEXT("they were there"), 0.1f, nullptr, [=]()
 	{
-		S->Check(TEXT("the police come into the house"), N->Nearest < 900.0, FString::Printf(TEXT("nearest %.0f cm, wanted level %d, the one outside is at %s"), N->Nearest, N->Highest, N->Officer.IsValid() ? *N->Officer->GetActorLocation().ToString() : TEXT("-")));
+		S->Check(TEXT("the police come into the house and up the stairs"), N->Nearest < 900.0, FString::Printf(TEXT("nearest %.0f cm, wanted level %d, the one outside is at %s"), N->Nearest, N->Highest, N->Officer.IsValid() ? *N->Officer->GetActorLocation().ToString() : TEXT("-")));
 		S->GM->Wanted->Clear(false);
 	});
 
@@ -1932,7 +2003,7 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 	Do(TEXT("far away"), 2.f, [=]() { S->Teleport(TT::ToVector(TTLogic::NodePos(TTLogic::Node(0, 0)) + TTLogic::Vec2(420.0, 420.0), 115.0), 45.f); }, [=]()
 	{
 		int32 Left = 0, Here = 0;
-		for (int32 K = 0; K < H->Num(); ++K) for (int32 Spot = 0; Spot < TTHouse::Spots; ++Spot) if (const ATTPickup* Thing = H->GetThing(K, Spot))
+		for (int32 K = 0; K < H->Num(); ++K) for (int32 Spot = 0; Spot < TTHouse::AllSpots; ++Spot) if (const ATTPickup* Thing = H->GetThing(K, Spot))
 		{
 			++Here;
 			Left += FVector::Dist2D(Thing->GetActorLocation(), S->Player()->GetActorLocation()) > 8000.0;
@@ -1965,6 +2036,242 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 			}
 		}
 	}
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// People with a task: a keeper at every kind of counter, guests, passers-by who talk, musicians, shops and money.
+// -Shots=<folder>: also pictures.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTFolkTest, "TimeTorch.Folk.Shops",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTFolkTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	P->bRealTime = true; // the shop pauses the world
+	FPlay* S = P.Get();
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = false;
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	ATTPlayerController* PC = Cast<ATTPlayerController>(P->World->GetFirstPlayerController());
+	ATTFolk* Folk = S->GM->Folk;
+	UTTProfile* Who = S->GM->Story->GetProfile();
+	const std::vector<TTHouse::House>& All = S->GM->City->GetHouses();
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [S, Folder](const FString& Name)
+	{
+		if (Folder.IsEmpty()) return;
+		S->Steps.Add({TEXT("picture"), [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); }, 0.5f, nullptr});
+	};
+	auto Tap = [S](const FKey& K) { S->Key(K, IE_Pressed); S->Key(K, IE_Released); };
+	struct FNotes { int32 House[TTHouse::Kinds]; TWeakObjectPtr<ATTPedestrian> Person; TWeakObjectPtr<ATTGuest> Guest; FVector At = FVector::ZeroVector; int32 Money = 0; float Health = 0.f; };
+	TSharedPtr<FNotes> N = MakeShared<FNotes>();
+	for (int32 Kind = 0; Kind < TTHouse::Kinds; ++Kind)
+	{
+		N->House[Kind] = INDEX_NONE;
+		double Least = 1e12;
+		for (int32 K = 0; K < static_cast<int32>(All.size()); ++K)
+		{
+			const double Away = FVector::Dist2D(TT::ToVector(All[K].At), S->Player()->GetActorLocation());
+			if (static_cast<int32>(TTHouse::KindOf(All[K])) == Kind && Away < Least) { Least = Away; N->House[Kind] = K; }
+		}
+	}
+	const auto Enter = [=](int32 Kind)
+	{
+		const TTHouse::Post Post = TTHouse::KeeperAt(All[N->House[Kind]]);
+		S->Teleport(TT::ToVector(Post.Front, 115.0), static_cast<float>(TT::ToVector(Post.At - Post.Front).Rotation().Yaw));
+	};
+	const auto Choose = [=](TTFolk::Ware What) -> bool
+	{
+		const std::vector<TTFolk::Offer> Offers = Folk->GetOffers();
+		for (int32 K = 0; K < static_cast<int32>(Offers.size()); ++K)
+		{
+			if (Offers[K].What == What && PC->Menu.Items.IsValidIndex(K)) { PC->Menu.Selected = K; return true; }
+		}
+		return false;
+	};
+	/** Buys with the key, as a player does. */
+	const auto Buy = [=](TTFolk::Ware What, const TCHAR* Name, TFunction<bool()> Works)
+	{
+		Do(Name, 0.4f, [=]() { N->Money = Who->Money; if (Choose(What)) Tap(EKeys::Enter); }, [=]()
+		{
+			S->Check(Name, Who->Money < N->Money && Works(), FString::Printf(TEXT("$%d, before $%d: %s"), Who->Money, N->Money, *PC->Menu.Note));
+		});
+	};
+
+	Do(TEXT("money"), 0.5f, [=]() { Who->Money = 500; }, nullptr);
+	for (int32 Kind = 0; Kind < TTHouse::Kinds; ++Kind)
+	{
+		Do(TEXT("at the counter"), 3.f, [=]() { Enter(Kind); }, [=]()
+		{
+			const ATTGuest* Keeper = Folk->GetKeeper();
+			const FTTRadioLine* Line = Folk->GetLine();
+			const TTFolk::Keeper& Words = TTFolk::KeeperOf(static_cast<TTHouse::Kind>(Kind));
+			int32 Below = 0, Above = 0, Wrong = 0;
+			for (const TWeakObjectPtr<ATTGuest>& G : Folk->GetPeople())
+			{
+				if (!G.IsValid() || G->GetHouse() != N->House[Kind]) continue;
+				Below += G->GetTask() == ETTTask::Guest && G->GetLevel() == 0;
+				Above += G->GetTask() == ETTTask::Guest && G->GetLevel() == 1;
+				Wrong += S->GM->Houses->At(G->GetActorLocation()) != N->House[Kind] || FMath::Abs(ATTHouses::AboveGround(G->GetActorLocation().Z) - G->GetLevel() * TTHouse::Storey) > 14.0;
+			}
+			const FString Place = UTF8_TO_TCHAR(Words.Place);
+			S->Check(*(Place + TEXT(": a keeper behind the counter")), Keeper && Keeper->GetHouse() == N->House[Kind], Keeper ? Keeper->GetActorLocation().ToCompactString() : TEXT("nobody"));
+			S->Check(*(Place + TEXT(": the keeper says hello")), Line && Line->Text.Len() > 5 && Line->Speaker == UTF8_TO_TCHAR(Words.Title), Line ? Line->Text : FString(TEXT("silence")));
+			S->Check(*(Place + TEXT(": guests on both floors, on their feet")), Below == TTFolk::Guests(static_cast<TTHouse::Kind>(Kind), 0) && Above == TTFolk::Guests(static_cast<TTHouse::Kind>(Kind), 1) && Wrong == 0, FString::Printf(TEXT("%d and %d, %d wrong"), Below, Above, Wrong));
+			S->Check(*(Place + TEXT(": the key is offered, the music plays")), !Folk->GetPrompt(false).IsEmpty() && !Folk->GetMusic().IsEmpty(), Folk->GetPrompt(false) + TEXT(", ") + Folk->GetMusic());
+		});
+		Shot(FString::Printf(TEXT("k_keeper%d.png"), Kind));
+		Do(TEXT("the shop opens"), 0.6f, [=]() { Tap(EKeys::F); }, [=]()
+		{
+			S->Check(TEXT("F opens the shop"), PC->Menu.GetScreen() == ETTScreen::Shop && PC->Menu.Items.Num() >= 3 && S->World->IsPaused(), FString::Printf(TEXT("%d lines"), PC->Menu.Items.Num()));
+		});
+		Shot(FString::Printf(TEXT("k_shop%d.png"), Kind));
+		switch (static_cast<TTHouse::Kind>(Kind))
+		{
+		case TTHouse::Kind::Shop:
+		{
+			TSharedPtr<int32> Item = MakeShared<int32>(INDEX_NONE);
+			Do(TEXT("try on"), 0.4f, [=]() { if (Choose(TTFolk::Ware::Clothes)) { *Item = PC->Menu.Items[PC->Menu.Selected].Thing; PC->Menu.Frame(); } }, [=]()
+			{
+				const TTWardrobe::Place Where = TTWardrobe::PlaceOf(FMath::Max(0, *Item));
+				S->Check(TEXT("the player tries it on, it is not theirs yet"), *Item >= 0 && Who->GetLook(Where.Slot) == Where.Choice && !(Who->FoundItems >> *Item & 1), FString::FromInt(*Item));
+			});
+			Shot(TEXT("k_try.png"));
+			Buy(TTFolk::Ware::Clothes, TEXT("clothes are bought"), [=]() { return *Item >= 0 && (Who->FoundItems >> *Item & 1) != 0; });
+			Shot(TEXT("k_bought.png"));
+			Do(TEXT("leave"), 0.4f, [=]() { Tap(EKeys::Escape); }, [=]()
+			{
+				const TTWardrobe::Place Where = TTWardrobe::PlaceOf(FMath::Max(0, *Item));
+				S->Check(TEXT("and stay on"), !PC->Menu.IsOpen() && Who->GetLook(Where.Slot) == Where.Choice, FString::FromInt(Who->GetLook(Where.Slot)));
+			});
+			break;
+		}
+		case TTHouse::Kind::Cafe:
+			Buy(TTFolk::Ware::Coffee, TEXT("a coffee makes faster"), [=]() { return Folk->GetQuick() > 60.f; });
+			Do(TEXT("no money"), 0.4f, [=]() { N->Money = Who->Money; Who->Money = 1; if (Choose(TTFolk::Ware::Coffee)) Tap(EKeys::Enter); }, [=]()
+			{
+				S->Check(TEXT("without money nothing is sold"), Who->Money == 1 && !PC->Menu.Note.IsEmpty(), PC->Menu.Note);
+				Who->Money = N->Money;
+			});
+			break;
+		case TTHouse::Kind::Store:
+			Buy(TTFolk::Ware::Rounds, TEXT("rounds are bought"), []() { return true; });
+			break;
+		case TTHouse::Kind::Hospital:
+			Do(TEXT("hurt"), 0.1f, [=]() { FDamageEvent Hurt; S->Player()->SetCanBeDamaged(true); S->Player()->TakeDamage(50.f, Hurt, nullptr, nullptr); }, nullptr);
+			Buy(TTFolk::Ware::Treatment, TEXT("a treatment heals"), [=]() { return S->Player()->GetHealth() >= S->Player()->GetMaxHealth(); });
+			Buy(TTFolk::Ware::Pills, TEXT("painkillers halve the damage"), [=]()
+			{
+				FDamageEvent Hurt;
+				const float Had = S->Player()->GetHealth();
+				S->Player()->TakeDamage(20.f, Hurt, nullptr, nullptr);
+				S->Player()->SetCanBeDamaged(false);
+				return FMath::IsNearlyEqual(Had - S->Player()->GetHealth(), 10.f, 0.5f);
+			});
+			break;
+		case TTHouse::Kind::Station:
+			Do(TEXT("wanted"), 0.1f, [=]() { S->GM->Wanted->ReportCrime(TTLogic::Crime::ShotsFired, S->Player()->GetActorLocation()); }, nullptr);
+			Do(TEXT("the police calm down"), 0.4f, [=]() { N->Money = Who->Money = 900; if (Choose(TTFolk::Ware::Police)) Tap(EKeys::Enter); }, [=]()
+			{
+				S->Check(TEXT("the police forget for money"), S->GM->Wanted->GetWantedLevel() == 0, PC->Menu.Note);
+			});
+			break;
+		default:
+			break;
+		}
+		Do(TEXT("leave"), 0.4f, [=]() { if (PC->Menu.IsOpen()) Tap(EKeys::F); }, [=]()
+		{
+			S->Check(TEXT("the shop closes, the game goes on"), !PC->Menu.IsOpen() && !S->World->IsPaused(), FString());
+		});
+	}
+
+	// A noise: the keeper hides, the guests run, and everything calms down again.
+	Do(TEXT("a noise"), 1.f, [=]() { Enter(1); }, nullptr);
+	Do(TEXT("a noise"), 1.f, [=]() { S->GM->Traffic->PanicAround(S->Player()->GetActorLocation(), 2500.f); }, [=]()
+	{
+		S->Check(TEXT("nobody sells while people are afraid"), !Folk->GetKeeper(), FString());
+	});
+	Do(TEXT("calm"), 9.f, nullptr, [=]() { S->Check(TEXT("then the shop is open again"), Folk->GetKeeper() != nullptr, FString()); });
+
+	// Money lies about.
+	Do(TEXT("cash"), 0.6f, [=]()
+	{
+		N->Money = Who->Money;
+		ATTPickup::SpawnPickup(S->World, S->Player()->GetActorLocation(), ETTPickupKind::Cash, TTWeapons::Weapon::Pistol, 25, 0.f);
+	}, [=]() { S->Check(TEXT("cash is picked up"), Who->Money == N->Money + 25, FString::Printf(TEXT("$%d, before $%d"), Who->Money, N->Money)); });
+
+	// Passers-by.
+	Do(TEXT("somebody in the street"), 1.f, [=]()
+	{
+		TSet<int32> Roles;
+		double Least = 1e12;
+		for (const TWeakObjectPtr<ATTPedestrian>& One : S->GM->Traffic->GetPeople())
+		{
+			if (!One.IsValid() || One->IsDead()) continue;
+			Roles.Add(static_cast<int32>(One->GetJob()));
+			const double Away = FVector::Dist2D(One->GetActorLocation(), S->Player()->GetActorLocation());
+			if (One->GetJob() == TTFolk::Role::Tourist && One->GetState() == ETTPedState::Walk && Away < Least) { Least = Away; N->Person = One; }
+		}
+		S->Check(TEXT("different people in the streets"), Roles.Num() >= 5, FString::FromInt(Roles.Num()));
+		if (N->Person.IsValid())
+		{
+			const FVector Ahead = N->Person->GetActorForwardVector();
+			S->Teleport(N->Person->GetActorLocation() + Ahead * 420.0 + FVector(0, 0, 10), static_cast<float>((-Ahead).Rotation().Yaw));
+		}
+	}, nullptr);
+	Do(TEXT("talk"), 0.5f, [=]()
+	{
+		if (N->Person.IsValid())
+		{
+			const FVector To = (N->Person->GetActorLocation() - S->Player()->GetActorLocation()).GetSafeNormal2D();
+			S->Teleport(N->Person->GetActorLocation() - To * 150.0 + FVector(0, 0, 10), static_cast<float>(To.Rotation().Yaw));
+		}
+	}, [=]()
+	{
+		const FString Prompt = Folk->GetPrompt(false);
+		const ATTPedestrian* Neighbour = Folk->GetNeighbour();
+		Folk->Use(false);
+		S->Check(TEXT("a passer-by talks"), Neighbour && Prompt == TEXT("Talk") && Neighbour->IsTalking() && Folk->GetLine(), Folk->GetLine() ? Folk->GetLine()->Speaker + TEXT(": ") + Folk->GetLine()->Text : FString(TEXT("nothing")));
+		N->Person = const_cast<ATTPedestrian*>(Neighbour);
+		N->At = Neighbour ? Neighbour->GetActorLocation() : FVector::ZeroVector;
+	});
+	Shot(TEXT("k_talk.png"));
+	Do(TEXT("stays"), 1.f, nullptr, [=]() { S->Check(TEXT("and stands still meanwhile"), N->Person.IsValid() && FVector::Dist2D(N->Person->GetActorLocation(), N->At) < 60.0, FString()); });
+	Do(TEXT("walks on"), 7.f, nullptr, [=]() { S->Check(TEXT("and walks on"), N->Person.IsValid() && !N->Person->IsTalking() && (N->Person->IsDead() || FVector::Dist2D(N->Person->GetActorLocation(), N->At) > 60.0), FString()); });
+
+	// A musician in front of a park.
+	Do(TEXT("music"), 3.f, [=]()
+	{
+		double Least = 1e12;
+		TTHouse::Post Best;
+		for (int32 I = 0; I < TTLogic::Blocks; ++I) for (int32 J = 0; J < TTLogic::Blocks; ++J)
+		{
+			if (!ATTCityGenerator::IsParkBlock(I, J)) continue;
+			const TTHouse::Post Post = TTFolk::BuskerAt(I, J);
+			const double Away = FVector::Dist2D(TT::ToVector(Post.At), S->Player()->GetActorLocation());
+			if (Away < Least) { Least = Away; Best = Post; }
+		}
+		const FVector To = TT::ToVector(Best.At - Best.Front).GetSafeNormal2D();
+		S->Teleport(TT::ToVector(Best.At, 115.0) - To * 260.0, static_cast<float>(To.Rotation().Yaw));
+	}, [=]()
+	{
+		for (const TWeakObjectPtr<ATTGuest>& G : Folk->GetPeople()) if (G.IsValid() && G->GetTask() == ETTTask::Busker && FVector::Dist2D(G->GetActorLocation(), S->Player()->GetActorLocation()) < 600.0) N->Guest = G;
+		S->Check(TEXT("a musician plays in front of a park"), N->Guest.IsValid() && N->Guest->IsPlaying(), N->Guest.IsValid() ? N->Guest->GetActorLocation().ToCompactString() : TEXT("nobody"));
+	});
+	Shot(TEXT("k_busker.png"));
+	Do(TEXT("the houses behind the player"), 0.5f, nullptr, [=]()
+	{
+		int32 Far = 0;
+		for (const TWeakObjectPtr<ATTGuest>& G : Folk->GetPeople()) Far += G.IsValid() && FVector::Dist2D(G->GetActorLocation(), S->Player()->GetActorLocation()) > 10000.0;
+		S->Check(TEXT("nobody waits in the houses far away"), Far == 0 && Folk->Num() <= 20, FString::Printf(TEXT("%d people, %d far away"), Folk->Num(), Far));
+	});
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;
 }
@@ -2054,6 +2361,7 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 			Bodies += R.bHeld;
 			Gone += R.bHeld && bMoved;
 		}
+		S->Check(TEXT("nobody keeps a shop during the match"), S->GM->Folk->Num() == 0 && S->GM->Folk->GetPrompt(false).IsEmpty(), FString::FromInt(S->GM->Folk->Num()));
 		S->Check(TEXT("everybody walks, with a body and without"), Moved * 10 > Crowd * 7 && Gone * 2 > Bodies, FString::Printf(TEXT("%d of %d moved, %d of %d with a body"), Moved, Crowd, Gone, Bodies));
 	});
 	Do(TEXT("the first shot"), 1.2f, [=]()

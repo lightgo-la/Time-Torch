@@ -6,6 +6,7 @@
 
 class APlayerStart;
 class ATTCityGenerator;
+class ATTFolk;
 class ATTHouses;
 class ATTEffects;
 class ATTEnvironment;
@@ -42,6 +43,10 @@ public:
 	/** Doors and things on the ground floors. */
 	UPROPERTY(Transient)
 	TObjectPtr<ATTHouses> Houses;
+
+	/** Keepers, guests and musicians, the shops and the money. */
+	UPROPERTY(Transient)
+	TObjectPtr<ATTFolk> Folk;
 
 	UPROPERTY(Transient)
 	TObjectPtr<ATTEnvironment> Environment;

@@ -17,6 +17,7 @@ enum class ETTPickupKind : uint8
 	Key,    // opens the case with the coin
 	Piece,  // part of the broken coin
 	Clothes, // something to put on
+	Cash,    // for the shops
 };
 
 /** Floating ammo crate, medkit, key card or piece of the coin; collected by walking into it. */

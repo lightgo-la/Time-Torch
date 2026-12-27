@@ -94,7 +94,11 @@ void ATTRival::Tick(float DeltaSeconds)
 	if (R.Speed > 0.0)
 	{
 		GetCharacterMovement()->MaxWalkSpeed = static_cast<float>(FMath::Min(760.0, R.Speed));
-		MoveTowards(TT::ToVector(R.Goal), DeltaSeconds);
+		// Up the stairs behind the player, and down again when the way leads somewhere else.
+		const ATTHouses* Houses = GM->Houses;
+		const FVector There = Player ? Player->GetActorLocation() : FVector::ZeroVector;
+		const bool bSame = bHunt && Player && Houses && Houses->At(There) != INDEX_NONE && Houses->At(TT::ToVector(R.Goal)) == Houses->At(There);
+		MoveTowards(TT::ToVector(R.Goal, bSame ? There.Z : 0.0), DeltaSeconds);
 		StuckFor = GetVelocity().Size2D() < 0.35 * R.Speed ? StuckFor + DeltaSeconds : FMath::Max(0.f, StuckFor - DeltaSeconds);
 		if (StuckFor > 2.5f)
 		{

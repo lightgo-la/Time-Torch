@@ -88,11 +88,11 @@ namespace TTHouse
 	{
 		double X0 = 0, X1 = 0, Y0 = 0, Y1 = 0, Z0 = 0, Z1 = 0; // Z from the floor
 	};
-	/** The four walls between two depths below the outer face, with holes for the doors. */
-	inline std::vector<Box> Walls(const House& H, double From, double To, double Height)
+	/** The four walls between two depths below the outer face, with holes for the doors. Upstairs (bDoors = false) there are none. */
+	inline std::vector<Box> Walls(const House& H, double From, double To, double Height, bool bDoors = true)
 	{
 		std::vector<Box> All;
-		const std::vector<Door> Open = Doors(H);
+		const std::vector<Door> Open = bDoors ? Doors(H) : std::vector<Door>();
 		const double HX = H.SizeX * 0.5, HY = H.SizeY * 0.5;
 		for (int Side = 0; Side < 2; ++Side) for (int Sign = -1; Sign <= 1; Sign += 2)
 		{
@@ -116,12 +116,12 @@ namespace TTHouse
 
 	// ---- furniture -----------------------------------------------------------------------------------------------------------
 
-	enum class Thing : uint8_t { Shelf, Island, Counter, Table, Sofa, Crates, Plant, Bed, Locker };
-	constexpr int Things = 9;
+	enum class Thing : uint8_t { Shelf, Island, Counter, Table, Sofa, Crates, Plant, Bed, Locker, Stairs };
+	constexpr int Things = 10;
 	struct Size { double Along, Deep, High; };
 	inline const Size& SizeOf(Thing T)
 	{
-		static const Size All[Things] = {{200, 45, 205}, {200, 90, 145}, {220, 70, 106}, {190, 80, 76}, {190, 85, 80}, {150, 95, 150}, {60, 60, 150}, {205, 95, 78}, {200, 50, 195}};
+		static const Size All[Things] = {{200, 45, 205}, {200, 90, 145}, {220, 70, 106}, {190, 80, 76}, {190, 85, 80}, {150, 95, 150}, {60, 60, 150}, {205, 95, 78}, {200, 50, 195}, {160, 560, 340}};
 		return All[static_cast<int>(T)];
 	}
 	/** Turn: quarter turns; with 0 its front looks to +X and it is long along Y. */
@@ -151,19 +151,93 @@ namespace TTHouse
 			{{Thing::Locker, Thing::Locker, Thing::Sofa}, Thing::Table, 2}};
 		return All[static_cast<int>(K)];
 	}
-
-	inline std::vector<Piece> Furniture(const House& H)
+	/** Upstairs: a stock room, more seats, offices, a larger stock room, the ward, the offices of the police. */
+	inline const Style& StyleUp(Kind K)
 	{
-		std::vector<Piece> All;
+		static const Style All[Kinds] = {
+			{{Thing::Shelf, Thing::Crates, Thing::Shelf}, Thing::Crates, 2},
+			{{Thing::Sofa, Thing::Plant, Thing::Sofa}, Thing::Table, 3},
+			{{Thing::Locker, Thing::Shelf, Thing::Plant}, Thing::Table, 3},
+			{{Thing::Crates, Thing::Crates, Thing::Shelf}, Thing::Island, 2},
+			{{Thing::Bed, Thing::Locker, Thing::Bed}, Thing::Bed, 2},
+			{{Thing::Locker, Thing::Shelf, Thing::Sofa}, Thing::Table, 2}};
+		return All[static_cast<int>(K)];
+	}
+
+	// ---- stairs --------------------------------------------------------------------------------------------------------------
+
+	/** A straight flight along a wall without a door, up towards the wall of the counter. The front of the piece is its lower end. */
+	struct Flight : Piece
+	{
+		static constexpr double HalfWide = 80.0, HalfLong = 280.0;
+		Vec2 Front() const { return Turn == 0 ? Vec2(1, 0) : Turn == 1 ? Vec2(0, 1) : Turn == 2 ? Vec2(-1, 0) : Vec2(0, -1); }
+		double Down(const Vec2& P) const { return (P - At).Dot(Front()); }
+		double Aside(const Vec2& P) const { const Vec2 F = Front(); return std::fabs((P.Y - At.Y) * F.X - (P.X - At.X) * F.Y); }
+		/** Where one stands before the first step, and after the last one. */
+		Vec2 Foot() const { return At + Front() * (HalfLong + 55.0); }
+		Vec2 Top() const { return At - Front() * (HalfLong + 55.0); }
+		bool On(const Vec2& P) const { return std::fabs(Down(P)) < HalfLong && Aside(P) < HalfWide; }
+		/** How high the flight is there, above the ground floor. */
+		double Rise(const Vec2& P) const { return Storey * std::max(0.0, std::min(1.0, (HalfLong - Down(P)) / (2.0 * HalfLong))); }
+		Box Across(double A0, double A1, double W0, double W1, double Z0, double Z1) const
+		{
+			const Vec2 F = Front(), P(At.X + F.X * A0 - F.Y * W0, At.Y + F.Y * A0 + F.X * W0), Q(At.X + F.X * A1 - F.Y * W1, At.Y + F.Y * A1 + F.X * W1);
+			return {std::min(P.X, Q.X), std::max(P.X, Q.X), std::min(P.Y, Q.Y), std::max(P.Y, Q.Y), Z0, Z1};
+		}
+		/** What nobody walks through: both sides of the flight, the wall below its upper end, and the rail round the opening upstairs. */
+		std::vector<Box> Rails() const
+		{
+			std::vector<Box> All;
+			const double Part = 2.0 * HalfLong / 5.0;
+			for (int Side = -1; Side <= 1; Side += 2)
+			{
+				const double W0 = Side * (HalfWide - 6.0), W1 = Side * HalfWide;
+				for (int K = 0; K < 5; ++K) All.push_back(Across(HalfLong - K * Part, HalfLong - (K + 1) * Part, W0, W1, 0, (K + 1) * Storey / 5.0 + 60.0));
+				All.push_back(Across(-HalfLong, HalfLong, W0, W1, Storey, Storey + 100.0));
+			}
+			All.push_back(Across(HalfLong - 6.0, HalfLong, -HalfWide, HalfWide, Storey, Storey + 100.0));
+			All.push_back(Across(-HalfLong, -HalfLong + 6.0, -HalfWide, HalfWide, 0, 260.0));
+			return All;
+		}
+	};
+	inline Flight StairsOf(const House& H)
+	{
+		const int Back = H.SignY ? 1 : 0, Up = Back ? -H.SignY : (H.SignX ? -H.SignX : 1), Side = Back ? (H.SignX ? -H.SignX : 1) : 1;
+		const double N = Side * ((Back ? H.SizeX : H.SizeY) * 0.5 - Wall - Flight::HalfWide);
+		Flight S;
+		S.What = Thing::Stairs;
+		S.Turn = Back ? (Up > 0 ? 3 : 1) : (Up > 0 ? 2 : 0);
+		S.At = H.At + (Back ? Vec2(N, 0) : Vec2(0, N));
+		return S;
+	}
+	/** The floor upstairs with the opening above the flight: boxes inside the walls. Deep: how deep the walls are. */
+	inline std::vector<Box> Slabs(const House& H, double Deep = Wall)
+	{
+		const Box S = StairsOf(H).Space();
+		const double X0 = H.At.X - H.SizeX * 0.5 + Deep, X1 = H.At.X + H.SizeX * 0.5 - Deep, Y0 = H.At.Y - H.SizeY * 0.5 + Deep, Y1 = H.At.Y + H.SizeY * 0.5 - Deep;
+		std::vector<Box> All;
+		for (const Box& B : {Box{X0, S.X0, Y0, Y1, Ceiling, Storey}, Box{S.X1, X1, Y0, Y1, Ceiling, Storey}, Box{S.X0, S.X1, Y0, S.Y0, Ceiling, Storey}, Box{S.X0, S.X1, S.Y1, Y1, Ceiling, Storey}})
+			if (B.X1 - B.X0 > 0.5 && B.Y1 - B.Y0 > 0.5) All.push_back(B);
+		return All;
+	}
+
+	/** What stands on a floor, 0 or 1. The stairs come first on both. */
+	inline std::vector<Piece> Furniture(const House& H, int Level = 0)
+	{
+		const Flight Up = StairsOf(H);
+		std::vector<Piece> All = {Up};
 		const Kind K = KindOf(H);
-		const Style& S = StyleOf(K);
-		const std::vector<Door> Open = Doors(H);
+		const Style& S = Level ? StyleUp(K) : StyleOf(K);
+		const std::vector<Door> Open = Level ? std::vector<Door>() : Doors(H);
 		const double RX = H.SizeX * 0.5 - Wall, RY = H.SizeY * 0.5 - Wall;
-		TTMaze::Rng R(H.Pick * 2654435761u + 11u);
+		TTMaze::Rng R(H.Pick * 2654435761u + 11u + static_cast<uint32_t>(Level * 1000));
 		for (int I = 0; I < 3; ++I) R.Next();
-		// The way in stays free: 2.6 m behind a door and a metre to its sides.
+		const double End = Level ? -1.0 : 1.0;
+		const Box Taken[2] = {Up.Space(), Up.Across(End * Flight::HalfLong, End * (Flight::HalfLong + 150.0), -Flight::HalfWide - 25.0, Flight::HalfWide + 25.0, 0, 0)};
+		// The way in stays free: 2.6 m behind a door and a metre to its sides; so does the way to the stairs.
 		auto Free = [&](const Box& B)
 		{
+			for (const Box& T : Taken) if (B.X0 < T.X1 && B.X1 > T.X0 && B.Y0 < T.Y1 && B.Y1 > T.Y0) return false;
 			for (const Door& D : Open)
 			{
 				const Vec2 A = D.At, E = D.At - D.Out * (Wall + 260.0);
@@ -175,6 +249,7 @@ namespace TTHouse
 		// The counter stands before the wall that has no door on Y (or X), with its back to it.
 		const int Back = H.SignY ? 1 : 0, BackSign = Back ? -H.SignY : (H.SignX ? -H.SignX : 1);
 		const double Desk = (Back ? RY : RX) - 45.0 - 85.0 - 35.0;
+		if (!Level)
 		{
 			Piece P;
 			P.What = Thing::Counter;
@@ -189,7 +264,7 @@ namespace TTHouse
 			double A = -Long + 8.0;
 			while (A < Long)
 			{
-				const bool bBehind = Side == Back && Sign == BackSign && A < 160.0 && A > -330.0;
+				const bool bBehind = !Level && Side == Back && Sign == BackSign && A < 160.0 && A > -330.0;
 				const Thing T = bBehind ? (K == Kind::Hospital || K == Kind::Station ? Thing::Locker : Thing::Shelf) : S.Walls[R.Range(3)];
 				const Size& Z = SizeOf(T);
 				if (A + Z.Along > Long) break;
@@ -224,12 +299,29 @@ namespace TTHouse
 
 	// ---- things to find ------------------------------------------------------------------------------------------------------
 
-	constexpr int Spots = 3;
-	/** Places on the floor where things lie: nothing stands there, away from the doors and from each other. */
-	inline std::vector<Vec2> SpotsOf(const House& H, const std::vector<Piece>& Inside)
+	/** Where the person behind the counter stands, which way they look (quarter turns), and where the customer stands. */
+	struct Post { Vec2 At, Front; int Turn = 0; };
+	inline Post KeeperAt(const House& H)
+	{
+		Post P;
+		for (const Piece& C : Furniture(H)) if (C.What == Thing::Counter)
+		{
+			const Vec2 F = C.Turn == 0 ? Vec2(1, 0) : C.Turn == 1 ? Vec2(0, 1) : C.Turn == 2 ? Vec2(-1, 0) : Vec2(0, -1);
+			P.At = C.At - F * 77.0;
+			P.Front = C.At + F * 95.0;
+			P.Turn = C.Turn;
+			break;
+		}
+		return P;
+	}
+
+	constexpr int Spots = 3, SpotsUp = 2, AllSpots = Spots + SpotsUp;
+	/** Places on a floor where things lie: nothing stands there, away from the doors and from each other. */
+	inline std::vector<Vec2> SpotsOf(const House& H, const std::vector<Piece>& Inside, int Level = 0)
 	{
 		std::vector<Vec2> Good, Out;
-		const std::vector<Door> Open = Doors(H);
+		const std::vector<Door> Open = Level ? std::vector<Door>() : Doors(H);
+		const int Most = Level ? SpotsUp : Spots;
 		const double RX = H.SizeX * 0.5 - Wall - 95.0, RY = H.SizeY * 0.5 - Wall - 95.0;
 		for (double X = -RX; X <= RX; X += 75.0) for (double Y = -RY; Y <= RY; Y += 75.0)
 		{
@@ -239,9 +331,9 @@ namespace TTHouse
 			for (const Door& D : Open) if ((P - D.At).Length() < 380.0) bFree = false;
 			if (bFree) Good.push_back(P);
 		}
-		TTMaze::Rng R(H.Pick * 2654435761u + 23u);
+		TTMaze::Rng R(H.Pick * 2654435761u + 23u + static_cast<uint32_t>(Level * 1000));
 		for (int I = 0; I < 3; ++I) R.Next();
-		for (int Try = 0; Try < 60 && (int)Out.size() < Spots && !Good.empty(); ++Try)
+		for (int Try = 0; Try < 60 && (int)Out.size() < Most && !Good.empty(); ++Try)
 		{
 			const Vec2 P = Good[R.Range((int)Good.size())];
 			const double Apart = Try < 30 ? 420.0 : 250.0;
@@ -252,7 +344,7 @@ namespace TTHouse
 		return Out;
 	}
 
-	enum class Find : uint8_t { Nothing, Rounds, Medkit, Clothes };
+	enum class Find : uint8_t { Nothing, Rounds, Medkit, Clothes, Cash };
 	struct Loot
 	{
 		Find What = Find::Nothing;
@@ -261,7 +353,8 @@ namespace TTHouse
 	};
 	/**
 	 * What lies on a place of a house. Round changes when a house is filled again. bArmed: false in explorer mode, where there are only clothes.
-	 * bRoyale: more of it, because there everybody begins with a pistol. Level: 0 = the easiest; the harder, the emptier.
+	 * bRoyale: more of it, because there everybody begins with a pistol. Level: 0 = the easiest; the harder, the emptier. The places upstairs are
+	 * counted on after the others; less of them are empty.
 	 */
 	inline Loot LootAt(const House& H, int Spot, int Round, bool bArmed, bool bRoyale, int Level)
 	{
@@ -269,10 +362,12 @@ namespace TTHouse
 		for (int I = 0; I < 4; ++I) R.Next();
 		const int Dice = R.Range(100), Which = R.Range(100);
 		const Kind K = KindOf(H);
-		if (!bArmed) return Dice < 34 ? Loot{Find::Clothes, TTWeapons::Weapon::Pistol, 1} : Loot{};
-		const int Empty = std::max(0, std::min(70, (bRoyale ? 8 : 30) + Level));
+		const Loot Cash{Find::Cash, TTWeapons::Weapon::Pistol, 15 + 5 * (Which % 10)};
+		if (!bArmed) return Dice < 34 ? Loot{Find::Clothes, TTWeapons::Weapon::Pistol, 1} : Dice >= 66 ? Cash : Loot{};
+		if (!bRoyale && Dice >= 78) return Cash; // nobody sells anything in a battle royale
+		const int Full = bRoyale ? 100 : 78, All = std::max(0, std::min(70, (bRoyale ? 8 : 30) + Level)), Empty = Spot >= Spots ? All / 2 : All;
 		if (Dice < Empty) return {};
-		const int Share = (Dice - Empty) * 100 / (100 - Empty);
+		const int Share = (Dice - Empty) * 100 / (Full - Empty);
 		const int Med = K == Kind::Hospital ? 80 : K == Kind::Cafe ? 45 : K == Kind::Station ? 15 : 28, Wear = K == Kind::Shop ? 14 : K == Kind::Lobby ? 12 : 5;
 		if (Share < Med) return {Find::Medkit, TTWeapons::Weapon::Pistol, K == Kind::Hospital ? 60 : 40};
 		if (Share < Med + Wear) return {Find::Clothes, TTWeapons::Weapon::Pistol, 1};
@@ -450,7 +545,7 @@ namespace TTHouse
 		return std::max(Share, 110.0 / Far);
 	}
 
-	/** A furnished ground floor and the ways through it, on a grid of 25 cm. */
+	/** A furnished floor and the ways through it, on a grid of 25 cm. */
 	class Room
 	{
 	public:
@@ -460,14 +555,14 @@ namespace TTHouse
 		std::vector<Door> Open;
 		std::vector<Vec2> Lie; // where things can be found
 
-		explicit Room(const House& In) : H(In), Inside(Furniture(In)), Open(Doors(In)), Lie(SpotsOf(In, Inside))
+		explicit Room(const House& In, int Level = 0) : H(In), Inside(Furniture(In, Level)), Open(Level ? std::vector<Door>() : Doors(In)), Lie(SpotsOf(In, Inside, Level))
 		{
 			for (const Piece& P : Inside) Blocks.push_back(P.Space());
 			NX = (int)std::ceil(H.SizeX / Cell);
 			NY = (int)std::ceil(H.SizeY / Cell);
 			Full.assign(NX * NY, 0);
 			std::vector<Box> Solid = Blocks;
-			for (const Box& W : Walls(H, 0.0, Wall, Storey)) if (W.Z0 < 180.0) Solid.push_back(W);
+			for (const Box& W : Walls(H, 0.0, Wall, Storey, !Level)) if (W.Z0 < 180.0) Solid.push_back(W);
 			for (const Box& B : Solid)
 				for (int I = std::max(0, CellX(B.X0 - Body)); I <= std::min(NX - 1, CellX(B.X1 + Body)); ++I)
 					for (int J = std::max(0, CellY(B.Y0 - Body)); J <= std::min(NY - 1, CellY(B.Y1 + Body)); ++J)
@@ -483,14 +578,12 @@ namespace TTHouse
 		{
 			const auto Round = [&](const Vec2& Q) { return Ways ? Ways->Way(From, Q).Next : Around(Whole(), From, Q); };
 			const bool bHere = Contains(H, From), bThere = Contains(H, To);
-			if (Open.empty()) return To;
+			if (Open.empty()) return Across(From, To);
 			if (!bHere && !bThere) return Round(To);
 			if (bHere && bThere)
 			{
 				for (const Door& D : Open) if (Depth(D, From) < Wall + 45.0 && Beside(D, From) < DoorWidth * 0.5) return D.Inside(); // still in the opening
-				const int Aim = Near(To);
-				if (Aim != Goal) { Goal = Aim; ToGoal = Field(To); }
-				return Follow(ToGoal, From, To);
+				return Across(From, To);
 			}
 			int Best = 0;
 			double Short = 1e18;
@@ -506,6 +599,13 @@ namespace TTHouse
 			if (bHere) return bInFront && Depth(D, From) < Wall + 170.0 ? D.Outside() : Follow(ToDoor[Best], From, D.Inside());
 			if (bInFront && Depth(D, From) > -190.0) return D.Inside();
 			return Round(D.Outside());
+		}
+		/** To a place on the same floor. */
+		Vec2 Across(const Vec2& From, const Vec2& To)
+		{
+			const int Aim = Near(To);
+			if (Aim != Goal) { Goal = Aim; ToGoal = Field(To); }
+			return Follow(ToGoal, From, To);
 		}
 		/** Steps of 25 cm between two places in the room, -1 = no way. */
 		int Steps(const Vec2& From, const Vec2& To) const { return Field(To)[Near(From)]; }
@@ -592,5 +692,33 @@ namespace TTHouse
 			}
 			return Best;
 		}
+	};
+
+	/** Both floors of a house, and the way between them. Heights are those above the ground floor. */
+	class Home
+	{
+	public:
+		Room Low, High;
+		Flight Up;
+		explicit Home(const House& H) : Low(H), High(H, 1), Up(StairsOf(H)) {}
+
+		Vec2 Next(const Vec2& From, double FromZ, const Vec2& To, double ToZ, const Yard* Ways = nullptr)
+		{
+			const House& H = Low.H;
+			const bool bHere = Contains(H, From), bThere = Contains(H, To), bOn = bThere && Up.On(To), bUp = bThere && ToZ > Storey * 0.5;
+			const Vec2 Foot = Up.Foot(), Top = Up.Top();
+			if (bHere && Up.On(From)) return bOn ? To : bUp ? Top : Foot;
+			// Right before the first step, or after the last one: straight on.
+			const auto Ready = [&](double End) { return Up.Aside(From) < 32.0 && End * Up.Down(From) < Flight::HalfLong + 90.0 && End * Up.Down(From) > Flight::HalfLong - 1.0; };
+			if (bHere && FromZ > Storey * 0.5)
+			{
+				if (bUp && !bOn) return High.Across(From, To);
+				return Ready(-1.0) ? (bOn ? To : Foot) : High.Across(From, Top);
+			}
+			if (!bUp && !bOn) return Low.Next(From, To, Ways);
+			return bHere && Ready(1.0) ? (bOn ? To : Top) : Low.Next(From, Foot, Ways);
+		}
+		/** Height of the floor below somebody who is at Z in the house. */
+		double Floor(const Vec2& P, double Z) const { return Up.On(P) ? Up.Rise(P) : Z > Storey * 0.5 ? Storey : 0.0; }
 	};
 }

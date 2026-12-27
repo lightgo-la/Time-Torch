@@ -13,6 +13,7 @@
 #include "Misc/Paths.h"
 #include "TTArt.h"
 #include "TTCityGenerator.h"
+#include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
 #include "TTRobber.h"
@@ -346,6 +347,19 @@ void ATTHUD::DrawVitals(const ATTGameMode* GM, const ATTPlayerCharacter* Player,
 	{
 		return;
 	}
+	const ATTFolk* Folk = GM->Folk;
+	if (Folk)
+	{
+		const FString Money = FString::Printf(TEXT("$%d"), Folk->GetMoney());
+		const float MY = Y - 32.f * UIScale;
+		Label(Money, X, MY, 22.f, FLinearColor(0.5f, 1.f, 0.5f), true);
+		FString More = Folk->GetQuick() > 0.f ? FString::Printf(TEXT("FASTER %d s   "), FMath::CeilToInt32(Folk->GetQuick())) : FString();
+		More += Folk->GetTough() > 0.f ? FString::Printf(TEXT("PAINKILLERS %d s"), FMath::CeilToInt32(Folk->GetTough())) : FString();
+		if (!More.IsEmpty())
+		{
+			Label(More, X + static_cast<float>(Measure(Money, 22.f, true).X) + 14.f * UIScale, MY + 5.f * UIScale, 16.f, Pale);
+		}
+	}
 	const TTStory::Torch& Torch = GM->Story->GetTorch();
 	const float Fuel = static_cast<float>(Torch.Fuel);
 	const bool bReady = Fuel >= TTStory::MinFuelToLight;
@@ -675,9 +689,16 @@ void ATTHUD::DrawPrompt(const ATTPlayerCharacter* Player, const APawn* Pawn)
 		Label(Key + TEXT("Get out"), Canvas->ClipX - 40.f * UIScale, Canvas->ClipY - 148.f * UIScale, 18.f, Dim, false, 1.f);
 		return;
 	}
-	if (const ATTVehicle* Near = Player->GetNearbyVehicle())
+	const ATTVehicle* Near = Player->GetNearbyVehicle();
+	const ATTFolk* Folk = ATTFolk::Get(this);
+	FString What = Folk ? Folk->GetPrompt(Near != nullptr) : FString();
+	if (What.IsEmpty() && Near)
 	{
-		const FString Text = Key + (Near->HasAIDriver() ? TEXT("Take this car") : Near->IsPolice() ? TEXT("Take the police car") : TEXT("Get in"));
+		What = Near->HasAIDriver() ? TEXT("Take this car") : Near->IsPolice() ? TEXT("Take the police car") : TEXT("Get in");
+	}
+	if (!What.IsEmpty())
+	{
+		const FString Text = Key + What;
 		const float W = static_cast<float>(Measure(Text, 22.f, true).X) + 36.f * UIScale;
 		const float Y = Canvas->ClipY * 0.72f;
 		Panel(Canvas->ClipX * 0.5f - W * 0.5f, Y - 8.f * UIScale, W, 44.f * UIScale);
@@ -870,7 +891,7 @@ void ATTHUD::DrawLesson(const ATTGameMode* GM)
 
 void ATTHUD::DrawRadio(const ATTGameMode* GM)
 {
-	const FTTRadioLine* Line = GM->Story->GetLine();
+	const FTTRadioLine* Line = GM->Story->GetLine() ? GM->Story->GetLine() : GM->Folk ? GM->Folk->GetLine() : nullptr;
 	if (!Line || !GM->Story->GetProfile()->bSubtitles)
 	{
 		return;
@@ -998,6 +1019,10 @@ void ATTHUD::DrawResult(const FTTResult& R, bool bInMenu)
 		Label(Value, L + 150.f * UIScale, Y + (80.f + K * 32.f) * UIScale, 20.f, Pale, true);
 	};
 	Row(0, TEXT("Time"), ClockText(R.Seconds));
+	if (R.Money > 0)
+	{
+		Label(FString::Printf(TEXT("+$%d"), R.Money), L + 290.f * UIScale, Y + 80.f * UIScale, 20.f, FLinearColor(0.5f, 1.f, 0.5f), true);
+	}
 	if (R.bRoyale)
 	{
 		Row(1, TEXT("Switched off"), FString::FromInt(R.Out));
@@ -1140,7 +1165,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	const UTTProfile* P = GM->Story->GetProfile();
 	const ETTScreen Screen = Menu.GetScreen();
 	const bool bTitle = Screen == ETTScreen::Title;
-	DrawRect(FLinearColor(0.f, 0.f, 0.f, bTitle ? 0.12f : Screen == ETTScreen::Hero || Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things || Screen == ETTScreen::Photo ? 0.f : 0.6f), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, bTitle ? 0.12f : Screen == ETTScreen::Hero || Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things || Screen == ETTScreen::Photo || Screen == ETTScreen::Shop ? 0.f : 0.6f), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
 
 	const float X = Canvas->ClipX * 0.085f;
 	const bool bWide = Screen == ETTScreen::Ratings || Screen == ETTScreen::Controls || Screen == ETTScreen::Advice || Screen == ETTScreen::Credits;
@@ -1158,10 +1183,11 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		DrawMode(*P, X + W);
 	}
 
-	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("CHARACTER"), TEXT("TAKE A PHOTO"), TEXT("YOUR PHOTO")};
+	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("CHARACTER"), TEXT("TAKE A PHOTO"), TEXT("YOUR PHOTO"), TEXT("SHOP")};
+	const TTFolk::Keeper* Seller = Screen == ETTScreen::Shop && GM->Folk ? GM->Folk->GetSellerWords() : nullptr;
 	float Y = Canvas->ClipY * (bTitle ? 0.07f : 0.1f);
 	const float TW = W - 70.f * UIScale;
-	Label(Names[static_cast<int32>(Screen)], X, Y, bTitle ? 84.f : 46.f, bTitle ? Gold : Pale, true);
+	Label(Seller ? FString(UTF8_TO_TCHAR(Seller->Place)) : FString(Names[static_cast<int32>(Screen)]), X, Y, bTitle ? 84.f : 46.f, bTitle ? Gold : Pale, true);
 	Y += (bTitle ? 112.f : 80.f) * UIScale;
 
 	auto Text = [&](const FString& S, const FLinearColor& C, float Size = 21.f)
@@ -1244,6 +1270,13 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			}
 		}
 		break;
+	case ETTScreen::Shop:
+		Text(FString::Printf(TEXT("You have $%d."), P->Money), FLinearColor(0.5f, 1.f, 0.5f), 24.f);
+		if (Seller)
+		{
+			Text(FString(UTF8_TO_TCHAR(Seller->Title)) + TEXT(":  ") + GM->Folk->GetKeeperSays(), Pale, 21.f);
+		}
+		break;
 	case ETTScreen::Photo:
 		Text(TEXT("The game waits. Choose how the picture looks."), Dim, 19.f);
 		break;
@@ -1270,7 +1303,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		if (P->GetAudience() == TTStory::Audience::OldEnough)
 		{
 			Text(TEXT("This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases, a mode with zombies and a battle royale against machines. There is no blood: who goes down vanishes in sparks. Passers-by and police officers are never killed."), Pale);
-			Text(TEXT("No bad language, no gambling, no purchases, no online chat. The Bitcoin in the story is only a prop."), Pale);
+			Text(TEXT("No bad language, no gambling, no online chat. The money in the shops is part of the game: nothing can be bought with real money. The Bitcoin in the story is only a prop."), Pale);
 			Text(FString::Printf(TEXT("The author recommends the full game from %d years (%s). This is not an official rating."), Region.MinAge, UTF8_TO_TCHAR(Region.Name)), Gold);
 			Text(TEXT("You can switch off all fighting at any time: Settings, Explorer mode."), Dim, 19.f);
 		}
@@ -1290,7 +1323,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		{
 			Row(TEXT("Time Torch"), TEXT("hold Q"), TEXT("hold B"), true);
 		}
-		Row(TEXT("Get in / out"), TEXT("F"), TEXT("Y"));
+		Row(TEXT("Get in / out, talk, buy"), TEXT("F"), TEXT("Y"));
 		Row(TEXT("Drive"), TEXT("W S A D, Space handbrake"), TEXT("RT, LT, left stick, A"));
 		if (!GM->Story->IsExplorer())
 		{
@@ -1321,7 +1354,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		}
 		Y += 10.f * UIScale;
 		Text(TEXT("These ages are the author's own recommendation for the full game. No rating board has rated it."), Gold, 19.f);
-		Text(TEXT("Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases, no contact with strangers."), Pale, 19.f);
+		Text(TEXT("Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases with real money, no contact with strangers."), Pale, 19.f);
 		Text(GM->Story->IsExplorer() ? TEXT("Now active: explorer mode, without weapons, machines and chases.") : TEXT("Now active: full game."), Dim, 19.f);
 		Text(FlashWarning, Dim, 19.f);
 		break;
@@ -1355,6 +1388,14 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			else if (I)
 			{
 				Out.Add({(I->bWorn ? TEXT("Only tried on. ") : TEXT("Not found yet. ")) + FString(UTF8_TO_TCHAR(TTWardrobe::HowTo(TTWardrobe::Choices(I->Slot)[I->Choice]).c_str())), Gold, 20.f});
+			}
+		}
+		else if (Screen == ETTScreen::Shop)
+		{
+			const FTTMenuItem* I = Menu.Items.FindByPredicate([&Item](const FTTMenuItem& T) { return T.Label == Item; });
+			if (I && !I->About.IsEmpty())
+			{
+				Out.Add({I->About, I->bOfUse ? Pale : Gold, 20.f});
 			}
 		}
 		else if (Screen == ETTScreen::Wardrobe)
@@ -1453,6 +1494,10 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		const float S = FMath::Min(24.f * FMath::Min(TextScale, 1.2f), RowH / UIScale / 1.3f);
 		const float TY = Y + (RowH - S * 1.25f * UIScale) * 0.5f;
 		Label(I.Label, X, TY, S, bSel ? Gold : Pale, true);
+		if (!I.Price.IsEmpty())
+		{
+			Label(I.Price, X + IW - 40.f * UIScale, TY, S, FLinearColor(0.5f, 1.f, 0.5f), true, 1.f);
+		}
 		if (I.bAdjustable)
 		{
 			Label((bSel ? TEXT("<  ") : TEXT("")) + I.Value + (bSel ? TEXT("  >") : TEXT("")), X + IW - 40.f * UIScale, TY, S, bSel ? Gold : Pale, false, 1.f);

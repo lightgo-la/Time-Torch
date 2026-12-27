@@ -1,0 +1,162 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "TTFolkLogic.h"
+#include "TTPedestrian.h"
+#include "TTPhotoLogic.h"
+#include "TTStoryDirector.h"
+#include "TTFolk.generated.h"
+
+class UAudioComponent;
+
+enum class ETTTask : uint8
+{
+	Keeper, // behind a counter
+	Guest,  // goes from shelf to shelf in a house
+	Busker, // plays in front of a park
+};
+
+/** Somebody with a place of their own. The rules and all words are in TTFolkLogic.h. */
+UCLASS()
+class TIMETORCH_API ATTGuest : public ATTPedestrian
+{
+	GENERATED_BODY()
+
+public:
+	/** House: INDEX_NONE for a musician. Post: where a keeper or a musician stands; a guest begins there. */
+	static ATTGuest* SpawnGuest(UWorld* World, ETTTask Task, int32 House, int32 Level, TTFolk::Role Job, const FVector& Post, float Yaw);
+
+	virtual void Tick(float DeltaSeconds) override;
+	virtual void Panic(const FVector& Source, float Seconds = 8.f) override;
+
+	ETTTask GetTask() const { return Task; }
+	int32 GetHouse() const { return House; }
+	int32 GetLevel() const { return Level; }
+	/** Where the customer stands. */
+	const FVector& GetFront() const { return Front; }
+	const FVector& GetPost() const { return Post; }
+	/** Sells, talks or plays: not on the ground and not in fear. */
+	bool IsCalm() const { return !IsDead() && !IsDown() && State != ETTPedState::Flee; }
+	/** At the guitar. */
+	bool IsPlaying() const { return Task == ETTTask::Busker && IsCalm() && !bAway; }
+
+private:
+	void Live(float DeltaSeconds);
+	void Flee(float DeltaSeconds);
+	void Face(float Yaw, float DeltaSeconds);
+	/** The hands at the guitar, or none. */
+	void Strum(bool bOn);
+
+	ETTTask Task = ETTTask::Guest;
+	int32 House = INDEX_NONE;
+	int32 Level = 0;
+	FVector Post = FVector::ZeroVector;
+	FVector Front = FVector::ZeroVector;
+	FVector Goal = FVector::ZeroVector;
+	float PostYaw = 0.f;
+	float LookYaw = 0.f;
+	float Wait = 0.f;
+	float Held = 0.f;
+	/** A keeper hides behind the counter. */
+	float Duck = 0.f;
+	bool bGoes = false;
+	bool bAway = false;
+	TTPhoto::Arm Hands[2] = {};
+};
+
+/**
+ * Keepers, guests and musicians around the player, what they say, what the shops sell, and the money of the player.
+ * There are none in the modes ZOMBIES and BATTLE ROYALE.
+ */
+UCLASS()
+class TIMETORCH_API ATTFolk : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ATTFolk();
+
+	static ATTFolk* Get(const UObject* WorldContext);
+
+	virtual void Tick(float DeltaSeconds) override;
+
+	bool IsOpen() const;
+
+	// ---- money ----
+	int32 GetMoney() const;
+	/** bQuiet: another message tells about it. */
+	void Earn(int32 Amount, bool bQuiet = false);
+
+	// ---- the use key ----
+	/** The keeper whose counter the player stands at, or null. */
+	ATTGuest* GetKeeper() const;
+	/** Somebody next to the player to talk to, or null. */
+	ATTPedestrian* GetNeighbour() const;
+	/** True when the key was for somebody here. A car next to the player comes before a talk. */
+	bool Use(bool bCar);
+	/** What the key would do; empty = nothing. */
+	FString GetPrompt(bool bCar) const;
+
+	// ---- the counter ----
+	/** The keeper of the open shop. */
+	ATTGuest* GetSeller() const { return Seller.Get(); }
+	const TTFolk::Keeper* GetSellerWords() const;
+	const FString& GetKeeperSays() const { return KeeperSays; }
+	std::vector<TTFolk::Offer> GetOffers() const;
+	static FString NameOf(const TTFolk::Offer& Offer);
+	/** Why it would be of no use now; empty = it is. */
+	FString Reason(const TTFolk::Offer& Offer) const;
+	/** Pays and hands over. Answer: what the page says about it. */
+	bool Buy(const TTFolk::Offer& Offer, FString& Answer);
+
+	/** Seconds that are left of a coffee, and of painkillers. */
+	float GetQuick() const { return FMath::Max(0.f, static_cast<float>(QuickUntil - Clock)); }
+	float GetTough() const { return FMath::Max(0.f, static_cast<float>(ToughUntil - Clock)); }
+
+	// ---- words ----
+	/** What somebody next to the player says; null = nothing. */
+	const FTTRadioLine* GetLine() const { return Clock < LineUntil ? &Line : nullptr; }
+	/** The house the player is in; INDEX_NONE = in none, or no shops in this mode. */
+	int32 GetInside() const { return Inside; }
+	/** The music of the house the player is in; empty = none. */
+	FString GetMusic() const;
+
+	void PanicAround(const FVector& Location, float Radius);
+	int32 CountWitnesses(const FVector& Location, float Radius) const;
+	/** For tests. */
+	int32 Num() const { return People.Num(); }
+	const TArray<TWeakObjectPtr<ATTGuest>>& GetPeople() const { return People; }
+
+private:
+	void Fill();
+	void Greet(float RealSeconds);
+	void PlayGuitar();
+	/** Lines of one kind never come twice in a row. */
+	int32 NextLine(const FString& Key, int32 Count);
+	void KeeperSpeaks(ATTGuest* Keeper, const TCHAR* Part);
+	void Speak(ATTPedestrian* Who, const FString& Recording, const FString& Title, const FString& Text);
+	bool CanUse() const;
+
+	TArray<TWeakObjectPtr<ATTGuest>> People;
+	/** How many have already come to a house: its number times two, plus the floor. */
+	TMap<int32, int32> Came;
+	TWeakObjectPtr<ATTGuest> Seller;
+	FString KeeperSays;
+	FTTRadioLine Line;
+	TMap<FString, int32> Said;
+	/** Runs with the time of the player, not in the pause. */
+	double Clock = 0.0;
+	double LineUntil = 0.0, QuickUntil = 0.0, ToughUntil = 0.0, EnteredAt = 0.0;
+	float FillTimer = 0.f;
+	int32 Inside = INDEX_NONE;
+	int32 Greeted = INDEX_NONE;
+	int32 Number = 0;
+	std::vector<TTHouse::Post> Stands; // of the musicians
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> Voice;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> Guitar;
+};

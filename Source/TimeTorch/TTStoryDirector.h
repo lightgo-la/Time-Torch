@@ -29,6 +29,7 @@ struct FTTResult
 	int32 Score = 0;
 	TTStory::Rank Rank = TTStory::Rank::None;
 	bool bBestScore = false;
+	int32 Money = 0;
 	bool bZombies = false;
 	/** A battle royale: then there is no vault, but a place. */
 	bool bRoyale = false;
@@ -104,6 +105,7 @@ public:
 	const TTStory::Torch& GetTorch() const { return Torch; }
 	/** 0 = normal time, 1 = the torch burns. */
 	float GetTorchGlow() const { return Glow; }
+	void RefillTorch() { Torch.Refill(1.0); }
 
 	// ---- tutorial ----
 	TTStory::Lesson GetLesson() const { return Lesson; }
@@ -156,8 +158,8 @@ public:
 	bool CanChange() const;
 	/** The character window: puts a choice on, or takes the place empty with 0. */
 	void Wear(int32 Slot, int32 Choice);
-	/** While the game waits, the player turns to the camera; bBack shows what is worn on the back. */
-	void FrameHero(bool bOn, bool bBack, const FTTPhoto* Photo = nullptr);
+	/** While the game waits, the player turns to the camera; bBack shows what is worn on the back. From: where the camera would like to stand. */
+	void FrameHero(bool bOn, bool bBack, const FTTPhoto* Photo = nullptr, const float* From = nullptr);
 	/** What the picture would show right now, for the words on it. */
 	TTPhoto::Moment GetMoment() const;
 	/** Something the player does not have yet and that does not lie anywhere. */
@@ -213,6 +215,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> Ambience;
 	UPROPERTY() TObjectPtr<UAudioComponent> VaultAir;
+	/** Music and sounds that only some places have (shops, battle royale), from the first visit on, and how much of each is heard. */
+	UPROPERTY() TMap<FString, TObjectPtr<UAudioComponent>> Places;
+	TMap<FString, float> PlaceMix;
+	UAudioComponent* Loop(const TCHAR* Name);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> Voice;

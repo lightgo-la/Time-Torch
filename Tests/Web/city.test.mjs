@@ -83,10 +83,21 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
     for (const b of H.walls(h, 18, H.WALL, H.CEILING)) { houses.cm([b.x0, b.y0]); houses.cm([b.x1, b.y1]); houses.add(b.z1); }
     r.lie.forEach((p, s) => {
       houses.cm(p);
-      for (const round of [0, 1]) for (const way of [0, 1, 2]) { const l = H.lootAt(h, s, round, way > 0, way > 1, round * 25); houses.add(l ? {ammo: 1, health: 2, clothes: 3}[l.what] : 0, l ? l.amount : 0); }
+      for (const round of [0, 1]) for (const way of [0, 1, 2]) { const l = H.lootAt(h, s, round, way > 0, way > 1, round * 25); houses.add(l ? {ammo: 1, health: 2, clothes: 3, cash: 4}[l.what] : 0, l ? l.amount : 0); }
       const from = [h.x + h.signX * (h.sx * 0.5 + 300), h.y + (s - 1) * h.sy * 0.6];
       houses.cm(r.next(from, p)); houses.cm(r.next(p, from)); houses.cm(r.next(r.open[s % r.open.length].inside, p));
     });
+    const home = new H.Home(h); // upstairs, and the ways between the floors
+    for (const p of home.high.inside) { houses.add(p.what, p.turn); houses.cm([p.x, p.y]); }
+    for (const list of [H.rails(home.stairs), H.slabs(h)]) for (const b of list) { houses.cm([b.x0, b.y0]); houses.cm([b.x1, b.y1]); houses.add(b.z0, b.z1); }
+    home.high.lie.forEach((p, s) => { houses.cm(p); const l = H.lootAt(h, H.SPOTS + s, i, j % 4 > 0, j % 4 > 2, j * 5); houses.add(l ? {ammo: 1, health: 2, clothes: 3, cash: 4}[l.what] : 0, l ? l.amount : 0); });
+    const post = H.keeperAt(h);
+    houses.cm([post.x, post.y]); houses.cm(post.front);
+    const place = k => [h.x + (k % 5 - 2) * h.sx * 0.23, h.y + (Math.floor(k / 5) - 2) * h.sy * 0.23];
+    for (let a = 0; a < 25; ++a) {
+      const from = place(a), to = place((a * 7 + i) % 25), z = a % 2 ? 340 : 0, toZ = Math.floor(a / 2) % 2 ? 340 : 0;
+      houses.cm(home.next(from, z, to, toZ)); houses.add(Math.floor(home.floor(from, z) + 0.5));
+    }
   }
   for (let i = 0; i < 12; ++i) { // the ways between four houses that stand close together
     const four = [0, 1, 2, 3].map(k => ({x: k % 2 * (1900 + i * 7) - 3000, y: Math.floor(k / 2) * (1890 - i * 5) + 1000, sx: 1700 - (k * 37 + i * 11) % 90, sy: 1720 - (k * 53 + i * 17) % 110, signX: k % 2 ? 1 : -1, signY: k > 1 ? 1 : -1, pick: C.hash(i, k, 1337), floors: 4, hospital: false, station: false}));

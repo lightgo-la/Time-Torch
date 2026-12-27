@@ -60,6 +60,11 @@ EFFECTS = {
     'S_UIPick': (.6, .3, .4, False, 'One small brass clockwork click with a short warm bell overtone, menu confirm'),
     'S_Door': (1.2, .9, .6, False, 'A car door is pulled shut: latch click and one solid dull thud, close, dry, starts at once'),
     'S_Horn': (1.0, .8, .6, False, 'One short car horn beep of an ordinary passenger car, two tones, close, starts at once'),
+    'S_Cash': (1.2, 1.0, .6, False, 'Old cash register: one key press, bright bell ding and the drawer slides open, close, clean, starts at once'),
+    'S_Coins': (.8, .6, .55, False, 'A few coins and folded banknotes are picked up quickly from a table, light metal jingle, close, starts at once'),
+    'S_Bell': (1.4, 1.2, .45, False, 'Small brass bell above a shop door rings once lightly as the door opens, close, clean, no voices'),
+    'S_Drink': (1.4, 1.2, .55, False, 'Somebody takes one quick sip of hot coffee and puts the paper cup down with a soft tap, close, no voice'),
+    'A_Cafe': (20.0, 0, .35, True, 'Inside a small quiet coffee shop: soft murmur of a few guests far away, cups and spoons now and then, a gentle espresso machine, no music, no clear words'),
     'A_Vault': (20.0, 0, .4, True, 'Inside a huge concrete maze: low airy room tone, faint distant ventilation, very soft electric hum, no voices, no music, no footsteps'),
     'A_City': (20.0, 0, .5, True, 'Calm city ambience by day: distant traffic, light wind, a few birds, no voices, no horns, no music'),
 }
@@ -85,6 +90,20 @@ MUSIC = {
     'M_Escape': (90000, .72, 'Instrumental escape music for the end of a heist: the thief has the coin and runs for the gate against the clock. 116 bpm, '
                  'A minor. Racing string ostinato in sixteenth notes, a loud ticking clock, pulsing synth bass, driving drums, bright bells of a clock '
                  'tower. Urgent but hopeful. Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Royale': (90000, .68, 'Instrumental music for a last-one-standing match in a big modern city. 104 bpm, D minor. Low pulsing synth bass, tense '
+                 'marching snare and taiko drums played softly, a ticking clock, cold brass swells, short plucked strings. Watchful and dangerous, no '
+                 'melody on top. Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    # Inside the houses, by what they are, and the musician in the street.
+    'M_Cafe': (60000, .5, 'Instrumental background music of a cosy coffee shop. 84 bpm. Small jazz trio: warm upright piano, double bass and brushed drums, '
+               'a little vinyl warmth. Friendly and unhurried. Even level from the first to the last bar, no intro, no ending, made to loop.'),
+    'M_Shop': (60000, .5, 'Instrumental background music of a bright fashion shop. 108 bpm. Light nu-disco: clean funky guitar, round bass, soft electric piano, '
+               'finger snaps and a gentle beat. Fresh and stylish. Even level from the first to the last bar, no intro, no ending, made to loop.'),
+    'M_Store': (60000, .5, 'Instrumental music from the old radio of a hardware store. 96 bpm. Relaxed blues rock: twangy electric guitar, simple bass, dry drums, a '
+                'little harmonica. Rough and good-natured. Even level from the first to the last bar, no intro, no ending, made to loop.'),
+    'M_Lobby': (60000, .45, 'Instrumental background music of an elegant quiet lobby. 70 bpm. Soft vibraphone, warm pads, slow electric piano and a very light '
+                'shaker. Calm, clean, almost not there. Even level from the first to the last bar, no intro, no ending, made to loop.'),
+    'M_Busker': (60000, .6, 'Instrumental solo of a street musician: one acoustic steel-string guitar, fingerpicked folk with a steady thumb bass, 100 bpm, G major. '
+                 'Sunny, open, a little wistful, nothing but the guitar. Even level from the first to the last bar, no intro, no ending, made to loop.'),
 }
 # These play at the same time and only their volumes change, so they get the same tempo and the same length, bar on bar.
 # Name: beats per minute of the raw recording (measured; measure again after making it again).
@@ -114,6 +133,53 @@ SPEECH = {
     'C_Fear13': (MATILDA, PERSON, '[scared, shouting] Help! Over here!'), 'C_Fear14': (JESSICA, PERSON, '[scared, shouting] I want to go home!'),
     'C_Fear15': (ERIC, PERSON, '[scared, shouting] Is that a robot?'), 'C_Fear16': (GEORGE, PERSON, '[scared, shouting] Mind the road!'),
 }
+BELLA, CHRIS, ALICE, SEAN = 'hpp4J3VqNfWAUOO0d1Us', 'iP95p4xoKVk53GoZ742B', 'Xb7hH8MSUJpSbSDYk0k2', 'DwwuoY7Uz8AP8zrY5TAo'
+LILY, BRIAN, ROGER, LAUREN = 'pFZP5JQG7iQjIQuC4Bku', 'nPczCjzI2devNBz1zQrb', 'CwhRBWXzGAHq8TQ4Fs17', 'DODLEQrClDo8wCz460ld'
+RIVER, HARRY, DANIEL, CALLUM = 'SAz9YHcvj6GT2YYXdXww', 'SOYHLrjzK2X1ezoPC6cr', 'onwK4e9ZLuTAKqWW03F9', 'N2lVS1w4EtoT3dr4eOWO'
+# Who stands behind the counters (Hi: the greeting, Ty: something was bought, No: not enough money) and whom one meets in the streets (W, M).
+# The names are those of TTFolkLogic.h.
+FOLK = {
+    'K_ShopHi': (BELLA, '[friendly] Hi there! Everything on the rack is new.', '[friendly] Welcome in. That jacket would suit you.',
+                 "[cheerful] Looking for something to wear? You're in the right place."),
+    'K_ShopTy': (BELLA, '[happy] Great choice. It looks good on you.', '[happy] Thank you, come back soon!'),
+    'K_ShopNo': (BELLA, "[sorry] That's a little more than you have, I'm afraid."),
+    'K_CafeHi': (CHRIS, '[warm] Hey, welcome. The coffee is fresh.', '[cheerful] What can I get you? Something hot, something sweet?',
+                 "[warm] Take a seat upstairs if you like. It's quieter there."),
+    'K_CafeTy': (CHRIS, "[warm] Here you go. Careful, it's hot.", "[cheerful] Enjoy! You'll be running in no time."),
+    'K_CafeNo': (CHRIS, "[gentle] Ah, that's not quite enough. Next time."),
+    'K_LobbyHi': (ALICE, '[polite] Good day. Do you have an appointment?', '[polite] Welcome. Our lawyers are upstairs.',
+                  '[quiet, confiding] If the police are after you, we can make a call.'),
+    'K_LobbyTy': (ALICE, '[polite] Consider it settled.', '[polite] A pleasure doing business with you.'),
+    'K_LobbyNo': (ALICE, "[cool] Our services are not free, I'm afraid."),
+    'K_StoreHi': (SEAN, "[gruff, friendly] Need supplies? I've got supplies.", '[gruff] Tools, parts, rounds. No questions asked.',
+                  '[gruff] Watch your step. The good stuff is upstairs.'),
+    'K_StoreTy': (SEAN, '[gruff, friendly] Good stuff. Use it well.', '[gruff] Deal. Stay sharp out there.'),
+    'K_StoreNo': (SEAN, "[gruff] Come back when you've got the money."),
+    'K_HospitalHi': (LILY, '[caring] Hello, are you hurt? Let me see.', '[caring] You look like you had a rough day.', '[calm] The ward is upstairs. Please be quiet there.'),
+    'K_HospitalTy': (LILY, '[caring] There, much better. Be careful out there.', '[caring] Hold still. All done.'),
+    'K_HospitalNo': (LILY, "[sorry] I'm sorry, somebody has to pay for the bandages."),
+    'K_StationHi': (BRIAN, '[stern, calm] Police station. State your business.', '[calm] Paying a fine? Then we can forget about it.', '[stern] No running in here, please.'),
+    'K_StationTy': (BRIAN, '[calm] Paid in full. Stay out of trouble.', "[calm] All right. You're free to go."),
+    'K_StationNo': (BRIAN, '[stern] That does not cover it.'),
+    'N_CitizenW': (LAUREN, '[friendly] Hello! Lovely day, right?', '[curious] What is that light you carry?', '[thoughtful] All the houses are open today. Even upstairs.'),
+    'N_CitizenM': (ERIC, '[friendly] Hey, how are you doing?', '[worried] They say machines guard that maze over there.', '[amused] Nice outfit. Where did you get it?'),
+    'N_JoggerW': (JESSICA, "[out of breath] Can't stop, best time today!", '[out of breath] One more lap around the block!', '[out of breath, cheerful] Come on, run with me!'),
+    'N_JoggerM': (LIAM, '[out of breath] Hey! Keep moving!', '[out of breath] Five blocks down, five to go!', '[out of breath] Coffee makes you faster. Trust me.'),
+    'N_TouristW': (LAURA, '[excited] Oh wow, look at these towers!', '[curious] Excuse me, where is the old clock?', '[excited] Smile! This one is for my album.'),
+    'N_TouristM': (ROGER, '[amused] I think I am holding the map upside down.', '[curious] Is that maze on the tour?', '[relaxed] Best holiday in years.'),
+    'N_WorkerW': (LAUREN, '[busy] Careful, wet paint.', '[busy] We are fixing this street until Friday.', '[tired, friendly] The hardware store has everything. Really everything.'),
+    'N_WorkerM': (ADAM, '[busy] Mind your step, please.', '[tired] Ten more windows, then lunch.', '[gruff] Somebody shoots holes into walls, and I fill them.'),
+    'N_ElderW': (MATILDA, '[elderly woman, frail, warm] Oh, hello, dear. Take your time.', '[elderly woman, frail] In my day the clocks went slower.',
+                 '[elderly woman, frail, warm] You remind me of somebody I used to know.'),
+    'N_ElderM': (GEORGE, '[elderly man, slow, warm] No hurry. Time is all we have.', '[elderly man, slow] Old Wick? He used to repair my watch.',
+                 '[elderly man, slow, chuckling] These knees do not like stairs.'),
+    'N_CourierW': (RIVER, '[hurried] Sorry, late delivery!', '[hurried] Second floor again. Always the second floor.', '[hurried] If you find a parcel, it is mine!'),
+    'N_CourierM': (HARRY, '[hurried] Coming through!', '[hurried] Three stops in four minutes. Easy.', '[hurried] No time to talk!'),
+    'N_OfficeW': (MATILDA, '[businesslike] I have a meeting in five minutes.', '[businesslike] Good lawyers are worth every dollar.', '[into the phone] No, sell it. Sell it now.'),
+    'N_OfficeM': (DANIEL, '[businesslike] Time is money, my friend.', '[businesslike] The bank says the vault is safe. We shall see.', '[into the phone] One coin? Worth how much?'),
+    'N_BuskerM': (CALLUM, '[friendly] Any requests? I know four songs.', '[friendly] Thanks for listening. Stay as long as you like.', '[grateful] Much obliged! This one is for you.'),
+}
+SPEECH.update({f'{group}{k}': (voice, PERSON, text) for group, (voice, *texts) in FOLK.items() for k, text in enumerate(texts, 1)})
 # The machines have the voice of the player: with a man as the player it is the voice of a man (BM_).
 SPEECH.update({'BM' + name[1:]: (MAN, *line[1:]) for name, line in [*SPEECH.items()] if name.startswith('B_')})
 

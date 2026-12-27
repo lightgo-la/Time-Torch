@@ -3,23 +3,24 @@
 
 const FILES = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Reload', 'S_Pickup', 'S_SendHome', 'S_Skid', 'S_Crash', 'S_Step', 'S_Lesson', 'S_Win', 'S_TorchOn', 'S_TorchOff',
   'S_Rewind', 'S_Token', 'S_Unlock', 'S_BotAlert', 'S_BotDown', 'S_Engine', 'S_Siren', 'A_City', 'M_City', 'M_Vault', 'M_Chase', 'M_Escape',
-  'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault', 'S_Claw', 'M_Still'];
+  'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault', 'S_Claw', 'S_Cash', 'S_Coins', 'S_Bell', 'S_Drink', 'M_Still'];
 /** More takes of what is heard most often. */
 const TAKES = {S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3, S_Horn: 2};
 for (const [name, count] of Object.entries(TAKES)) for (let k = 2; k <= count; ++k) FILES.push(name + k);
 /** The three pieces of the vault have one tempo and one length and play together: a change is only a change of volume. Name: loudness. */
 const TOGETHER = {vault: ['M_Vault', 0.34], chase: ['M_Chase', 0.52], escape: ['M_Escape', 0.52]};
+const PLACES = ['M_Shop', 'M_Cafe', 'M_Store', 'M_Lobby', 'M_Royale'];
 const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle'];
 /** Event: recording, loudness, distance at which it has half of it (0: always at the ear). */
 const RECORDED = {down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
   pickup: ['S_Pickup', 0.5, 0], lesson: ['S_Lesson', 0.4, 0], token: ['S_Token', 0.5, 0], unlocked: ['S_Unlock', 0.6, 0], coin: ['S_Unlock', 0.7, 0], secured: ['S_Win', 0.7, 0],
-  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], horn: ['S_Horn', 0.6, 14], click: ['S_UIPick', 0.35, 0]};
+  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], horn: ['S_Horn', 0.6, 14], cash: ['S_Cash', 0.5, 0], coins: ['S_Coins', 0.5, 0], bell: ['S_Bell', 0.35, 0], drink: ['S_Drink', 0.5, 0], click: ['S_UIPick', 0.35, 0]};
 /** Calls in the world: number of lines, seconds until the next one of the group. */
 const CALLS = {B_Seen: [4, 6], B_Lost: [2, 12], B_Down: [2, 15], P_Halt: [10, 9], C_Fear: [16, 7], Z_Moan: [4, 3], Z_Seen: [3, 4], Z_Down: [2, 2]};
 for (const [group, [count]] of Object.entries(CALLS)) for (let k = 1; k <= count; ++k) { FILES.push(group + k); if (group.startsWith('B_')) FILES.push('BM' + group.slice(1) + k); }
 
 export class Sound {
-  constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); this.files = new Map(); this.loops = new Map(); this.lastTake = {}; this.nextCall = 0; this.nextOf = {}; this.glow = 0; }
+  constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); this.files = new Map(); this.loops = new Map(); this.lastTake = {}; this.nextCall = 0; this.nextOf = {}; this.glow = 0; this.asked = new Map(); this.stays = false; }
   /** Browsers allow sound only after a click or a key. */
   /** Loads everything at the first click. The world sounds only while somebody plays. */
   start(play = false) {
@@ -43,7 +44,47 @@ export class Sound {
       this.next = c.currentTime + 0.2;
       this.load();
     }
-    if (play) this.context.resume().catch(() => {}); else this.pause();
+    if (play || this.stays) this.context.resume().catch(() => {}); else this.pause();
+  }
+  /** A recording that only some places need: music of the shops, what people say. Fetched once, when it is asked for. */
+  want(name) {
+    if (!this.context) return Promise.resolve();
+    if (!this.asked.has(name)) this.asked.set(name, fetch(new URL(`sound/${name}.mp3`, import.meta.url)).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))
+      .then(b => this.context.decodeAudioData(b)).then(b => { this.files.set(name, b); }).catch(() => {}));
+    return this.asked.get(name);
+  }
+  /** Somebody next to the player speaks; whoever spoke before stops. */
+  async says(name, at, ear) {
+    const c = this.context;
+    if (!c || c.state !== 'running') return;
+    const asked = c.currentTime, turn = this.lastSaid = {};
+    await this.want(name);
+    const buffer = this.files.get(name), to = buffer && this.lastSaid === turn && c.currentTime < asked + 2 && this.place(at, ear, 1.1, 8);
+    if (!to) return;
+    if (this.person) { this.person.onended = null; this.person.stop(); }
+    const s = this.person = c.createBufferSource();
+    s.buffer = buffer;
+    s.playbackRate.value = 1 - 0.3 * this.glow;
+    s.connect(to);
+    s.onended = () => { if (this.person === s) this.person = null; };
+    s.start();
+    this.nextCall = c.currentTime + buffer.duration + 0.4;
+  }
+  /** A musician in the street, or null: heard from where they stand. */
+  busker(at, ear) {
+    const c = this.context;
+    if (!c || c.state !== 'running' || (!at && !this.guitar)) return;
+    if (at) this.want('M_Busker');
+    if (!this.guitar && this.files.has('M_Busker')) {
+      const way = c.createStereoPanner ? c.createStereoPanner() : c.createGain();
+      way.connect(this.soft);
+      this.guitar = {way, loop: this.loop('M_Busker', way)};
+    }
+    if (!this.guitar) return;
+    const dx = at ? at.x - ear.x : 0, dy = at ? at.y - ear.y : 0, d = Math.hypot(dx, dy);
+    this.guitar.loop.gain.setTargetAtTime(at ? 0.55 * Math.max(0, 1 / (1 + (d / 9) ** 2) - 0.03) : 0, c.currentTime, 0.15);
+    this.guitar.loop.rate.setTargetAtTime(1 - 0.38 * this.glow, c.currentTime, 0.1);
+    if (at && this.guitar.way.pan) this.guitar.way.pan.setTargetAtTime(d > 1 ? Math.max(-0.8, Math.min(0.8, (-dx * Math.sin(ear.yaw) + dy * Math.cos(ear.yaw)) / d)) : 0, c.currentTime, 0.1);
   }
   /** The curtain of a camera opens and closes. */
   shutter() {
@@ -246,6 +287,7 @@ export class Sound {
       case 'reload': for (const [d, f] of [[0.08, 1900], [0.42, 1300], [0.9, 2300]]) { this.hiss(own(0.2), t + d, 0.05, 0.8, 'bandpass', f, f * 0.7, 3); this.tone(own(0.1), t + d, 0.04, 0.7, f * 0.5, f * 0.3, 'square'); } break;
       case 'select': this.hiss(own(0.2), t, 0.06, 0.8, 'bandpass', 2000, 1200, 3); break;
       case 'empty': this.tone(own(0.16), t, 0.05, 0.8, 320, 240, 'square'); break;
+      case 'cash': case 'coins': this.tone(own(0.16), t, 0.08, 0.7, 1760, 1760, 'triangle'); this.tone(own(0.16), t + 0.08, 0.2, 0.7, 2350, 2350, 'triangle'); break;
       case 'pickup': this.tone(own(0.2), t, 0.09, 0.7, 660, 700, 'triangle'); this.tone(own(0.2), t + 0.07, 0.14, 0.7, 990, 1000, 'triangle'); break;
       case 'lesson': this.tone(own(0.16), t, 0.2, 0.7, 880, 880, 'triangle'); break;
       case 'token': this.chord([523, 784, 1047], 0.09); break;
@@ -299,8 +341,8 @@ export class Sound {
   }
 
   /** The clock in the walls: a tick, and a bass that comes when machines hunt. heat 0 to 1, glow of the torch 0 to 1. track: city, vault, chase or escape. */
-  /** still: the city of the mode ZOMBIES has its own music. */
-  update(heat, glow, hurry, track = 'city', still = false) {
+  /** still: the city of the mode ZOMBIES has its own music. place: the piece of the shop the player is in, or of the battle royale. */
+  update(heat, glow, hurry, track = 'city', still = false, place = '') {
     const c = this.context;
     if (!c || c.state !== 'running') return;
     this.soft.frequency.setTargetAtTime(18000 - 16600 * glow, c.currentTime, 0.06);
@@ -309,7 +351,13 @@ export class Sound {
     if (calm && pieces.every(([name]) => this.files.has(name))) {
       const start = c.currentTime + 0.05, quick = track === 'chase' || track === 'escape';
       const set = (l, v) => { l.gain.setTargetAtTime(v, c.currentTime, quick ? 0.25 : 0.8); l.rate.setTargetAtTime((hurry ? 1.08 : 1) * (1 - 0.38 * glow), c.currentTime, 0.1); };
-      set(calm, track === 'city' && !(still && quiet) ? 0.32 : 0);
+      if (place) this.want(place);
+      const here = track === 'city' && place && this.loop(place, this.music);
+      for (const name of PLACES) { const l = this.loops.get(name); if (l) set(l, here && name === place ? 0.36 : 0); }
+      if (place === 'M_Cafe') this.want('A_Cafe');
+      const guests = place === 'M_Cafe' && this.files.has('A_Cafe') ? this.loop('A_Cafe', this.soft) : this.loops.get('A_Cafe');
+      if (guests) guests.gain.setTargetAtTime(place === 'M_Cafe' ? 0.4 : 0, c.currentTime, 0.5);
+      set(calm, track === 'city' && !here && !(still && quiet) ? 0.32 : 0);
       if (quiet) set(quiet, track === 'city' && still ? 0.4 : 0);
       for (const [key, [name, loud]] of Object.entries(TOGETHER)) set(this.loop(name, this.music, start), track === key ? loud : 0);
       this.next = c.currentTime;

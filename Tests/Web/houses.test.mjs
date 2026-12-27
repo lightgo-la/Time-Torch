@@ -4,22 +4,24 @@ import assert from 'node:assert/strict';
 import * as C from '../../site/play/city.mjs';
 import * as House from '../../site/play/houses.mjs';
 import {Game} from '../../site/play/game.mjs';
+import {UPSTAIRS} from '../../site/play/indoors.mjs';
 import {Person} from '../../site/play/traffic.mjs';
-import {Rng} from '../../site/play/rules.mjs';
+import {Rng, zombieSkill} from '../../site/play/rules.mjs';
 
 const STILL = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1};
 const houses = C.cityPlan().houses;
 const cm = v => v / 100;
 const game = (options = {}) => { const g = new Game({vault: 1, seed: 5, explorer: false, ...options}); g.events.length = 0; return g; };
 /** Walks with the collision of the player along the ways of the houses; seconds, or -1. */
-function go(g, x0, y0, x1, y1, radius = 0.34) {
-  const o = {x: x0, y: y0};
+function go(g, x0, y0, x1, y1, z0 = C.KERB, z1 = C.KERB, radius = 0.34) {
+  const o = {x: x0, y: y0, z: z0};
   let aside = 0; // round a lamp post or a tree, as people do who get stuck
   for (let n = 0; n < 900; ++n) {
-    if (Math.hypot(x1 - o.x, y1 - o.y) < 0.5) return n / 15;
-    const [x, y] = g.indoors.way(o.x, o.y, x1, y1), d = Math.hypot(x - o.x, y - o.y) || 1, step = Math.min(d, 3.6 / 15);
+    if (Math.hypot(x1 - o.x, y1 - o.y) < 0.5 && Math.abs(o.z - z1) < 0.5) return n / 15;
+    const [x, y] = g.indoors.way(o.x, o.y, x1, y1, o.z, z1), d = Math.hypot(x - o.x, y - o.y) || 1, step = Math.min(d, 3.6 / 15);
     const {x: wasX, y: wasY} = o;
     if (--aside > 0) g.walls.move(o, -(y - o.y) / d * step, (x - o.x) / d * step, radius); else g.walls.move(o, (x - o.x) / d * step, (y - o.y) / d * step, radius);
+    g.indoors.stand(o, 1 / 15);
     if (aside <= 0 && Math.hypot(o.x - wasX, o.y - wasY) < Math.min(0.01, step / 2)) aside = 4;
   }
   return -1;
@@ -40,15 +42,109 @@ test('everybody gets from the street to every place in every house and out again
   const g = game();
   let longest = 0;
   for (const h of houses) {
-    h.room = h.room || new House.Room(h.plan);
-    assert.equal(h.room.lie.length, House.SPOTS);
-    h.room.lie.forEach(([a, b], k) => {
+    h.home = h.home || new House.Home(h.plan);
+    assert.equal(h.home.low.lie.length, House.SPOTS);
+    h.home.low.lie.forEach(([a, b], k) => {
       const d = h.doors[k % h.doors.length], x = cm(d.outside[0]) + d.ox * 1.5, y = cm(d.outside[1]) + d.oy * 1.5, into = go(g, x, y, cm(a), cm(b)), out = go(g, cm(a), cm(b), x, y);
       assert.ok(into > 0 && out > 0, `house ${h.n}, place ${k}: ${into} ${out}`);
       longest = Math.max(longest, into, out);
     });
   }
   assert.ok(longest < 20, `${longest} s`);
+});
+
+test('everybody gets up the stairs of every house, to everything that lies there, and down again', () => {
+  const g = game();
+  let longest = 0;
+  for (const h of houses) {
+    h.home = h.home || new House.Home(h.plan);
+    assert.equal(h.home.high.lie.length, House.SPOTS_UP);
+    h.home.high.lie.forEach(([a, b], k) => {
+      const d = h.doors[k % h.doors.length], x = cm(d.outside[0]) + d.ox * 1.5, y = cm(d.outside[1]) + d.oy * 1.5, into = go(g, x, y, cm(a), cm(b), C.KERB, UPSTAIRS), out = go(g, cm(a), cm(b), x, y, UPSTAIRS);
+      // The biggest machines get up as well.
+      const big = go(g, x, y, cm(a), cm(b), C.KERB, UPSTAIRS, 0.55);
+      assert.ok(into > 0 && out > 0 && big > 0, `house ${h.n}, place ${k}: ${into} ${out} ${big}`);
+      longest = Math.max(longest, into, out);
+    });
+    assert.ok(House.furniture(h.plan, 1).length > 12, 'upstairs is furnished');
+  }
+  assert.ok(longest < 30, `${longest} s`);
+});
+
+test('the floor upstairs carries, hides and stops bullets; the opening above the stairs does not', () => {
+  const g = game();
+  for (const h of houses) {
+    const s = h.stairs, [tx, ty] = House.top(s).map(cm), [fx, fy] = House.foot(s).map(cm), k = C.KERB;
+    assert.equal(g.indoors.floor(tx, ty, UPSTAIRS), UPSTAIRS);
+    assert.equal(g.indoors.floor(fx, fy, k), k);
+    assert.ok(Math.abs(g.indoors.floor(cm(s.x), cm(s.y), k) - k - 1.7) < 1e-9, 'half way up');
+    const up = g.walls.ray(tx, ty, UPSTAIRS + 1.5, 0, 0, 1, 50), down = g.walls.ray(tx, ty, UPSTAIRS + 1.5, 0, 0, -1, 50);
+    assert.ok(Math.abs(up.t - 1.66) < 0.01 && Math.abs(down.t - 1.5) < 0.01, `ceiling ${up.t} and floor ${down.t} upstairs`);
+    assert.ok(!g.walls.sees(tx, ty, UPSTAIRS + 1.5, tx, ty, k + 1.5), 'not through the floor');
+    assert.ok(g.walls.sees(tx, ty, UPSTAIRS + 1.6, fx, fy, k + 1.5), 'down the stairs');
+    for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) assert.ok(!g.walls.sees(h.x, h.y, UPSTAIRS + 2.6, h.x + ox * h.sx, h.y + oy * h.sy, UPSTAIRS + 2.6), 'no opening in the walls');
+  }
+});
+
+test('the player walks up, takes what lies there, and is on that floor; who hunts them comes after', () => {
+  for (const mode of ['police', 'zombies', 'royale']) {
+    const g = game(mode === 'zombies' ? {zombies: true} : mode === 'royale' ? {rivals: 100, level: 5, place: 'city', lesson: 99} : {}), p = g.player, h = houses.find(q => q.kind === 1 && q.doors.length === 2), s = h.stairs, d = h.doors[0];
+    h.home = h.home || new House.Home(h.plan);
+    const walkTo = (x, y, z, most) => {
+      for (let n = 0; n < most * 30; ++n) {
+        if (Math.hypot(x - p.x, y - p.y) < 0.4 && Math.abs(p.z - z) < 0.3) return true;
+        const [a, b] = g.indoors.way(p.x, p.y, x, y, p.z, z);
+        p.health = p.maxHealth = 1e6;
+        g.update(1 / 30, {...STILL, forward: 1, yaw: Math.atan2(b - p.y, a - p.x)});
+        assert.ok(p.z > 0 && p.z < UPSTAIRS + 0.05 && Math.abs(p.z - g.indoors.floor(p.x, p.y, p.foot)) < 0.2, `feet at ${p.z}`);
+      }
+      return false;
+    };
+    Object.assign(p, {x: cm(d.outside[0]), y: cm(d.outside[1]), z: C.KERB});
+    const [a, b] = h.home.high.lie[0].map(cm);
+    g.things.push({kind: 'ammo', weapon: 1, amount: 30, x: a, y: b, z: UPSTAIRS});
+    assert.ok(walkTo(a, b, UPSTAIRS, 25), `${mode}: up the stairs`);
+    g.things.push({kind: 'ammo', weapon: 2, amount: 8, x: a, y: b, z: C.KERB}); // below the feet, on the other floor
+    for (let n = 0; n < 10; ++n) g.update(1 / 30, STILL);
+    assert.ok(!g.things.some(t => t.weapon === 1 && t.x === a && t.y === b) && g.things.some(t => t.weapon === 2 && t.x === a && t.y === b), 'only what lies on this floor');
+    assert.ok(g.cam.z > UPSTAIRS + 0.2 && g.cam.z < UPSTAIRS + 3.16 && House.contains(h.plan, [g.cam.x * 100, g.cam.y * 100]), 'so does the camera');
+    if (mode === 'royale') {
+      const m = g.royale.bodies[0], r = g.royale.match.rivals[m.rival];
+      Object.assign(m, {x: cm(d.outside[0]), y: cm(d.outside[1])});
+      let least = 9;
+      for (let n = 0; n < 30 * 20 && least > 1.6; ++n) { r.held = true; r.target = -2; g.time += 1 / 30; m.hunting = true; const same = p.z; g.walk(m, p.x, p.y, 1 / 30, 5, true, same); g.indoors.stand(m, 1 / 30); if (Math.abs(m.z - p.z) < 0.5) least = Math.min(least, Math.hypot(m.x - p.x, m.y - p.y)); }
+      assert.ok(least <= 1.6, `a rival, ${least} m away`);
+    } else if (mode === 'zombies') {
+      const m = g.streets.makeZombie(cm(d.outside[0]), cm(d.outside[1]), 1, 0, zombieSkill(1, 5));
+      Object.assign(m, {street: true, wild: true, z: C.KERB, base: [m.x, m.y], goal: [m.x, m.y]});
+      g.streets.walkers = [m];
+      g.streets.notice(m, p.x, p.y);
+      let least = 9;
+      p.health = 1e6;
+      for (let n = 0; n < 30 * 30 && least > 1.6; ++n) { g.time += 1 / 30; m.lastSeen = g.time; g.streets.think(m, 1 / 30); if (Math.abs(m.z - p.z) < 0.5) least = Math.min(least, Math.hypot(m.x - p.x, m.y - p.y)); }
+      assert.ok(least <= 1.6, `a zombie, ${least} m away`);
+    } else {
+      const cop = new Person(cm(d.outside[0]) + d.ox * 3, cm(d.outside[1]) + d.oy * 3, true);
+      Object.assign(cop, {engaged: true, block: C.blockOf(h.x, h.y)});
+      g.traffic.people.push(cop);
+      let least = 9;
+      for (let n = 0; n < 30 * 20 && least > 1.4; ++n) { g.traffic.level = 1; g.time += 1 / 30; g.traffic.chase(cop, 1 / 30); g.indoors.stand(cop, 1 / 30); if (Math.abs(cop.z - p.z) < 0.5) least = Math.min(least, Math.hypot(cop.x - p.x, cop.y - p.y)); }
+      assert.ok(least <= 1.4, `an officer, ${least} m away`);
+      // An officer on the floor below does not arrest anybody.
+      Object.assign(cop, {x: p.x, y: p.y, z: C.KERB});
+      g.traffic.arrest = 0;
+      p.speed = 0;
+      g.traffic.people = [cop];
+      g.traffic.hold(0.5);
+      assert.equal(g.traffic.arrest, 0);
+      cop.z = p.z;
+      g.traffic.hold(0.5);
+      assert.ok(g.traffic.arrest > 0);
+      g.traffic.clear(false);
+      g.traffic.people = [];
+      assert.ok(walkTo(cm(d.outside[0]), cm(d.outside[1]), C.KERB, 25), 'and down again');
+    }
+  }
 });
 
 test('whoever goes round the houses of a block, or into the next one, arrives; also at somebody who leans on a wall', () => {
@@ -129,8 +225,8 @@ test('things lie in the houses close by, are found once and are put down again l
   assert.equal(s.round, round + 1, 'filled again');
 });
 
-test('explorer mode: only clothes; the harder, the emptier', () => {
-  const count = (armed, royale, level) => houses.reduce((n, h) => n + [0, 1, 2].filter(k => { const l = House.lootAt(h.plan, k, 0, armed, royale, level); if (l && !armed) assert.equal(l.what, 'clothes'); return l; }).length, 0) / houses.length / 3;
+test('explorer mode: only clothes and money; the harder, the emptier', () => {
+  const count = (armed, royale, level) => houses.reduce((n, h) => n + [0, 1, 2].filter(k => { const l = House.lootAt(h.plan, k, 0, armed, royale, level); if (l && !armed) assert.ok(l.what === 'clothes' || l.what === 'cash'); if (royale) assert.ok(!l || l.what !== 'cash'); return l; }).length, 0) / houses.length / 3;
   const [explorer, easy, hard, royale] = [count(false, false, 0), count(true, false, 0), count(true, false, 39), count(true, true, 0)];
   assert.ok(explorer > 0.2 && easy > hard && royale > easy && hard > 0.15, [explorer, easy, hard, royale].join(' '));
 });
@@ -156,8 +252,8 @@ test('the player walks through the door, and it opens', () => {
 
 test('the police follow into a house, and cars stay outside', () => {
   const g = game(), p = g.player, h = houses.find(q => q.doors.length === 2 && q.kind === 0);
-  h.room = h.room || new House.Room(h.plan);
-  const [a, b] = h.room.lie[0].map(cm), d = h.doors[0];
+  h.home = h.home || new House.Home(h.plan);
+  const [a, b] = h.home.low.lie[0].map(cm), d = h.doors[0];
   Object.assign(p, {x: a, y: b});
   const cop = new Person(cm(d.outside[0]) + d.ox * 3 + d.oy * 9, cm(d.outside[1]) + d.oy * 3 + d.ox * 9, true);
   Object.assign(cop, {engaged: true, block: C.blockOf(h.x, h.y)});

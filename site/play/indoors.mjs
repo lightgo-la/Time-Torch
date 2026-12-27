@@ -1,9 +1,10 @@
 // The houses while somebody plays: who is in which one, the way through the doors, doors that open, and things to find inside.
 // As in TTHouses.cpp; the rules are in houses.mjs. Metres.
-import {CX, HALF, PITCH, BLOCKS, blockOf, cityPlan} from './city.mjs';
-import {REFILL, Room, Yard, between, eyeShare, lootAt} from './houses.mjs';
+import {CX, HALF, PITCH, BLOCKS, KERB, blockOf, cityPlan, groundAt} from './city.mjs';
+import {REFILL, SPOTS, STOREY, Home, Yard, between, eyeShare, lootAt, onStairs, rise} from './houses.mjs';
 
 const NEAR = 45, FAR = 62; // things lie in the houses around the player
+export const UPSTAIRS = KERB + STOREY / 100; // height of the upper floor
 let byBlock = null;
 function lists() {
   if (byBlock) return byBlock;
@@ -11,7 +12,7 @@ function lists() {
   for (const h of cityPlan().houses) { const [i, j] = blockOf(h.x, h.y); byBlock[i * BLOCKS + j].push(h); }
   return byBlock;
 }
-const roomOf = h => h.room || (h.room = new Room(h.plan));
+export const homeOf = h => h.home || (h.home = new Home(h.plan));
 /** The ways between the houses around a place. */
 function yardAt(x, y) {
   if (x < CX - HALF || x > CX + HALF || y < -HALF || y > HALF) return null;
@@ -33,11 +34,23 @@ export class Indoors {
     const [i, j] = blockOf(x, y);
     return lists()[i * BLOCKS + j].find(h => Math.abs(x - h.x) < h.sx / 2 + more && Math.abs(y - h.y) < h.sy / 2 + more) || null;
   }
-  /** The next point on the way from one place to another, as a pair. */
-  way(x0, y0, x1, y1) {
+  /** The height of the floor below somebody whose feet are at z. */
+  floor(x, y, z) {
+    const h = this.at(x, y);
+    if (!h) return groundAt(x, y);
+    const p = [x * 100, y * 100];
+    return onStairs(h.stairs, p) ? KERB + rise(h.stairs, p) / 100 : z > KERB + STOREY / 200 ? UPSTAIRS : KERB;
+  }
+  /** Puts the feet of somebody on the floor: at once on the stairs, softly at a kerb. */
+  stand(o, dt, quick = 12) {
+    const f = this.floor(o.x, o.y, o.foot ?? o.z), d = f - o.z;
+    o.z += f > KERB + 0.01 && Math.abs(d) < 0.6 ? d : d * Math.min(1, quick * dt);
+  }
+  /** The next point on the way from one place to another, as a pair. z0 and z1 are the heights there. */
+  way(x0, y0, x1, y1, z0 = 0, z1 = 0) {
     const house = this.at(x0, y0) || this.at(x1, y1), p = [x0 * 100, y0 * 100], here = yardAt(x0, y0);
     let aim = [x1 * 100, y1 * 100];
-    if (house) aim = roomOf(house).next(p, aim, yardAt(house.x, house.y));
+    if (house) aim = homeOf(house).next(p, (z0 - KERB) * 100, aim, (z1 - KERB) * 100, yardAt(house.x, house.y));
     // On the way to another block: round the houses of this one first.
     if (here && !this.at(x0, y0) && !(house && yardAt(house.x, house.y) === here)) aim = here.way(p, aim).next;
     return [aim[0] / 100, aim[1] / 100];
@@ -60,11 +73,13 @@ export class Indoors {
   fill(h, s) {
     const g = this.game;
     if (s.taken.some(Boolean) && g.time - s.left > REFILL) { s.taken = []; ++s.round; }
-    s.things = roomOf(h).lie.map(([x, y], k) => {
+    const home = homeOf(h);
+    s.things = [...home.low.lie, ...home.high.lie].map(([x, y], k) => {
       const l = s.taken[k] ? null : lootAt(h.plan, k, s.round, !g.explorer, !!g.royale, g.level);
       if (!l) return null;
-      if (l.what === 'clothes') { g.clothes.put(x / 100, y / 100, undefined, {indoors: true}); return g.clothes.list[g.clothes.list.length - 1]; }
-      const t = {kind: l.what, weapon: l.gun, amount: l.amount, x: x / 100, y: y / 100, indoors: true};
+      const z = k < SPOTS ? KERB : UPSTAIRS;
+      if (l.what === 'clothes') { g.clothes.put(x / 100, y / 100, undefined, {indoors: true, z}); return g.clothes.list[g.clothes.list.length - 1]; }
+      const t = {kind: l.what, weapon: l.gun, amount: l.amount, x: x / 100, y: y / 100, z, indoors: true};
       g.things.push(t);
       return t;
     });
@@ -73,7 +88,7 @@ export class Indoors {
     const g = this.game, p = g.player;
     // Doors open for everybody on foot and close again.
     const walkers = [];
-    const add = o => { if (!o.dead && !o.down && Math.abs(o.x - p.x) < 60 && Math.abs(o.y - p.y) < 60) walkers.push(o); };
+    const add = o => { if (!o.dead && !o.down && (o.z || 0) < 1.7 && Math.abs(o.x - p.x) < 60 && Math.abs(o.y - p.y) < 60) walkers.push(o); };
     if (!p.car) add(p);
     g.everyMachine.forEach(add);
     g.traffic.people.forEach(add);

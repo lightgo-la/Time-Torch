@@ -313,7 +313,7 @@ export class Royale {
     }
     for (const m of this.near) if (!m.dead && (m.sightIn -= dt) <= 0) {
       m.sightIn = 0.2;
-      M.rivals[m.rival].seesPlayer = !p.dead && Math.hypot(m.x - p.x, m.y - p.y) < m.spec.sight * m.skill.sight && g.walls.sees(m.x, m.y, 1.5 * m.size, p.x, p.y, 1.2);
+      M.rivals[m.rival].seesPlayer = !p.dead && Math.hypot(m.x - p.x, m.y - p.y) < m.spec.sight * m.skill.sight && g.walls.sees(m.x, m.y, 1.5 * m.size + m.z, p.x, p.y, 1.2 + p.z);
     }
     M.update(dt);
     for (const m of this.bodies) if (!m.dead) this.move(m, M.rivals[m.rival], dt);
@@ -347,13 +347,15 @@ export class Royale {
     } else if (r.speed > 0) {
       let x = X(r.gx), y = Y(r.gy);
       if ((m.aside -= dt) > 0) { const a = Math.atan2(y - m.y, x - m.x) + m.bend; x = m.x + Math.cos(a) * 3; y = m.y + Math.sin(a) * 3; }
-      g.walk(m, x, y, dt, Math.min(7.6, r.speed / 100), !o);
+      // Up the stairs behind the player, and down again when the way leads somewhere else.
+      const same = m.hunting && p.z > 1.7 && g.indoors.at(x, y) === g.indoors.at(p.x, p.y);
+      g.walk(m, x, y, dt, Math.min(7.6, r.speed / 100), !o, same ? p.z : 0);
       // Something in the way: around it, and after a while back to the pavement.
       if (m.speed < 0.35 * r.speed / 100) { m.stuck += dt; if (m.stuck > 0.5 && m.aside <= 0) { m.aside = 0.8; m.bend = (m.bend || 1) > 0 ? -1.2 : 1.2; } if (m.stuck > 2.5) { m.stuck = 0; this.match.stuck(m.rival); } } else m.stuck = Math.max(0, m.stuck - dt);
       r.x = (m.x - CX) * 100;
       r.y = m.y * 100;
     }
-    m.z += (groundAt(m.x, m.y) - m.z) * Math.min(1, 12 * dt);
+    g.indoors.stand(m, dt);
     m.walked += m.speed * dt;
   }
   happened(e) {
@@ -371,15 +373,15 @@ export class Royale {
         if (m.blade) { g.tell('slash', {x: m.x, y: m.y}); return; }
         const a = Math.atan2(o.y - m.y, o.x - m.x), from = [m.x + Math.cos(a) * 0.6, m.y + Math.sin(a) * 0.6, 1.35 * m.size + m.z], off = () => e.hit ? 0 : (Math.random() - 0.5) * 2.4;
         g.tell('shot', {weapon: m.spec.gun, x: from[0], y: from[1], z: from[2]});
-        if (far < 110) { const to = [o.x + off(), o.y + off(), 1.2 + off() / 2]; g.tell('tracer', {from, to}); if (e.hit) { o.hitAt = g.time; g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-Math.cos(a), -Math.sin(a), 0.2], machine: true}); } }
+        if (far < 110) { const to = [o.x + off(), o.y + off(), 1.2 + o.z + off() / 2]; g.tell('tracer', {from, to}); if (e.hit) { o.hitAt = g.time; g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-Math.cos(a), -Math.sin(a), 0.2], machine: true}); } }
         break;
       }
       case 'down': {
         if (!m) return;
         Object.assign(m, {dead: true, deadAt: g.time, aiming: false, hunting: false, speed: 0});
         g.tell('down', {x: m.x, y: m.y, size: m.size});
-        g.things.push({...LOOT[m.type], x: m.x, y: m.y, until: g.time + 90});
-        g.clothes.maybe(m.x, m.y);
+        g.things.push({...LOOT[m.type], x: m.x, y: m.y, z: m.z, until: g.time + 90});
+        g.clothes.maybe(m.x, m.y, m.z);
         if (e.whom === PLAYER) g.say(`${this.match.playerOut} SWITCHED OFF - ${this.alive} LEFT`, 1.6, 'good');
         break;
       }

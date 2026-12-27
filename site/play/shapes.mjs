@@ -237,6 +237,17 @@ function street() {
   for (const x of [-36, 36]) for (const y of [-84, 84]) m.cyl(3, 38, [x, y, 0], DARK, M, {steps: 6});
   m = all.locker = new Model().box([48, 200, 190], [0, 0, 99], [0.2, 0.26, 0.32], M).box([44, 196, 8], [0, 0, 4], DARK);
   for (let i = 0; i < 5; ++i) { const y = -80 + i * 40; m.box([3, 37, 182], [24, y, 99], [0.26, 0.33, 0.4], M, ZERO, 1).box([4, 3, 14], [26, y + 13, 100], STEEL, M); for (const z of [168, 173, 178]) m.box([1, 20, 2], [26, y, z], DARK); }
+  // Stairs: 20 steps up towards -x, a rail on both sides and another one round the opening in the floor above.
+  m = all.stairs = new Model();
+  for (let i = 0; i < 20; ++i) m.box([28, 148, 17 * i + 13], [266 - 28 * i, 0, (17 * i + 13) / 2], [0.36, 0.35, 0.33]).box([31, 148, 4], [267 - 28 * i, 0, 17 * i + 15], WOOD, OF.wood);
+  for (const s of [-1, 1]) {
+    m.box([655, 5, 7], [0, s * 77, 264], WOOD, OF.wood, [0, -31.26, 0]).box([655, 5, 30], [0, s * 77, 166], DARK, M, [0, -31.26, 0]);
+    for (let i = 0; i < 20; i += 2) m.box([3, 3, 92], [266 - 28 * i, s * 77, 17 * i + 60], DARK, M);
+    m.box([560, 5, 7], [0, s * 77, 437], WOOD, OF.wood).box([560, 5, 4], [0, s * 77, 350], DARK, M);
+    for (let i = 0; i < 21; ++i) m.box([3, 3, 94], [-277 + 27.7 * i, s * 77, 388], DARK, M);
+  }
+  m.box([5, 158, 7], [277, 0, 437], WOOD, OF.wood).box([5, 158, 4], [277, 0, 350], DARK, M);
+  for (let i = 1; i < 6; ++i) m.box([3, 3, 94], [277, -77 + i * 25.7, 388], DARK, M);
   // Door: the frame covers the cut in the wall, two leaves of glass slide into the wall. x looks to the street, 0 is the outer face.
   m = all.doorframe = new Model();
   for (const s of [-1, 1]) m.box([42, 9, 251], [-15, s * 87, 125], DARK, M);

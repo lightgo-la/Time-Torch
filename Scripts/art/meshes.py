@@ -417,6 +417,18 @@ def interior():
         for z in (168, 173, 178): m.box((1, 20, 2), (26, y, z), DARK)
     m.save('SM_InLocker', own)
 
+    # 20 steps up towards -X, a rail on both sides and another one round the opening in the floor above.
+    m = Model()
+    for i in range(20): m.box((28, 148, 17 * i + 13), (266 - 28 * i, 0, (17 * i + 13) / 2), (.36, .35, .33)).box((31, 148, 4), (267 - 28 * i, 0, 17 * i + 15), wood)
+    for s in (-1, 1):
+        m.box((655, 5, 7), (0, s * 77, 264), wood, rot=(0, 31.26, 0)).box((655, 5, 30), (0, s * 77, 166), DARK, METAL, rot=(0, 31.26, 0))
+        for i in range(0, 20, 2): m.box((3, 3, 92), (266 - 28 * i, s * 77, 17 * i + 60), DARK, METAL)
+        m.box((560, 5, 7), (0, s * 77, 437), wood).box((560, 5, 4), (0, s * 77, 350), DARK, METAL)
+        for i in range(21): m.box((3, 3, 94), (-277 + 27.7 * i, s * 77, 388), DARK, METAL)
+    m.box((5, 158, 7), (277, 0, 437), wood).box((5, 158, 4), (277, 0, 350), DARK, METAL)
+    for i in range(1, 6): m.box((3, 3, 94), (277, -77 + i * 25.7, 388), DARK, METAL)
+    m.save('SM_InStairs', own)
+
     m = Model().box((34, 150, 7), (0, 0, -4), (.6, .6, .6), METAL, bevel=1).box((27, 144, 2), (0, 0, -8), (1, .93, .8), LAMP)
     m.save('SM_InLamp', own)
 
@@ -590,6 +602,10 @@ def people_props():
     for s in (-1, 1): m.box((18, 1, 6), (0, s * 16.2, 0), (.75, .02, .02)).box((6, 1, 18), (0, s * 16.2, 0), (.75, .02, .02))
     m.box((18, 6, 1), (0, 0, 13.2), (.75, .02, .02)).box((6, 18, 1), (0, 0, 13.2), (.75, .02, .02)).box((16, 4, 4), (0, 0, 15), DARK, bevel=1)
     m.save('SM_MedKit')
+    m = Model()                                             # two bundles of notes and a few coins
+    for z, a in ((-8, 0), (1, 17)): m.box((17, 36, 7.5), (0, 0, z), (.05, .16, .06), rot=(0, 0, a), bevel=.6).box((18, 6, 8.3), (0, 0, z), (.62, .58, .42), rot=(0, 0, a))
+    for x, y, z in ((2, 10, 5), (-3, 6, 7), (4, -10, 5)): m.cyl(2.6, 1.4, (x, y, z), gold, METAL, steps=12)
+    m.save('SM_Cash')
 
     m = Model().cyl(2.0, 40, (0, 0, -20), (.10, .06, .035), top=2.9, steps=10).cyl(4.4, 9, (0, 0, 18), gold, METAL, top=5.6, steps=14).ball(4.8, (0, 0, 30), (1, .62, .18), LAMP, scale=(1, 1, 1.5))
     m.save('SM_Torch')                                      # the Time Torch

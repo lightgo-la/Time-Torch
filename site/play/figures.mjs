@@ -164,9 +164,11 @@ export function drawPlayer(s, crowd, props, f, o) {
 /** A passer-by or an officer (Person in traffic.mjs). */
 export function drawPerson(s, crowd, props, f, o, p) {
   f = fallen(f, o.down);
-  const j = pose(o), wears = p.cop ? 2 : p.open ? 1 : 0;
+  const j = pose(o), wears = p.cop ? 2 : p.cut ?? (p.open ? 1 : 0);
   crowd.add(p.woman ? 'woman' : 'man', o.far, f, j.bones, [...p.shirt, wears, ...p.pants, 0, ...p.hair, 0, ...p.skin, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   if (p.cop && !o.far2) props.put('cap', move(inside(f, j.bones[2]), 0.0, 0, 0.098), [0.02, 0.035, 0.11]);
+  if (p.cap && !o.far2) props.put('cap', move(inside(f, j.bones[2]), 0.0, 0, 0.098), p.cap, 8);
+  if (p.worn && !o.far2) for (const w of p.worn) props.put(w.mesh, w.head ? move(inside(f, j.bones[2]), -0.01, 0, -1.60) : move(inside(f, j.bones[1]), 0, 0, -1.12), w.color);
   if (o.gun >= 0 && !o.down) held(props, f, j, o.gun);
   if (o.phone && !o.far) s.put('box', inside(f, j.bones[14]), 0.02, -0.02, -0.07, 0.012, 0.07, 0.14, [0.02, 0.02, 0.025], 0.2);
 }
@@ -217,7 +219,7 @@ export function drawCase(s, f, locked) {
   s.put('box', f, 0.325, 0, 0.27, 0.03, 0.2, 0.09, [0.05, 0.05, 0.05], 0.4, g);
 }
 export function drawThing(s, props, t, time) {
-  const f = frame(t.x, t.y, 0.62 + Math.sin(time * 2.2 + t.x) * 0.06, time * 1.4 + t.y);
+  const f = frame(t.x, t.y, (t.z || 0) + 0.62 + Math.sin(time * 2.2 + t.x) * 0.06, time * 1.4 + t.y);
   if (t.kind === 'key') {
     s.put('box', f, 0, 0, 0.35, 0.03, 0.46, 0.3, GOLD, 0.25, [1.1, 0.62, 0.1], 0.8);
     for (const side of [-1, 1]) { s.put('box', f, side * 0.018, 0, 0.42, 0.01, 0.4, 0.05, [0.05, 0.04, 0.03], 0.5); s.put('box', f, side * 0.018, -0.12, 0.3, 0.01, 0.09, 0.07, [0.2, 0.2, 0.2], 0.3, [0.3, 1.6, 2.6]); }
@@ -225,6 +227,13 @@ export function drawThing(s, props, t, time) {
   else if (t.kind === 'health') {
     s.put('box', f, 0, 0, 0, 0.2, 0.38, 0.28, [0.85, 0.85, 0.82], 0.5, [0.1, 0.1, 0.1]);
     for (const side of [-1, 1]) { s.put('box', f, side * 0.1, 0, 0, 0.012, 0.2, 0.06, [0.7, 0.04, 0.03], 0.5, [1.4, 0.08, 0.05]); s.put('box', f, side * 0.1, 0, 0, 0.012, 0.06, 0.2, [0.7, 0.04, 0.03], 0.5, [1.4, 0.08, 0.05]); }
+  } else if (t.kind === 'cash') { // two bundles of notes and a few coins
+    for (const [z, a] of [[0, 0], [0.09, 0.3]]) {
+      const g = twist(move(f, 0, 0, z), a);
+      s.put('box', g, 0, 0, 0, 0.17, 0.36, 0.075, [0.2, 0.42, 0.22], 0.8, [0.03, 0.12, 0.04]);
+      s.put('box', g, 0, 0, 0, 0.18, 0.06, 0.083, [0.8, 0.76, 0.62], 0.7, [0.1, 0.09, 0.06]);
+    }
+    for (const [x, y, z] of [[0.02, 0.1, 0.15], [-0.03, 0.06, 0.17], [0.04, -0.1, 0.15]]) s.put('box', f, x, y, z, 0.05, 0.05, 0.012, GOLD, 0.25, [0.5, 0.3, 0.05], 0.8);
   } else {
     const c = [[0.4, 0.4, 0.42], [0.1, 0.32, 0.85], [0.85, 0.4, 0.05], [0.18, 0.55, 0.14]][t.weapon];
     s.put('box', f, 0, 0, -0.08, 0.22, 0.34, 0.18, c, 0.5, c.map(v => v * 0.5), 0.2);

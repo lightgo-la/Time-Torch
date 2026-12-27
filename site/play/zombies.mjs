@@ -36,17 +36,17 @@ export class Streets {
   notice(m, x, y) {
     const g = this.game;
     if (!m.hunting) { m.hunting = true; m.nextShot = Math.max(m.nextShot, g.time + m.spec.reaction * m.skill.reaction); g.tell('alert', {x: m.x, y: m.y, zombie: true}); }
-    m.known = {x, y};
+    m.known = {x, y, z: g.player.z}; // always where the player is or was
     m.lastSeen = g.time;
   }
   think(m, dt) {
     const g = this.game, p = g.player, dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy);
     m.speed = 0;
-    m.z += (C.groundAt(m.x, m.y) - m.z) * Math.min(1, 12 * dt);
+    g.indoors.stand(m, dt);
     if ((m.sightIn -= dt) <= 0) {
       m.sightIn = 0.2;
       const near = d <= m.spec.sight * m.skill.sight && (m.hunting || d <= 4 || (dx * Math.cos(m.yaw) + dy * Math.sin(m.yaw)) / d >= Math.cos(75 * Math.PI / 180));
-      m.visible = !p.dead && near && g.walls.sees(m.x, m.y, 1.5 * m.size, p.x, p.y, 1.2);
+      m.visible = !p.dead && near && g.walls.sees(m.x, m.y, 1.5 * m.size + m.z, p.x, p.y, 1.2 + p.z);
       if (m.visible || (!p.dead && g.glow > 0.5 && d < ZOMBIES.light)) this.notice(m, p.x, p.y);
     }
     m.reach = m.hunting && d < 10;
@@ -56,7 +56,7 @@ export class Streets {
         // The player inside a car cannot be reached.
         if (d <= m.gun.range && g.time >= m.nextShot && !p.car) g.attack(m, d);
       }
-      if (d > 1 || !m.visible) g.walk(m, m.known.x, m.known.y, dt, Math.min(7.6, m.spec.speed * m.skill.speed), true);
+      if (d > 1 || !m.visible) g.walk(m, m.known.x, m.known.y, dt, Math.min(7.6, m.spec.speed * m.skill.speed), true, m.known.z);
       if (g.time - m.lastSeen > ZOMBIES.giveUp) { m.hunting = false; m.base = m.goal = [m.x, m.y]; }
     } else if (m.wait > 0) m.wait -= dt;
     else {

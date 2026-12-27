@@ -9,6 +9,7 @@
 #include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 #include "../../Source/TimeTorch/TTStreetLogic.h"
+#include "../../Source/TimeTorch/TTFolkLogic.h"
 #include "../../Source/TimeTorch/TTHouseLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
@@ -1033,6 +1034,47 @@ static void TestHero()
 
 /** Signs, posters and billboards: everything drawn hangs somewhere, and no two drawings overlap on their picture. */
 /** Every house can be entered: doors in the walls, room to walk, things that can be reached, and a way in and out for everybody. */
+// Keepers, shops, money and characters.
+static void TestFolk()
+{
+	using namespace TTFolk;
+	CHECK((Purse(40, -60) == 0 && Purse(9990, 50) == MostMoney && Purse(40, 5) == 45), "money stays between nothing and the most");
+	int Cheapest = 1 << 20;
+	std::set<int> Sold;
+	for (int K = 0; K < TTHouse::Kinds; ++K)
+	{
+		const TTHouse::Kind Kind = static_cast<TTHouse::Kind>(K);
+		for (int Shop = 0; Shop < 202; ++Shop)
+			for (const bool bArmed : {false, true})
+			{
+				const std::vector<Offer> All = OffersOf(Kind, Shop, bArmed, 0, 0u);
+				CHECK((!All.empty() && All.size() <= 6), "every counter sells something, and not more than fits on the page");
+				for (const Offer& O : All)
+				{
+					Cheapest = std::min(Cheapest, O.Price);
+					const bool bClothes = O.What == Ware::Clothes;
+					if (bClothes) Sold.insert(O.Which);
+					CHECK((O.Price > 0 && *O.About && (bClothes ? O.Which >= 0 && O.Which < TTWardrobe::ItemCount : *O.Name != 0)), "wares have a price, a name and a use");
+					CHECK((bArmed || (O.What != Ware::Rounds && O.What != Ware::Kit && O.What != Ware::Treatment && O.What != Ware::Pills && O.What != Ware::Police)), "nothing of a fight for younger players");
+				}
+			}
+		for (const Offer& O : OffersOf(Kind, 7, true, 0, ~0u)) CHECK((O.What != Ware::Clothes), "nobody buys the same thing twice");
+		CHECK((Guests(Kind, 0) >= 1 && Guests(Kind, 1) >= 1), "guests on both floors");
+	}
+	CHECK((Cheapest <= StartMoney), "the first money is enough for something");
+	CHECK(((int)Sold.size() == TTWardrobe::ItemCount), ("all clothes are sold somewhere " + std::to_string(Sold.size())).c_str());
+	CHECK((*Useless(Ware::Kit, 1.0, 0.0, 0) && !*Useless(Ware::Kit, 0.5, 0.0, 0) && *Useless(Ware::Torch, 0.0, 1.0, 0) && *Useless(Ware::Police, 0.0, 0.0, 0) && !*Useless(Ware::Police, 0.0, 0.0, 2)), "nobody pays for nothing");
+	std::set<Role> Seen;
+	for (int N = 0; N < 20; ++N) Seen.insert(RoleOf(N));
+	CHECK((Seen.size() == 7 && !Seen.count(Role::Busker) && RoleOf(-3) == RoleOf(17)), "all characters walk by, the musician stays");
+	for (int R = 0; R < Roles; ++R)
+	{
+		const Character& C = CharacterOf(static_cast<Role>(R));
+		for (int L = 0; L < Lines; ++L) CHECK((*C.Man[L] && (*C.Woman[L] || C.Look.Who == 2)), "everybody has something to say");
+	}
+	CHECK((ForVault(39, 4) > ForVault(0, 0) && ForVault(0, 0) > ForMachine), "harder vaults pay more");
+}
+
 static void TestHouses()
 {
 	using namespace TTHouse;
@@ -1100,6 +1142,55 @@ static void TestHouses()
 			CHECK((!Between(D, In + Beside, Eye + Beside) && !Between(D, D.At + D.Out * 200.0, D.At + D.Out * 580.0)), "a door beside the player and the camera");
 		}
 		for (const Door& D : Open) CHECK((Floor.Steps(D.Inside(), Open[0].Inside()) >= 0), "one door leads to the other");
+		// Upstairs: everything stands in the room and beside the opening, and somebody gets up to every place there and down again.
+		Home Both(H);
+		const Flight& Up = Both.Up;
+		CHECK((Inside[0].What == Thing::Stairs && Floor.Steps(Open[0].Inside(), Up.Foot()) > 0 && Floor.Steps(Open[0].Inside(), KeeperAt(H).Front) > 0), "the stairs and the counter can be reached");
+		CHECK((Near(Up.Rise(Up.Foot()), 0, 1e-9) && Near(Up.Rise(Up.Top()), Storey, 1e-9) && Near(Up.Rise(Up.At), Storey * 0.5, 1e-9) && Up.On(Up.At) && !Up.On(Up.Foot()) && !Up.On(Up.Top())), "the flight of stairs");
+		const std::vector<Box> Rails = Up.Rails(), Slab = Slabs(H), Closed = Walls(H, 0.0, Wall, Storey, false);
+		CHECK((Closed.size() == 4 && (int)Both.High.Lie.size() == SpotsUp), "the floor upstairs");
+		double Area = 0.0;
+		for (const Box& B : Slab) Area += (B.X1 - B.X0) * (B.Y1 - B.Y0);
+		CHECK((Near(Area, (H.SizeX - 2 * Wall) * (H.SizeY - 2 * Wall) - 160.0 * 560.0, 1.0)), "one opening in the floor upstairs");
+		for (size_t A = 0; A < Both.High.Blocks.size(); ++A)
+		{
+			const Box& B = Both.High.Blocks[A];
+			CHECK((B.X0 >= H.At.X - H.SizeX * 0.5 + Wall && B.X1 <= H.At.X + H.SizeX * 0.5 - Wall && B.Y0 >= H.At.Y - H.SizeY * 0.5 + Wall && B.Y1 <= H.At.Y + H.SizeY * 0.5 - Wall), "furniture upstairs stands in the room");
+			for (size_t C = A + 1; C < Both.High.Blocks.size(); ++C) { const Box& O = Both.High.Blocks[C]; CHECK((B.X0 >= O.X1 || B.X1 <= O.X0 || B.Y0 >= O.Y1 || B.Y1 <= O.Y0), "furniture upstairs overlaps"); }
+		}
+		// Heights as for a body: what ends below the knee or begins over the head does not stop anybody.
+		auto Hits = [&](const Vec2& P, double Z)
+		{
+			const double R = Body - 8.0;
+			auto Touch = [&](const Box& B, double Z0, double Z1) { return Z1 > Z + 45.0 && Z0 < Z + 170.0 && P.X > B.X0 - R && P.X < B.X1 + R && P.Y > B.Y0 - R && P.Y < B.Y1 + R; };
+			for (const Box& B : Around4) if (Touch(B, B.Z0, B.Z1)) return true;
+			for (const Box& B : Closed) if (Touch(B, B.Z0 + Storey, B.Z1 + Storey)) return true;
+			for (const Box& B : Rails) if (Touch(B, B.Z0, B.Z1)) return true;
+			for (const Box& B : Slab) if (Touch(B, B.Z0, B.Z1)) return true;
+			for (size_t K = 1; K < Solids.size(); ++K) if (Touch(Solids[K], 0, Solids[K].Z1)) return true;
+			for (size_t K = 1; K < Both.High.Blocks.size(); ++K) if (Touch(Both.High.Blocks[K], Storey, Storey + Both.High.Blocks[K].Z1)) return true;
+			return false;
+		};
+		auto Climb = [&](Vec2 P, double Z, const Vec2& Goal, double GoalZ)
+		{
+			for (int Step = 0; Step < 2200; ++Step)
+			{
+				if ((P - Goal).Length() < 45.0 && std::fabs(Z - GoalZ) < 60.0) return true;
+				const Vec2 Q = P + (Both.Next(P, Z, Goal, GoalZ) - P).Normal() * 6.0, QX(Q.X, P.Y), QY(P.X, Q.Y);
+				P = !Hits(Q, Z) ? Q : !Hits(QX, Z) ? QX : !Hits(QY, Z) ? QY : P;
+				Z = Contains(H, P) ? Both.Floor(P, Z) : 0.0;
+			}
+			return false;
+		};
+		const Vec2 Street = H.At + Vec2(H.SignX * (H.SizeX * 0.5 + 300.0), -H.SizeY * 0.3);
+		for (const Vec2& P : Both.High.Lie)
+		{
+			const std::string Name = "house " + std::to_string(&H - &All[0]);
+			CHECK((!Hits(P, Storey) && Both.High.Steps(Up.Top(), P) >= 0), "a thing upstairs can be reached");
+			CHECK((Climb(Street, 0, P, Storey)), ("up the stairs, " + Name).c_str());
+			CHECK((Climb(P, Storey, Street, 0)), ("down the stairs, " + Name).c_str());
+			CHECK((Climb(P, Storey, Floor.Lie[0], 0) && Climb(Floor.Lie[1], 0, P, Storey) && Climb(Floor.Lie[2], 0, Up.At, Storey * 0.5) && Climb(P, Storey, Up.At, Storey * 0.5)), ("between the floors, " + Name).c_str());
+		}
 		const std::vector<Vec2>& Lie = Floor.Lie;
 		CHECK(((int)Lie.size() == Spots), ("places for things " + std::to_string(Lie.size())).c_str());
 		for (const Vec2& P : Lie) CHECK((!Solid(P, 40.0) && Floor.Steps(Open[0].Inside(), P) > 0), "a thing can be reached");
@@ -1108,7 +1199,8 @@ static void TestHouses()
 			{
 				++Places;
 				Full += LootAt(H, S, Round, true, false, TTStory::NormalLevel).What != Find::Nothing;
-				CHECK((LootAt(H, S, Round, false, false, 0).What == Find::Nothing || LootAt(H, S, Round, false, false, 0).What == Find::Clothes), "explorer mode: only clothes");
+				CHECK((LootAt(H, S, Round, false, false, 0).What == Find::Nothing || LootAt(H, S, Round, false, false, 0).What == Find::Clothes || LootAt(H, S, Round, false, false, 0).What == Find::Cash), "explorer mode: only clothes and money");
+				CHECK((LootAt(H, S, Round, true, true, 0).What != Find::Cash), "no money in a battle royale");
 			}
 
 		// Somebody walks from the street to a thing and back out to the other side, by the rules for everybody.
@@ -1490,6 +1582,7 @@ int main()
 	TestWardrobe();
 	TestStreet();
 	TestHouses();
+	TestFolk();
 	TestShare();
 	TestPhoto();
 	TestZombies();

@@ -135,13 +135,17 @@ function build() {
   const item = (kind, x, y, yaw, z = KERB, size = 1) => city.items.push({kind, x, y, z, yaw, size});
   const panel = (kind, k, x, y, z, yaw, w, h) => { if (k >= 0) city.panels.push({kind, k, x, y, z, yaw, w, h}); };
   const building = (x, y, z, sx, sy, h, style, color, lit, seed, house = null) => { city.buildings.push({x, y, z, sx, sy, h, style, color, lit, seed, house}); };
-  /** A house that can be entered: its ground floor has walls with doors, furniture and things to find. h: its height. */
+  /** A house that can be entered: two floors with stairs between them, furniture and things to find. h: its height. */
   const enter = (x, y, sx, sy, h, more) => {
-    const plan = {x: x * 100, y: y * 100, sx: sx * 100, sy: sy * 100, signX: 1, signY: 1, pick: 0, floors: 1, hospital: false, station: false, ...more}, house = {plan, x, y, sx, sy, n: city.houses.length, kind: House.kindOf(plan), doors: House.doors(plan), inside: House.furniture(plan), room: null};
-    const put = (b, kind) => city.solids.push({x0: b.x0 / 100, x1: b.x1 / 100, y0: b.y0 / 100, y1: b.y1 / 100, low: b.z0 ? KERB + b.z0 / 100 : 0, h: KERB + b.z1 / 100, kind});
-    city.solids.push({x0: x - sx / 2, x1: x + sx / 2, y0: y - sy / 2, y1: y + sy / 2, low: KERB + House.CEILING / 100, h: KERB + h, kind: 'house'});
-    for (const b of House.walls(plan, 0, House.WALL, House.CEILING)) put(b, 'inner');
-    for (const p of house.inside) put(House.space(p), 'inner');
+    const plan = {x: x * 100, y: y * 100, sx: sx * 100, sy: sy * 100, signX: 1, signY: 1, pick: 0, floors: 1, hospital: false, station: false, ...more}, house = {plan, x, y, sx, sy, n: city.houses.length, kind: House.kindOf(plan), doors: House.doors(plan), inside: House.furniture(plan), above: House.furniture(plan, 1), stairs: House.stairs(plan), home: null};
+    const put = (b, kind, lift = 0) => city.solids.push({x0: b.x0 / 100, x1: b.x1 / 100, y0: b.y0 / 100, y1: b.y1 / 100, low: b.z0 + lift ? KERB + (b.z0 + lift) / 100 : 0, h: KERB + (b.z1 + lift) / 100, kind});
+    city.solids.push({x0: x - sx / 2, x1: x + sx / 2, y0: y - sy / 2, y1: y + sy / 2, low: KERB + (House.STOREY + House.CEILING) / 100, h: KERB + h, kind: 'house'});
+    for (const b of House.walls(plan, 0, House.WALL, House.STOREY)) put(b, 'inner');
+    for (const b of House.walls(plan, 0, House.WALL, House.CEILING, [])) put(b, 'inner', House.STOREY);
+    for (const b of [...House.slabs(plan), ...House.rails(house.stairs)]) put(b, 'inner');
+    for (const b of House.steps(house.stairs, 10)) put(b, 'steps');
+    for (const p of house.inside.slice(1)) put(House.space(p), 'inner');
+    for (const p of house.above.slice(1)) put(House.space(p), 'inner', House.STOREY);
     for (const d of house.doors) item('doorframe', d.x / 100, d.y / 100, Math.atan2(d.oy, d.ox));
     city.houses.push(house);
     return house;

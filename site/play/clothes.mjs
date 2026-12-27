@@ -30,7 +30,7 @@ export class Clothes {
     }
   }
   /** One machine in a few carries one. */
-  maybe(x, y) { if (any(ITEMS.machine) === 0) this.put(x - 0.9, y, undefined, {until: this.game.time + 120}); }
+  maybe(x, y, z) { if (any(ITEMS.machine) === 0) this.put(x - 0.9, y, undefined, {until: this.game.time + 120, ...(z > 1.7 ? {z} : {})}); }
   /** Keeps the streets supplied: the first ones near the player, later ones out of sight. */
   supply(dt) {
     if ((this.wait -= dt) > 0) return;
@@ -51,7 +51,7 @@ export class Clothes {
       const far = Math.hypot(c.x - p.x, c.y - p.y);
       if (c.until && g.time > c.until) c.gone = true;
       if (c.held && far > 2.2) c.held = false;
-      if (c.gone || c.held || !walks || far > 1.15) continue;
+      if (c.gone || c.held || !walks || far > 1.15 || Math.abs(c.z - p.z) > 1.7) continue;
       c.gone = true;
       this.found.add(c.id);
       g.tell('clothes', {id: c.id});
@@ -62,8 +62,8 @@ export class Clothes {
   /** In front of the feet, or right here when there is a wall. */
   putDown(id, face = this.game.player.face, fan = [0, 0.6, -0.6, 1.2, -1.2]) {
     // Several in a row do not lie in each other.
-    const g = this.game, p = g.player, a = face + fan[this.laid++ % fan.length], x = p.x + Math.cos(a) * 1.6, y = p.y + Math.sin(a) * 1.6, free = g.walls.sees(p.x, p.y, 1.2, x, y, 1.2);
+    const g = this.game, p = g.player, a = face + fan[this.laid++ % fan.length], x = p.x + Math.cos(a) * 1.6, y = p.y + Math.sin(a) * 1.6, high = p.z > 1.7 ? {z: g.indoors.floor(p.x, p.y, p.z)} : {}, free = g.walls.sees(p.x, p.y, 1.2 + p.z, x, y, 1.2 + p.z);
     this.found.delete(id);
-    if (free) this.put(p.x + Math.cos(a) * 1.2, p.y + Math.sin(a) * 1.2, id, {held: true}); else this.put(p.x, p.y, id, {held: true});
+    if (free) this.put(p.x + Math.cos(a) * 1.2, p.y + Math.sin(a) * 1.2, id, {held: true, ...high}); else this.put(p.x, p.y, id, {held: true, ...high});
   }
 }

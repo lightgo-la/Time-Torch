@@ -26,6 +26,7 @@ enum class ETTScreen : uint8
 	Things,    // the character window: hats, bags and whatever else lies around in the city, to put on, take off and put down
 	Photo,     // the player looks into the camera: view, pose, background, stamp
 	Shot,      // the photo that has just been taken
+	Shop,      // at the counter of a house (TTFolk.h)
 };
 
 /** How the next photo looks. View, pose and stamp stay for the one after it. */
@@ -51,6 +52,11 @@ struct FTTMenuItem
 	bool bOwned = false;
 	bool bWorn = false;
 	bool IsTile() const { return Slot >= 0; }
+	/** In a shop: what it costs, what it is good for, whether it is of use now, and the clothing item it is. */
+	FString Price;
+	FString About;
+	bool bOfUse = true;
+	int32 Thing = -1;
 	/** Written by the HUD, used for the mouse. */
 	FBox2D Rect = FBox2D(ForceInit);
 };
@@ -142,4 +148,7 @@ private:
 	/** DELETE SAVED DATA was chosen once; only the same item again really does it. */
 	bool bSure = false;
 	void LeaveWardrobe();
+	/** In a shop the player wears the clothes that are chosen in the list. */
+	void TryOn();
+	int32 Tried = -2;
 };

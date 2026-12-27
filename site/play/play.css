@@ -19,6 +19,8 @@ h2{font-size:1em;font-weight:700}
 .bar{position:relative;height:calc(8*var(--u));background:#000a;margin-top:calc(6*var(--u))}
 .bar i{position:absolute;inset:0;transform-origin:left;background:#e0533a}
 #torch i{background:var(--gold)}
+#purse{font-weight:700;color:var(--good);font-size:calc(22*var(--u));white-space:nowrap;margin:0 0 calc(4*var(--u))}
+#purse small{font-size:calc(16*var(--u));font-weight:400;color:var(--pale);margin-left:.7em}
 #torch b{position:absolute;left:calc(100% + 8*var(--u));top:50%;transform:translateY(-50%);font-size:calc(17*var(--u));color:var(--gold);white-space:nowrap}
 
 #gun{position:absolute;right:calc(36*var(--u));bottom:calc(28*var(--u));text-align:right}
@@ -141,6 +143,8 @@ button,input,select{font:inherit;color:inherit}
 .item{display:flex;align-items:center;justify-content:space-between;gap:1em;width:calc(100% + 18*var(--u));max-width:calc(630*var(--u));margin:0 0 calc(4*var(--u)) calc(-18*var(--u));padding:0 calc(22*var(--u)) 0 calc(14*var(--u));min-height:max(calc(50*var(--u)),34px);background:none;border:0;border-left:calc(4*var(--u)) solid #0000;text-align:left;cursor:pointer;font-size:calc(24*var(--u));font-weight:700;line-height:1.15}
 .item:focus{outline:0;background:#ffa83929;border-left-color:var(--gold);color:var(--gold)}
 .item span{font-weight:400;white-space:nowrap}
+.item .price{color:var(--good);font-weight:700}
+.item .icon{flex:none}
 .item s{text-decoration:none;padding:.35em .45em;visibility:hidden}
 .item:focus s,.touch .item s{visibility:visible}
 .items{margin:calc(16*var(--u)) 0}

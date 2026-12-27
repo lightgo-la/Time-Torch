@@ -1,7 +1,7 @@
 // Side quest of the city: machines rob a shop, the player is asked whether to help the police. The rules are those of
 // TTQuestLogic.h; Tests/Web compares them. Below: the machines and the two officers at the shop.
 import * as C from './city.mjs';
-import {HEIST, WEAPONS} from './data.mjs';
+import {FOLK, HEIST, WEAPONS} from './data.mjs';
 import {cone} from './walls.mjs';
 import {nextSeed} from './rules.mjs';
 
@@ -152,7 +152,8 @@ export class Heist {
       g.torch.refill(1);
       p.owned.forEach((has, k) => { if (has && p.ammo[k].reserve >= 0) p.ammo[k].reserve += WEAPONS[k].mag; });
       g.clothes.put(this.spot.x + this.spot.ax * 0.55, this.spot.y + this.spot.ay * 0.55, undefined, {until: g.time + 120}); // the loot: something to put on
-      g.say('ROBBERY STOPPED - HEALTH, TORCH AND AMMO REFILLED', 3.5, 'good');
+      g.folk.earn(FOLK.robbery, true);
+      g.say(`ROBBERY STOPPED: +$${FOLK.robbery}, HEALTH, TORCH AND AMMO`, 3.5, 'good');
       g.radio('heistWon');
       g.tell('heistWon', {stopped: this.quest.stopped});
     } else if (event === 'lost') {
@@ -165,7 +166,7 @@ export class Heist {
   think(m, dt) {
     const g = this.game, p = g.player;
     m.speed = 0;
-    m.z += (C.groundAt(m.x, m.y) - m.z) * Math.min(1, 12 * dt);
+    g.indoors.stand(m, dt);
     if ((m.sightIn -= dt) <= 0) {
       m.sightIn = 0.2;
       m.prey = null;
@@ -174,7 +175,7 @@ export class Heist {
         const away = Math.hypot(o.x - m.x, o.y - m.y), d = away * (o === p ? HEIST.weight : 1);
         const known = o === p && this.fire && g.time < (m.provoked || 0);
         if (known) { m.prey = p; break; }
-        if (o.dead || o.down > 0 || d >= least || away > m.spec.sight * m.skill.sight || (o === p && !this.fire) || !g.walls.sees(m.x, m.y, 1.5 * m.size, o.x, o.y, 1.2)) continue;
+        if (o.dead || o.down > 0 || d >= least || away > m.spec.sight * m.skill.sight || (o === p && !this.fire) || !g.walls.sees(m.x, m.y, 1.5 * m.size + m.z, o.x, o.y, 1.2 + o.z)) continue;
         least = d;
         m.prey = o;
       }
@@ -186,7 +187,7 @@ export class Heist {
     m.pitch = Math.atan2(1.2 - 1.4 * m.size, d);
     m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt);
     if (!this.fire) return;
-    if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6) || d > Math.max(m.spec.range, 2)) { if (home < 26) g.walk(m, o.x, o.y, dt, run, false); }
+    if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6) || d > Math.max(m.spec.range, 2)) { if (home < 26) g.walk(m, o.x, o.y, dt, run, false, o.z); }
     if (g.time >= m.nextShot && g.respawn <= 0 && d <= Math.max(m.spec.range, 2) && (m.type === 3 || g.mayShoot(m))) g.attack(m, d, o); // as in the maze, only some shoot at a time
   }
   /** An officer at the shop. */
@@ -201,7 +202,7 @@ export class Heist {
     o.pitch = Math.atan2(-0.25, least);
     if (!this.fire || g.time < o.nextShot) return;
     o.nextShot = g.time + rand(0.8, 1.4);
-    const c = Math.cos(o.yaw), s = Math.sin(o.yaw), x = o.x + c * 0.6 - s * 0.12, y = o.y + s * 0.6 + c * 0.12, z = 1.42, ex = best.x - x, ey = best.y - y, ez = 1.2 * best.size - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l];
+    const c = Math.cos(o.yaw), s = Math.sin(o.yaw), x = o.x + c * 0.6 - s * 0.12, y = o.y + s * 0.6 + c * 0.12, z = 1.42 + o.z, ex = best.x - x, ey = best.y - y, ez = 1.2 * best.size + best.z - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l];
     const d = Math.random() < HEIST.accuracy ? aim : cone(...aim, 6), hit = g.trace(x, y, z, ...d, 25, false, o), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
     o.shotAt = g.time;
     g.tell('shot', {weapon: 0, x, y, z});

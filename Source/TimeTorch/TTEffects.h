@@ -42,6 +42,8 @@ public:
 	void Play2D(const TCHAR* Name, float Volume = 1.f, float Pitch = 1.f);
 	/** Somebody near the player calls out one of the lines <Group>1..<Count>. Never two at once, never over the radio, slower in torch light. */
 	void Call(const TCHAR* Group, int32 Count, const FVector& Where, float Gap);
+	/** Somebody speaks to the player: nobody calls out for so long. */
+	void Hush(float Seconds);
 	/** A driver is annoyed with the player; not all of them at once. */
 	void Honk(const FVector& Where);
 	static USoundBase* Sound(const TCHAR* Name);

@@ -3,6 +3,7 @@
 #include "Engine/World.h"
 #include "TimeTorch.h"
 #include "TTEffects.h"
+#include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTMazeMission.h"
 #include "TTPickup.h"
@@ -229,7 +230,11 @@ void ATTHeistQuest::Finish(TTQuest::Event Event)
 		{
 			ATTPickup::SpawnClothes(GetWorld(), Spot + Along * 55.0 - FVector(0.0, 0.0, 46.0), GM->Story->ChooseItem(), 120.f);
 		}
-		GM->ShowMessage(TEXT("ROBBERY STOPPED - HEALTH, TORCH AND AMMO REFILLED"), 3.5f, FLinearColor(0.5f, 1.f, 0.5f));
+		if (GM->Folk)
+		{
+			GM->Folk->Earn(TTFolk::ForRobbery, true);
+		}
+		GM->ShowMessage(FString::Printf(TEXT("ROBBERY STOPPED: +$%d, HEALTH, TORCH AND AMMO"), TTFolk::ForRobbery), 3.5f, FLinearColor(0.5f, 1.f, 0.5f));
 		if (GM->Story)
 		{
 			GM->Story->OnHeistWon();
