@@ -15,6 +15,7 @@
 #include "Misc/App.h"
 #include "TimeTorch.h"
 #include "TTEffects.h"
+#include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHouses.h"
 #include "TTMazeMission.h"
@@ -463,7 +464,12 @@ void ATTPlayerCharacter::OnInteract(const FInputActionValue& Value)
 	{
 		return;
 	}
-	if (ATTVehicle* Vehicle = FindNearbyVehicle())
+	ATTVehicle* Vehicle = FindNearbyVehicle();
+	if (ATTFolk* Folk = ATTFolk::Get(this); Folk && Folk->Use(Vehicle != nullptr))
+	{
+		return;
+	}
+	if (Vehicle)
 	{
 		EnterVehicle(Vehicle);
 	}
@@ -686,7 +692,15 @@ void ATTPlayerCharacter::UpdateMovementMode()
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->bOrientRotationToMovement = !bCombatStance;
 	bUseControllerRotationYaw = bCombatStance;
-	Move->MaxWalkSpeed = bCombatStance ? WalkSpeed * 0.65f : (bSprinting ? SprintSpeed : WalkSpeed);
+	const ATTFolk* Folk = ATTFolk::Get(this);
+	const float Quick = Folk && Folk->GetQuick() > 0.f ? static_cast<float>(TTFolk::Quick) : 1.f; // after a coffee
+	Move->MaxWalkSpeed = bCombatStance ? WalkSpeed * 0.65f : (bSprinting ? SprintSpeed : WalkSpeed) * Quick;
+}
+
+float ATTPlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	const ATTFolk* Folk = ATTFolk::Get(this);
+	return Super::TakeDamage(DamageAmount * (Folk && Folk->GetTough() > 0.f ? static_cast<float>(TTFolk::Tough) : 1.f), DamageEvent, EventInstigator, DamageCauser);
 }
 
 void ATTPlayerCharacter::OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled)

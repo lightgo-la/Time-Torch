@@ -86,13 +86,14 @@ float reaches(vec3 lamp, vec3 p, vec3 n) {
   return back ? 1.0 : 0.0;
 }
 int roomAt(vec3 p) {
-  if (p.z > 3.34) return -1;
+  if (p.z > 6.75) return -1; // two floors of 3.4 m
   for (int k = 0; k < uRoomCount; ++k) { vec2 d = abs(p.xy - uRooms[k].xy) - uRooms[k].zw; if (max(d.x, d.y) < 0.03) return k; }
   return -1;
 }
 // Four lamps below the ceiling, and the light the walls give back.
 vec3 roomLight(int k, vec3 p, vec3 n, vec3 v, vec3 albedo, vec3 f0, float rough) {
   vec2 q = p.xy - uRooms[k].xy, wall = uRooms[k].zw - abs(q);
+  if (p.z > 3.5) p.z -= 3.4;
   vec3 c = albedo * (0.30 + 0.07 * n.z) * mix(0.72, 1.0, smoothstep(0.0, 0.9, min(wall.x, wall.y) + (abs(n.z) < 0.5 ? 0.9 : 0.0))) * mix(0.75, 1.0, smoothstep(0.1, 1.1, p.z));
   for (int i = 0; i < 4; ++i) {
     vec3 to = vec3((vec2(i & 1, i >> 1) - 0.5) * uRooms[k].zw - q, 3.12 - p.z);
@@ -271,15 +272,27 @@ void main() {
     open = 0.94;
   } else if (vKind >= 13) { // ground floors; vColor.r: what kind of house
     int house = int(vColor.r * 255.0 + 0.5);
+    bool upstairs = p.z > 3.5;
+    float high = upstairs ? p.z - 3.4 : p.z;
     float f = texture(uNoise, p.xy * 0.31 + p.z * 0.2).r, g = texture(uNoise, vec2(p.x + p.y, p.z) * 1.3).g;
     if (vKind == 13) {
       c = house == 0 ? vec3(0.62, 0.56, 0.45) : house == 1 ? vec3(0.50, 0.30, 0.19) : house == 2 ? vec3(0.55, 0.55, 0.56) : house == 3 ? vec3(0.42, 0.41, 0.39) : house == 4 ? vec3(0.66, 0.72, 0.68) : vec3(0.48, 0.54, 0.62);
-      float low = 1.0 - smoothstep(1.08, 1.085, p.z);
+      float low = 1.0 - smoothstep(1.08, 1.085, high);
       vec3 base = house == 1 ? vec3(0.17, 0.095, 0.05) : house == 3 ? c * 0.8 : c * vec3(0.50, 0.56, 0.58);
       if (house == 1) { vec2 q = vec2((p.x + p.y) / 0.13, 0.0); base *= 1.0 - 0.5 * line(q.x, 1.0, 0.05); }
       c = mix(c, base, low) * (0.88 + 0.16 * f + 0.08 * g);
-      c *= 1.0 - 0.5 * smoothstep(0.02, 0.0, abs(p.z - 1.10) - 0.012) * step(0.5, abs(float(house) - 3.0));
-      if (p.z < 0.29) c = vec3(0.10, 0.09, 0.08);
+      c *= 1.0 - 0.5 * smoothstep(0.02, 0.0, abs(high - 1.10) - 0.012) * step(0.5, abs(float(house) - 3.0));
+      if (high < 0.29) c = vec3(0.10, 0.09, 0.08);
+      if (upstairs) { // windows
+        float along = (fract((abs(n.x) > 0.5 ? p.y : p.x) / 2.6) - 0.5) * 2.6;
+        vec2 d = vec2(0.72, 0.62) - abs(vec2(along, high - 1.86));
+        float edge = min(d.x, d.y);
+        if (edge > -0.07) {
+          vec3 day = mix(vec3(0.62, 0.72, 0.80), vec3(0.34, 0.55, 0.86), clamp(high - 1.4, 0.0, 1.0)) * (0.92 + 0.16 * f);
+          c = edge < 0.0 || abs(along) < 0.02 ? vec3(0.60, 0.59, 0.56) : mix(day * 1.25, vec3(0.03, 0.04, 0.09), uNight);
+          rough = 0.35;
+        }
+      }
     } else if (vKind == 14) {
       if (house < 2) { // planks
         vec2 q = p.yx / vec2(0.17, 1.9); q.y += fract(sin(floor(q.x) * 12.9898) * 437.5); vec2 id = floor(q);

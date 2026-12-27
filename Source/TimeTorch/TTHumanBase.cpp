@@ -71,6 +71,7 @@ void ATTHumanBase::BeginPlay()
 void ATTHumanBase::DressBody()
 {
 	const int32 Type = BodyType >= 0 ? BodyType : FMath::RandRange(0, 1);
+	BodyType = Type; // who asks later gets an answer
 	const TCHAR* Path = Type == 1 ? TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple") : TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
 	USkeletalMesh* Body = UTTHumanAnim::LoadAnimations() ? LoadObject<USkeletalMesh>(nullptr, Path) : nullptr;
 	if (!Body)
@@ -653,11 +654,11 @@ float ATTHumanBase::MoveTowards(const FVector& Target, float DeltaSeconds)
 	FVector To = Target - GetActorLocation();
 	To.Z = 0.f;
 	const float Dist = To.Size();
-	if (Dist < 1.f)
+	if (Dist < 1.f && FMath::Abs(Target.Z - GetActorLocation().Z) < 200.0)
 	{
 		return Dist;
 	}
-	FVector Dir = To / Dist;
+	FVector Dir = To / FMath::Max(Dist, 1.f); // right below or above somebody the stairs lead there
 	if (ATTHouses* Houses = ATTHouses::Get(this))
 	{
 		// Into a house, out of it and round it.

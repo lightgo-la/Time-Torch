@@ -9,6 +9,7 @@
 #include "TTEffects.h"
 #include "TTEnvironment.h"
 #include "TTHeistQuest.h"
+#include "TTFolk.h"
 #include "TTHouses.h"
 #include "TTHUD.h"
 #include "TTMazeMission.h"
@@ -76,6 +77,7 @@ void ATTGameMode::StartPlay()
 	Mission = GetWorld()->SpawnActor<ATTMazeMission>(ATTMazeMission::StaticClass(), FTransform::Identity, Params);
 	Heist = GetWorld()->SpawnActor<ATTHeistQuest>(ATTHeistQuest::StaticClass(), FTransform::Identity, Params);
 	Royale = GetWorld()->SpawnActor<ATTRoyale>(ATTRoyale::StaticClass(), FTransform::Identity, Params);
+	Folk = GetWorld()->SpawnActor<ATTFolk>(ATTFolk::StaticClass(), FTransform::Identity, Params);
 	Super::StartPlay();
 	StartTime = GetWorld()->GetTimeSeconds();
 }

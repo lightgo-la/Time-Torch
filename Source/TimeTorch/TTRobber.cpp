@@ -10,6 +10,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "TTEffects.h"
+#include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
 #include "TTPoliceOfficer.h"
@@ -633,6 +634,10 @@ void ATTRobber::Die(AController* Killer)
 	Gun->SetVisibility(false);
 	UpdateLights();
 	OnSwitchedOff();
+	if (ATTFolk* Folk = Killer && Killer->IsPlayerController() ? ATTFolk::Get(this) : nullptr)
+	{
+		Folk->Earn(TTFolk::ForMachine, true);
+	}
 	// Nothing is left lying around: the torch sends the machine back to its own time.
 	GetWorldTimerManager().SetTimer(SendHomeTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
 	{

@@ -33,18 +33,18 @@ function play({level, rivals, seed, skill = 0.6, limit = 900, farm = false, each
     }
     let aim = [at(i) + CX, at(j)];
     // Two who see each other through two doors could shoot for ever: after a while it goes there. With farm it also looks into the houses.
-    if (foe && t - since > 12) aim = game.indoors.way(p.x, p.y, foe.x, foe.y);
+    if (foe && t - since > 12) aim = game.indoors.way(p.x, p.y, foe.x, foe.y, p.z, foe.z);
     else if (farm && !foe && !late) {
       if (!find || find.gone || Math.hypot(find.x - p.x, find.y - p.y) > 40) find = game.things.filter(o => o.indoors && !o.gone && Math.hypot(o.x - p.x, o.y - p.y) < 25 && (o.kind !== 'health' || p.health < 100)).sort((c, d) => Math.hypot(c.x - p.x, c.y - p.y) - Math.hypot(d.x - p.x, d.y - p.y))[0] || null;
-      if (find) aim = game.indoors.way(p.x, p.y, find.x, find.y);
+      if (find) aim = game.indoors.way(p.x, p.y, find.x, find.y, p.z, find.z);
     }
-    if (!find && aim[0] === at(i) + CX) aim = game.indoors.way(p.x, p.y, ...aim);
+    if (!find && aim[0] === at(i) + CX) aim = game.indoors.way(p.x, p.y, ...aim, p.z);
     const walk = Math.atan2(aim[1] - p.y, aim[0] - p.x);
     input.fire = input.aim = false;
     if (foe && !foe.dead) {
       const c = game.cam, dx = foe.x - c.x, dy = foe.y - c.y;
       input.yaw = Math.atan2(dy, dx) + off[0];
-      input.pitch = Math.atan2(1.1 * foe.size - c.z, Math.hypot(dx, dy)) + off[1];
+      input.pitch = Math.atan2(1.1 * foe.size + foe.z - c.z, Math.hypot(dx, dy)) + off[1];
       input.aim = t - since > 0.2;
       input.fire = t - since > 0.7 - 0.45 * skill && t * 10 % 2 < 1;
     } else { input.yaw = walk; input.pitch = -0.05; }

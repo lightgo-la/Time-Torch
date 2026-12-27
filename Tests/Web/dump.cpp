@@ -15,6 +15,7 @@
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 #include "../../Source/TimeTorch/TTStreetLogic.h"
 #include "../../Source/TimeTorch/TTHouseLogic.h"
+#include "../../Source/TimeTorch/TTFolkLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 
 #include <cmath>
@@ -43,6 +44,16 @@ static std::string N(double V)
 	}
 	return B;
 }
+
+static std::string Colour(const TTFolk::Paint& C) { return C.IsSet() ? "[" + N((double)C.R) + ", " + N((double)C.G) + ", " + N((double)C.B) + "]" : "null"; }
+static std::string Clothes(const TTFolk::Dress& D)
+{
+	std::string Out = "{who: " + std::to_string(D.Who) + ", cut: " + std::to_string(D.Cut) + ", top: " + Colour(D.Top) + ", legs: " + Colour(D.Legs) + ", hair: " + Colour(D.Hair) + ", cap: " + Colour(D.Cap) + ", worn: [";
+	bool bFirst = true;
+	for (const TTFolk::Worn& W : D.Things) if (*W.Shape) { Out += std::string(bFirst ? "" : ", ") + "[" + Q(W.Shape) + ", " + Colour(W.Color) + "]"; bFirst = false; }
+	return Out + "]}";
+}
+static std::string List(const char* const* T, int Count) { std::string Out = "["; for (int K = 0; K < Count; ++K) Out += (K ? ", " : "") + Q(T[K]); return Out + "]"; }
 
 struct Hash
 {
@@ -145,6 +156,21 @@ int main(int Argc, char** Argv)
 		std::fprintf(F, "],\n");
 	}
 	std::fprintf(F, "};\n// People on foot in the city: passers-by, officers on patrol\nexport const CROWD = {people: %d, patrol: %d};\n", TTLogic::People, TTLogic::Patrol);
+	std::fprintf(F, "// Keepers of the shops and characters in the streets (TTFolkLogic.h). who: 1 a woman, 2 a man; cut: 0 sweater, 1 open jacket, 2 short sleeves, 3 suit; null = left to chance\nexport const FOLK = {start: %d, most: %d, machine: %d, robbery: %d, quick: %g, tough: %g, reach: %g, counter: %g,\n  keepers: [\n",
+		TTFolk::StartMoney, TTFolk::MostMoney, TTFolk::ForMachine, TTFolk::ForRobbery, TTFolk::Quick, TTFolk::Tough, TTFolk::TalkReach / 100.0, TTFolk::CounterReach / 100.0);
+	for (int K = 0; K < TTHouse::Kinds; ++K)
+	{
+		const TTFolk::Keeper& P = TTFolk::KeeperOf(static_cast<TTHouse::Kind>(K));
+		std::fprintf(F, "    {voice: %s, title: %s, place: %s, music: %s, look: %s,\n      hi: %s, ty: %s, no: %s},\n", Q(P.Voice).c_str(), Q(P.Title).c_str(), Q(P.Place).c_str(), Q(TTFolk::MusicOf(static_cast<TTHouse::Kind>(K))).c_str(),
+			Clothes(P.Look).c_str(), List(P.Hi, TTFolk::Hellos).c_str(), List(P.Ty, TTFolk::Thanks).c_str(), Q(P.No).c_str());
+	}
+	std::fprintf(F, "  ],\n  roles: [\n");
+	for (int K = 0; K < TTFolk::Roles; ++K)
+	{
+		const TTFolk::Character& P = TTFolk::CharacterOf(static_cast<TTFolk::Role>(K));
+		std::fprintf(F, "    {voice: %s, title: %s, pace: %g, look: %s,\n      woman: %s, man: %s},\n", Q(P.Voice).c_str(), Q(P.Title).c_str(), P.Pace / 100.0, Clothes(P.Look).c_str(), List(P.Woman, TTFolk::Lines).c_str(), List(P.Man, TTFolk::Lines).c_str());
+	}
+	std::fprintf(F, "  ]};\n");
 	std::fprintf(F, "// The player (TTHeroLogic.h): the first name is the one that was recorded\nexport const HERO = {longest: %d, names: [", TTHero::LongestName);
 	for (int K = 0; K < TTHero::NameCount; ++K) std::fprintf(F, "%s%s", K ? ", " : "", Q(TTHero::Names[K]).c_str());
 	std::fprintf(F, "]};\n");
@@ -455,6 +481,29 @@ int main(int Argc, char** Argv)
 				Houses.Add(R.Next(R.Lie[S], From));
 				Houses.Add(R.Next(R.Open[S % R.Open.size()].Inside(), R.Lie[S]));
 			}
+			// Upstairs: stairs, furniture, places, and the ways from every fifth of the house to every other one on both floors.
+			TTHouse::Home Home(H);
+			for (const TTHouse::Piece& P : Home.High.Inside) { Houses.Add((uint32_t)P.What); Houses.Add((uint32_t)P.Turn); Houses.Add(P.At); }
+			for (const std::vector<TTHouse::Box>& List : {Home.Up.Rails(), TTHouse::Slabs(H)})
+				for (const TTHouse::Box& B : List) { Houses.Add(City::Vec2(B.X0, B.Y0)); Houses.Add(City::Vec2(B.X1, B.Y1)); Houses.Add((uint32_t)B.Z0); Houses.Add((uint32_t)B.Z1); }
+			for (int S = 0; S < (int)Home.High.Lie.size(); ++S)
+			{
+				Houses.Add(Home.High.Lie[S]);
+				const TTHouse::Loot L = TTHouse::LootAt(H, TTHouse::Spots + S, I, J % 4 > 0, J % 4 > 2, J * 5);
+				Houses.Add((uint32_t)L.What);
+				Houses.Add((uint32_t)L.Amount);
+			}
+			const TTHouse::Post Post = TTHouse::KeeperAt(H);
+			Houses.Add(Post.At);
+			Houses.Add(Post.Front);
+			for (int A = 0; A < 25; ++A)
+			{
+				auto Place = [&](int K) { return H.At + City::Vec2((K % 5 - 2) * H.SizeX * 0.23, (K / 5 - 2) * H.SizeY * 0.23); };
+				const City::Vec2 From = Place(A), To = Place((A * 7 + I) % 25);
+				const double Z = A % 2 ? 340.0 : 0.0, ToZ = (A / 2) % 2 ? 340.0 : 0.0;
+				Houses.Add(Home.Next(From, Z, To, ToZ));
+				Houses.Add((uint32_t)std::floor(Home.Floor(From, Z) + 0.5));
+			}
 		}
 	// The ways between four houses that stand close together.
 	for (int I = 0; I < 12; ++I)
@@ -482,9 +531,39 @@ int main(int Argc, char** Argv)
 				Houses.Add(Room.Next(From, Room.Lie[B % Room.Lie.size()], &Yard));
 			}
 	}
+	// Shops, roles and places of the people with a task.
+	Hash Folk;
+	const auto Words = [&Folk](const char* T) { for (; *T; ++T) Folk.Add((uint32_t)(unsigned char)*T); Folk.Add(0u); };
+	for (int K = 0; K < TTHouse::Kinds; ++K)
+		for (int Shop = 0; Shop < 202; Shop += 3)
+			for (int Way = 0; Way < 6; ++Way)
+				for (const TTFolk::Offer& O : TTFolk::OffersOf((TTHouse::Kind)K, Shop, Way % 2 > 0, Way, (unsigned)(Way * 40503 + Shop * 7919) & ((1u << TTWardrobe::ItemCount) - 1u)))
+				{
+					for (int V : {(int)O.What, O.Which, O.Price, O.Amount}) Folk.Add((uint32_t)V);
+					Words(O.Name);
+					Words(O.About);
+				}
+	for (int W = 0; W < 10; ++W)
+		for (int V = 0; V < 8; ++V) Words(TTFolk::Useless((TTFolk::Ware)W, V & 1 ? 1.0 : 0.4, V & 2 ? 1.0 : 0.4, V & 4 ? 2 : 0));
+	for (int V = -25; V < 60; ++V) Folk.Add((uint32_t)TTFolk::RoleOf(V));
+	for (int K = 0; K < TTHouse::Kinds; ++K)
+	{
+		for (int Level = 0; Level < 2; ++Level) Folk.Add((uint32_t)TTFolk::Guests((TTHouse::Kind)K, Level));
+		for (int V = -4; V < 9; ++V) Folk.Add((uint32_t)TTFolk::GuestOf((TTHouse::Kind)K, V));
+	}
+	for (int I = 0; I < TTLogic::Blocks; ++I)
+		for (int J = 0; J < TTLogic::Blocks; ++J)
+		{
+			const TTHouse::Post At = TTFolk::BuskerAt(I, J);
+			Folk.Add(At.At);
+			Folk.Add(At.Front);
+			Folk.Add((uint32_t)At.Turn);
+		}
+	for (int Level = 0; Level < LevelCount; ++Level) for (int Rank = 0; Rank < 5; ++Rank) Folk.Add((uint32_t)TTFolk::ForVault(Level, Rank));
+	for (int V : {-60, -10, 5, 9990}) Folk.Add((uint32_t)TTFolk::Purse(40, V));
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
-	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H);
+	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u, \"folk\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H, Folk.H);
 	std::fclose(F);
 	// Whole matches: the player stands at the start or runs into the ring, and hits whoever is nearest now and then.
 	F = std::fopen(Argv[4], "wb");

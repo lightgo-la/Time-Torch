@@ -79,13 +79,17 @@ void ATTCityGenerator::AddBuilding(const FVector& Base, const FVector& Size, int
 		const int32 Index = Layer->AddInstance(FTransform(FRotator::ZeroRotator, Middle, Full / 100.0), true);
 		Layer->SetCustomData(Index, MakeArrayView(Data), false);
 	};
-	const double Low = Hollow ? TTHouse::Storey : 0.0;
+	const double Low = Hollow ? 2.0 * TTHouse::Storey : 0.0;
 	Part(Base + FVector(0, 0, (Low + Size.Z) * 0.5), FVector(Size.X, Size.Y, Size.Z - Low));
 	if (Hollow)
 	{
-		for (const TTHouse::Box& B : TTHouse::Walls(*Hollow, 0.0, OuterWall, TTHouse::Storey))
+		// Two floors are hollow. Upstairs there is no door.
+		for (const double Lift : {0.0, TTHouse::Storey})
 		{
-			Part(FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, Base.Z + (B.Z0 + B.Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, B.Z1 - B.Z0));
+			for (const TTHouse::Box& B : TTHouse::Walls(*Hollow, 0.0, OuterWall, TTHouse::Storey, Lift == 0.0))
+			{
+				Part(FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, Base.Z + Lift + (B.Z0 + B.Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, B.Z1 - B.Z0));
+			}
 		}
 	}
 }
@@ -96,34 +100,67 @@ void ATTCityGenerator::AddRoom(const FVector& Base, const TTHouse::House& H)
 	Homes.push_back(H);
 	const double HalfX = H.SizeX * 0.5 - TTHouse::Wall, HalfY = H.SizeY * 0.5 - TTHouse::Wall;
 	enum ESurface { Thing, Wall, Floor, Ceiling }; // as in M_Interior
+	int32 Level = 0; // the floor that the next pieces belong to
 	auto Note = [&](UInstancedStaticMeshComponent* Layer, const FTransform& Where, ESurface Surface)
 	{
 		const int32 Index = Layer->AddInstance(Where, true);
-		const float Data[9] = {static_cast<float>(H.At.X), static_cast<float>(H.At.Y), static_cast<float>(Base.Z), static_cast<float>(HalfX), static_cast<float>(HalfY),
-			static_cast<float>(Surface), static_cast<float>(TTHouse::KindOf(H)), Number, 0.f};
+		const float Data[9] = {static_cast<float>(H.At.X), static_cast<float>(H.At.Y), static_cast<float>(Base.Z + Level * TTHouse::Storey), static_cast<float>(HalfX), static_cast<float>(HalfY),
+			static_cast<float>(Surface), static_cast<float>(TTHouse::KindOf(H)), Number, static_cast<float>(Level)};
 		Layer->SetCustomData(Index, MakeArrayView(Data), false);
 	};
 	auto Slab = [&](double X0, double X1, double Y0, double Y1, double Z0, double Z1, ESurface Surface)
 	{
 		Note(L.Rooms, FTransform(FRotator::ZeroRotator, FVector((X0 + X1) * 0.5, (Y0 + Y1) * 0.5, (Z0 + Z1) * 0.5), FVector(X1 - X0, Y1 - Y0, Z1 - Z0) / 100.0), Surface);
 	};
-	for (const TTHouse::Box& B : TTHouse::Walls(H, OuterWall, TTHouse::Wall, TTHouse::Ceiling))
+	const double In = OuterWall + 1.0, Between = 14.0; // the lower part of the floor between them is a ceiling
+	const TTHouse::Flight Up = TTHouse::StairsOf(H);
+	for (Level = 0; Level < 2; ++Level)
 	{
-		Slab(B.X0, B.X1, B.Y0, B.Y1, Base.Z + B.Z0, Base.Z + B.Z1, Wall);
+		const double Z = Base.Z + Level * TTHouse::Storey;
+		for (const TTHouse::Box& B : TTHouse::Walls(H, OuterWall, TTHouse::Wall, TTHouse::Ceiling, !Level))
+		{
+			Slab(B.X0, B.X1, B.Y0, B.Y1, Z + B.Z0, Z + B.Z1, Wall);
+		}
+		for (const TTHouse::Box& B : TTHouse::Slabs(H, In))
+		{
+			if (Level)
+			{
+				Slab(B.X0, B.X1, B.Y0, B.Y1, Base.Z + B.Z0 + Between, RoomFloor + TTHouse::Storey, Floor);
+			}
+			else
+			{
+				Slab(B.X0, B.X1, B.Y0, B.Y1, Base.Z + B.Z0, Base.Z + B.Z0 + Between, Ceiling);
+			}
+		}
+		for (const TTHouse::Piece& P : TTHouse::Furniture(H, Level))
+		{
+			if (P.What == TTHouse::Thing::Stairs)
+			{
+				continue;
+			}
+			const double Stand = RoomFloor + Level * TTHouse::Storey;
+			Note(L.Furniture[static_cast<int32>(P.What)], FTransform(FRotator(0.f, P.Turn * 90.f, 0.f), TT::ToVector(P.At, Stand)), Thing);
+			const TTHouse::Box B = P.Space();
+			AddBox(L.Stops, FVector(P.At.X, P.At.Y, Stand + B.Z1 * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, B.Z1));
+		}
+		for (const double SX : {-0.5, 0.5}) for (const double SY : {-0.5, 0.5})
+		{
+			Place(L.RoomLamps, FVector(H.At.X + SX * HalfX, H.At.Y + SY * HalfY, Z + TTHouse::Ceiling), 0.f, 1.f);
+		}
 	}
-	const double In = OuterWall + 1.0;
+	Level = 0;
 	Slab(H.At.X - H.SizeX * 0.5 + In, H.At.X + H.SizeX * 0.5 - In, H.At.Y - H.SizeY * 0.5 + In, H.At.Y + H.SizeY * 0.5 - In, Base.Z - 4.0, RoomFloor, Floor);
-	Slab(H.At.X - H.SizeX * 0.5 + In, H.At.X + H.SizeX * 0.5 - In, H.At.Y - H.SizeY * 0.5 + In, H.At.Y + H.SizeY * 0.5 - In, Base.Z + TTHouse::Ceiling, Base.Z + TTHouse::Storey, Ceiling);
-	for (const TTHouse::Piece& P : TTHouse::Furniture(H))
+	// The stairs: one mesh, a slope below its steps to walk on, and walls at its sides.
+	Note(L.Furniture[static_cast<int32>(TTHouse::Thing::Stairs)], FTransform(FRotator(0.f, Up.Turn * 90.f, 0.f), TT::ToVector(Up.At, RoomFloor)), Thing);
+	const double Long = 2.0 * TTHouse::Flight::HalfLong, Slope = FMath::Atan2(TTHouse::Storey, Long), Thick = 20.0;
+	L.Stops->AddInstance(FTransform(FRotator(FMath::RadiansToDegrees(Slope), Up.Turn * 90.0 + 180.0, 0.0),
+		TT::ToVector(Up.At, RoomFloor + TTHouse::Storey * 0.5 - Thick * 0.5 / FMath::Cos(Slope)), FVector(Long / FMath::Cos(Slope), 2.0 * TTHouse::Flight::HalfWide, Thick) / 100.0), true);
+	for (const TTHouse::Box& B : Up.Rails())
 	{
-		Note(L.Furniture[static_cast<int32>(P.What)], FTransform(FRotator(0.f, P.Turn * 90.f, 0.f), TT::ToVector(P.At, RoomFloor)), Thing);
-		const TTHouse::Box B = P.Space();
-		AddBox(L.Stops, FVector(P.At.X, P.At.Y, RoomFloor + B.Z1 * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, B.Z1));
+		AddBox(L.Stops, FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, RoomFloor + (B.Z0 + B.Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, B.Z1 - B.Z0));
 	}
-	for (const double SX : {-0.5, 0.5}) for (const double SY : {-0.5, 0.5})
-	{
-		Place(L.RoomLamps, FVector(H.At.X + SX * HalfX, H.At.Y + SY * HalfY, Base.Z + TTHouse::Ceiling), 0.f, 1.f);
-	}
+	Level = 1;
+	Slab(H.At.X - H.SizeX * 0.5 + In, H.At.X + H.SizeX * 0.5 - In, H.At.Y - H.SizeY * 0.5 + In, H.At.Y + H.SizeY * 0.5 - In, Base.Z + TTHouse::Storey + TTHouse::Ceiling, Base.Z + 2.0 * TTHouse::Storey, Ceiling);
 	for (const TTHouse::Door& D : TTHouse::Doors(H))
 	{
 		Place(L.DoorFrames, TT::ToVector(D.At, Base.Z), static_cast<float>(TT::ToVector(D.Out).Rotation().Yaw), 1.f);
@@ -253,7 +290,7 @@ void ATTCityGenerator::CreateLayers()
 	L.Stops = TTArt::Layer(this, TEXT("Stops"), Cube, nullptr, true);
 	L.CarStops = TTArt::Layer(this, TEXT("CarStops"), Cube, nullptr, true);
 	static const TCHAR* Pieces[TTHouse::Things] = {TEXT("SM_InShelf"), TEXT("SM_InIsland"), TEXT("SM_InCounter"), TEXT("SM_InTable"), TEXT("SM_InSofa"), TEXT("SM_InCrates"),
-		TEXT("SM_InPlant"), TEXT("SM_InBed"), TEXT("SM_InLocker")};
+		TEXT("SM_InPlant"), TEXT("SM_InBed"), TEXT("SM_InLocker"), TEXT("SM_InStairs")};
 	for (int32 K = 0; K < TTHouse::Things; ++K)
 	{
 		L.Furniture[K] = TTArt::Layer(this, Pieces[K], TTArt::Mesh(Pieces[K]), RoomMaterial, false);

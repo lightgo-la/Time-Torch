@@ -303,6 +303,11 @@ void ATTEffects::Call(const TCHAR* Group, int32 Count, const FVector& Where, flo
 	}
 }
 
+void ATTEffects::Hush(float Seconds)
+{
+	NextCall = FMath::Max(NextCall, GetWorld()->GetRealTimeSeconds() + Seconds);
+}
+
 void ATTEffects::Honk(const FVector& Where)
 {
 	const double Time = GetWorld()->GetTimeSeconds();

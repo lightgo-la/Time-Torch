@@ -2,6 +2,7 @@
 
 #include "Engine/World.h"
 #include "TimeTorch.h"
+#include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTPedestrian.h"
 #include "TTPoliceOfficer.h"
@@ -96,6 +97,8 @@ void ATTTrafficManager::RandomizeLook(ATTPedestrian* Ped)
 	const FLinearColor Skin = FMath::Lerp(FLinearColor(0.68f, 0.46f, 0.34f), FLinearColor(0.17f, 0.09f, 0.05f), SkinT);
 	Ped->SetOpenJacket(Rng.FRand() < 0.3f);
 	Ped->SetBodyColors(Shirt, Pants, Skin);
+	const TTFolk::Role Job = TTFolk::RoleOf(PassersBy++);
+	Ped->Become(Job, TTFolk::CharacterOf(Job).Look);
 }
 
 ATTVehicle* ATTTrafficManager::SpawnCarAt(const FVector& Location, float Yaw, bool bPolice)
@@ -280,11 +283,16 @@ void ATTTrafficManager::PanicAround(const FVector& Location, float Radius)
 			Ped->Panic(Location, 8.f);
 		}
 	}
+	if (ATTFolk* Folk = ATTFolk::Get(this))
+	{
+		Folk->PanicAround(Location, Radius);
+	}
 }
 
 int32 ATTTrafficManager::CountWitnesses(const FVector& Location, float Radius) const
 {
-	int32 Count = 0;
+	const ATTFolk* Folk = ATTFolk::Get(this);
+	int32 Count = Folk ? Folk->CountWitnesses(Location, Radius) : 0;
 	const float R2 = Radius * Radius;
 	for (const TWeakObjectPtr<ATTPedestrian>& Weak : Peds)
 	{

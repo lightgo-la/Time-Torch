@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/SaveGame.h"
 #include "TTCoreLogic.h"
+#include "TTFolkLogic.h"
 #include "TTHeroLogic.h"
 #include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
@@ -56,6 +57,8 @@ public:
 	UPROPERTY() bool bHeroChosen = false;
 	/** A bit for each clothing item the player owns (TTWardrobe::PlaceOf). */
 	UPROPERTY() int32 FoundItems = 0;
+	/** For the shops of the city: part of the game, never real. */
+	UPROPERTY() int32 Money = TTFolk::StartMoney;
 	/** What the player wears: a choice for each TTWardrobe::Slot. */
 	UPROPERTY() TArray<uint8> Look;
 	/** What the player really wears while something is only tried on. Never saved itself: Save() uses it. */

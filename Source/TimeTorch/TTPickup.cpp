@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "TTArt.h"
 #include "TTEffects.h"
+#include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTMazeMission.h"
 #include "TTPlayerCharacter.h"
@@ -30,6 +31,10 @@ namespace
 		if (Kind == ETTPickupKind::Piece)
 		{
 			return FLinearColor(1.f, 0.62f, 0.1f);
+		}
+		if (Kind == ETTPickupKind::Cash)
+		{
+			return FLinearColor(0.25f, 0.9f, 0.35f);
 		}
 		switch (Weapon)
 		{
@@ -91,7 +96,7 @@ ATTPickup* ATTPickup::SpawnPickup(UWorld* World, const FVector& Location, ETTPic
 		P->SetLifeSpan(LifeSeconds);
 	}
 	const FLinearColor Color = PickupColor(InKind, InWeapon);
-	static const TCHAR* Meshes[] = {TEXT("SM_AmmoCase"), TEXT("SM_MedKit"), TEXT("SM_KeyCard"), TEXT("SM_CoinPiece")};
+	static const TCHAR* Meshes[] = {TEXT("SM_AmmoCase"), TEXT("SM_MedKit"), TEXT("SM_KeyCard"), TEXT("SM_CoinPiece"), nullptr, TEXT("SM_Cash")};
 	P->Crate->SetStaticMesh(TTArt::Mesh(Meshes[static_cast<int32>(InKind)]));
 	P->Glow->SetLightColor(Color);
 	if (P->IsToken())
@@ -211,6 +216,16 @@ void ATTPickup::TryCollect(AActor* OtherActor)
 			Trigger->SetGenerateOverlapEvents(false);
 			Destroy();
 			GM->Story->PutOn(Item);
+		}
+		return;
+	}
+	if (Kind == ETTPickupKind::Cash)
+	{
+		Trigger->SetGenerateOverlapEvents(false);
+		Destroy();
+		if (ATTFolk* Folk = ATTFolk::Get(this))
+		{
+			Folk->Earn(Amount);
 		}
 		return;
 	}

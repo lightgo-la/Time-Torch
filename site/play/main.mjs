@@ -1,5 +1,5 @@
 // The browser edition of Time Torch: menus, input, display and the loop. The rules are in game.mjs, the picture in render.mjs.
-import {HEIST, HERO, PHOTO, REGIONS, ROYALE, SHARE, TEACH, TEACH_AFTER, WARDROBE, ZOMBIES} from './data.mjs';
+import {FOLK, HEIST, HERO, PHOTO, REGIONS, ROYALE, SHARE, TEACH, TEACH_AFTER, WARDROBE, ZOMBIES} from './data.mjs';
 import {shareCard, shareLink, shareText} from './share.mjs';
 import {BODY, PLACE, SELFIE, nextPose, photoCard, photoWords, stance} from './photo.mjs';
 import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, cleanName, clock as time, jobFor, linesFor, nextSeed, personal, regionFor} from './rules.mjs';
@@ -21,7 +21,7 @@ const safe = t => String(t).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 // ---- what is remembered, on this device only ---------------------------------------------------
 
 const KEY = 'time-torch';
-const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, game: 'heist', rivals: 50, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, best: {}, bestZombies: {}, bestRoyale: {}, look: [], ranks: {}, place: 0, found: [], cleared: 0, run: null};
+const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, game: 'heist', rivals: 50, money: FOLK.start, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, best: {}, bestZombies: {}, bestRoyale: {}, look: [], ranks: {}, place: 0, found: [], cleared: 0, run: null};
 try {
   // A damaged entry keeps its default, the others are taken over.
   const kept = JSON.parse(localStorage.getItem(KEY) || '{}') || {};
@@ -31,6 +31,7 @@ if (!['heist', 'zombies', 'royale'].includes(state.game)) state.game = 'heist';
 state.name = cleanName(state.name);
 state.level = clamp(Math.trunc(Number(state.level) || 0), 0, LEVELS.length - 1);
 state.rivals = crowdFor(Number(state.rivals));
+state.money = clamp(Math.trunc(Number(state.money) || 0), 0, FOLK.most);
 // Results from before there was a wardrobe count as well. state.ranks also holds those of explorer mode.
 for (const [k, b] of Object.entries(state.best)) if (b && b.rank > (state.ranks[k] || 0)) state.ranks[k] = b.rank;
 for (const crowd of Object.values(state.bestRoyale)) for (const b of Object.values(crowd || {})) if (b && b.place > 0 && (!state.place || b.place < state.place)) state.place = b.place;
@@ -65,7 +66,7 @@ function show(title, html, list, {big = false, wide = false, escape = null, at =
   // The same page with a new value stays where it is, also when it is higher than the screen.
   const stay = page.dataset.title === title ? [menu.scrollTop, page.scrollTop] : [0, 0];
   page.dataset.title = title;
-  page.innerHTML = `<h1>${title}</h1>${html}${grid && `<div class="things">${grid}</div>`}<div class="items">${list.map((i, k) => i.tile ? '' : `<button class="item" data-k="${k}">${i.label}${i.value === undefined ? '' : `<span><s data-by="-1">&lt;</s>${safe(i.value)}<s data-by="1">&gt;</s></span>`}</button>`).join('')}</div><div id="below"></div><p id="hint" class="dim"></p>`;
+  page.innerHTML = `<h1>${title}</h1>${html}${grid && `<div class="things">${grid}</div>`}<div class="items">${list.map((i, k) => i.tile ? '' : `<button class="item" data-k="${k}">${i.label}${i.price === undefined ? '' : `<span class="price">$${i.price}</span>`}${i.value === undefined ? '' : `<span><s data-by="-1">&lt;</s>${safe(i.value)}<s data-by="1">&gt;</s></span>`}</button>`).join('')}</div><div id="below"></div><p id="hint" class="dim"></p>`;
   menu.hidden = false;
   menu.className = (big ? '' : 'deep') + (wide ? ' wide' : '') + (framed ? ' pose' : '') + (grid ? ' grid' : '') + (pose ? ' body' : '');
   for (const b of page.querySelectorAll('.item')) {
@@ -119,7 +120,7 @@ function agePage() {
 function advice() {
   const r = region(), old = state.audience === 'oldEnough';
   show('ABOUT THIS GAME', (old ? `<p>This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases, a mode with zombies and a battle royale against machines. There is no blood: who goes down vanishes in sparks. Passers-by and police officers are never killed.</p>
-      <p>No bad language, no gambling, no purchases, no online chat. The Bitcoin in the story is only a prop.</p>
+      <p>No bad language, no gambling, no online chat. The money in the shops is part of the game: nothing can be bought with real money. The Bitcoin in the story is only a prop.</p>
       <p class="gold">The author recommends the full game from ${r.age} years (${safe(r.name)}). This is not an official rating.</p>
       <p class="dim">You can switch off all fighting at any time: Settings, Explorer mode.</p>`
     : `<p>You will play in EXPLORER MODE: the whole city, the cars and every vault maze - without weapons, guard machines or police chases.</p>
@@ -149,17 +150,17 @@ function hero(from, at = 0) {
 const canChange = () => { const p = game.player; return !p.dead && !p.car && !(game.respawn > 0); };
 /** While the game waits the player turns to the camera: where the player looks, unless a wall is in the way. */
 let framed = null;
-function frameHero() {
-  const p = game.player, best = {yaw: p.face, room: 0, time: 0};
+function frameHero(from = game.player.face) {
+  const p = game.player, best = {yaw: from, room: 0, time: 0};
   for (const turn of [0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8, 2.25, -2.25, 2.7, -2.7, Math.PI]) {
-    const yaw = p.face + turn, room = Math.min(3, game.walls.ray(p.x, p.y, 1.25, Math.cos(yaw), Math.sin(yaw), 0, 3).t);
+    const yaw = from + turn, room = Math.min(3, game.walls.ray(p.x, p.y, 1.25 + p.z, Math.cos(yaw), Math.sin(yaw), 0, 3).t);
     if (room > best.room + 0.1) Object.assign(best, {yaw, room});
     if (room > 2.9) break;
   }
   return best;
 }
 /** So far the camera can go back from the player, at most: that many metres. */
-const roomTo = (yaw, most) => Math.min(most, game.walls.ray(game.player.x, game.player.y, 1.25, Math.cos(yaw), Math.sin(yaw), 0, most).t);
+const roomTo = (yaw, most) => Math.min(most, game.walls.ray(game.player.x, game.player.y, 1.25 + game.player.z, Math.cos(yaw), Math.sin(yaw), 0, most).t);
 /** The player stands in the middle of what the page leaves free. fov is that of the picture from top to bottom. */
 const aside = fov => Math.atan(clamp(page.getBoundingClientRect().right / innerWidth, 0, 0.75) * Math.tan(fov * Math.PI / 360) * innerWidth / innerHeight);
 /** The eye that looks at the whole body from the direction a. On a phone held upright the body stands below the buttons. */
@@ -366,7 +367,7 @@ function settings(from, at = 0) {
 }
 
 function controls(from) {
-  const rows = [['Walk, look', 'W A S D, mouse or arrow keys', 'Left stick, right stick'], ['Run, jump', 'Shift, Space', 'Click left stick, A'], ...(isRoyale() ? [] : [['Time Torch', 'hold Q', 'hold B', 1]]), ['Get in / out', 'F', 'Y'], ['Drive', 'W S A D, Space handbrake', 'RT, LT, left stick, A'],
+  const rows = [['Walk, look', 'W A S D, mouse or arrow keys', 'Left stick, right stick'], ['Run, jump', 'Shift, Space', 'Click left stick, A'], ...(isRoyale() ? [] : [['Time Torch', 'hold Q', 'hold B', 1]]), ['Get in / out, talk, buy', 'F', 'Y'], ['Drive', 'W S A D, Space handbrake', 'RT, LT, left stick, A'],
     ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-4 or mouse wheel', 'X, LB / RB'], ...(isZombies() || isRoyale() ? [] : [['Robbery: help, walk on', 'Y, N', 'D-pad up, down']])]), ['Character: clothes and bags', 'C', 'View'], ['Put down a clothing item', 'G', 'D-pad left'], ['Take a photo', 'V', 'Click right stick'], ['Menu', 'Esc or P', 'Start']];
   show('HOW TO PLAY', `<table><tr><th></th><th>KEYBOARD AND MOUSE</th><th>GAMEPAD</th></tr>${rows.map(r => `<tr${r[3] ? ' class="mark"' : ''}><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>
     <p>Touch screen: drag on the left to walk or drive, on the right to look. CAR gets in and out${isExplorer() ? '' : ', FIRE aims by itself'}.</p>
@@ -377,7 +378,7 @@ function ratings(from) {
   const mine = region();
   show('AGE AND CONTENT', `<table><tr><th>REGION</th><th>RECOMMENDED AGE</th><th></th></tr>${REGIONS.map(r => `<tr${r === mine ? ' class="mark"' : ''}><td>${safe(r.name)}</td><td>${r.age}+</td><td>${r === mine ? 'your region' : ''}</td></tr>`).join('')}</table>
     <p class="gold">These ages are the author's own recommendation for the full game. No rating board has rated it.</p>
-    <p>Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases, no contact with strangers.</p>
+    <p>Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases with real money, no contact with strangers.</p>
     <p class="dim">Now active: ${isExplorer() ? 'explorer mode, without weapons, machines and chases' : isZombies() ? 'full game, mode ZOMBIES' : isRoyale() ? 'full game, mode BATTLE ROYALE' : 'full game'}.</p><p class="dim">${FLASH}</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
 function credits(from) {
@@ -387,6 +388,41 @@ function credits(from) {
     <p>No account, no cookies, no tracking. Settings and results stay in this browser.</p>
     <p class="dim">Copyright 2026 The Time Torch authors. <a href="https://github.com/lightgo-la/Time-Torch">Source code</a> under the Apache License 2.0. All people, shops and places are invented. The Bitcoin in the story is only a prop.</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
+/** At a counter: the game waits, the shop goes on. What is chosen can be seen on the player. */
+let keeperSays = '';
+function shopPage(keeper, at = 0, note = '') {
+  const folk = game.folk, k = FOLK.keepers[keeper.house.kind], offers = folk.offers(keeper), wear = o => { if (o && o.what === 'clothes') { const {slot, choice} = placeOf(o.which); tried = state.look.slice(); tried[slot] = choice; behind = slot === BACK; } else { tried = null; behind = false; } };
+  const name = o => o.what === 'clothes' ? (({slot, choice}) => WARDROBE[slot].choices[choice].name)(placeOf(o.which)) : o.name;
+  const buy = (o, n) => {
+    const r = folk.buy(keeper, o);
+    for (const e of game.events.splice(0)) handle(e);
+    save();
+    shopPage(keeper, Math.min(n, folk.offers(keeper).length), r.ok ? `${name(o)}: yours.` : r.text);
+  };
+  show(k.place, `<p class="gold">You have $${folk.money}.</p><p id="said" role="status"><b>${k.title}</b> &nbsp;${safe(keeperSays || k.hi[0])}</p>${note ? `<p class="gold" role="status">${safe(note)}</p>` : ''}`, [
+    ...offers.map((o, n) => ({label: name(o), price: o.price, act: () => buy(o, n), more: () => { wear(o); const no = folk.reason(o); return `<p class="${no ? 'gold' : 'dim'}">${no || o.about}</p>`; }})),
+    {label: 'LEAVE', act: resume, more: () => { wear(null); return offers.length ? '' : '<p class="dim">You have everything that is sold here.</p>'; }}], {escape: resume, at, pose: true});
+}
+function openShop(keeper) {
+  if (mode !== 'play') return;
+  pause(true);
+  sound.start();
+  if (canChange()) framed = frameHero(Math.atan2(keeper.y - game.player.y, keeper.x - game.player.x) + 2.6); // the counter is behind the player
+  shopPage(keeper);
+}
+/** Somebody in the city says something. The radio comes first: then it is only read. */
+function voice(e) {
+  keeperSays = e.text;
+  if (mode === 'play') {
+    if (radio.queue.length || game.real < radio.until) { handle({type: 'message', text: `${e.who}: ${e.text}`, seconds: 2.6, tone: 'pale'}); return; }
+    $('radio').classList.remove('WICK', 'HERO', 'ELDER');
+    write($('radio').firstElementChild, e.who);
+    write($('radio').lastElementChild, e.text);
+    $('radio').classList.toggle('show', state.subtitles);
+    radio.until = game.real + 1.2 + e.text.length * 0.055;
+  }
+  sound.says(e.name, e, {x: game.cam.x, y: game.cam.y, yaw: look.yaw});
+}
 /** The character window in the middle of the game. */
 function openThings() {
   if (mode !== 'play') return;
@@ -395,14 +431,15 @@ function openThings() {
   pause();
   things(resume);
 }
-function pause() {
+function pause(loud = false) {
   if (mode !== 'play') return;
   mode = 'pause';
   pausedAt = performance.now();
   release();
-  sound.pause();
+  sound.stays = loud;
+  if (!loud) sound.pause();
   hud.hidden = true;
-  pausePage();
+  if (!loud) pausePage();
 }
 /** SHARE YOUR RESULT: the last vault of this session. */
 let taught = {step: -1, since: 0, said: false}; // the step of the tutorial Wick talks about
@@ -468,6 +505,7 @@ function resume() {
   game.outfit = dress(state.look);
   if (game.state === 'complete' && !game.royale && game.level !== state.level) { game.level = state.level; remember(); } // the next vault is the first of the new level
   mode = 'play';
+  sound.stays = false;
   menu.hidden = true;
   hud.hidden = false;
   sound.start(true);
@@ -490,7 +528,7 @@ function start(run, place = 'city') {
   // Asked for at once: a browser gives the mouse only within some seconds of the click, and a slow computer builds the city for longer.
   if (!touch.used) lock();
   const explorer = isExplorer(), royale = isRoyale(), seed = run ? run.seed : (crypto.getRandomValues(new Uint32Array(1))[0] || 1);
-  game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, zombies: isZombies(), lesson: state.taught || royale ? LESSONS.length : 0, place, rivals: royale ? state.rivals : 0, found: state.found});
+  game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, zombies: isZombies(), lesson: state.taught || royale ? LESSONS.length : 0, place, rivals: royale ? state.rivals : 0, found: state.found, money: state.money});
   game.place = place;
   game.man = state.man;
   game.outfit = dress(state.look);
@@ -639,7 +677,7 @@ addEventListener('mousemove', e => {
 addEventListener('wheel', e => { if (mode === 'play') mouse.wheel = Math.sign(e.deltaY); }, {passive: true});
 addEventListener('contextmenu', e => { if (mode === 'play') e.preventDefault(); });
 addEventListener('blur', () => { clearInput(); if (mode === 'play' && !location.hash.includes('test')) pause(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && sound.stays) sound.pause(); else if (document.hidden) pause(); else if (sound.stays) sound.start(); });
 
 const fingers = new Map();
 canvas.addEventListener('touchstart', e => {
@@ -755,7 +793,7 @@ function assist(dt, strength) {
   for (const m of game.everyMachine) {
     if (m.dead) continue;
     const dx = m.x - game.cam.x, dy = m.y - game.cam.y, d = Math.hypot(dx, dy), off = Math.atan2(Math.sin(Math.atan2(dy, dx) - look.yaw), Math.cos(Math.atan2(dy, dx) - look.yaw));
-    if (d > 32 || Math.abs(off) > least || !game.walls.sees(game.player.x, game.player.y, 1.5, m.x, m.y, 1.1 * m.size)) continue;
+    if (d > 32 || Math.abs(off) > least || !game.walls.sees(game.player.x, game.player.y, 1.5 + game.player.z, m.x, m.y, 1.1 * m.size + (m.z || 0))) continue;
     least = Math.abs(off);
     best = {off, pitch: Math.atan2(1.1 * m.size - game.cam.z, d)};
   }
@@ -826,6 +864,10 @@ function handle(e) {
     case 'hurt': hurtUntil = game.real + 1; hurtFrom = e.from; if (navigator.vibrate && touch.used) navigator.vibrate(40); break;
     case 'turn': look.yaw = e.yaw; look.pitch = e.pitch; lookedAt = performance.now(); break;
     case 'clothes': putOn(e.id); break;
+    case 'money': state.money = e.money; if (Math.abs(e.amount) > FOLK.machine) save(); break;
+    case 'voice': voice(e); break;
+    case 'shop': openShop(e.keeper); break;
+    case 'bell': { const k = game.folk.inside && FOLK.keepers[game.folk.inside.kind]; if (k) for (const n of [1, 2, 3]) sound.want(`${k.voice}Hi${n}`); break; }
     case 'taught': state.taught = true; save(); break;
     case 'maze': remember(); resultUntil = Math.min(resultUntil, game.real + 2); break;
     case 'royale': {
@@ -849,7 +891,7 @@ function handle(e) {
       game.level = state.level; // a new choice counts from the next vault
       remember();
       won = {vault: e.vault, level: e.level, seconds: e.seconds, rank: e.rank, score: e.score};
-      $('result').innerHTML = `<span class="rank">${RANKS[e.rank]}</span><h2>Vault ${e.vault} secured</h2><p>${safe(jobFor(e.vault).name)}, ${LEVELS[e.level].name}</p><dl><dt>Time</dt><dd>${time(e.seconds)}</dd><dt>Good time</dt><dd>${time(e.par)}</dd>${e.crew ? `<dt>${game.zombies ? 'Put to rest' : 'Machines down'}</dt><dd>${e.sent} of ${e.crew}</dd>` : ''}<dt>Rewinds</dt><dd>${e.rewinds}</dd>${e.vault > 1 ? `<dt>All vaults</dt><dd>${game.total}</dd>` : ''}</dl><p class="gold">${e.score} POINTS${isBest ? '   NEW BEST' : ''}</p>${fresh.length ? `<p class="gold">NEW IN YOUR WARDROBE: ${fresh.join(', ')}</p>` : ''}${e.vault === CHAPTERS ? '<p style="margin-top:.8em">You finished the story. The vaults keep opening.</p>' : ''}<button data-photo>${touch.used ? 'PHOTO' : usingPad ? '[Right stick]&nbsp; Photo' : '[V]&nbsp; Photo'}</button><button>${touch.used ? 'SHARE' : usingPad ? '[D-pad right]&nbsp; Share' : '[T]&nbsp; Share'}</button>`;
+      $('result').innerHTML = `<span class="rank">${RANKS[e.rank]}</span><h2>Vault ${e.vault} secured</h2><p>${safe(jobFor(e.vault).name)}, ${LEVELS[e.level].name}</p><dl><dt>Time</dt><dd>${time(e.seconds)}</dd><dt>Good time</dt><dd>${time(e.par)}</dd>${e.money ? `<dt>Money</dt><dd>+$${e.money}</dd>` : ''}${e.crew ? `<dt>${game.zombies ? 'Put to rest' : 'Machines down'}</dt><dd>${e.sent} of ${e.crew}</dd>` : ''}<dt>Rewinds</dt><dd>${e.rewinds}</dd>${e.vault > 1 ? `<dt>All vaults</dt><dd>${game.total}</dd>` : ''}</dl><p class="gold">${e.score} POINTS${isBest ? '   NEW BEST' : ''}</p>${fresh.length ? `<p class="gold">NEW IN YOUR WARDROBE: ${fresh.join(', ')}</p>` : ''}${e.vault === CHAPTERS ? '<p style="margin-top:.8em">You finished the story. The vaults keep opening.</p>' : ''}<button data-photo>${touch.used ? 'PHOTO' : usingPad ? '[Right stick]&nbsp; Photo' : '[V]&nbsp; Photo'}</button><button>${touch.used ? 'SHARE' : usingPad ? '[D-pad right]&nbsp; Share' : '[T]&nbsp; Share'}</button>`;
       resultUntil = game.real + 9;
       break;
     }
@@ -975,6 +1017,9 @@ function drawHud(dt) {
   $('health').firstElementChild.style.transform = `scaleX(${p.health / p.maxHealth})`;
   $('torch').hidden = $('tTorch').hidden = !!M && !ROYALE.torch;
   $('torch').firstElementChild.style.transform = `scaleX(${game.torch.fuel})`;
+  const left = until => Math.ceil((until || 0) - game.real), purse = `$${game.folk.money}${left(p.quickUntil) > 0 ? `<small>FASTER ${left(p.quickUntil)} s</small>` : ''}${left(p.toughUntil) > 0 ? `<small>PAINKILLERS ${left(p.toughUntil)} s</small>` : ''}`;
+  $('purse').hidden = !!M;
+  if ($('purse').dataset.t !== purse) $('purse').innerHTML = $('purse').dataset.t = purse;
   write($('torch').lastElementChild, game.torch.lit ? 'BURNING' : game.torch.fuel < 0.12 ? '' : usingPad ? 'B' : 'Q');
 
   const armed = !game.explorer && !p.car, reload = armed && p.reloadEnd ? clamp(1 - (p.reloadEnd - p.own) / w.reload, 0, 1) : -1;
@@ -992,10 +1037,11 @@ function drawHud(dt) {
   $('car').hidden = !p.car;
   if (p.car) { write('speed', String(Math.round(p.car.fast * 3.6))); write('out', usingPad ? '[Y]  Get out' : '[F]  Get out'); }
   const c = !p.car && !game.inMaze(p, 2) && game.respawn <= 0 ? T.nearest() : null;
-  $('prompt').hidden = !c;
-  if (c) { const t = `<b>[${usingPad ? 'Y' : 'F'}]</b>  ${c.police ? 'Take the police car' : c.driver ? 'Take this car' : 'Get in'}`; if ($('prompt').dataset.t !== t) $('prompt').innerHTML = $('prompt').dataset.t = t; }
-  $('tCar').hidden = !c && !p.car;
-  write('tCar', p.car ? 'GET OUT' : 'CAR');
+  const near = game.folk.near(), talk = near && (near.shop ? `${[0, 1, 3].includes(near.shop.house.kind) ? 'Buy something' : 'Ask for help'}: ${FOLK.keepers[near.shop.house.kind].place}` : c ? '' : 'Talk');
+  $('prompt').hidden = !c && !talk;
+  if (c || talk) { const t = `<b>[${usingPad ? 'Y' : 'F'}]</b>  ${talk ? talk : c.police ? 'Take the police car' : c.driver ? 'Take this car' : 'Get in'}`; if ($('prompt').dataset.t !== t) $('prompt').innerHTML = $('prompt').dataset.t = t; }
+  $('tCar').hidden = !c && !p.car && !talk;
+  write('tCar', p.car ? 'GET OUT' : near && near.shop ? 'SHOP' : c ? 'CAR' : 'TALK');
   $('tFire').hidden = game.explorer && !p.car;
   write('tFire', p.car ? 'BRAKE' : 'FIRE');
   $('tGun').hidden = !armed;
@@ -1069,7 +1115,10 @@ function advance(passed) {
       for (const c of T.cars) if (c.siren) { const d = Math.hypot(c.x - ear.x, c.y - ear.y); if (d < least) { least = d; siren = c; } }
       sound.streets(game.player.car, siren, game.zombies ? 0 : clamp((-game.player.x - 4) / 30, 0, 1), ear);
       heat += ((hunted ? 1 : game.inMaze() ? 0.12 : 0) - heat) * Math.min(1, dt * 1.5);
-      sound.update(heat, game.glow, game.gateLeft >= 0, music.update(dt, game.inMaze() || !!few, chased, game.state === 'escaping' || (few && game.royale.alive <= 3)), game.zombies);
+      sound.update(heat, game.glow, game.gateLeft >= 0, music.update(dt, game.inMaze() || !!few, chased, game.state === 'escaping' || (few && game.royale.alive <= 3)), game.zombies,
+        game.royale ? 'M_Royale' : game.folk.open && game.folk.inside ? FOLK.keepers[game.folk.inside.kind].music : '');
+      const busker = game.folk.music;
+      sound.busker(busker && Math.hypot(busker.x - ear.x, busker.y - ear.y) < 60 ? busker : null, ear);
       renderer.adapt(passed);
       renderer.draw(game, dt);
       drawHud(dt);

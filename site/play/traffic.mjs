@@ -2,7 +2,8 @@
 // TTWantedSystem (Source/TimeTorch) without a physics engine: a car is four tyres and a box on flat ground.
 // Nobody dies here: who is hit too hard lies down for some seconds and gets up again.
 import * as C from './city.mjs';
-import {CROWD} from './data.mjs';
+import {CROWD, FOLK} from './data.mjs';
+import {clothe, roleOf} from './folk.mjs';
 import {rayBody, cone} from './walls.mjs';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -119,6 +120,7 @@ export class Traffic {
     this.keep = 1;
     this.force = 0;
     this.quietUntil = 0;   // for the radio line
+    this.count = 0;        // passers-by so far
     this.spawnParked();
     if (game.empty) { this.spawnLeft(); return; }
     for (let k = 0; k < LIMITS.cars; ++k) this.spawnCar(false, 'traffic', 30, 1e9);
@@ -129,7 +131,7 @@ export class Traffic {
   get officers() { return this.people.filter(p => p.cop && !p.heist); }
   blockCounts() {
     const n = Array(C.BLOCKS * C.BLOCKS).fill(0);
-    for (const o of this.people) if (!o.cop) { const [i, j] = C.blockOf(o.x, o.y); ++n[i * C.BLOCKS + j]; }
+    for (const o of this.people) if (!o.cop && !o.folk) { const [i, j] = C.blockOf(o.x, o.y); ++n[i * C.BLOCKS + j]; }
     return n;
   }
   quarterCounts(list) {
@@ -193,6 +195,12 @@ export class Traffic {
       if (far < least || far > most) continue;
       const one = new Person(x, y, cop), on = Math.random() < 0.5;
       Object.assign(one, {block: [i, j], way: on ? 1 : 3, corner: on ? (c + 1) % 4 : c, engaged: cop && this.level > 0});
+      if (!cop) { // joggers, tourists, couriers and others
+        one.role = roleOf(this.count++);
+        const role = FOLK.roles[one.role];
+        clothe(one, role.look).pace = role.pace * rand(0.85, 1.15);
+        if (role.look.top) one.phone = one.role === 6 && Math.random() < 0.5;
+      }
       this.people.push(one);
       return one;
     }
@@ -210,9 +218,9 @@ export class Traffic {
     });
     for (let k = 0; k < 2 && driving < LIMITS.cars; ++k) driving += this.spawnCar(false, 'traffic', 50, 1e9) ? 1 : 0;
     // Who ran away stays there: one at a time leaves a crowded block when nobody looks, and the next one comes to an empty block.
-    const full = C.crowded(this.blockCounts(), 3), one = full < 0 ? null : this.people.find(o => { const [i, j] = C.blockOf(o.x, o.y); return !o.cop && !o.down && i * C.BLOCKS + j === full && far(o) > 35 && hidden(o); });
+    const full = C.crowded(this.blockCounts(), 3), one = full < 0 ? null : this.people.find(o => { const [i, j] = C.blockOf(o.x, o.y); return !o.cop && !o.folk && !o.down && i * C.BLOCKS + j === full && far(o) > 35 && hidden(o); });
     if (one) this.people.splice(this.people.indexOf(one), 1);
-    for (let k = 0, n = this.people.filter(o => !o.cop).length; k < 3 && n + k < LIMITS.people; ++k) this.spawnPerson(false, 35, 1e9);
+    for (let k = 0, n = this.people.filter(o => !o.cop && !o.folk).length; k < 3 && n + k < LIMITS.people; ++k) this.spawnPerson(false, 35, 1e9);
   }
 
   // ---- one step --------------------------------------------------------------------------------
@@ -364,7 +372,7 @@ export class Traffic {
         let [x, y] = c.ball(k);
         const done = new Set();
         for (const ox of [-0.5, 0.5]) for (const oy of [-0.5, 0.5]) for (const b of g.walls.near(x + ox, y + oy)) {
-          if (done.has(b) || b.kind === 'inner') continue; // the whole house stops a car
+          if (done.has(b) || b.kind === 'inner' || b.kind === 'steps') continue; // the whole house stops a car
           done.add(b);
           const px = clamp(x, b.x0, b.x1), py = clamp(y, b.y0, b.y1);
           let nx = x - px, ny = y - py, d = Math.hypot(nx, ny), deep;
@@ -421,17 +429,18 @@ export class Traffic {
 
   // ---- people ----------------------------------------------------------------------------------
 
-  step(o, x, y, dt, speed) {
+  /** z: the height of the floor of the place. */
+  step(o, x, y, dt, speed, z = 0) {
     const left = Math.hypot(x - o.x, y - o.y);
-    if (left < 0.05) return left;
-    [x, y] = this.game.indoors.way(o.x, o.y, x, y);
+    if (left < 0.05 && Math.abs(z - o.z) < 1.7) return left; // right below somebody is not there yet
+    [x, y] = this.game.indoors.way(o.x, o.y, x, y, o.z, z);
     const dx = x - o.x, dy = y - o.y, d = Math.hypot(dx, dy) || 1;
     o.yaw = turn(o.yaw, Math.atan2(dy, dx), 7 * dt);
     let sx = 0, sy = 0;
     const away = (ox, oy, need) => { const ex = o.x - ox, ey = o.y - oy, e = Math.hypot(ex, ey); if (e < need && e > 1e-4) { sx += (ex / e - ey / e * 0.4) * (need - e); sy += (ey / e + ex / e * 0.4) * (need - e); } };
-    for (const q of this.people) if (q !== o && !q.down && Math.abs(q.x - o.x) < 1.2 && Math.abs(q.y - o.y) < 1.2) away(q.x, q.y, 1.0);
+    for (const q of this.people) if (q !== o && !q.down && Math.abs(q.z - o.z) < 1.7 && Math.abs(q.x - o.x) < 1.2 && Math.abs(q.y - o.y) < 1.2) away(q.x, q.y, 1.0);
     const p = this.game.player;
-    if (!p.car) away(p.x, p.y, 0.95);
+    if (!p.car && Math.abs(p.z - o.z) < 1.7) away(p.x, p.y, 0.95);
     const px = o.x, py = o.y;
     this.game.walls.move(o, dx / d * speed * dt + sx * 2 * dt, dy / d * speed * dt + sy * 2 * dt, 0.3);
     if (o.x > -0.6 && px <= -0.6) o.x = -0.6; // the maze belongs to the machines
@@ -442,13 +451,14 @@ export class Traffic {
   }
   walk(o, dt) {
     o.speed = 0;
-    o.z += (C.groundAt(o.x, o.y) - o.z) * Math.min(1, 12 * dt);
+    this.game.indoors.stand(o, dt);
     if (o.down > 0) {
       if ((o.down -= dt) > 0) return;
       o.down = 0;
       o.health = o.cop ? 120 : 100;
       if (!o.cop) this.panic(o, o.fromX, o.fromY, 10);
     }
+    if (o.folk) { this.game.folk.live(o, dt); return; }
     if (o.cop && o.heist && !o.engaged) { o.heist.guard(o, dt); return; }
     if (o.cop && o.engaged) { this.chase(o, dt); return; }
     o.aiming = false;
@@ -457,6 +467,10 @@ export class Traffic {
       if (o.clock > 8) { this.settle(o); return; }
       const dx = o.x - o.fromX, dy = o.y - o.fromY, l = Math.hypot(dx, dy) || 1;
       this.step(o, o.x + dx / l * 5, o.y + dy / l * 5, dt, o.run);
+    } else if (o.talk > 0) { // with the player
+      const p = this.game.player;
+      o.talk -= dt;
+      o.yaw = turn(o.yaw, Math.atan2(p.y - o.y, p.x - o.x), 7 * dt);
     } else if (o.state === 'idle') { if (o.clock > 3) { o.state = 'walk'; o.clock = 0; } }
     else if (this.step(o, ...C.blockLoop(...o.block)[o.corner], dt, o.pace) < 0.9) {
       o.corner = (o.corner + o.way) % 4;
@@ -481,7 +495,7 @@ export class Traffic {
   panic(o, x, y, seconds) {
     if (o.cop) { if (this.level) o.engaged = true; return; }
     if (o.state !== 'flee') this.game.tell('call', {group: 'C_Fear', x: o.x, y: o.y});
-    Object.assign(o, {fromX: x, fromY: y, state: 'flee', clock: Math.max(0, 8 - seconds), phone: false, run: 4.8 * rand(0.85, 1.1)});
+    Object.assign(o, {fromX: x, fromY: y, state: 'flee', clock: Math.max(0, 8 - seconds), phone: false, talk: 0, goal: null, run: 4.8 * rand(0.85, 1.1)});
   }
   panicAround(x, y, radius) { for (const o of this.people) if (!o.down && !o.cop && Math.hypot(o.x - x, o.y - y) < radius) this.panic(o, x, y, 8); }
   hurt(o, damage, x, y, byPlayer, byCar) {
@@ -527,7 +541,7 @@ export class Traffic {
     const g = this.game, p = g.player;
     if (g.respawn > 0) { this.arrest = 0; return; }
     if (this.level) {
-      const sees = (o, z) => Math.hypot(o.x - p.x, o.y - p.y) < 50 && g.walls.sees(o.x, o.y, z, p.x, p.y, 1.2);
+      const sees = (o, z) => Math.hypot(o.x - p.x, o.y - p.y) < 50 && g.walls.sees(o.x, o.y, z + o.z, p.x, p.y, 1.2 + p.z);
       if (this.people.some(o => o.cop && !o.down && sees(o, 1.6)) || this.cars.some(c => c.police && c.driver && sees(c, 1.6))) this.seenAt = this.time;
       if (this.time - this.seenAt > C.evadeSeconds(this.level)) this.clear(true); else { this.hold(dt); if (this.level) this.deploy(); }
     }
@@ -545,7 +559,7 @@ export class Traffic {
   }
   hold(dt) {
     const g = this.game, p = g.player, slow = p.car ? p.car.fast < 1.2 : p.speed < 2, reach = C.ARREST_RADIUS + (p.car ? 1.7 : 0);
-    if (slow && this.people.some(o => o.cop && o.engaged && !o.down && Math.hypot(o.x - p.x, o.y - p.y) < reach)) {
+    if (slow && this.people.some(o => o.cop && o.engaged && !o.down && Math.abs(o.z - p.z) < 1.7 && Math.hypot(o.x - p.x, o.y - p.y) < reach)) {
       if ((this.arrest += dt) < C.ARREST_SECONDS) return;
       this.arrest = 0;
       g.arrested();
@@ -567,21 +581,21 @@ export class Traffic {
   chase(o, dt) {
     const g = this.game, p = g.player;
     if (!this.level || g.respawn > 0) { o.engaged = o.aiming = false; this.settle(o); return; }
-    const d = Math.hypot(p.x - o.x, p.y - o.y), free = g.walls.sees(o.x, o.y, 1.55, p.x, p.y, 1.2), armed = this.level >= 2, sees = free && d < 22;
+    const d = Math.hypot(p.x - o.x, p.y - o.y), free = g.walls.sees(o.x, o.y, 1.55 + o.z, p.x, p.y, 1.2 + p.z), armed = this.level >= 2, sees = free && d < 22;
     o.aiming = armed && sees;
     if (sees && this.time >= (o.callAt || 0)) { o.callAt = this.time + 3; g.tell('call', {group: 'P_Halt', x: o.x, y: o.y}); }
     o.pitch = Math.atan2(-0.25, d);
     if (o.aiming) {
-      if (d > 9) this.step(o, p.x, p.y, dt, 5.4);
+      if (d > 9) this.step(o, p.x, p.y, dt, 5.4, p.z);
       o.yaw = turn(o.yaw, Math.atan2(p.y - o.y, p.x - o.x), 10 * dt);
       if (this.time >= o.nextShot) { o.nextShot = this.time + rand(0.7, 1.2); this.shoot(o); }
       return;
     }
     if (d <= (armed ? 6 : 1.1) && free) { o.yaw = turn(o.yaw, Math.atan2(p.y - o.y, p.x - o.x), 10 * dt); return; }
-    let x = Math.min(p.x, -2), y = p.y;
+    let x = Math.min(p.x, -2), y = p.y, z = p.z;
     // Into a house, or out of it, through the door.
     const house = g.indoors.at(p.x, p.y), here = g.indoors.at(o.x, o.y);
-    if (house && !here) [x, y] = g.indoors.door(house, o.x, o.y);
+    if (house && !here) { [x, y] = g.indoors.door(house, o.x, o.y); z = 0; }
     if (!free && !here && !(house && Math.hypot(x - o.x, y - o.y) < 34)) {
       // Around the houses: the corner that is seen from here and brings them closer.
       if (!o.via || this.time > o.viaAt || Math.hypot(o.via[0] - o.x, o.via[1] - o.y) < 1.2) {
@@ -594,14 +608,14 @@ export class Traffic {
         }
       }
       if (o.via) [x, y] = o.via;
-    } else { o.via = null; if (house) [x, y] = [p.x, p.y]; }
-    this.step(o, x, y, dt, 5.4);
+    } else { o.via = null; if (house) [x, y, z] = [p.x, p.y, p.z]; }
+    this.step(o, x, y, dt, 5.4, z);
   }
   shoot(o) {
     const g = this.game, p = g.player, c = Math.cos(o.yaw), s = Math.sin(o.yaw), x = o.x + c * 0.6 - s * 0.12, y = o.y + s * 0.6 + c * 0.12, z = 1.42;
     o.shotAt = this.time;
     g.tell('shot', {weapon: 0, x, y, z});
-    const ex = p.x - x, ey = p.y - y, ez = (p.car ? 1 : 1.2) - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l], d = Math.random() < 0.45 ? aim : cone(...aim, 6), hit = g.trace(x, y, z, ...d, 25, true, o), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
+    const ex = p.x - x, ey = p.y - y, ez = (p.car ? 1 : 1.2) + p.z - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l], d = Math.random() < 0.45 ? aim : cone(...aim, 6), hit = g.trace(x, y, z, ...d, 25, true, o), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
     g.tell('tracer', {from: [x, y, z], to, police: true});
     if (hit.player) g.hurtPlayer(7, o);
     else if (hit.car) { g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); hit.car.damage = Math.min(1, hit.car.damage + 0.014); if (hit.car.player) g.hurtPlayer(7 * 0.6, o); }

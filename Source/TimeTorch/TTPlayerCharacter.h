@@ -23,6 +23,8 @@ public:
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void Die(AController* Killer) override;
+	/** Painkillers take a part of it. */
+	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
 	bool IsInVehicle() const { return CurrentVehicle.IsValid(); }
 	ATTVehicle* GetCurrentVehicle() const { return CurrentVehicle.Get(); }

@@ -119,6 +119,7 @@ void UTTProfile::ForgetPlayer()
 	RoyaleCrowd = TTRoyale::SmallCrowd;
 	Level = TTStory::NormalLevel;
 	VaultsCleared = TotalScore = BestScore = FoundItems = 0;
+	Money = TTFolk::StartMoney;
 	BestSeconds = 0.f;
 	BestRank = 0;
 	LevelRanks.Init(0, TTStory::LevelCount);

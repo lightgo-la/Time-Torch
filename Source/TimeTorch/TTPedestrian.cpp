@@ -1,11 +1,13 @@
 #include "TTPedestrian.h"
 
+#include "Algo/AnyOf.h"
 #include "AIController.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
 #include "TTShared.h"
+#include "TTPlayerCharacter.h"
 #include "TTStoryDirector.h"
 #include "TTWantedSystem.h"
 
@@ -40,11 +42,70 @@ void ATTPedestrian::InitWalk(int32 InBlockI, int32 InBlockJ, int32 StartCorner, 
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed * FMath::FRandRange(0.85f, 1.15f);
 }
 
+void ATTPedestrian::Become(TTFolk::Role InJob, const TTFolk::Dress& Look)
+{
+	const auto Paint = [](const TTFolk::Paint& P) { return FLinearColor(P.R, P.G, P.B); };
+	Job = InJob;
+	if (const double Pace = TTFolk::CharacterOf(Job).Pace; Pace > 0.0)
+	{
+		WalkSpeed = static_cast<float>(Pace);
+		GetCharacterMovement()->MaxWalkSpeed = WalkSpeed * FMath::FRandRange(0.85f, 1.15f);
+	}
+	if (Look.Hair.IsSet())
+	{
+		HairColor = Paint(Look.Hair);
+	}
+	if (Look.Top.IsSet())
+	{
+		bOpenJacket = Look.Cut == 1;
+		ShortSleeves = Look.Cut == 2 ? 1.f : 0.f;
+		bSuit = Look.Cut == 3;
+	}
+	SetBodyColors(Look.Top.IsSet() ? Paint(Look.Top) : ShirtColor, Look.Legs.IsSet() ? Paint(Look.Legs) : PantsColor, SkinColor);
+	if (Look.Cap.IsSet())
+	{
+		SetCap(Paint(Look.Cap));
+	}
+	static const TCHAR* OnHead[] = {TEXT("Beanie"), TEXT("HardHat"), TEXT("TopHat"), TEXT("Headphones"), TEXT("Shades"), TEXT("RoundGlasses"), TEXT("Goggles")};
+	for (int32 K = 0; K < 2; ++K)
+	{
+		const FString Shape = UTF8_TO_TCHAR(Look.Things[K].Shape);
+		if (!Shape.IsEmpty())
+		{
+			const bool bHead = Algo::AnyOf(OnHead, [&Shape](const TCHAR* Name) { return Shape == Name; });
+			SetWorn(K, Shape, bHead, Paint(Look.Things[K].Color));
+		}
+	}
+}
+
+void ATTPedestrian::Speaks(float Seconds)
+{
+	SetTalking(1.f);
+	FTimerHandle Handle;
+	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this]() { SetTalking(0.f); }), FMath::Max(0.1f, Seconds), false);
+}
+
+void ATTPedestrian::TickTalk(float DeltaSeconds)
+{
+	TalkLeft -= DeltaSeconds;
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	if (const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr)
+	{
+		const float Yaw = static_cast<float>((Player->GetActorLocation() - GetActorLocation()).Rotation().Yaw);
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.f, Yaw, 0.f), DeltaSeconds, 7.f));
+	}
+}
+
 void ATTPedestrian::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (bDead || IsDown())
 	{
+		return;
+	}
+	if (TalkLeft > 0.f && State != ETTPedState::Flee)
+	{
+		TickTalk(DeltaSeconds);
 		return;
 	}
 	StateTime += DeltaSeconds;
@@ -110,6 +171,7 @@ void ATTPedestrian::Panic(const FVector& Source, float Seconds)
 		FX->Call(TEXT("C_Fear"), 16, GetActorLocation(), 7.f);
 	}
 	FleeFrom = Source;
+	TalkLeft = 0.f;
 	State = ETTPedState::Flee;
 	StateTime = 8.f - Seconds; // below 0 for a long fright
 	SetTalking(1.f); // calls out

@@ -17,6 +17,7 @@
 #include "Scalability.h"
 #include "TTEffects.h"
 #include "TTEnvironment.h"
+#include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
 #include "TTMazeMission.h"
@@ -59,16 +60,6 @@ void ATTStoryDirector::BeginPlay()
 {
 	Super::BeginPlay();
 
-	auto Loop = [this](const TCHAR* Name) -> UAudioComponent*
-	{
-		USoundBase* Sound = ATTEffects::Sound(Name);
-		if (Sound)
-		{
-			// The pieces of the vault stay together only when the silent ones go on.
-			Sound->VirtualizationMode = EVirtualizationMode::PlayWhenSilent;
-		}
-		return Sound ? UGameplayStatics::SpawnSound2D(this, Sound, 0.001f, 1.f, 0.f, nullptr, false, false) : nullptr;
-	};
 	static const TCHAR* Names[] = {TEXT("M_City"), TEXT("M_Vault"), TEXT("M_Chase"), TEXT("M_Escape")};
 	for (int32 I = 0; I < static_cast<int32>(TTStory::Track::Count); ++I)
 	{
@@ -78,6 +69,17 @@ void ATTStoryDirector::BeginPlay()
 	Ambience = Loop(TEXT("A_City"));
 	VaultAir = Loop(TEXT("A_Vault"));
 	ApplySettings();
+}
+
+UAudioComponent* ATTStoryDirector::Loop(const TCHAR* Name)
+{
+	USoundBase* Sound = ATTEffects::Sound(Name);
+	if (Sound)
+	{
+		// The pieces of the vault stay together only when the silent ones go on.
+		Sound->VirtualizationMode = EVirtualizationMode::PlayWhenSilent;
+	}
+	return Sound ? UGameplayStatics::SpawnSound2D(this, Sound, 0.001f, 1.f, 0.f, nullptr, false, false) : nullptr;
 }
 
 void ATTStoryDirector::EndPlay(const EEndPlayReason::Type Reason)
@@ -577,6 +579,11 @@ void ATTStoryDirector::OnSecured(float Seconds, float Par, int32 RobbersSent, in
 			Best = FMath::Max(Best, static_cast<uint8>(Result.Rank));
 		}
 	}
+	if (GameMode() && GameMode()->Folk)
+	{
+		Result.Money = TTFolk::ForVault(Result.Level, static_cast<int32>(Result.Rank));
+		GameMode()->Folk->Earn(Result.Money, true);
+	}
 	++Profile->VaultsCleared;
 	NoteEarned(Before);
 	Profile->Save();
@@ -646,7 +653,7 @@ void ATTStoryDirector::Wear(int32 Slot, int32 Choice)
 	ApplyHero();
 }
 
-void ATTStoryDirector::FrameHero(bool bOn, bool bBack, const FTTPhoto* Photo)
+void ATTStoryDirector::FrameHero(bool bOn, bool bBack, const FTTPhoto* Photo, const float* From)
 {
 	const ATTGameMode* GM = GameMode();
 	APlayerController* PC = GetWorld()->GetFirstPlayerController();
@@ -689,7 +696,7 @@ void ATTStoryDirector::FrameHero(bool bOn, bool bBack, const FTTPhoto* Photo)
 			FrameRoom = 0.f;
 			for (const float Turn : {0.f, 25.f, -25.f, 50.f, -50.f, 75.f, -75.f, 100.f, -100.f, 125.f, -125.f, 150.f, -150.f, 180.f})
 			{
-				const float Yaw = FacedBefore.Yaw + Turn;
+				const float Yaw = (From ? *From : static_cast<float>(FacedBefore.Yaw)) + Turn;
 				const float Room = RoomTo(Yaw, 300.f);
 				if (Room > FrameRoom + 10.f)
 				{
@@ -943,13 +950,36 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 			C->Play();
 		}
 	};
+	// The shops and the battle royale have their own music, in place of that of the city.
+	const FString Place = !bStarted || !GM ? FString() : IsRoyale() ? FString(TEXT("M_Royale")) : GM->Folk ? GM->Folk->GetMusic() : FString();
+	const FString Air = Place == TEXT("M_Cafe") ? FString(TEXT("A_Cafe")) : FString();
+	for (const FString& Name : {Place, Air})
+	{
+		if (!Name.IsEmpty() && !Places.Contains(Name))
+		{
+			Places.Add(Name, Loop(*Name));
+			PlaceMix.Add(Name, 0.f);
+		}
+	}
+	float Elsewhere = 1.f;
+	for (const TPair<FString, TObjectPtr<UAudioComponent>>& P : Places)
+	{
+		float& Share = PlaceMix[P.Key];
+		Share = FMath::FInterpConstantTo(Share, P.Key == Place || P.Key == Air ? 1.f : 0.f, RealSeconds, 0.9f);
+		const bool bMusic = P.Key.StartsWith(TEXT("M_"));
+		Set(P.Value, bMusic ? Profile->MusicVolume * Mix[static_cast<int32>(TTStory::Track::City)] * Share * Duck * 0.9f : 0.5f * Share);
+		if (bMusic && P.Value)
+		{
+			Elsewhere = FMath::Min(Elsewhere, 1.f - Share);
+		}
+	}
 	for (int32 I = 0; I < static_cast<int32>(TTStory::Track::Count); ++I)
 	{
 		// Danger comes quickly and leaves slowly. Without a recording of the chase the music of the vault stays.
 		const TTStory::Track T = static_cast<TTStory::Track>(I);
 		const bool bOn = Tracks[static_cast<int32>(Now)] ? T == Now : T == (bVault ? TTStory::Track::Vault : TTStory::Track::City);
 		Mix[I] = FMath::FInterpConstantTo(Mix[I], bOn ? 1.f : 0.f, RealSeconds, Now == TTStory::Track::Chase || Now == TTStory::Track::Escape ? 1.6f : 0.6f);
-		const float Volume = Profile->MusicVolume * Mix[I] * Duck * static_cast<float>(TTStory::LoudnessOf(T));
+		const float Volume = Profile->MusicVolume * Mix[I] * Duck * static_cast<float>(TTStory::LoudnessOf(T)) * (T == TTStory::Track::City ? Elsewhere : 1.f);
 		const bool bStill = T == TTStory::Track::City && StillCity && IsZombies();
 		Set(Tracks[I], bStill ? 0.f : Volume);
 		if (T == TTStory::Track::City)
@@ -957,7 +987,7 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 			Set(StillCity, bStill ? Volume : 0.f);
 		}
 	}
-	Set(Ambience, IsZombies() ? 0.f : 0.45f * (1.f - VaultMix * 0.8f));
+	Set(Ambience, IsZombies() ? 0.f : 0.45f * (1.f - VaultMix * 0.8f) * (GM && GM->Folk && GM->Folk->GetInside() != INDEX_NONE ? 0.4f : 1.f));
 	Set(VaultAir, 0.5f * VaultMix);
 }
 

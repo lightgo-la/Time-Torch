@@ -59,14 +59,15 @@ export class Walls {
   cj(y) { return clamp(Math.floor((y - Y0) / CELL), 0, this.ny - 1); }
   near(x, y) { return this.grid[this.ci(x) * this.ny + this.cj(y)]; }
 
-  /** Moves a round body and slides along what it touches. The hedge around the world holds everybody. */
+  /** Moves a round body and slides along what it touches. The hedge around the world holds everybody. What is over the head or below the knee does not count. */
   move(o, dx, dy, r) {
+    const feet = o.foot ?? o.z ?? 0, head = feet + 1.7, knee = feet + 0.45;
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / (r * 0.7)));
     for (let s = 0; s < steps; ++s) {
       o.x = clamp(o.x + dx / steps, SOUTH + 1, this.north - 1);
       o.y = clamp(o.y + dy / steps, -SIDE + 1, SIDE - 1);
       for (let pass = 0; pass < 2; ++pass) for (const b of this.near(o.x, o.y)) {
-        if (b.low > 1.9) continue; // over the head
+        if (b.low > head || b.h < knee || b.kind === 'steps') continue;
         const px = clamp(o.x, b.x0, b.x1), py = clamp(o.y, b.y0, b.y1), ex = o.x - px, ey = o.y - py, d = Math.hypot(ex, ey);
         if (d >= r) continue;
         if (d > 1e-6) { o.x = px + ex / d * r; o.y = py + ey / d * r; continue; }
@@ -120,6 +121,7 @@ export class Walls {
 
 /** Where a ray enters a standing body (a cylinder), or Infinity. */
 export function rayBody(x, y, z, dx, dy, dz, b, radius, height) {
+  z -= b.z || 0;
   const ex = x - b.x, ey = y - b.y, a = dx * dx + dy * dy, h = ex * dx + ey * dy, c = ex * ex + ey * ey - radius * radius, q = h * h - a * c;
   if (q < 0 || a < 1e-9) return Infinity;
   if (c < 0) return z >= 0 && z <= height ? 0.001 : Infinity; // starts inside

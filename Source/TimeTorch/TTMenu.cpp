@@ -6,9 +6,11 @@
 #include "Misc/DateTime.h"
 #include "Misc/Paths.h"
 #include "TTEffects.h"
+#include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHUD.h"
 #include "TTMazeMission.h"
+#include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
 #include "TTRoyale.h"
@@ -88,7 +90,8 @@ bool FTTMenu::MayTakePhoto() const
 
 void FTTMenu::LeaveWardrobe()
 {
-	if ((Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things) && Profile())
+	Tried = -2;
+	if ((Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things || Screen == ETTScreen::Shop) && Profile())
 	{
 		Profile()->CheckLook(Profile()->Worn);
 		Profile()->Worn = Profile()->Look;
@@ -96,8 +99,30 @@ void FTTMenu::LeaveWardrobe()
 	}
 }
 
+void FTTMenu::TryOn()
+{
+	const int32 Now = Items.IsValidIndex(Selected) ? Items[Selected].Thing : INDEX_NONE;
+	if (Now == Tried)
+	{
+		return;
+	}
+	Tried = Now;
+	UTTProfile* P = Profile();
+	P->Look = P->Worn;
+	if (Now != INDEX_NONE)
+	{
+		const TTWardrobe::Place Where = TTWardrobe::PlaceOf(Now);
+		P->Look[Where.Slot] = static_cast<uint8>(Where.Choice);
+	}
+	Story()->ApplyHero();
+}
+
 bool FTTMenu::ShowsBack() const
 {
+	if (Screen == ETTScreen::Shop)
+	{
+		return Items.IsValidIndex(Selected) && Items[Selected].Thing >= 0 && TTWardrobe::PlaceOf(Items[Selected].Thing).Slot == TTWardrobe::Back;
+	}
 	return Screen == ETTScreen::Things && Items.IsValidIndex(Selected) && Items[Selected].Slot == TTWardrobe::Back;
 }
 
@@ -245,6 +270,32 @@ void FTTMenu::Build()
 
 	switch (Screen)
 	{
+	case ETTScreen::Shop:
+		if (ATTFolk* Folk = ATTFolk::Get(Owner))
+		{
+			for (const TTFolk::Offer& O : Folk->GetOffers())
+			{
+				FTTMenuItem& I = Items.AddDefaulted_GetRef();
+				const FString Why = Folk->Reason(O);
+				I.Label = ATTFolk::NameOf(O);
+				I.Price = FString::Printf(TEXT("$%d"), O.Price);
+				I.bOfUse = Why.IsEmpty();
+				I.About = I.bOfUse ? FString(UTF8_TO_TCHAR(O.About)) : Why;
+				I.Thing = O.What == TTFolk::Ware::Clothes ? O.Which : INDEX_NONE;
+				I.Act = [this, Folk, P, O](int32)
+				{
+					FString Answer;
+					if (Folk->Buy(O, Answer) && O.What == TTFolk::Ware::Clothes)
+					{
+						P->Worn = P->Look;
+						Tried = -2;
+					}
+					Note = Answer;
+				};
+			}
+		}
+		Button(TEXT("LEAVE"), [this](int32) { Back(); });
+		break;
 	case ETTScreen::Photo:
 	{
 		auto Next = [this](int32 Step) { Photo.Pose = TTPhoto::NextPose(Photo.Pose, Step, Photo.View, Story()->IsExplorer(), Story()->IsRoyale()); };
@@ -683,7 +734,18 @@ void FTTMenu::Frame()
 	if (Story() && Story()->HasStarted())
 	{
 		const bool bPhoto = Screen == ETTScreen::Photo || Screen == ETTScreen::Shot;
-		Story()->FrameHero(bPhoto || Screen == ETTScreen::Hero || Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things, ShowsBack(), bPhoto ? &Photo : nullptr);
+		const bool bShop = Screen == ETTScreen::Shop;
+		float From = 0.f;
+		if (bShop)
+		{
+			TryOn();
+			// The counter and the keeper are behind the player.
+			const ATTGameMode* GM = ATTGameMode::Get(Owner);
+			const ATTGuest* Keeper = GM && GM->Folk ? GM->Folk->GetSeller() : nullptr;
+			const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+			From = Keeper && Player ? static_cast<float>((Keeper->GetActorLocation() - Player->GetActorLocation()).Rotation().Yaw) + 149.f : 0.f;
+		}
+		Story()->FrameHero(bPhoto || bShop || Screen == ETTScreen::Hero || Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things, ShowsBack(), bPhoto ? &Photo : nullptr, bShop ? &From : nullptr);
 	}
 }
 
@@ -955,6 +1017,10 @@ void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
 	else if (Screen == ETTScreen::Things && (Key == EKeys::C || Key == EKeys::I || Key == EKeys::Gamepad_Special_Left))
 	{
 		Back(); // the key that opened it
+	}
+	else if (Screen == ETTScreen::Shop && (Key == EKeys::F || Key == EKeys::Gamepad_FaceButton_Top))
+	{
+		Back();
 	}
 	else if (Screen == ETTScreen::Photo && (Key == EKeys::V || Key == EKeys::Gamepad_RightThumbstick))
 	{

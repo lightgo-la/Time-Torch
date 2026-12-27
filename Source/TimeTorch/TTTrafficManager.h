@@ -39,6 +39,8 @@ public:
 	bool CanPlayerSee(const FVector& Location) const;
 
 	/** Spawns the driver pulled out of a car-jacked vehicle; civilians flee, officers engage. */
+	const TArray<TWeakObjectPtr<ATTPedestrian>>& GetPeople() const { return Peds; }
+
 	ATTPedestrian* SpawnEjectedDriver(ATTVehicle* Vehicle, const FVector& ThreatLocation);
 
 	/** Makes every pedestrian within Radius run away from Location. */
@@ -74,6 +76,8 @@ private:
 	bool IsNearPlayerView(const FVector& Location, float Radius) const;
 	FLinearColor RandomPaint();
 	void RandomizeLook(ATTPedestrian* Ped);
+	/** Passers-by so far: decides who comes next (TTFolk::RoleOf). */
+	int32 PassersBy = 0;
 
 	TArray<TWeakObjectPtr<ATTVehicle>> Cars;
 	TArray<TWeakObjectPtr<ATTPedestrian>> Peds;

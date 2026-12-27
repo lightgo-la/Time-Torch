@@ -13,6 +13,7 @@
 #include "TTRoyale.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include <algorithm>
 
 namespace
 {
@@ -86,14 +87,19 @@ void ATTHouses::Begin(ATTCityGenerator* InCity)
 	UE_LOG(LogTimeTorch, Log, TEXT("Houses to enter: %d"), Num());
 }
 
-TTHouse::Room& ATTHouses::RoomOf(int32 House)
+TTHouse::Home& ATTHouses::HomeOf(int32 House)
 {
 	FState& S = States[House];
-	if (!S.Room)
+	if (!S.Home)
 	{
-		S.Room = std::make_unique<TTHouse::Room>(S.H);
+		S.Home = std::make_unique<TTHouse::Home>(S.H);
 	}
-	return *S.Room;
+	return *S.Home;
+}
+
+double ATTHouses::AboveGround(double Z)
+{
+	return Z - ATTCityGenerator::RoomFloor - 96.0;
 }
 
 int32 ATTHouses::At(const FVector& Where, double More) const
@@ -123,7 +129,7 @@ FVector ATTHouses::Way(const FVector& From, const FVector& To)
 	TTLogic::Vec2 Aim = TT::ToVec2(To);
 	if (House != INDEX_NONE)
 	{
-		Aim = RoomOf(House).Next(P, Aim, Its);
+		Aim = HomeOf(House).Next(P, AboveGround(From.Z), Aim, AboveGround(To.Z), Its);
 	}
 	// On the way to another block: round the houses of this one first.
 	if (Mine && Here == INDEX_NONE && Mine != Its)
@@ -168,6 +174,10 @@ void ATTHouses::SlideDoors(float DeltaSeconds)
 				continue;
 			}
 			const FVector Where = It->GetActorLocation();
+			if (AboveGround(Where.Z) > TTHouse::Storey * 0.5)
+			{
+				continue; // upstairs
+			}
 			const APlayerController* PC = *It == Player ? GetWorld()->GetFirstPlayerController() : nullptr;
 			const TTLogic::Vec2 Eye = TT::ToVec2(PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : Where);
 			const int32 Block = BlockAt(Where.X, Where.Y);
@@ -213,7 +223,7 @@ void ATTHouses::SlideDoors(float DeltaSeconds)
 
 void ATTHouses::NoteTaken(FState& S) const
 {
-	for (int32 K = 0; K < TTHouse::Spots; ++K)
+	for (int32 K = 0; K < TTHouse::AllSpots; ++K)
 	{
 		if (S.bPut[K] && !S.Things[K].IsValid())
 		{
@@ -226,7 +236,7 @@ void ATTHouses::NoteTaken(FState& S) const
 void ATTHouses::Empty(FState& S)
 {
 	NoteTaken(S);
-	for (int32 K = 0; K < TTHouse::Spots; ++K)
+	for (int32 K = 0; K < TTHouse::AllSpots; ++K)
 	{
 		if (ATTPickup* Thing = S.Things[K].Get())
 		{
@@ -259,23 +269,30 @@ void ATTHouses::Clear()
 void ATTHouses::Fill(FState& S)
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
-	const bool bAnyTaken = S.bTaken[0] || S.bTaken[1] || S.bTaken[2];
+	const bool bAnyTaken = std::any_of(std::begin(S.bTaken), std::end(S.bTaken), [](bool b) { return b; });
 	if (bAnyTaken && GetWorld()->GetTimeSeconds() - S.Left > TTHouse::RefillSeconds)
 	{
-		S.bTaken[0] = S.bTaken[1] = S.bTaken[2] = false;
+		std::fill(std::begin(S.bTaken), std::end(S.bTaken), false);
 		++S.Round;
 	}
 	S.bFilled = true;
-	const TTHouse::Room& Room = RoomOf(static_cast<int32>(&S - States.data()));
+	const TTHouse::Home& Home = HomeOf(static_cast<int32>(&S - States.data()));
 	const bool bArmed = !GM->Story->IsExplorer(), bRoyale = GM->Royale->IsOn();
-	for (int32 K = 0; K < static_cast<int32>(Room.Lie.size()); ++K)
+	for (int32 K = 0; K < TTHouse::AllSpots; ++K)
 	{
+		const bool bUp = K >= TTHouse::Spots;
+		const std::vector<TTLogic::Vec2>& Lie = bUp ? Home.High.Lie : Home.Low.Lie;
+		const int32 Place = bUp ? K - TTHouse::Spots : K;
+		if (Place >= static_cast<int32>(Lie.size()))
+		{
+			continue;
+		}
 		if (S.bTaken[K])
 		{
 			continue;
 		}
 		const TTHouse::Loot L = TTHouse::LootAt(S.H, K, S.Round, bArmed, bRoyale, GM->Story->GetProfile()->Level);
-		const FVector Where = TT::ToVector(Room.Lie[K], ATTCityGenerator::RoomFloor + 50.0);
+		const FVector Where = TT::ToVector(Lie[Place], ATTCityGenerator::RoomFloor + 50.0 + (bUp ? TTHouse::Storey : 0.0));
 		ATTPickup* Thing = nullptr;
 		switch (L.What)
 		{
@@ -287,6 +304,9 @@ void ATTHouses::Fill(FState& S)
 			break;
 		case TTHouse::Find::Clothes:
 			Thing = ATTPickup::SpawnClothes(GetWorld(), Where, GM->Story->ChooseItem(), 0.f);
+			break;
+		case TTHouse::Find::Cash:
+			Thing = ATTPickup::SpawnPickup(GetWorld(), Where, ETTPickupKind::Cash, L.Gun, L.Amount, 0.f);
 			break;
 		default:
 			break;

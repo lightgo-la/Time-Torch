@@ -469,6 +469,15 @@ else if (surf == 1)
     c = lerp(c, base, smoothstep(109, 108.4, q.z)) * (.88 + .16 * f + .08 * g);
     if (house != 3) c *= 1 - .5 * smoothstep(3, 1.6, abs(q.z - 110)) * nearF;
     c = lerp(c, float3(.10, .09, .08), step(q.z, 14)); rough = .85;
+    if (D2.z > .5)   // upstairs: windows
+    {
+        float al = (frac((abs(n.x) > .5 ? P.y : P.x) / 260) - .5) * 260, night = step(Light, .4); float2 e = float2(72, 62) - abs(float2(al, q.z - 171)); float ed = min(e.x, e.y);
+        if (ed > -7)
+        {
+            float pane = step(0, ed) * step(2, abs(al)); float3 day = lerp(float3(.62, .72, .80), float3(.34, .55, .86), saturate((q.z - 125) / 100)) * (.92 + .16 * f);
+            c = lerp(float3(.60, .59, .56), lerp(day, float3(.03, .04, .09), night), pane); rough = .35; glow = day * pane * .35 * (1 - night);
+        }
+    }
 }
 else if (surf == 2)
 {
@@ -500,7 +509,7 @@ return c * .7;"""
 
 
 def interior():
-    """Ground floors of the houses. Custom data per instance: middle of the room x/y and its floor, half size x/y, surface (0 furniture, 1 wall, 2 floor, 3 ceiling), kind of house, number of the house."""
+    """Ground floors of the houses. Custom data per instance: middle of the room x/y and its floor, half size x/y, surface (0 furniture, 1 wall, 2 floor, 3 ceiling), kind of house, number of the house, floor (0 or 1)."""
     b = Builder('M_Interior')
     zero = unreal.LinearColor(0, 0, 0, 1)
     d = [b.node('PerInstanceCustomData3Vector', data_index=i * 3, const_default_value=zero) for i in range(3)]

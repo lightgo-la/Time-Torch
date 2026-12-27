@@ -16,7 +16,9 @@
  TTPhotoLogic.h   poses, stamp    ──►  TTMenu, TTHUD, TTHumanAnim, TTStoryDirector
  TTStreetLogic.h  signs, posters, ──►  TTCityGenerator, TTHUD                     Scripts/pictures.py
                   icons
- TTHouseLogic.h   ground floors   ──►  TTCityGenerator, TTHouses, TTHumanBase
+ TTHouseLogic.h   both floors     ──►  TTCityGenerator, TTHouses, TTHumanBase
+ TTFolkLogic.h    people, shops,  ──►  TTFolk, TTPedestrian, TTMenu
+                  money
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
                   ranks, lessons,      TTHUD
                   age regions
@@ -25,17 +27,24 @@
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of twelve headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of thirteen headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
 **No maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
 meshes (about 70,000 instances in 37 layers). Rooms behind windows exist only in the shader.
 
-**The ground floors.** `TTHouse` decides from the number of a house where its doors are, what kind of rooms it has, what stands in them and where things lie. The city generator
+**The houses.** `TTHouse` decides from the number of a house where its doors are, what kind of rooms it has, what stands in them and where things lie. The city generator
 builds the walls with holes for the doors; each piece of the front carries the numbers of the whole house, so that `M_Facade` draws it as if it were one box. The rooms have light of
 their own in `M_Interior`, because 202 lit rooms would be too much for the graphics card. `ATTHouses` turns the doors and puts things only into the houses around the player.
 Everybody who walks asks it for the next point of the way (`TTHouse::Room`: a grid of 25 cm with the distance to every door), so police, zombies and rivals come in through the door.
 Cars see every house as one closed box. The browser edition has the same rules in `houses.mjs`, and `Tests/Web/houses.test.mjs` walks to every place in every house.
+
+**Two floors.** The stairs (`TTHouse::Flight`) are a piece of furniture along a wall without a door, and the floor above has an opening of the same size. `TTHouse::Home` joins the grids of both floors:
+who wants to go to somebody upstairs is sent to the foot of the stairs, up, and on. A place in a house is therefore always a point and a height.
+
+**People with a task.** `TTFolk` holds everything that is said and sold: who stands behind which counter, what is on it, what it costs, the clothes and the pace of every character, and where musicians stand.
+`ATTFolk` puts keepers and guests only into the houses around the player, those upstairs only into the house the player is in, plays one voice at a time and hands over what is bought. `folk.mjs` is the port
+for the browser; one number in `Tests/Web/city.json` proves that both editions sell the same things at the same prices.
 
 **Two clocks.** The torch sets the global time dilation to 0.32 and gives the player a time of their own, so they run at 0.8.
 Weapons, reloads and recovery of the player use their own clock (`OwnTime()`), the vault clock uses the world's.

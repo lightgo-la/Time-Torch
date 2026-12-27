@@ -1,4 +1,5 @@
 #include "TTPlayerController.h"
+#include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
 
@@ -204,6 +205,13 @@ bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Params)
 			GM->ShowMessage(TEXT("GET OUT OF THE CAR TO TAKE A PHOTO"), 2.f, FLinearColor(1.f, 0.77f, 0.42f));
 		}
 		return true;
+	}
+	if (Params.Event == IE_Pressed && (Params.Key == EKeys::F || Params.Key == EKeys::Gamepad_FaceButton_Top))
+	{
+		if (ATTFolk* Folk = ATTFolk::Get(this); Folk && Folk->OpenShop())
+		{
+			return true;
+		}
 	}
 	if (Params.Event == IE_Pressed && (Params.Key == EKeys::T || Params.Key == EKeys::Gamepad_DPad_Right))
 	{

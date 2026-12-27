@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "TTCoreLogic.h"
+#include "TTFolkLogic.h"
 #include "TTHumanBase.h"
 #include "TTPedestrian.generated.h"
 
@@ -37,6 +38,16 @@ public:
 
 	ETTPedState GetState() const { return State; }
 
+	/** A jogger, a tourist, a courier...: their clothes and their pace. */
+	void Become(TTFolk::Role InJob, const TTFolk::Dress& Look);
+	TTFolk::Role GetJob() const { return Job; }
+	bool IsWoman() const { return BodyType == 1; }
+	/** Stops and turns to the player. */
+	void TalkTo(float Seconds) { TalkLeft = Seconds; }
+	bool IsTalking() const { return TalkLeft > 0.f; }
+	/** The mouth moves so long. */
+	void Speaks(float Seconds);
+
 protected:
 	virtual void OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled) override;
 
@@ -49,6 +60,10 @@ protected:
 	void TickWalk(float DeltaSeconds);
 	void TickFlee(float DeltaSeconds);
 	void ResumeWalkingNearby();
+	void TickTalk(float DeltaSeconds);
+
+	TTFolk::Role Job = TTFolk::Role::Citizen;
+	float TalkLeft = 0.f;
 
 	ETTPedState State = ETTPedState::Walk;
 	int32 BlockI = 0;
