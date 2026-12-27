@@ -19,6 +19,7 @@
  TTHouseLogic.h   all floors      ──►  TTCityGenerator, TTHouses, TTHumanBase
  TTFolkLogic.h    people, shops,  ──►  TTFolk, TTPedestrian, TTMenu
                   money
+ TTBagLogic.h     goods, room     ──►  TTBag, TTPickup, TTFolk, TTMenu, TTHUD
  TTErrandLogic.h  side jobs       ──►  TTErrands, TTHUD, TTHeistQuest
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
                   ranks, lessons,      TTHUD
@@ -52,6 +53,10 @@ house is a shell of walls and roofs with the windows of the whole house, so nobo
 **People with a task.** `TTFolk` holds everything that is said and sold: who stands behind which counter, what is on it, what it costs, the clothes and the pace of every character, and where musicians stand.
 `ATTFolk` puts keepers and guests only into the houses around the player, those upstairs only on the floors around the player, plays one voice at a time and hands over what is bought. `folk.mjs` is the port
 for the browser; one number in `Tests/Web/city.json` proves that both editions sell the same things at the same prices.
+
+**The bag.** `TTBagLogic` keeps what the player carries in one number, four bits for each of the six goods, and decides in one place what happens to something new (`WhatWith`): who is hurt uses it at once,
+otherwise it goes into the bag, and a full bag leaves it on the ground or, at a counter, uses it when it helps. `FTTBag` is the only class that changes the number: pickups, counters, the key H and the window
+(`ETTScreen::Bag`) all go through it. The one of the city is saved in the profile; a battle royale has its own, empty at the start. `bag.mjs` is the port, and both are tested with the same cases.
 
 **Side jobs.** `TTErrand::Board` decides when somebody needs help, which of the six jobs it is (all six before one comes again) and how long there is; the functions beside it choose the places from the plan of
 the city, so that every parcel can be delivered in time. `ATTErrands` is the only class that knows about them: it borrows its people from `ATTFolk`, the machine in disguise from `ATTHeistQuest`, and the

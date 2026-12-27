@@ -1047,6 +1047,14 @@ bool ATTStoryDirector::PutDown(int32 Item)
 	LastPutOn = -1;
 	ApplyHero();
 	Profile->Save();
+	ATTPickup::SpawnClothes(GetWorld(), PlaceForThing(), C.A, 0.f, true);
+	GM->ShowFound(FString::Printf(TEXT("YOU PUT DOWN: %s"), UTF8_TO_TCHAR(C.Name)), 2.f, FLinearColor(0.93f, 0.72f, 1.f), C.A);
+	return true;
+}
+
+FVector ATTStoryDirector::PlaceForThing()
+{
+	const ATTPlayerCharacter* Player = GameMode()->GetPlayerCharacter();
 	// In front of the feet, or right here when there is a wall.
 	// In the character window it lies beside and behind the player, not between the camera and the player.
 	static const float Fan[2][5] = {{0.f, 35.f, -35.f, 70.f, -70.f}, {110.f, -110.f, 145.f, -145.f, 180.f}};
@@ -1055,9 +1063,7 @@ bool ATTStoryDirector::PutDown(int32 Item)
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPutDown), false, Player);
 	const bool bWall = GetWorld()->LineTraceSingleByChannel(Hit, Here, There + Ahead * 40.f, ECC_Visibility, Params);
-	ATTPickup::SpawnClothes(GetWorld(), (bWall ? Here : There) - FVector(0.f, 0.f, 45.f), C.A, 0.f, true);
-	GM->ShowFound(FString::Printf(TEXT("YOU PUT DOWN: %s"), UTF8_TO_TCHAR(C.Name)), 2.f, FLinearColor(0.93f, 0.72f, 1.f), C.A);
-	return true;
+	return (bWall ? Here : There) - FVector(0.f, 0.f, 45.f);
 }
 
 /** Keeps the streets supplied: the first ones near the player, later ones out of sight. */

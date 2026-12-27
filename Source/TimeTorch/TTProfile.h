@@ -62,6 +62,8 @@ public:
 	UPROPERTY() int32 Money = TTFolk::StartMoney;
 	/** Longer wick and better vest: how many steps of each were bought (TTFolk::StepOf). */
 	UPROPERTY() int32 Upgrades = 0;
+	/** What the player carries: how many of each kind (TTBag::CountOf). */
+	UPROPERTY() int32 Bag = 0;
 	/** What the player wears: a choice for each TTWardrobe::Slot. */
 	UPROPERTY() TArray<uint8> Look;
 	/** What the player really wears while something is only tried on. Never saved itself: Save() uses it. */

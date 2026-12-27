@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "TTBag.h"
 #include "TTGameMode.generated.h"
 
 class APlayerStart;
@@ -79,6 +80,9 @@ public:
 	UPROPERTY(Transient)
 	TObjectPtr<ATTRoyale> Royale;
 
+	/** What the player carries. */
+	FTTBag Bag;
+
 	/** The player's character (also while it sits in a vehicle). */
 	ATTPlayerCharacter* GetPlayerCharacter() const;
 	/** The pawn the player currently controls: the character or a vehicle. */
@@ -87,6 +91,9 @@ public:
 	void ShowMessage(const FString& Text, float Seconds, const FLinearColor& Color = FLinearColor::White);
 	/** The same with a picture above it: a thing by its number, or a weapon by its slot. */
 	void ShowFound(const FString& Text, float Seconds, const FLinearColor& Color, int32 Thing, int32 Weapon = INDEX_NONE);
+	/** The same with something of the bag. */
+	void ShowGood(const FString& Text, float Seconds, const FLinearColor& Color, TTBag::Good Good);
+	int32 GetMessageGood() const { return MessageGood; }
 	int32 GetMessageThing() const { return MessageThing; }
 	int32 GetMessageWeapon() const { return MessageWeapon; }
 	const FString& GetMessage() const { return MessageText; }
@@ -120,7 +127,7 @@ private:
 	TObjectPtr<APlayerStart> StartSpot;
 
 	FString MessageText;
-	int32 MessageThing = INDEX_NONE, MessageWeapon = INDEX_NONE;
+	int32 MessageThing = INDEX_NONE, MessageWeapon = INDEX_NONE, MessageGood = INDEX_NONE;
 	FLinearColor MessageColor = FLinearColor::White;
 	double MessageStart = -100.0;
 	float MessageDuration = 0.f;

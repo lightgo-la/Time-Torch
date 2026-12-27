@@ -56,6 +56,8 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 - **A wardrobe**: face, hair, skin, eight outfits, colours for clothes and weapons. Four outfits and three weapon colours are earned: vaults, ranks and the battle royale open them.
 - **Clothes lie around**: 22 hats, glasses, scarves, bags, vests, gloves and shoes in the streets, in the vaults and on some machines. Walk over one to put it on, press G to put it down again.
 - **A character window**: press C in the street or in the maze. The game waits, the player turns to you, and every item is one click: on, off, or on the ground. What is not found yet can be tried on.
+- **A bag with room for some things**: first-aid kits, sandwiches, painkillers, coffee, vitamins and torch oil from the shops, the houses and the ground go into your bag when you do not need them at once.
+  There is room for three of each kind, and for five with the backpack on. Press I to look at them, use them or put them down, and to choose a weapon; press H to patch yourself up in the middle of a fight. A battle royale begins with an empty bag.
 - **Take a photo**: press V anywhere on foot, also in the maze or with the coin in your hands. A selfie, the whole body or the place around you, seven poses, and a stamp that proves it: vault, level, date and time. Your name is not on it.
 - **Share a result**: after a vault or a battle royale, make a picture of it and open a post on X, Threads or Facebook with the text filled in. The game posts nothing by itself.
 - **Three game modes**: the heist, and two more in the same city, each on all 25 levels.
@@ -79,12 +81,14 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 | Reload, weapon | R, 1-4 or mouse wheel | X, LB / RB |
 | Side quest: yes, no | Y, N | D-pad up, down |
 | Character: clothes and bags | C | View |
+| Your items | I | View, then RB |
+| Use a first-aid kit | H | D-pad up |
 | Put down a clothing item | G | D-pad left |
 | Take a photo | V | Click right stick |
 | Share the last result | T | D-pad right |
 | Menu | Esc or P | Start |
 
-The first vault is a tutorial that teaches one thing at a time. After it come four more parts: THE CITY (houses, stairs, things, people, shops, clothes, photos), WEAPONS, ZOMBIES and BATTLE ROYALE. A step ends when you have really done it, and a pale blue marker shows where. TUTORIAL in the title and pause menus begins any part again; every part pays $50 for the shops once. It can be skipped in the pause menu.
+The first vault is a tutorial that teaches one thing at a time. After it come four more parts: THE CITY (houses, stairs, things, people, shops, your items, clothes, photos), WEAPONS, ZOMBIES and BATTLE ROYALE. A step ends when you have really done it, and a pale blue marker shows where. TUTORIAL in the title and pause menus begins any part again; every part pays $50 for the shops once. It can be skipped in the pause menu.
 
 ## Run it
 

@@ -107,6 +107,7 @@ UTTProfile* UTTProfile::LoadOrCreate()
 	P->Lessons = TTLesson::Checked(bSkip ? TTLesson::Everything : P->Lessons);
 	P->FoundItems &= (1 << TTWardrobe::ItemCount) - 1;
 	P->Upgrades = TTFolk::CheckedUpgrades(P->Upgrades);
+	P->Bag = TTBag::Checked(P->Bag);
 	P->CheckLook();
 	return P;
 }
@@ -120,7 +121,7 @@ void UTTProfile::ForgetPlayer()
 	bExplorer = bZombies = bRoyale = bTutorialDone = false;
 	RoyaleCrowd = TTRoyale::SmallCrowd;
 	Level = TTStory::NormalLevel;
-	VaultsCleared = TotalScore = BestScore = FoundItems = Lessons = Upgrades = 0;
+	VaultsCleared = TotalScore = BestScore = FoundItems = Lessons = Upgrades = Bag = 0;
 	Money = TTFolk::StartMoney;
 	BestSeconds = 0.f;
 	BestRank = 0;

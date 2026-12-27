@@ -166,6 +166,11 @@ namespace
 			for (const FKey& Key : {EKeys::RightMouseButton, EKeys::LeftMouseButton, EKeys::Q, EKeys::A, EKeys::D}) Hold(Key, false);
 			ATTMazeMission* Mission = GM->Mission;
 			const FVector Here = Player()->GetActorLocation();
+			// What was carried along heals first.
+			if (Player()->GetHealth() < 95.f && GM->Bag.Count(TTBag::Good::Kit) > 0)
+			{
+				GM->Bag.Heal();
+			}
 			// Catches breath when hurt, unless a gate is closing.
 			const float Full = Player()->GetMaxHealth() * static_cast<float>(TTStory::LevelFor(Level).Regen);
 			if (Player()->GetHealth() < FMath::Min(90.f, Full - 2.f) && Clock - LastEnemy > 1.0 && Mission->GetGateLeft() < 0.f)
@@ -226,6 +231,7 @@ namespace
 		void Begin()
 		{
 			Release();
+			GM->Story->GetProfile()->Bag = 0;
 			Path.clear();
 			Clock = RunTime = NextTrace = TryBegan = 0.0;
 			LastEnemy = NextClick = NextPath = NextAim = MoveUntil = -1.0;

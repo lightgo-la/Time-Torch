@@ -369,6 +369,7 @@ void ATTRoyale::Begin()
 	const FRotator View(0.f, FMath::Abs(Start.X) > FMath::Abs(Start.Y) ? (Start.X > 0.0 ? 180.f : 0.f) : (Start.Y > 0.0 ? -90.f : 90.f), 0.f);
 	Player->RespawnAt(TT::ToVector(Start, StandingHeight), View.Yaw);
 	Player->ResetWeapons(true);
+	GM->Bag.EmptyForMatch();
 	for (const TTRoyale::Supply& S : Match.Supplies)
 	{
 		Things.Add(ATTPickup::SpawnPickup(GetWorld(), TT::ToVector(S.At, TTLogic::SidewalkHeight + 50.0), S.bHealth ? ETTPickupKind::Health : ETTPickupKind::Ammo, S.Gun, S.Amount, 0.f));

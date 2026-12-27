@@ -22,7 +22,7 @@ h2{font-size:1em;font-weight:700}
 #floor{font-weight:700;color:var(--pale);font-size:calc(18*var(--u));letter-spacing:.04em;white-space:nowrap;margin:0 0 calc(4*var(--u))}
 #purse{font-weight:700;color:var(--good);font-size:calc(22*var(--u));white-space:nowrap;margin:0 0 calc(4*var(--u))}
 #purse small{font-size:calc(16*var(--u));font-weight:400;color:var(--pale);margin-left:.7em}
-#kits{position:absolute;left:calc(100% + 8*var(--u));bottom:0;display:flex;align-items:center;gap:calc(4*var(--u));font-size:calc(17*var(--u));color:var(--pale);white-space:nowrap}#kits[hidden]{display:none}
+#kits{position:absolute;left:calc(100% + 32*var(--u));top:50%;transform:translateY(-20%);display:flex;align-items:center;gap:calc(4*var(--u));font-size:calc(17*var(--u));color:var(--pale);white-space:nowrap}#kits[hidden]{display:none}
 #kits .icon{position:static;--q:calc(28*var(--u));background:url(pic/icons.png) calc(-1*var(--x)*var(--q)) calc(-1*var(--y)*var(--q))/calc(8*var(--q)) calc(8*var(--q)) no-repeat}.touch #kits{left:auto;right:calc(100% + 8*var(--u))}
 #torch b{position:absolute;left:calc(100% + 8*var(--u));top:50%;transform:translateY(-50%);font-size:calc(17*var(--u));color:var(--gold);white-space:nowrap}
 

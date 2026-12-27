@@ -183,14 +183,15 @@ bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Params)
 	}
 	if (Params.Event == IE_Pressed && (Params.Key == EKeys::C || Params.Key == EKeys::I || Params.Key == EKeys::Gamepad_Special_Left))
 	{
+		const bool bBag = Params.Key == EKeys::I;
 		ATTGameMode* GM = ATTGameMode::Get(this);
 		if (GM && GM->Story && GM->Story->CanChange())
 		{
-			Menu.Open(ETTScreen::Things);
+			Menu.Open(bBag ? ETTScreen::Bag : ETTScreen::Things);
 		}
 		else if (GM && GM->Story && GM->Story->HasStarted() && Cast<ATTVehicle>(GetPawn()))
 		{
-			GM->ShowMessage(TEXT("GET OUT OF THE CAR TO CHANGE CLOTHES"), 2.f, FLinearColor(0.93f, 0.72f, 1.f));
+			GM->ShowMessage(bBag ? TEXT("GET OUT OF THE CAR TO OPEN YOUR BAG") : TEXT("GET OUT OF THE CAR TO CHANGE CLOTHES"), 2.f, FLinearColor(0.93f, 0.72f, 1.f));
 		}
 		return true;
 	}
@@ -246,6 +247,14 @@ bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Params)
 			}
 			return true;
 		}
+	}
+	if (Params.Event == IE_Pressed && (Params.Key == EKeys::H || Params.Key == EKeys::Gamepad_DPad_Up)) // up answers a question first, see above
+	{
+		if (ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story && GM->Story->HasStarted())
+		{
+			GM->Bag.Heal();
+		}
+		return true;
 	}
 	if (bIdle && Params.Key == EKeys::LeftMouseButton && Params.Event == IE_Pressed)
 	{

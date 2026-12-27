@@ -607,6 +607,25 @@ def people_props():
     for x, y, z in ((2, 10, 5), (-3, 6, 7), (4, -10, 5)): m.cyl(2.6, 1.4, (x, y, z), gold, METAL, steps=12)
     m.save('SM_Cash')
 
+    # Goods for the bag (TTBagLogic.h).
+    m = Model().cyl(17, 7, (0, 0, -13), (.60, .33, .12), steps=28, top=18).cyl(17.6, 4, (0, 0, -6), (.30, .10, .05), steps=28).cyl(19, 3, (0, 0, -2), (.25, .52, .14), steps=14)
+    m.cyl(18, 1.6, (0, 0, 1), (.95, .62, .10), steps=4).ball(17.6, (0, 0, 2), (.72, .42, .16), scale=(1, 1, .62), steps=12)    # a sandwich in a round roll
+    for x, y in ((0, 0), (8, 3), (-7, 5), (2, -9), (-4, -6), (4, 9)): m.ball(1.1, (x, y, 2 + 10.9 * (1 - (x * x + y * y) / 310) ** .5), (.95, .88, .66), scale=(1, 1.5, .7), steps=3)
+    m.save('SM_Meal')
+    m = Model().cyl(10, 26, (0, 0, -17), (.75, .24, .04), steps=28).cyl(10.3, 14, (0, 0, -12), (.88, .86, .80), steps=28).cyl(10.5, 2.4, (0, 0, -4), (.06, .22, .55), steps=28)
+    m.cyl(8.5, 9, (0, 0, 9), (.86, .87, .90), steps=22)        # painkillers
+    m.save('SM_Pills')
+    m = Model().cyl(7.6, 33, (0, 0, -18), (.88, .86, .80), steps=28, top=10.4).cyl(8.6, 14, (0, 0, -9), (.36, .20, .09), steps=28, top=10.0)
+    m.cyl(11, 2.6, (0, 0, 14), (.05, .30, .19), steps=28).cyl(9.4, 3, (0, 0, 16.4), (.05, .30, .19), steps=28, top=8.8).box((2.6, 1.4, .6), (6.4, 0, 19.5), DARK)
+    m.save('SM_Coffee')                                     # a paper cup
+    m = Model().ball(15, (0, 0, -2), (.95, .42, .04), scale=(1, 1, .94), steps=14).cyl(1.1, 6, (0, 0, 11), (.22, .13, .05), steps=8).ball(6, (0, 6, 15.5), (.14, .45, .10), scale=(.55, 1, .16), steps=6)
+    m.save('SM_Vitamins')                                   # an orange
+    m = Model().cyl(15, 22, (0, 0, -16), (.72, .45, .10), METAL, steps=28).cyl(15.5, 5, (0, 0, -8), (1, .5, .08), LAMP, steps=28).cyl(15, 9, (0, 0, 6), (.72, .45, .10), METAL, steps=28, top=5)
+    m.cyl(4.6, 5, (0, 0, 15), DARK, steps=16).cyl(2.4, 27, (0, 11, 4), (.72, .45, .10), METAL, steps=12, top=1.3, rot=(38, 0, 0))
+    for z in (-10, 3): m.box((2.4, 9, 2.4), (0, -18, z), (.72, .45, .10), METAL)
+    m.box((2.4, 2.4, 15.4), (0, -22, -3.5), (.72, .45, .10), METAL)
+    m.save('SM_Oil')                                        # a can of torch oil
+
     # Things of the side jobs. A page of the lost song, on both sides four lines with a note on each.
     ink = (.04, .04, .05)
     m = Model().box((1.2, 30, 42), (0, 0, 0), (.86, .82, .70))

@@ -177,6 +177,8 @@ public:
 	bool PutDown(int32 Item);
 	/** On foot and awake: only then can something be put on the ground, and the player be seen. */
 	bool CanChange() const;
+	/** Where the player puts something down: in front of the feet, in the character window beside or behind them. */
+	FVector PlaceForThing();
 	/** The character window: puts a choice on, or takes the place empty with 0. */
 	void Wear(int32 Slot, int32 Choice);
 	/** The camera of a page looks at the player. */

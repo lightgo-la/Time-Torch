@@ -799,7 +799,32 @@ FString ATTFolk::Reason(const TTFolk::Offer& Offer) const
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	const ATTPlayerCharacter* Player = GM->GetPlayerCharacter();
-	return Player ? UTF8_TO_TCHAR(TTFolk::Useless(Offer.What, Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth()), GM->Story->GetTorch().Fuel, GM->Wanted ? GM->Wanted->GetWantedLevel() : 0)) : TEXT("");
+	const int32 Good = TTFolk::GoodOf(Offer.What);
+	if (!Player || (Good >= 0 && GM->Bag.Way(static_cast<TTBag::Good>(Good), static_cast<float>(Offer.Amount), true) == TTBag::Take::Keep))
+	{
+		return FString();
+	}
+	const FString Why = UTF8_TO_TCHAR(TTFolk::Useless(Offer.What, Player->GetHealth() / FMath::Max(1.f, Player->GetMaxHealth()), GM->Story->GetTorch().Fuel, GM->Wanted ? GM->Wanted->GetWantedLevel() : 0));
+	return Good >= 0 && !Why.IsEmpty() ? FString::Printf(TEXT("%s And you carry %d already."), *Why, GM->Bag.Count(static_cast<TTBag::Good>(Good))) : Why;
+}
+
+FString ATTFolk::AboutOf(const TTFolk::Offer& Offer) const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const FString About = UTF8_TO_TCHAR(Offer.About);
+	const int32 Good = TTFolk::GoodOf(Offer.What);
+	if (Good < 0)
+	{
+		return About;
+	}
+	const TTBag::Good G = static_cast<TTBag::Good>(Good);
+	return About + (GM->Bag.Way(G, static_cast<float>(Offer.Amount), true) == TTBag::Take::Keep ? FString::Printf(TEXT(" It goes into your bag: you carry %d of %d."), GM->Bag.Count(G), GM->Bag.GetRoom()) : FString(TEXT(" You use it at once.")));
+}
+
+void ATTFolk::Strengthen(float Seconds, bool bTough)
+{
+	double& Until = bTough ? ToughUntil : QuickUntil;
+	Until = FMath::Max(Until, Clock) + Seconds;
 }
 
 bool ATTFolk::Buy(const TTFolk::Offer& Offer, FString& Answer)
@@ -825,27 +850,11 @@ bool ATTFolk::Buy(const TTFolk::Offer& Offer, FString& Answer)
 	case TTFolk::Ware::Clothes:
 		GM->Story->PutOn(Offer.Which);
 		break;
-	case TTFolk::Ware::Coffee:
-	case TTFolk::Ware::Vitamins:
-		QuickUntil = FMath::Max(QuickUntil, Clock) + Offer.Amount;
-		Sound = TEXT("S_Drink");
-		break;
-	case TTFolk::Ware::Pills:
-		ToughUntil = FMath::Max(ToughUntil, Clock) + Offer.Amount;
-		Sound = TEXT("S_Drink");
-		break;
-	case TTFolk::Ware::Meal:
-	case TTFolk::Ware::Kit:
-		Player->Heal(static_cast<float>(Offer.Amount));
-		break;
 	case TTFolk::Ware::Treatment:
 		Player->Heal(Player->GetMaxHealth());
 		break;
 	case TTFolk::Ware::Rounds:
 		Player->GiveAmmo(static_cast<TTWeapons::Weapon>(Offer.Which), Offer.Amount);
-		break;
-	case TTFolk::Ware::Torch:
-		GM->Story->RefillTorch();
 		break;
 	case TTFolk::Ware::Police:
 		if (GM->Wanted)
@@ -857,7 +866,11 @@ bool ATTFolk::Buy(const TTFolk::Offer& Offer, FString& Answer)
 		Profile->Upgrades = TTFolk::Upgraded(Profile->Upgrades, Offer.Which); // the story director puts it into the torch and the vest
 		Sound = TEXT("S_Unlock");
 		break;
+	default:
+		break;
 	}
+	const int32 Good = TTFolk::GoodOf(Offer.What);
+	const TTBag::Take Way = Good >= 0 ? GM->Bag.Take(static_cast<TTBag::Good>(Good), static_cast<float>(Offer.Amount), true) : TTBag::Take::Leave;
 	Profile->Save();
 	if (GM->Effects)
 	{
@@ -868,6 +881,7 @@ bool ATTFolk::Buy(const TTFolk::Offer& Offer, FString& Answer)
 		}
 	}
 	KeeperSpeaks(Seller.Get(), TEXT("Ty"));
-	Answer = NameOf(Offer) + TEXT(": yours.");
+	Answer = NameOf(Offer) + (Way == TTBag::Take::Keep ? FString::Printf(TEXT(": in your bag, %d of %d."), GM->Bag.Count(static_cast<TTBag::Good>(Good)), GM->Bag.GetRoom())
+		: Way == TTBag::Take::Use ? FString(TEXT(": used at once.")) : FString(TEXT(": yours.")));
 	return true;
 }

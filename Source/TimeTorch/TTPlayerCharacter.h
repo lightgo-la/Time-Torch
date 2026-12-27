@@ -53,6 +53,8 @@ public:
 	TTWeapons::Weapon GetCurrentWeapon() const { return CurrentWeapon; }
 	const TTWeapons::Ammo& GetAmmo(TTWeapons::Weapon W) const { return AmmoState[SlotOf(W)]; }
 	bool OwnsWeapon(TTWeapons::Weapon W) const { return bOwned[SlotOf(W)]; }
+	/** Takes another one into the hand. */
+	void SelectWeapon(TTWeapons::Weapon W);
 	bool IsReloading() const { return ReloadEndTime > 0.f; }
 	/** 0..1 while reloading. */
 	float GetReloadFraction() const;
@@ -107,7 +109,6 @@ protected:
 
 	void TryShoot();
 	void StartReload();
-	void SelectWeapon(TTWeapons::Weapon W);
 	void CycleWeapon(int32 Step);
 	static int32 SlotOf(TTWeapons::Weapon W) { return FMath::Clamp(static_cast<int32>(W), 0, TTWeapons::PlayerWeaponCount - 1); }
 	void OnInteract(const FInputActionValue& Value);

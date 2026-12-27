@@ -70,6 +70,7 @@ AActor* ATTGameMode::ChoosePlayerStart_Implementation(AController* Player)
 
 void ATTGameMode::StartPlay()
 {
+	Bag.Init(this);
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	Traffic = GetWorld()->SpawnActor<ATTTrafficManager>(ATTTrafficManager::StaticClass(), FTransform::Identity, Params);
@@ -118,7 +119,7 @@ void ATTGameMode::ShowMessage(const FString& Text, float Seconds, const FLinearC
 {
 	MessageText = Text;
 	MessageColor = Color;
-	MessageThing = MessageWeapon = INDEX_NONE;
+	MessageThing = MessageWeapon = MessageGood = INDEX_NONE;
 	MessageStart = GetWorld()->GetAudioTimeSeconds(); // not slowed down by the torch, but it stops in the menu
 	MessageDuration = FMath::Max(0.1f, Seconds);
 }
@@ -128,6 +129,12 @@ void ATTGameMode::ShowFound(const FString& Text, float Seconds, const FLinearCol
 	ShowMessage(Text, Seconds, Color);
 	MessageThing = Thing;
 	MessageWeapon = Weapon;
+}
+
+void ATTGameMode::ShowGood(const FString& Text, float Seconds, const FLinearColor& Color, TTBag::Good Good)
+{
+	ShowMessage(Text, Seconds, Color);
+	MessageGood = static_cast<int32>(Good);
 }
 
 float ATTGameMode::GetMessageAlpha() const

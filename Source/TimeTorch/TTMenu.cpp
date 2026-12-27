@@ -74,6 +74,11 @@ void FTTMenu::Open(ETTScreen New)
 	{
 		Story()->Note(&TTLesson::Deeds::Dressed);
 	}
+	else if (Screen == ETTScreen::Bag)
+	{
+		Story()->Note(&TTLesson::Deeds::Packed);
+		Sound(TEXT("S_Bag"));
+	}
 	bSure = false;
 	Note.Reset();
 	if (Screen == ETTScreen::Photo)
@@ -87,6 +92,29 @@ void FTTMenu::Open(ETTScreen New)
 		Owner->SetPause(true);
 	}
 	Build();
+}
+
+bool FTTMenu::HasTwoHalves() const
+{
+	return (Screen == ETTScreen::Things || Screen == ETTScreen::Bag) && Story() && Story()->CanChange() && !History.Contains(ETTScreen::Wardrobe);
+}
+
+void FTTMenu::Switch()
+{
+	const TArray<ETTScreen> Before = History;
+	Open(Screen == ETTScreen::Bag ? ETTScreen::Things : ETTScreen::Bag);
+	History = Before; // back leads to where the window was opened
+	Build();
+}
+
+void FTTMenu::Chosen()
+{
+	if (Screen == ETTScreen::Bag)
+	{
+		Note.Reset(); // it was about the last one
+	}
+	Sound(TEXT("S_UIMove"));
+	Frame();
 }
 
 bool FTTMenu::MayTakePhoto() const
@@ -306,7 +334,7 @@ void FTTMenu::Build()
 				I.Label = ATTFolk::NameOf(O);
 				I.Price = FString::Printf(TEXT("$%d"), O.Price);
 				I.bOfUse = Why.IsEmpty();
-				I.About = I.bOfUse ? FString(UTF8_TO_TCHAR(O.About)) : Why;
+				I.About = I.bOfUse ? Folk->AboutOf(O) : Why;
 				I.Thing = O.What == TTFolk::Ware::Clothes ? O.Which : INDEX_NONE;
 				I.Act = [this, Folk, P, O](int32)
 				{
@@ -453,10 +481,67 @@ void FTTMenu::Build()
 				}
 			}
 		});
+		if (HasTwoHalves())
+		{
+			Button(BagLabel(), [this](int32) { Switch(); });
+		}
 		if (!History.Contains(ETTScreen::Wardrobe))
 		{
 			Button(WardrobeLabel(), Go(ETTScreen::Wardrobe));
 		}
+		Button(TEXT("DONE"), [this](int32) { Back(); });
+		break;
+	case ETTScreen::Bag:
+		if (ATTGameMode* GM = ATTGameMode::Get(Owner))
+		{
+			const FTTBag& Bag = GM->Bag;
+			for (int32 K = 0; K < TTBag::Goods; ++K)
+			{
+				const TTBag::Good G = static_cast<TTBag::Good>(K);
+				if (!Bag.IsOffered(G))
+				{
+					continue;
+				}
+				const FString Why = Bag.Reason(G);
+				FTTMenuItem& I = Items.AddDefaulted_GetRef();
+				I.Label = UTF8_TO_TCHAR(TTBag::SpecOf(G).Name);
+				I.Slot = BagRow + (K < TTBag::Healing ? 0 : 1);
+				I.Choice = K;
+				I.bOwned = Bag.Count(G) > 0;
+				I.Price = FString::Printf(TEXT("%d / %d"), Bag.Count(G), FMath::Max(Bag.Count(G), Bag.GetRoom()));
+				I.About = FString(UTF8_TO_TCHAR(TTBag::SpecOf(G).About)) + (Why.IsEmpty() ? FString() : TEXT(" ") + Why);
+				I.bOfUse = Why.IsEmpty();
+				I.Act = [this, GM, G, Name = I.Label](int32)
+				{
+					const FString No = GM->Bag.Reason(G);
+					Note = GM->Bag.Use(G) ? Name + TEXT(": used. ") + UTF8_TO_TCHAR(TTBag::SpecOf(G).About) : No;
+				};
+			}
+			ATTPlayerCharacter* Player = GM->GetPlayerCharacter();
+			for (int32 K = 0; K < TTWeapons::PlayerWeaponCount && Player && !Story()->IsExplorer(); ++K)
+			{
+				const TTWeapons::Weapon Gun = static_cast<TTWeapons::Weapon>(K);
+				const TTWeapons::Ammo& Rounds = Player->GetAmmo(Gun);
+				FTTMenuItem& I = Items.AddDefaulted_GetRef();
+				I.Label = UTF8_TO_TCHAR(TTWeapons::Spec(Gun).Name);
+				I.Slot = BagRow + 2;
+				I.Choice = K;
+				I.bOwned = Player->OwnsWeapon(Gun);
+				I.bWorn = Player->GetCurrentWeapon() == Gun;
+				I.Price = !I.bOwned ? FString(TEXT("not found")) : Rounds.Reserve < 0 ? FString::Printf(TEXT("%d / unlimited"), Rounds.Mag) : FString::Printf(TEXT("%d / %d"), Rounds.Mag, Rounds.Reserve);
+				I.About = !I.bOwned ? TEXT("Not found yet.") : I.bWorn ? TEXT("In your hand.") : FString();
+				I.bOfUse = I.bOwned;
+				I.Act = [this, Player, Gun, bOwned = I.bOwned, Name = I.Label](int32)
+				{
+					if (bOwned)
+					{
+						Player->SelectWeapon(Gun);
+					}
+					Note = bOwned ? Name + TEXT(": in your hand.") : TEXT("Not found yet.");
+				};
+			}
+		}
+		Button(TEXT("CLOTHES"), [this](int32) { Switch(); });
 		Button(TEXT("DONE"), [this](int32) { Back(); });
 		break;
 	case ETTScreen::Wardrobe:
@@ -550,6 +635,7 @@ void FTTMenu::Build()
 		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
 		if (Story()->CanChange())
 		{
+			Button(BagLabel(), Go(ETTScreen::Bag));
 			Button(ThingsLabel(), Go(ETTScreen::Things));
 		}
 		Button(TEXT("HOW TO PLAY"), Go(ETTScreen::Controls));
@@ -720,8 +806,7 @@ void FTTMenu::Move(int32 Step)
 		const int32 Next = (Row + Step + Rows.Num()) % Rows.Num(), End = Next + 1 < Rows.Num() ? Rows[Next + 1] : Items.Num();
 		Selected = FMath::Min(Rows[Next] + FMath::Max(0, Selected - Rows[Row]), End - 1);
 		bPointerUsed = false;
-		Sound(TEXT("S_UIMove"));
-		Frame();
+		Chosen();
 		if (Screen == ETTScreen::Hero)
 		{
 			Build(); // the name shows where the next letter goes
@@ -736,17 +821,27 @@ void FTTMenu::MoveAside(int32 Step)
 	while (First + Count < Items.Num() && Items[First + Count].Slot == Items[Selected].Slot) ++Count;
 	Selected = First + (Selected - First + Step + Count) % Count;
 	bPointerUsed = false;
-	Sound(TEXT("S_UIMove"));
-	Frame();
+	Chosen();
 }
 
 void FTTMenu::LayDown()
 {
-	if (Screen != ETTScreen::Things || !Items.IsValidIndex(Selected) || !Items[Selected].IsTile())
+	if ((Screen != ETTScreen::Things && Screen != ETTScreen::Bag) || !Items.IsValidIndex(Selected) || !Items[Selected].IsTile())
 	{
 		return;
 	}
 	const FTTMenuItem I = Items[Selected];
+	if (Screen == ETTScreen::Bag)
+	{
+		ATTGameMode* GM = ATTGameMode::Get(Owner);
+		if (I.Slot < BagRow + 2 && GM)
+		{
+			Note = GM->Bag.PutDown(static_cast<TTBag::Good>(I.Choice)) ? TEXT("Put down: ") + I.Label + TEXT(". Walk over it to take it again.") : FString(TEXT("You have none."));
+			Sound(TEXT("S_UIPick"));
+			Build();
+		}
+		return;
+	}
 	if (!I.bOwned)
 	{
 		Note = TEXT("You do not have this yet.");
@@ -783,7 +878,7 @@ void FTTMenu::Frame()
 			const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
 			From = Keeper && Player ? static_cast<float>((Keeper->GetActorLocation() - Player->GetActorLocation()).Rotation().Yaw) + 149.f : 0.f;
 		}
-		Story()->FrameHero(bPhoto || bShop || Screen == ETTScreen::Hero || Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things, ShowsBack(), bPhoto ? &Photo : nullptr, bShop ? &From : nullptr);
+		Story()->FrameHero(bPhoto || bShop || Screen == ETTScreen::Hero || Screen == ETTScreen::Wardrobe || Screen == ETTScreen::Things || Screen == ETTScreen::Bag, ShowsBack(), bPhoto ? &Photo : nullptr, bShop ? &From : nullptr);
 	}
 }
 
@@ -972,8 +1067,7 @@ void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
 				if (K != Selected && Items[K].Rect.bIsValid && Items[K].Rect.IsInside(Pointer))
 				{
 					Selected = K;
-					Sound(TEXT("S_UIMove"));
-					Frame();
+					Chosen();
 				}
 			}
 		}
@@ -1037,6 +1131,10 @@ void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
 		{
 			Act(Key == EKeys::Gamepad_LeftShoulder ? -10 : 10);
 		}
+		else if (HasTwoHalves() && Event == IE_Pressed)
+		{
+			Switch();
+		}
 	}
 	else if (Event == IE_Repeat)
 	{
@@ -1056,13 +1154,20 @@ void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
 			Act(I->bAdjustable ? (Pointer.X < Middle ? -1 : 1) : 0);
 		}
 	}
-	else if (Screen == ETTScreen::Things && (Key == EKeys::G || Key == EKeys::Gamepad_FaceButton_Left))
+	else if ((Screen == ETTScreen::Things || Screen == ETTScreen::Bag) && (Key == EKeys::G || Key == EKeys::Gamepad_FaceButton_Left))
 	{
 		LayDown();
 	}
-	else if (Screen == ETTScreen::Things && (Key == EKeys::C || Key == EKeys::I || Key == EKeys::Gamepad_Special_Left))
+	else if ((Screen == ETTScreen::Things || Screen == ETTScreen::Bag) && (Key == EKeys::C || Key == EKeys::I || Key == EKeys::Gamepad_Special_Left))
 	{
-		Back(); // the key that opened it
+		if (HasTwoHalves() && Key == (Screen == ETTScreen::Bag ? EKeys::C : EKeys::I))
+		{
+			Switch(); // the key of the other half
+		}
+		else
+		{
+			Back(); // the key that opened it
+		}
 	}
 	else if (Screen == ETTScreen::Shop && (Key == EKeys::F || Key == EKeys::Gamepad_FaceButton_Top))
 	{

@@ -80,6 +80,10 @@ private:
 	/** The chosen game mode as a picture beside the menu, whose right edge is Left. */
 	void DrawMode(const UTTProfile& Profile, float Left);
 	float DrawTiles(FTTMenu& Menu, float X, float Y, float W, float Bottom);
+	/** The items: larger tiles, with how many there are. */
+	float DrawBag(FTTMenu& Menu, float X, float Y, float W, float Bottom);
+	/** The ground of a tile; it is remembered for the mouse. */
+	void DrawTile(FTTMenuItem& I, float X, float Y, float W, float H, bool bSel);
 
 	// Drawing
 	FSlateFontInfo FontFor(float Size, bool bBold) const;
