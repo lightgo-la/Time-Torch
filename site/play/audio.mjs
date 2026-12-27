@@ -3,18 +3,20 @@
 
 const FILES = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Reload', 'S_Pickup', 'S_SendHome', 'S_Skid', 'S_Crash', 'S_Step', 'S_Lesson', 'S_Win', 'S_TorchOn', 'S_TorchOff',
   'S_Rewind', 'S_Token', 'S_Unlock', 'S_BotAlert', 'S_BotDown', 'S_Engine', 'S_Siren', 'A_City', 'M_City', 'M_Vault', 'M_Chase', 'M_Escape',
-  'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault', 'S_Claw', 'S_Cash', 'S_Coins', 'S_Bell', 'S_Drink', 'M_Still'];
+  'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault', 'S_Claw', 'S_Cash', 'S_Coins', 'S_Bell', 'S_Drink', 'S_Beep', 'S_Paper', 'M_Still'];
 /** More takes of what is heard most often. */
 const TAKES = {S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3, S_Horn: 2};
 for (const [name, count] of Object.entries(TAKES)) for (let k = 2; k <= count; ++k) FILES.push(name + k);
 /** The three pieces of the vault have one tempo and one length and play together: a change is only a change of volume. Name: loudness. */
 const TOGETHER = {vault: ['M_Vault', 0.34], chase: ['M_Chase', 0.52], escape: ['M_Escape', 0.52]};
-const PLACES = ['M_Shop', 'M_Cafe', 'M_Store', 'M_Lobby', 'M_Royale'];
+/** The lost song: with every page one more instrument. The four recordings play together, and one of them is heard. */
+const SONG = ['M_Song1', 'M_Song2', 'M_Song3', 'M_Song4'];
+const PLACES = ['M_Shop', 'M_Cafe', 'M_Store', 'M_Lobby', 'M_Royale', ...SONG];
 const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle'];
 /** Event: recording, loudness, distance at which it has half of it (0: always at the ear). */
 const RECORDED = {down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
   pickup: ['S_Pickup', 0.5, 0], lesson: ['S_Lesson', 0.4, 0], learned: ['S_Unlock', 0.6, 0], token: ['S_Token', 0.5, 0], unlocked: ['S_Unlock', 0.6, 0], coin: ['S_Unlock', 0.7, 0], secured: ['S_Win', 0.7, 0],
-  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], horn: ['S_Horn', 0.6, 14], cash: ['S_Cash', 0.5, 0], coins: ['S_Coins', 0.5, 0], bell: ['S_Bell', 0.35, 0], drink: ['S_Drink', 0.5, 0], click: ['S_UIPick', 0.35, 0]};
+  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], horn: ['S_Horn', 0.6, 14], cash: ['S_Cash', 0.5, 0], coins: ['S_Coins', 0.5, 0], bell: ['S_Bell', 0.35, 0], beep: ['S_Beep', 0.8, 1e4], paper: ['S_Paper', 0.6, 0], errand: ['S_Lesson', 0.35, 0], errandWon: ['S_Win', 0.45, 0], drink: ['S_Drink', 0.5, 0], click: ['S_UIPick', 0.35, 0]};
 /** Calls in the world: number of lines, seconds until the next one of the group. */
 const CALLS = {B_Seen: [4, 6], B_Lost: [2, 12], B_Down: [2, 15], P_Halt: [10, 9], C_Fear: [16, 7], Z_Moan: [4, 3], Z_Seen: [3, 4], Z_Down: [2, 2]};
 for (const [group, [count]] of Object.entries(CALLS)) for (let k = 1; k <= count; ++k) { FILES.push(group + k); if (group.startsWith('B_')) FILES.push('BM' + group.slice(1) + k); }
@@ -71,20 +73,42 @@ export class Sound {
     this.nextCall = c.currentTime + buffer.duration + 0.4;
   }
   /** A musician in the street, or null: heard from where they stand. */
-  busker(at, ear) {
+  busker(at, ear, song = 'M_Busker') {
     const c = this.context;
     if (!c || c.state !== 'running' || (!at && !this.guitar)) return;
-    if (at) this.want('M_Busker');
-    if (!this.guitar && this.files.has('M_Busker')) {
+    if (at) this.want(song);
+    if (this.guitar && this.guitar.song !== song && this.files.has(song)) { this.guitar.loop.gain.setTargetAtTime(0, c.currentTime, 0.5); this.guitar = null; }
+    if (!this.guitar && this.files.has(song)) {
       const way = c.createStereoPanner ? c.createStereoPanner() : c.createGain();
       way.connect(this.soft);
-      this.guitar = {way, loop: this.loop('M_Busker', way)};
+      this.guitar = {way, song, loop: this.alone(song, way)};
     }
     if (!this.guitar) return;
     const dx = at ? at.x - ear.x : 0, dy = at ? at.y - ear.y : 0, d = Math.hypot(dx, dy);
     this.guitar.loop.gain.setTargetAtTime(at ? 0.55 * Math.max(0, 1 / (1 + (d / 9) ** 2) - 0.03) : 0, c.currentTime, 0.15);
     this.guitar.loop.rate.setTargetAtTime(1 - 0.38 * this.glow, c.currentTime, 0.1);
     if (at && this.guitar.way.pan) this.guitar.way.pan.setTargetAtTime(d > 1 ? Math.max(-0.8, Math.min(0.8, (-dx * Math.sin(ear.yaw) + dy * Math.cos(ear.yaw)) / d)) : 0, c.currentTime, 0.1);
+  }
+  /** A recording that goes on beside the one of the same name in the music. */
+  alone(name, to) {
+    const c = this.context, s = c.createBufferSource(), g = c.createGain();
+    s.buffer = this.files.get(name);
+    s.loop = true;
+    g.gain.value = 0;
+    s.connect(g).connect(to);
+    s.start();
+    this.loops.set(name + ' alone', {gain: g.gain, rate: s.playbackRate});
+    return this.loops.get(name + ' alone');
+  }
+  /** The bomb of a side job that can be heard, or null; far: metres. */
+  ticking(at, ear, high) {
+    const c = this.context;
+    if (!c || c.state !== 'running' || (!at && !this.loops.has('S_Ticking'))) return;
+    this.want('S_Ticking');
+    const l = this.loop('S_Ticking', this.soft), d = at ? Math.hypot(at.x - ear.x, at.y - ear.y, 3 * high) : 1e9;
+    if (!l) return;
+    l.gain.setTargetAtTime(0.8 / (1 + (d / 7) ** 2), c.currentTime, 0.1);
+    l.rate.setTargetAtTime(1 - 0.5 * this.glow, c.currentTime, 0.1);
   }
   /** The curtain of a camera opens and closes. */
   shutter() {
@@ -351,9 +375,9 @@ export class Sound {
     if (calm && pieces.every(([name]) => this.files.has(name))) {
       const start = c.currentTime + 0.05, quick = track === 'chase' || track === 'escape';
       const set = (l, v) => { l.gain.setTargetAtTime(v, c.currentTime, quick ? 0.25 : 0.8); l.rate.setTargetAtTime((hurry ? 1.08 : 1) * (1 - 0.38 * glow), c.currentTime, 0.1); };
-      if (place) this.want(place);
-      const here = track === 'city' && place && this.loop(place, this.music);
-      for (const name of PLACES) { const l = this.loops.get(name); if (l) set(l, here && name === place ? 0.36 : 0); }
+      if (SONG.includes(place)) { for (const name of SONG) this.want(name); if (SONG.every(name => this.files.has(name))) for (const name of SONG) this.loop(name, this.music, start); } else if (place) this.want(place);
+      const here = track === 'city' && place && (!SONG.includes(place) || this.loops.has(place)) && this.loop(place, this.music);
+      for (const name of PLACES) { const l = this.loops.get(name); if (l) set(l, here && name === place ? name.startsWith('M_Song') ? 0.5 : 0.36 : 0); }
       if (place === 'M_Cafe') this.want('A_Cafe');
       const guests = place === 'M_Cafe' && this.files.has('A_Cafe') ? this.loop('A_Cafe', this.soft) : this.loops.get('A_Cafe');
       if (guests) guests.gain.setTargetAtTime(place === 'M_Cafe' ? 0.4 : 0, c.currentTime, 0.5);

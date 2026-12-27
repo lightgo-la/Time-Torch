@@ -8,7 +8,8 @@ import {Heist} from './heist.mjs';
 import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
 import {Clothes} from './clothes.mjs';
-import {Folk, forVault} from './folk.mjs';
+import {Folk, VEST, VEST_HEALTH, burnScale, checkedUpgrades, forVault, stepOf, upgraded} from './folk.mjs';
+import {Errands} from './errands.mjs';
 import {Indoors} from './indoors.mjs';
 import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
 import {FOLK, ROYALE} from './data.mjs';
@@ -43,7 +44,7 @@ class Machine {
 }
 
 export class Game {
-  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0, found = [], money = FOLK.start, lessons} = {}) {
+  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0, found = [], money = FOLK.start, lessons, upgrades = 0} = {}) {
     const [x, y] = place === 'city' ? START : [-14, 0];
     Object.assign(this, {level, vault, explorer, zombies: zombies && !explorer && !rivals, rivals: explorer ? 0 : rivals, royale: null, lesson, seed: seed >>> 0 || 1});
     this.time = 0;      // of the world: slow in torch light
@@ -77,8 +78,21 @@ export class Game {
     this.traffic = new Traffic(this);
     this.learn = new Learning(this, lessons);
     if (lesson >= LESSONS.length) this.taught();
+    this.errands = new Errands(this);
+    this.upgrades = checkedUpgrades(upgrades);
+    this.equip();
     this.camera(1);
   }
+  /** What was bought for good. In a battle royale everybody is equal. */
+  equip() {
+    const p = this.player, whole = p.health >= p.maxHealth;
+    this.torch.burnScale = burnScale(this.upgrades);
+    p.maxHealth = PLAYER_HEALTH + (this.rivals ? 0 : VEST_HEALTH * stepOf(this.upgrades, VEST));
+    if (whole) p.health = p.maxHealth;
+  }
+  upgrade(which) { this.upgrades = upgraded(this.upgrades, which); this.equip(); this.tell('upgrades', {upgrades: this.upgrades}); }
+  /** Yes or no to the question on the screen. */
+  answer(yes) { if (this.heist.offered) this.heist.answer(yes); else this.errands.answer(yes); }
   /** Nobody else is in the city: no traffic, no people, no police. */
   get empty() { return this.zombies || this.rivals > 0; }
   tell(type, more) { this.events.push({type, ...more}); }
@@ -165,6 +179,7 @@ export class Game {
   /** From the menu: the other game mode, or explorer mode. The vault starts again. */
   setMode(explorer, zombies) {
     if (this.player.car) this.traffic.leave();
+    this.errands.stop();
     this.heist.stop();
     this.explorer = explorer;
     this.zombies = zombies && !explorer;
@@ -242,6 +257,7 @@ export class Game {
     if (playing && p.car) this.drive(own, input); else if (playing) this.movePlayer(own, input); else p.speed = 0;
     this.traffic.update(world);
     this.heist.update(world);
+    this.errands.update(world, own);
     this.streets.update(world);
     if (this.royale) this.royale.update(world);
     if (this.zombies && (this.moan = (this.moan ?? 3) - world) <= 0) {

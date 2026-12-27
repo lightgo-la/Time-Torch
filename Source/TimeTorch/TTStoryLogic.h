@@ -24,6 +24,8 @@ namespace TTStory
 		bool bSpent = false;
 		/** Set by the level: more than 1 = slower refill. */
 		double RefillScale = 1.0;
+		/** Less than 1 with a longer wick: the full torch burns longer. */
+		double BurnScale = 1.0;
 
 		/** Returns true when the torch was lit or went out in this step. */
 		bool Update(double RealSeconds, bool bWanted)
@@ -31,7 +33,7 @@ namespace TTStory
 			const bool bWas = bLit;
 			if (!bWanted) bSpent = false;
 			bLit = bWanted && !bSpent && (bLit ? Fuel > 0.0 : Fuel >= MinFuelToLight);
-			Fuel += bLit ? -RealSeconds / BurnSeconds : RealSeconds / (RefillSeconds * RefillScale);
+			Fuel += bLit ? -RealSeconds * BurnScale / BurnSeconds : RealSeconds / (RefillSeconds * RefillScale);
 			if (Fuel <= 0.0 && bLit)
 			{
 				bLit = false;

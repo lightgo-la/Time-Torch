@@ -240,3 +240,29 @@ export const PHOTO = {turns: 24, views: ["SELFIE", "WHOLE BODY", "WITH THE PLACE
 ]};
 // The side quest (TTQuestLogic.h): seconds and metres
 export const HEIST = {first: 8, firstMore: 22, gap: 45, gapMore: 105, soon: 0.5, soonMore: 4, chance: 3, offer: 15, limit: 120, near: 60, far: 130, fight: 45, excuse: 70, accuracy: 0.15, weight: 0.6, officers: 2};
+// The side jobs (TTErrandLogic.h): seconds, metres and shares
+export const ERRAND = {ask: 20, askReach: 6, hand: 1.7, high: 5, photo: 300, signal: 210, bars: 6, disguise: 240, penalty: 30, unmask: 75, still: 1.5, score: 300,
+  jobs: [
+    {voice: "E_Parcel", name: "URGENT DELIVERY", question: "Carry the parcel up in time?", role: 5, woman: true, pay: 110,
+      ask: "You look fast. My bike is broken, and this parcel is late. House and floor are on the label. Can you run it up?",
+      ty: "Delivered? You are a lifesaver. Here, the whole fee is yours.", no: "Too late. They sent it back. Well, we tried."},
+    {voice: "E_Photo", name: "TWO PICTURES", question: "Take two pictures?", role: 2, woman: false, pay: 110,
+      ask: "My camera is full, and my sister will not believe me. Could you take two pictures for me?",
+      ty: "Oh, these are wonderful. She will be so jealous. Thank you!", no: "My bus is leaving. Never mind, I will describe it to her."},
+    {voice: "E_Signal", name: "HIDDEN TRANSMITTER", question: "Find the transmitter?", role: 3, woman: true, pay: 130,
+      ask: "My radio howls like a wolf. Somebody hid a transmitter in one of these houses. Just follow the beeping. Can you find it?",
+      ty: "Silence. Beautiful silence. Here, this is for you.", no: "It stopped, and now it howls somewhere else. Thanks for trying."},
+    {voice: "E_Disguise", name: "MACHINE IN DISGUISE", question: "Find the machine?", role: 4, woman: true, pay: 160,
+      ask: "That was no person, dear. It smiled, but it ticked. A machine, dressed like one of us. Three people saw it. Will you ask them?",
+      ty: "I knew it. My eyes are old, but my ears are not. Thank you, dear.", no: "It is gone. It will change its clothes now, and we start again."},
+    {voice: "E_Bombs", name: "CLOCK BOMBS", question: "Stop the clock bombs?", role: 6, woman: false, pay: 170,
+      ask: "Do you hear the ticking? Clock bombs, four of them. When one goes off, the whole street stands still. Can you stop them?",
+      ty: "The ticking is gone. My heart is still going. Thank you!", no: "Everything stood still for a moment. What day is it?"},
+    {voice: "E_Score", name: "THE LOST SONG", question: "Find the three pages?", role: 7, woman: false, pay: 150,
+      ask: "The wind took my song! Three pages, through three open windows. I only remember the guitar part. Will you help me?",
+      ty: "That is it! That is the whole song. Stay and listen, this one is yours.", no: "Never mind. I will play the part I remember."},
+  ],
+  clues: [[{text: "It wore red. A bright red top.", short: "RED TOP", color: [0.6200000047683716, 0.019999999552965164, 0.019999999552965164], shape: ""}, {text: "Blue. The top was blue, I am sure.", short: "BLUE TOP", color: [0.019999999552965164, 0.10000000149011612, 0.6200000047683716], shape: ""}, {text: "Yellow, like a taxi.", short: "YELLOW TOP", color: [0.800000011920929, 0.5, 0.009999999776482582], shape: ""}, {text: "Green. Green like a park bench.", short: "GREEN TOP", color: [0.019999999552965164, 0.3400000035762787, 0.05999999865889549], shape: ""}],
+    [{text: "It had headphones on, but no music came out.", short: "HEADPHONES", color: [0.6200000047683716, 0.6000000238418579, 0.5600000023841858], shape: "Headphones"}, {text: "It wore a woolly hat. In this weather!", short: "WOOLLY HAT", color: [0.44999998807907104, 0.10000000149011612, 0.30000001192092896], shape: "Beanie"}, {text: "Sunglasses. You could not see the eyes.", short: "SUNGLASSES", color: [0.019999999552965164, 0.019999999552965164, 0.02199999988079071], shape: "Shades"}],
+    [{text: "There was a backpack, and it was humming.", short: "BACKPACK", color: [0.25, 0.14000000059604645, 0.05000000074505806], shape: "Backpack"}, {text: "It had a scarf around the neck, very neat.", short: "SCARF", color: [0.6000000238418579, 0.550000011920929, 0.44999998807907104], shape: "Scarf"}]],
+  wrong: ["Excuse me? I am as human as you are.", "Me? A machine? I have a dentist!"], found: "Disguise rejected. Engage.", handed: "Finally, my parcel! And you are not even out of breath."};

@@ -2,6 +2,7 @@
 
     python Scripts/sounds.py            # lists what is missing, calls nothing
     python Scripts/sounds.py --go       # makes what is missing; delete a file in Sounds/raw to have it made again
+    python Scripts/sounds.py --song --go  # the lost song and its instruments, which the lines above leave out
     python Scripts/sounds.py --cut      # only cuts the raw recordings again (free)
 
 Key: like Scripts/voices.py. Needs ffmpeg. Sounds/raw holds the answers of ElevenLabs (ignored by git), Sounds/*.wav goes into
@@ -10,6 +11,7 @@ the Windows game, site/play/sound/*.mp3 into the browser edition. The game never
 import argparse
 import array
 import concurrent.futures
+import io
 import json
 import math
 import os
@@ -17,6 +19,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+import zipfile
 
 from voices import EMBER, MAN, ROOT, api_key
 
@@ -64,6 +67,9 @@ EFFECTS = {
     'S_Coins': (.8, .6, .55, False, 'A few coins and folded banknotes are picked up quickly from a table, light metal jingle, close, starts at once'),
     'S_Bell': (1.4, 1.2, .45, False, 'Small brass bell above a shop door rings once lightly as the door opens, close, clean, no voices'),
     'S_Drink': (1.4, 1.2, .55, False, 'Somebody takes one quick sip of hot coffee and puts the paper cup down with a soft tap, close, no voice'),
+    'S_Beep': (.6, .16, .6, False, 'One single short clear radio beep of a hidden transmitter, electronic, 900 hertz, dry, starts at once, then silence'),
+    'S_Ticking': (4.0, 0, .6, True, 'Loud ticking of a big brass alarm clock with a low electric hum below it, close, even, two ticks per second, no bell, no voices'),
+    'S_Paper': (1.0, .8, .6, False, 'A sheet of paper is picked up from a wooden floor and rustles, close, clean, starts at once, no voices'),
     'A_Cafe': (20.0, 0, .35, True, 'Inside a small quiet coffee shop: soft murmur of a few guests far away, cups and spoons now and then, a gentle espresso machine, no music, no clear words'),
     'A_Vault': (20.0, 0, .4, True, 'Inside a huge concrete maze: low airy room tone, faint distant ventilation, very soft electric hum, no voices, no music, no footsteps'),
     'A_City': (20.0, 0, .5, True, 'Calm city ambience by day: distant traffic, light wind, a few birds, no voices, no horns, no music'),
@@ -105,6 +111,14 @@ MUSIC = {
     'M_Busker': (60000, .6, 'Instrumental solo of a street musician: one acoustic steel-string guitar, fingerpicked folk with a steady thumb bass, 100 bpm, G major. '
                  'Sunny, open, a little wistful, nothing but the guitar. Even level from the first to the last bar, no intro, no ending, made to loop.'),
 }
+# The lost song of the street musician: ordered as one piece, taken apart by the stem separation, and put together again in four steps.
+# M_Song1 is the guitar alone; with every page that is found one more instrument plays. All four have the same length and the same beat.
+SONG = (60000, .62, 'Instrumental upbeat folk rock song of a street band of four, 100 bpm, G major. A loud full drum kit with snare on two and four and a tambourine '
+        'drives it from the first bar to the last. A bright violin plays the tune in front, loud and clear, all the time. One acoustic steel-string guitar strums '
+        'and picks the chords, a round electric bass plays with the drums. All four are equally loud. Happy and hopeful. Even level from the first '
+        'to the last bar, no intro, no break, no ending, made to loop.')
+SONG_BAR, SONG_START, SONG_BARS = 2.4, 4, 16 # seconds of a bar (measured: 100.0 bpm), the first bar of the loop and how many it has
+LAYERS = (('guitar', 1.3), ('bass', .8), ('drums', .7), ('other', 2.4)) # stem and how loud it is in the mix; 'other' is the violin
 # These play at the same time and only their volumes change, so they get the same tempo and the same length, bar on bar.
 # Name: beats per minute of the raw recording (measured; measure again after making it again).
 TOGETHER, TEMPO, BARS = {'M_Vault': 115, 'M_Chase': 116, 'M_Escape': 115}, 115, 32
@@ -179,6 +193,34 @@ FOLK = {
     'N_OfficeM': (DANIEL, '[businesslike] Time is money, my friend.', '[businesslike] The bank says the vault is safe. We shall see.', '[into the phone] One coin? Worth how much?'),
     'N_BuskerM': (CALLUM, '[friendly] Any requests? I know four songs.', '[friendly] Thanks for listening. Stay as long as you like.', '[grateful] Much obliged! This one is for you.'),
 }
+# The side jobs (TTErrandLogic.h): who asks for help, says thank you or is sorry, and who is met on the way.
+SPEECH.update({name: (voice, PERSON, text) for name, voice, text in (
+    ('E_ParcelAsk', RIVER, '[hurried, friendly] You look fast. My bike is broken, and this parcel is late. House and floor are on the label. Can you run it up?'),
+    ('E_ParcelTy', RIVER, '[relieved, happy] Delivered? You are a lifesaver. Here, the whole fee is yours.'),
+    ('E_ParcelNo', RIVER, '[disappointed] Too late. They sent it back. Well, we tried.'),
+    ('E_Handed', DANIEL, '[pleased, dry] Finally, my parcel! And you are not even out of breath.'),
+    ('E_PhotoAsk', ROGER, '[friendly, eager] My camera is full, and my sister will not believe me. Could you take two pictures for me?'),
+    ('E_PhotoTy', ROGER, '[delighted] Oh, these are wonderful. She will be so jealous. Thank you!'),
+    ('E_PhotoNo', ROGER, '[resigned] My bus is leaving. Never mind, I will describe it to her.'),
+    ('E_SignalAsk', LAUREN, '[annoyed, friendly] My radio howls like a wolf. Somebody hid a transmitter in one of these houses. Just follow the beeping. Can you find it?'),
+    ('E_SignalTy', LAUREN, '[relieved] Silence. Beautiful silence. Here, this is for you.'),
+    ('E_SignalNo', LAUREN, '[tired] It stopped, and now it howls somewhere else. Thanks for trying.'),
+    ('E_DisguiseAsk', MATILDA, '[elderly woman, frail, whispering] That was no person, dear. It smiled, but it ticked. A machine, dressed like one of us. Three people saw it. Will you ask them?'),
+    ('E_DisguiseTy', MATILDA, '[elderly woman, frail, pleased] I knew it. My eyes are old, but my ears are not. Thank you, dear.'),
+    ('E_DisguiseNo', MATILDA, '[elderly woman, frail, sad] It is gone. It will change its clothes now, and we start again.'),
+    ('E_BombsAsk', DANIEL, '[nervous] Do you hear the ticking? Clock bombs, four of them. When one goes off, the whole street stands still. Can you stop them?'),
+    ('E_BombsTy', DANIEL, '[relieved] The ticking is gone. My heart is still going. Thank you!'),
+    ('E_BombsNo', DANIEL, '[dazed] Everything stood still for a moment. What day is it?'),
+    ('E_ScoreAsk', CALLUM, '[wistful, friendly] The wind took my song! Three pages, through three open windows. I only remember the guitar part. Will you help me?'),
+    ('E_ScoreTy', CALLUM, '[overjoyed] That is it! That is the whole song. Stay and listen, this one is yours.'),
+    ('E_ScoreNo', CALLUM, '[gentle] Never mind. I will play the part I remember.'),
+    ('E_Top1', JESSICA, '[excited] It wore red. A bright red top.'), ('E_Top2', JESSICA, '[sure] Blue. The top was blue, I am sure.'),
+    ('E_Top3', JESSICA, '[excited] Yellow, like a taxi.'), ('E_Top4', JESSICA, '[thoughtful] Green. Green like a park bench.'),
+    ('E_Hat1', ERIC, '[puzzled] It had headphones on, but no music came out.'), ('E_Hat2', ERIC, '[amused] It wore a woolly hat. In this weather!'),
+    ('E_Hat3', ERIC, '[uneasy] Sunglasses. You could not see the eyes.'),
+    ('E_Extra1', ALICE, '[whispering] There was a backpack, and it was humming.'), ('E_Extra2', ALICE, '[thoughtful] It had a scarf around the neck, very neat.'),
+    ('E_WrongW', LAURA, '[offended] Me? A machine? I have a dentist!'), ('E_WrongM', CHRIS, '[offended] Excuse me? I am as human as you are.'))})
+SPEECH['B_Found'] = (EMBER, MACHINE, '[flat, cold] Disguise rejected. Engage.')
 SPEECH.update({f'{group}{k}': (voice, PERSON, text) for group, (voice, *texts) in FOLK.items() for k, text in enumerate(texts, 1)})
 # The machines have the voice of the player: with a man as the player it is the voice of a man (BM_).
 SPEECH.update({'BM' + name[1:]: (MAN, *line[1:]) for name, line in [*SPEECH.items()] if name.startswith('B_')})
@@ -208,6 +250,31 @@ def order(name):
         f.write(sound)
     os.replace(part, raw(name))
     return f'made {name}'
+
+
+def separate():
+    """Orders the lost song and takes it apart: Sounds/raw/M_Song.mp3 and one file for each instrument."""
+    if not os.path.exists(raw('M_Song')):
+        MUSIC['M_Song'] = SONG
+        print(order('M_Song'))
+        del MUSIC['M_Song']
+    line = 'TimeTorchSong'
+    with open(raw('M_Song'), 'rb') as f:
+        song = f.read()
+    body = b''.join((f'--{line}\r\nContent-Disposition: form-data; name="stem_variation_id"\r\n\r\nsix_stems_v1\r\n'.encode(),
+                     f'--{line}\r\nContent-Disposition: form-data; name="file"; filename="song.mp3"\r\nContent-Type: audio/mpeg\r\n\r\n'.encode(), song, f'\r\n--{line}--\r\n'.encode()))
+    request = urllib.request.Request('https://api.elevenlabs.io/v1/music/stem-separation?output_format=mp3_44100_192', data=body,
+                                     headers={'xi-api-key': api_key(), 'Content-Type': f'multipart/form-data; boundary={line}'})
+    try:
+        with urllib.request.urlopen(request, timeout=600) as answer:
+            stems = zipfile.ZipFile(io.BytesIO(answer.read()))
+    except urllib.error.HTTPError as error:
+        sys.exit(f'stems: ElevenLabs answered {error.code}: {error.read(300).decode(errors="replace")}')
+    for item in stems.namelist():
+        name = os.path.splitext(os.path.basename(item))[0].lower()
+        with open(raw('M_Song_' + name), 'wb') as f:
+            f.write(stems.read(item))
+        print('made M_Song_' + name)
 
 
 def raw(name):
@@ -246,13 +313,44 @@ def in_step(name, rate, channels, join):
     return x[start * channels:end * channels]
 
 
+def pcm(path, rate, channels):
+    return array.array('f', subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-f', 'f32le', '-ar', str(rate), '-ac', str(channels), '-'], check=True, capture_output=True).stdout)
+
+
+def song():
+    """The lost song in four steps, all cut at the same places, so that they can be heard in step."""
+    rate, join = 44100, SONG_BAR
+    part = slice(round(SONG_START * SONG_BAR * rate) * 2, round(((SONG_START + SONG_BARS) * SONG_BAR + join) * rate) * 2)
+    sound, n = array.array('f', bytes(4 * (part.stop - part.start))), int(rate * join) * 2
+    for k, (stem, gain) in enumerate(LAYERS, 1):
+        for i, v in enumerate(pcm(raw('M_Song_' + stem), rate, 2)[part]):
+            sound[i] += v * gain
+        x = array.array('f', sound)
+        body = len(x) - n
+        for i in range(n):
+            t = (i // 2) / (n // 2)
+            x[i] = x[i] * t ** .5 + x[body + i] * (1 - t) ** .5
+        x = x[:body]
+        # The first ones are not made as loud as the whole: a guitar alone has to sound smaller.
+        save(f'M_Song{k}', x, rate, 2, SONG[1] * (.8 + .2 * k / len(LAYERS)), '112k')
+        print(f'M_Song{k}     {len(x) / 2 / rate:6.2f} s')
+
+
+def save(name, x, rate, channels, peak, bits):
+    gain = peak / max(map(abs, x))
+    data = array.array('f', (v * gain for v in x)).tobytes()
+    source = ['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(rate), '-ac', str(channels), '-i', '-', '-map_metadata', '-1']
+    subprocess.run([*source, '-c:a', 'pcm_s16le', os.path.join(OUT, name + '.wav')], input=data, check=True)
+    subprocess.run([*source, '-c:a', 'libmp3lame', '-b:a', bits, os.path.join(WEB, name + '.mp3')], input=data, check=True)
+
+
 def cut(name):
     """Starts at the first sound, keeps the useful length, joins the ends of loops and sets the level."""
     music, speech = name in MUSIC, name in SPEECH
     rate, channels = (44100, 2) if music else (32000, 1)
-    _, keep, peak, loop, _ = (0, 0, MUSIC[name][1], True, '') if music else (0, 4, .8, False, '') if speech else EFFECTS[name]
-    pcm = subprocess.run(['ffmpeg', '-v', 'error', '-i', raw(name), *(['-af', SPEECH[name][1]] if speech else []), '-f', 'f32le', '-ar', str(rate), '-ac', str(channels), '-'], check=True, capture_output=True).stdout
-    x = array.array('f', pcm)
+    _, keep, peak, loop, _ = (0, 0, MUSIC[name][1], True, '') if music else (0, 14 if name.startswith('E_') else 4, .8, False, '') if speech else EFFECTS[name]
+    data = subprocess.run(['ffmpeg', '-v', 'error', '-i', raw(name), *(['-af', SPEECH[name][1]] if speech else []), '-f', 'f32le', '-ar', str(rate), '-ac', str(channels), '-'], check=True, capture_output=True).stdout
+    x = array.array('f', data)
     top = max(map(abs, x))
     loud = [k for k in range(0, len(x), channels) if abs(x[k]) > top * .03]
     first, last = loud[0], loud[-1] + channels
@@ -272,11 +370,7 @@ def cut(name):
         fade = min(len(x), int(.03 if speech else min(.12, keep * .3) * rate))
         for k in range(fade):
             x[-1 - k] *= k / fade
-    gain = peak / max(map(abs, x))
-    data = array.array('f', (v * gain for v in x)).tobytes()
-    source = ['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(rate), '-ac', str(channels), '-i', '-', '-map_metadata', '-1']
-    subprocess.run([*source, '-c:a', 'pcm_s16le', os.path.join(OUT, name + '.wav')], input=data, check=True)
-    subprocess.run([*source, '-c:a', 'libmp3lame', '-b:a', '112k' if music else '64k', os.path.join(WEB, name + '.mp3')], input=data, check=True)
+    save(name, x, rate, channels, peak, '112k' if music else '64k')
     return f'{name:11} {len(x) / channels / rate:6.2f} s'
 
 
@@ -285,7 +379,14 @@ def main():
     parser.add_argument('--go', action='store_true', help='call ElevenLabs (uses up credits)')
     parser.add_argument('--cut', action='store_true', help='cut the raw recordings again')
     parser.add_argument('--only', nargs='*', help='names; default: all')
+    parser.add_argument('--song', action='store_true', help='only the lost song: with --go it is ordered and taken apart (uses up credits)')
     args = parser.parse_args()
+    if args.song:
+        os.makedirs(RAW, exist_ok=True)
+        if args.go:
+            separate()
+        song()
+        return
     names = args.only or [*EFFECTS, *SPEECH, *MUSIC]
     # The raw recordings are not in the repository. What was cut already is there and is only ordered again when it is named.
     done = lambda n: os.path.exists(os.path.join(OUT, n + '.wav')) and os.path.exists(os.path.join(WEB, n + '.mp3'))

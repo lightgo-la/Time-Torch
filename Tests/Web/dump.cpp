@@ -18,6 +18,7 @@
 #include "../../Source/TimeTorch/TTFolkLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 #include "../../Source/TimeTorch/TTLessonLogic.h"
+#include "../../Source/TimeTorch/TTErrandLogic.h"
 
 #include <cmath>
 #include <cstdio>
@@ -325,6 +326,24 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "]};\n");
 	std::fprintf(F, "// The side quest (TTQuestLogic.h): seconds and metres\nexport const HEIST = {first: %s, firstMore: %s, gap: %s, gapMore: %s, soon: %s, soonMore: %s, chance: %d, offer: %s, limit: %s, near: %s, far: %s, fight: %s, excuse: %s, accuracy: %s, weight: %s, officers: %d};\n", N(TTQuest::FirstWait).c_str(), N(TTQuest::FirstMore).c_str(), N(TTQuest::Gap).c_str(), N(TTQuest::GapMore).c_str(), N(TTQuest::SoonWait).c_str(), N(TTQuest::SoonMore).c_str(), TTQuest::SoonChance,
 		N(TTQuest::OfferSeconds).c_str(), N(TTQuest::LimitSeconds).c_str(), N(TTQuest::Nearest / 100).c_str(), N(TTQuest::Farthest / 100).c_str(), N(TTQuest::FightRange / 100).c_str(), N(TTQuest::ExcuseRange / 100).c_str(), N(TTQuest::OfficerAccuracy).c_str(), N(TTQuest::PlayerWeight).c_str(), TTQuest::Officers);
+	std::fprintf(F, "// The side jobs (TTErrandLogic.h): seconds, metres and shares\nexport const ERRAND = {ask: %s, askReach: %s, hand: %s, high: %d, photo: %s, signal: %s, bars: %d, disguise: %s, penalty: %s, unmask: %s, still: %s, score: %s,\n  jobs: [\n",
+		N(TTErrand::AskSeconds).c_str(), N(TTErrand::AskReach / 100).c_str(), N(TTErrand::HandReach / 100).c_str(), TTErrand::HighFloor, N(TTErrand::PhotoSeconds).c_str(), N(TTErrand::SignalSeconds).c_str(), TTErrand::SignalBars,
+		N(TTErrand::DisguiseSeconds).c_str(), N(TTErrand::WrongSeconds).c_str(), N(TTErrand::UnmaskSeconds).c_str(), N(TTErrand::StillSeconds).c_str(), N(TTErrand::ScoreSeconds).c_str());
+	for (int K = 0; K < TTErrand::Kinds; ++K)
+	{
+		const TTErrand::Words& W = TTErrand::WordsOf((TTErrand::Kind)K);
+		std::fprintf(F, "    {voice: %s, name: %s, question: %s, role: %d, woman: %s, pay: %d,\n      ask: %s,\n      ty: %s, no: %s},\n", Q(W.Voice).c_str(), Q(W.Name).c_str(), Q(W.Question).c_str(), (int)W.Giver, W.bWoman ? "true" : "false", W.Pay,
+			Q(W.Ask).c_str(), Q(W.Ty).c_str(), Q(W.No).c_str());
+	}
+	std::fprintf(F, "  ],\n  clues: [");
+	const auto Clue = [&](const TTErrand::Clue& C, bool bFirst) { std::fprintf(F, "%s{text: %s, short: %s, color: %s, shape: %s}", bFirst ? "" : ", ", Q(C.Text).c_str(), Q(C.Short).c_str(), Colour(C.Color).c_str(), Q(C.Shape).c_str()); };
+	std::fprintf(F, "[");
+	for (int K = 0; K < TTErrand::Tops; ++K) Clue(TTErrand::TopClue(K), !K);
+	std::fprintf(F, "],\n    [");
+	for (int K = 0; K < TTErrand::Hats; ++K) Clue(TTErrand::HatClue(K), !K);
+	std::fprintf(F, "],\n    [");
+	for (int K = 0; K < TTErrand::Extras; ++K) Clue(TTErrand::ExtraClue(K), !K);
+	std::fprintf(F, "]],\n  wrong: [%s, %s], found: %s, handed: %s};\n", Q(TTErrand::WrongText(false)).c_str(), Q(TTErrand::WrongText(true)).c_str(), Q(TTErrand::FoundText).c_str(), Q(TTErrand::HandedText).c_str());
 	std::fclose(F);
 
 	F = std::fopen(Argv[2], "wb");
@@ -579,7 +598,7 @@ int main(int Argc, char** Argv)
 					Words(O.Name);
 					Words(O.About);
 				}
-	for (int W = 0; W < 10; ++W)
+	for (int W = 0; W <= (int)TTFolk::Ware::Upgrade; ++W)
 		for (int V = 0; V < 8; ++V) Words(TTFolk::Useless((TTFolk::Ware)W, V & 1 ? 1.0 : 0.4, V & 2 ? 1.0 : 0.4, V & 4 ? 2 : 0));
 	for (int V = -25; V < 60; ++V) Folk.Add((uint32_t)TTFolk::RoleOf(V));
 	for (int K = 0; K < TTHouse::Kinds; ++K)
@@ -597,9 +616,79 @@ int main(int Argc, char** Argv)
 		}
 	for (int Level = 0; Level < LevelCount; ++Level) for (int Rank = 0; Rank < 5; ++Rank) Folk.Add((uint32_t)TTFolk::ForVault(Level, Rank));
 	for (int V : {-60, -10, 5, 9990}) Folk.Add((uint32_t)TTFolk::Purse(40, V));
+	for (int Upgrades = 0; Upgrades < 16; ++Upgrades)
+		for (int K = 0; K < TTHouse::Kinds; ++K)
+			for (const TTFolk::Offer& O : TTFolk::OffersOf((TTHouse::Kind)K, 4, K % 2 > 0, 0, 0u, Upgrades)) { Folk.Add((uint32_t)O.Price); Folk.Add((uint32_t)O.Amount); }
+	for (int V = -2; V < 20; ++V) Folk.Add((uint32_t)TTFolk::CheckedUpgrades(V));
+	for (int V = 0; V < 16; ++V) { Folk.Add((uint32_t)TTFolk::Upgraded(V, 0)); Folk.Add((uint32_t)TTFolk::Upgraded(V, 1)); Folk.Add((uint32_t)std::floor(TTFolk::BurnScale(V, TTStory::BurnSeconds) * 1e6)); }
+	// The side jobs: who waits where, where things lie, what the three people know, and the order of the jobs.
+	Hash Errands;
+	const auto Real = [&Errands](double V) { Errands.Add((uint32_t)(int64_t)std::floor(V * 1000.0 + 0.5 + 1e-6)); };
+	const auto At = [&Errands](const TTErrand::Place& P) { Errands.Add((uint32_t)P.House); Errands.Add((uint32_t)P.Level); Errands.Add(P.At); };
+	std::vector<TTHouse::House> Town;
+	for (int I = 0; I < 14; ++I)
+		for (int J = 0; J < 14; ++J)
+		{
+			TTHouse::House H;
+			H.At = City::Vec2(I * 3000.0 - 19500.0, J * 3000.0 - 19500.0);
+			H.SizeX = 1560.0 + I * 16.0;
+			H.SizeY = 1800.0 - J * 16.0;
+			H.SignX = I % 2 ? 1 : -1;
+			H.SignY = J % 2 ? 1 : -1;
+			H.Pick = City::Hash(I, J, 1337);
+			H.Floors = 1 + (I * J) % 30;
+			H.bHospital = I == 3 && J == 5;
+			H.bStation = I == 5 && J == 3;
+			Town.push_back(H);
+		}
+	for (int K = 0; K < 60; ++K)
+	{
+		const City::Vec2 From((K * 7919 % 40000) - 20000.0, (K * 104729 % 40000) - 20000.0);
+		const uint32_t Dice = 77u + (uint32_t)K * 40503u;
+		const std::vector<TTHouse::Post> Posts = TTErrand::PostsAround(From, TTErrand::Nearest, TTErrand::Farthest);
+		Errands.Add((uint32_t)Posts.size());
+		for (const TTHouse::Post& P : Posts) { Errands.Add(P.At); Errands.Add(P.Front); Errands.Add((uint32_t)P.Turn); }
+		Errands.Add((uint32_t)TTErrand::NearestOf(Posts, From));
+		const TTErrand::Place Parcel = TTErrand::ParcelFor(Town, From, K % 6, Dice);
+		At(Parcel);
+		Real(TTErrand::ParcelSeconds(From, Parcel));
+		At(TTErrand::SignalFor(Town, From, K % 6, Dice));
+		for (const TTErrand::Place& P : TTErrand::PagesFor(Town, From, Dice)) At(P);
+		TTErrand::Place Before;
+		Before.At = From;
+		int N = 0;
+		for (const TTErrand::Place& P : TTErrand::BombsFor(Town, From, K % 6, Dice)) { At(P); Real(TTErrand::BombSeconds(Before, P, N++)); Before = P; }
+		const TTErrand::Sight S = TTErrand::SightFor(Town, City::Vec2(26300.0, 0.0), From, Dice);
+		for (const char* T = S.Name; *T; ++T) Errands.Add((uint32_t)(unsigned char)*T);
+		Errands.Add(S.At);
+		for (int Turn = 0; Turn < 12; ++Turn) Errands.Add((uint32_t)TTErrand::InPicture(S.At + City::Vec2(K * 130.0 - 3000.0, 2500.0), Turn * 0.52, S));
+		const double Loud = TTErrand::Strength(City::Vec2(K * 150.0, 300.0), K % 4 * 340.0);
+		Real(Loud);
+		Real(TTErrand::BeepGap(Loud));
+		Errands.Add((uint32_t)TTErrand::BarsOf(Loud));
+		const TTErrand::Party P = TTErrand::PartyFor(Dice);
+		for (const TTErrand::Look& L : P.Looks) for (int V : {L.Top, L.Hat, L.Extra}) Errands.Add((uint32_t)V);
+		Errands.Add((uint32_t)P.Machine);
+		for (int V : P.Places) Errands.Add((uint32_t)V);
+		for (int V : P.Clues) Errands.Add((uint32_t)V);
+		for (bool V : P.bWomen) Errands.Add((uint32_t)V);
+	}
+	for (int I = 0; I < TTLogic::Blocks; ++I) for (const TTHouse::Post& P : TTErrand::PartyPlaces(I, (I * 3) % TTLogic::Blocks)) { Errands.Add(P.At); Errands.Add(P.Front); Errands.Add((uint32_t)P.Turn); }
+	TTErrand::Board Board;
+	Board.Shuffle(2026u);
+	for (int K = 0; K < 4000; ++K)
+	{
+		Errands.Add((uint32_t)Board.Update(0.5, K % 7 != 0, (K * 37 % 200) * 100.0));
+		if (K % 11 == 0) Board.Ask();
+		if (K % 11 == 1) Board.Answer(K % 3 != 0, 20.0);
+		if (K % 13 == 5) Errands.Add((uint32_t)Board.Win());
+		if (K % 97 == 0) Errands.Add((uint32_t)Board.Leave());
+		Errands.Add((uint32_t)Board.Now);
+		Errands.Add((uint32_t)Board.Which);
+	}
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
-	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u, \"folk\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H, Folk.H);
+	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u, \"folk\": %u, \"errands\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H, Folk.H, Errands.H);
 	std::fclose(F);
 	// Whole matches: the player stands at the start or runs into the ring, and hits whoever is nearest now and then.
 	F = std::fopen(Argv[4], "wb");

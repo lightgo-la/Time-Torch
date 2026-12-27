@@ -68,8 +68,8 @@ namespace TTFolk
 
 	// ---- wares ---------------------------------------------------------------------------------------------------------------
 
-	enum class Ware : unsigned char { Clothes, Coffee, Meal, Kit, Rounds, Torch, Police, Treatment, Pills, Vitamins };
-	/** Which: the clothing item, or the weapon the rounds are for. Amount: rounds, health or seconds. */
+	enum class Ware : unsigned char { Clothes, Coffee, Meal, Kit, Rounds, Torch, Police, Treatment, Pills, Vitamins, Upgrade };
+	/** Which: the clothing item, the weapon the rounds are for, or the upgrade. Amount: rounds, health or seconds. */
 	struct Offer
 	{
 		Ware What = Ware::Torch;
@@ -79,10 +79,22 @@ namespace TTFolk
 	};
 	constexpr double Quick = 1.25; // so much faster somebody runs after a coffee
 	constexpr double Tough = 0.5;  // so much of the damage is left with painkillers
-	constexpr int PriceOf(int Item) { return 50 + Item * 13 % 6 * 10; }
+	constexpr int PriceOf(int Item) { return 80 + Item * 13 % 6 * 25; }
+
+	// Upgrades stay for good. Two bits for each kind: how many steps the player has bought.
+	constexpr int Wick = 0, Vest = 1, UpgradeKinds = 2, UpgradeSteps = 3;
+	constexpr double WickSeconds = 0.5; // so much longer the full torch burns with every step
+	constexpr double VestHealth = 10.0; // so much more health
+	constexpr int StepOf(int Upgrades, int Which) { return Upgrades >> 2 * Which & 3; }
+	constexpr int UpgradePrice(int Step) { return 250 * (Step + 1); }
+	constexpr int Upgraded(int Upgrades, int Which) { return StepOf(Upgrades, Which) < UpgradeSteps ? Upgrades + (1 << 2 * Which) : Upgrades; }
+	/** What a saved number may be. */
+	constexpr int CheckedUpgrades(int Upgrades) { return Upgrades < 0 || Upgrades >> 2 * UpgradeKinds ? 0 : Upgrades; }
+	/** So much of the torch burns in one second, of 1 without the upgrade. */
+	constexpr double BurnScale(int Upgrades, double BurnSeconds) { return BurnSeconds / (BurnSeconds + WickSeconds * StepOf(Upgrades, Wick)); }
 
 	/** What is on the counter. Shop: the number of the house. bArmed: not in explorer mode. Found: a bit for each clothing item the player has. */
-	inline std::vector<Offer> OffersOf(TTHouse::Kind K, int Shop, bool bArmed, int Wanted, unsigned Found)
+	inline std::vector<Offer> OffersOf(TTHouse::Kind K, int Shop, bool bArmed, int Wanted, unsigned Found, int Upgrades = 0)
 	{
 		std::vector<Offer> All;
 		const auto Clothes = [&](int Most, int From, bool bLost) {
@@ -95,6 +107,9 @@ namespace TTFolk
 			}
 		};
 		const Offer Oil{Ware::Torch, 0, 25, 0, "TORCH OIL", "The Time Torch is full again."};
+		const auto Better = [&](int Which, const char* Name, const char* About) {
+			if (const int Step = StepOf(Upgrades, Which); Step < UpgradeSteps) All.push_back({Ware::Upgrade, Which, UpgradePrice(Step), Step + 1, Name, About});
+		};
 		const int Stars = std::max(1, Wanted);
 		switch (K)
 		{
@@ -116,6 +131,7 @@ namespace TTFolk
 				All.push_back({Ware::Rounds, 2, 45, 16, "SHOTGUN SHELLS", "16 shells. The first box comes with the weapon."});
 				All.push_back({Ware::Rounds, 3, 60, 50, "RIFLE ROUNDS", "50 rounds. The first box comes with the weapon."});
 			}
+			Better(Wick, "LONGER WICK", "The Time Torch burns half a second longer, for good. There are three steps.");
 			break;
 		case TTHouse::Kind::Hospital:
 			if (bArmed)
@@ -126,7 +142,11 @@ namespace TTFolk
 			All.push_back({Ware::Vitamins, 0, 25, 180, "VITAMINS", "You run a quarter faster for three minutes."});
 			return All;
 		default:
-			if (bArmed) All.push_back({Ware::Police, 0, 45 * Stars, 0, "PAY THE FINE", "The police stop looking for you."});
+			if (bArmed)
+			{
+				All.push_back({Ware::Police, 0, 45 * Stars, 0, "PAY THE FINE", "The police stop looking for you."});
+				Better(Vest, "BETTER VEST", "10 more health, for good. There are three steps. Not in a battle royale.");
+			}
 			Clothes(1, 3, true);
 			return All;
 		}

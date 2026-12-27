@@ -291,7 +291,9 @@ void main() {
         float edge = min(d.x, d.y);
         if (edge > -0.07) {
           vec3 day = mix(vec3(0.62, 0.72, 0.80), vec3(0.34, 0.55, 0.86), clamp(high - 1.4, 0.0, 1.0)) * (0.92 + 0.16 * f);
-          c = edge < 0.0 || abs(along) < 0.02 ? vec3(0.60, 0.59, 0.56) : mix(day * 1.25, vec3(0.03, 0.04, 0.09), uNight);
+          bool pane = edge >= 0.0 && abs(along) >= 0.02;
+          /*PANE*/
+          c = pane ? mix(day * 1.25, vec3(0.03, 0.04, 0.09), uNight) : vec3(0.60, 0.59, 0.56);
           rough = 0.35;
         }
       }
@@ -316,6 +318,9 @@ void main() {
 }`;
 
 // ---- everything that moves: instances of a few meshes ------------------------------------------
+
+/** The same for the house the camera is in: there the city itself is behind the windows. */
+export const ROOM_FS = WORLD_FS.replace('/*PANE*/', 'if (pane) discard;');
 
 export const THING_VS = HEAD + `
 layout(location = 0) in vec3 aPos;
@@ -365,6 +370,7 @@ layout(location = 4) in vec4 aColor;  // w: share of lit rooms
 layout(location = 5) in vec4 aLow;    // the part of the house that is drawn, as places on the cube
 layout(location = 6) in vec4 aHigh;
 uniform mat4 uView;
+uniform vec3 uEye;
 out vec3 vPos;
 flat out vec3 vNormal;
 flat out vec4 vPlace, vSize, vColor;
@@ -372,7 +378,8 @@ void main() {
   vec3 part = mix(aLow.xyz, aHigh.xyz, aPos * vec3(0.5, 0.5, 1.0) + vec3(0.5, 0.5, 0.0));
   vPos = vec3(aPlace.xy + part.xy * aSize.xy * 0.5, aPlace.z + part.z * aPlace.w);
   vNormal = aNormal; vPlace = aPlace; vSize = aSize; vColor = aColor;
-  gl_Position = uView * vec4(vPos, 1.0);
+  // The front is only there for those outside: whoever is in the house looks out through it. (The walls are thin boxes, their inner sides look to the middle.)
+  gl_Position = dot(aNormal, uEye - vPos) < 0.0 || dot(aNormal.xy, part.xy) < -0.9 ? vec4(2.0, 2.0, 2.0, 1.0) : uView * vec4(vPos, 1.0);
 }`;
 export const SHADOW_HOUSE_VS = HEAD + `
 layout(location = 0) in vec3 aPos; layout(location = 2) in vec4 aPlace; layout(location = 3) in vec4 aSize;

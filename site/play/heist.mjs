@@ -82,7 +82,8 @@ export class Heist {
   }
   get standing() { return this.crew.reduce((n, m) => n + !m.dead, 0); }
   get offered() { return this.quest.now === 'offered'; }
-  get active() { return this.quest.now === 'active'; }
+  /** Not the single machine of a side job. */
+  get active() { return this.quest.now === 'active' && !this.solo; }
   /** Who helps may shoot around the shop, and a moment longer: nobody stops firing at once. */
   excuses(crime, x, y) { return (this.quest.now !== 'quiet' || this.game.time < this.excusedUntil) && ['shots', 'assault', 'copAssault'].includes(crime) && Math.hypot(x - this.spot.x, y - this.spot.y) < HEIST.excuse; }
 
@@ -91,7 +92,7 @@ export class Heist {
   /** Not hunted, no result on the screen, and the way of driving is known. */
   free() {
     const g = this.game, p = g.player;
-    return !g.explorer && !g.empty && !p.dead && g.respawn <= 0 && this.near && !(g.time - g.doneAt < 10) && !g.traffic.level && g.lesson >= 6 && !g.learn.practice && !g.talking && ['goToMaze', 'complete'].includes(g.state);
+    return !g.explorer && !g.empty && !p.dead && g.respawn <= 0 && this.near && !(g.time - g.doneAt < 10) && !g.traffic.level && g.lesson >= 6 && !g.learn.practice && !g.talking && !g.errands.busy && ['goToMaze', 'complete'].includes(g.state);
   }
   answer(yes) {
     if (!this.offered) return;
@@ -100,6 +101,7 @@ export class Heist {
   }
   update(dt) {
     const g = this.game, p = g.player;
+    if (this.solo) { this.duel(dt); return; }
     if (g.explorer || g.empty || p.dead || g.respawn > 0 || (this.quest.between ? g.inMaze() : p.x > -14)) this.finish(this.quest.leave());
     if (!['goToMaze', 'complete'].includes(g.state)) this.quest.between = false; // the next vault has begun
     // While the question is on the screen Wick talks about it.
@@ -117,6 +119,27 @@ export class Heist {
     for (const m of this.crew) if (!m.dead) this.think(m, dt);
   }
 
+  /** One machine alone in the street, for a side job; done gets 'won' or 'lost'. */
+  single(x, y, done) {
+    const g = this.game, type = crewFor(g.vault, Math.floor(Math.random() * 2 ** 32))[1], m = this.makeMachine(x, y, 0, type);
+    this.stop();
+    Object.assign(m, {street: true, stand: [x, y], z: C.groundAt(x, y), hunting: true, nextShot: g.time + 1.2, yaw: Math.atan2(g.player.y - y, g.player.x - x)});
+    this.quest.now = 'active';
+    this.quest.left = 1e9; // the job has a clock of its own
+    this.spot = {x, y, ax: 1, ay: 0};
+    this.solo = done;
+    this.fire = true;
+    this.crew = [m];
+    g.tell('sentHome', {x, y, size: 1});
+    g.tell('alert', {x, y});
+  }
+  duel(dt) {
+    const g = this.game, p = g.player;
+    this.crew = this.crew.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); return false; });
+    if (!this.standing) { this.finish('won'); return; }
+    if (p.dead || g.respawn > 0) return; // the job ends, and with it the fight
+    for (const m of this.crew) if (!m.dead) this.think(m, dt);
+  }
   begin() {
     const g = this.game, s = this.spot = findSpot(g.player.x, g.player.y, Math.floor(Math.random() * 1e6));
     if (!s) { this.quest.leave(); return; }
@@ -147,6 +170,7 @@ export class Heist {
     this.crew = this.crew.filter(m => m.dead);
     for (const o of this.cops) { o.heist = null; o.aiming = false; if (!o.down) g.traffic.settle(o); }
     this.cops = [];
+    if (this.solo) { const done = this.solo; this.solo = null; this.quest.now = 'active'; this.quest.end(event); done(event); return; }
     if (event === 'won') {
       p.health = p.maxHealth;
       g.torch.refill(1);

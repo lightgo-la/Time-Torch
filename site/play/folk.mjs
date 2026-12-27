@@ -10,11 +10,19 @@ export const QUARTER = Math.PI / 2;
 const any = n => Math.floor(Math.random() * n), pick = list => list[any(list.length)];
 export const purse = (has, more) => Math.max(0, Math.min(FOLK.most, has + more));
 export const forVault = (level, rank) => 100 + 8 * level + 15 * rank;
-export const priceOf = item => 50 + item * 13 % 6 * 10;
+export const priceOf = item => 80 + item * 13 % 6 * 25;
+/** Upgrades stay for good. Two bits for each kind: how many steps the player has bought. */
+export const WICK = 0, VEST = 1, STEPS = 3, WICK_SECONDS = 0.5, VEST_HEALTH = 10;
+export const stepOf = (upgrades, which) => upgrades >> 2 * which & 3, upgradePrice = step => 250 * (step + 1);
+export const upgraded = (upgrades, which) => stepOf(upgrades, which) < STEPS ? upgrades + (1 << 2 * which) : upgrades;
+export const checkedUpgrades = v => Number.isInteger(v) && v >= 0 && v < 16 ? v : 0;
+/** So much of the torch burns in one second, of 1 without the upgrade. */
+export const burnScale = (upgrades, seconds = 5) => seconds / (seconds + WICK_SECONDS * stepOf(upgrades, WICK));
+const LONGER = 'The Time Torch burns half a second longer, for good. There are three steps.';
 const SHOP = 0, CAFE = 1, LOBBY = 2, STORE = 3, HOSPITAL = 4;
 
 /** What is on the counter: {what, which, price, amount, name, about}. shop: the number of the house, found: the numbers of the clothing items the player has. */
-export function offersOf(kind, shop, armed, wanted, found) {
+export function offersOf(kind, shop, armed, wanted, found, upgrades = 0) {
   const all = [], stars = Math.max(1, wanted), add = (what, which, price, amount, name, about) => all.push({what, which, price, amount, name, about});
   const clothes = (most, from, lost) => {
     for (let n = 0; n < ITEMS.count && most > 0; ++n) {
@@ -24,6 +32,7 @@ export function offersOf(kind, shop, armed, wanted, found) {
       --most;
     }
   };
+  const better = (which, name, about) => { const step = stepOf(upgrades, which); if (step < STEPS) add('upgrade', which, upgradePrice(step), step + 1, name, about); };
   switch (kind) {
     case SHOP: clothes(3, 0, false); break;
     case CAFE:
@@ -32,18 +41,19 @@ export function offersOf(kind, shop, armed, wanted, found) {
       break;
     case LOBBY: if (armed) add('police', 0, 70 * stars, 0, 'LAWYER', 'One call, and the police stop looking for you.'); break;
     case STORE:
-      if (!armed) break;
+      if (!armed) { better(WICK, 'LONGER WICK', LONGER); break; }
       add('kit', 0, 30, 60, 'FIRST-AID KIT', '+60 health.');
       add('rounds', 1, 45, 60, 'SMG ROUNDS', '60 rounds. The first box comes with the weapon.');
       add('rounds', 2, 45, 16, 'SHOTGUN SHELLS', '16 shells. The first box comes with the weapon.');
       add('rounds', 3, 60, 50, 'RIFLE ROUNDS', '50 rounds. The first box comes with the weapon.');
+      better(WICK, 'LONGER WICK', LONGER);
       break;
     case HOSPITAL:
       if (armed) { add('treatment', 0, 40, 0, 'TREATMENT', 'Full health.'); add('pills', 0, 30, 90, 'PAINKILLERS', 'Half of the damage for 90 seconds.'); }
       add('vitamins', 0, 25, 180, 'VITAMINS', 'You run a quarter faster for three minutes.');
       return all;
     default:
-      if (armed) add('police', 0, 45 * stars, 0, 'PAY THE FINE', 'The police stop looking for you.');
+      if (armed) { add('police', 0, 45 * stars, 0, 'PAY THE FINE', 'The police stop looking for you.'); better(VEST, 'BETTER VEST', '10 more health, for good. There are three steps. Not in a battle royale.'); }
       clothes(1, 3, true);
       return all;
   }
@@ -108,14 +118,14 @@ export class Folk {
   /** Keepers and guests of the houses near the player; upstairs only in the house the player is in, on the floors around the player. */
   fill() {
     const g = this.game, p = g.player, home = g.indoors.at(p.x, p.y), mine = home ? g.indoors.level(home, p.foot ?? p.z) : 0;
-    const drop = o => !o.folk || (o.busker ? Math.hypot(o.x - p.x, o.y - p.y) < 95 : o.level ? o.house === home && Math.abs(o.level - mine) < 3 : Math.hypot(o.house.x - p.x, o.house.y - p.y) < FAR);
+    const drop = o => !o.folk || o.errand || (o.busker ? Math.hypot(o.x - p.x, o.y - p.y) < 95 : o.level ? o.house === home && Math.abs(o.level - mine) < 3 : Math.hypot(o.house.x - p.x, o.house.y - p.y) < FAR);
     g.traffic.people = this.here.filter(drop);
     const has = (h, level) => this.here.some(o => o.folk && o.house === h && o.level === level), near = h => h === home || Math.hypot(h.x - p.x, h.y - p.y) < NEAR;
     const [bi, bj] = blockOf(p.x, p.y);
     for (const h of g.indoors.houses) {
       const [i, j] = h.block ||= blockOf(h.x, h.y);
       if (Math.abs(i - bi) > 1 || Math.abs(j - bj) > 1 || !near(h)) continue;
-      if (!has(h, 0) && this.here.filter(o => o.folk).length < MOST) {
+      if (!has(h, 0) && this.here.filter(o => o.folk && !o.errand).length < MOST) {
         const post = keeperAt(h.plan), o = clothe(new Person(post.x / 100, post.y / 100), FOLK.keepers[h.kind].look);
         this.add(o, {house: h, level: 0, keeper: true, yaw: post.turn * QUARTER, post: post.turn * QUARTER, turnTo: post.turn * QUARTER, front: post.front.map(v => v / 100), z: KERB});
         this.invite(h, 0);
@@ -138,6 +148,7 @@ export class Folk {
     const g = this.game, p = g.player, t = g.traffic, same = Math.abs(p.z - o.z) < 1.7;
     o.speed = 0;
     o.aiming = false;
+    if (o.errand) { g.errands.live(o, dt); return; }
     if (o.keeper) o.z = KERB - (o.duck = Math.max(0, Math.min(0.72, (o.duck || 0) + (o.state === 'flee' ? 2.6 : -1.2) * dt)));
     const face = yaw => { o.yaw += Math.atan2(Math.sin(yaw - o.yaw), Math.cos(yaw - o.yaw)) * Math.min(1, 6 * dt); };
     if (o.state === 'flee') {
@@ -175,7 +186,8 @@ export class Folk {
 
   /** Never the same line twice in a row. */
   turn(key, count) { const last = this.said[key]; let n = any(count); if (n === last) n = (n + 1) % count; this.said[key] = n; return n; }
-  speak(o, name, who, text) { this.heard = this.game.real; o.spokeAt = this.game.real; this.game.tell('voice', {name, who, text, x: o.x, y: o.y, z: o.z}); }
+  /** first: before the radio. */
+  speak(o, name, who, text, first = false) { this.heard = this.game.real; o.spokeAt = this.game.real; this.game.tell('voice', {name, who, text, first, x: o.x, y: o.y, z: o.z}); }
   keeper(o, part) {
     const k = FOLK.keepers[o.house.kind], list = part === 'Hi' ? k.hi : part === 'Ty' ? k.ty : [k.no], n = this.turn(k.voice + part, list.length);
     this.speak(o, `${k.voice}${part}${n + 1}`, k.title, list[n]);
@@ -192,9 +204,11 @@ export class Folk {
     const calm = o => !o.down && o.state !== 'flee' && Math.abs(o.z - p.z) < 1.7, far = o => Math.hypot(o.x - p.x, o.y - p.y);
     const keeper = this.here.find(o => o.keeper && calm(o) && Math.hypot(o.front[0] - p.x, o.front[1] - p.y) < FOLK.counter);
     if (keeper) return {shop: keeper};
+    // Who belongs to a side job comes before the passers-by.
+    const order = o => far(o) + (g.errands.prompt(o) ? 0 : 10);
     let best = null;
     for (const o of this.here) {
-      if (o.cop || o.keeper || !calm(o) || o.talk > 0 || far(o) > (best ? far(best) : FOLK.reach)) continue;
+      if (o.cop || o.keeper || !calm(o) || o.talk > 0 || far(o) > FOLK.reach || (best && order(o) > order(best))) continue;
       if (((o.x - p.x) * Math.cos(p.yaw) + (o.y - p.y) * Math.sin(p.yaw)) > 0.2 * far(o)) best = o;
     }
     return best && {talk: best};
@@ -202,15 +216,15 @@ export class Folk {
   /** The use key; true when it was for somebody here. A car next to the player comes before a talk. */
   use(car) {
     const n = this.near();
-    if (!n || (car && !n.shop)) return false;
+    if (!n || (car && !n.shop && !this.game.errands.prompt(n.talk))) return false;
     this.game.learn.note(n.talk ? 'talked' : 'shopped');
-    if (n.talk) this.talkTo(n.talk); else this.game.tell('shop', {keeper: n.shop});
+    if (n.talk) { if (!this.game.errands.talk(n.talk)) this.talkTo(n.talk); } else this.game.tell('shop', {keeper: n.shop});
     return true;
   }
 
   // ---- the counter -------------------------------------------------------------------------------
 
-  offers(keeper) { const g = this.game; return offersOf(keeper.house.kind, keeper.house.n, !g.explorer, g.traffic.level, [...g.clothes.found]); }
+  offers(keeper) { const g = this.game; return offersOf(keeper.house.kind, keeper.house.n, !g.explorer, g.traffic.level, [...g.clothes.found], g.upgrades); }
   reason(offer) { const g = this.game, p = g.player; return useless(offer.what, p.health / p.maxHealth, g.torch.fuel, g.traffic.level); }
   /** Pays and hands over: {ok, text}. */
   buy(keeper, offer) {
@@ -227,6 +241,7 @@ export class Folk {
       case 'rounds': g.takeRounds(offer.which, offer.amount); break;
       case 'torch': g.torch.refill(1); break;
       case 'police': g.traffic.clear(true); break;
+      case 'upgrade': g.upgrade(offer.which); g.tell('unlocked'); break;
     }
     g.tell('money', {amount: -offer.price, money: this.money});
     g.tell('coins');

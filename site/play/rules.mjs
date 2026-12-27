@@ -283,13 +283,13 @@ export const nextSeed = seed => (Math.imul(seed, 747796405) + 2891336453) >>> 0;
 
 export const WORLD_LIT = 0.32, PLAYER_LIT = 0.80, MIN_FUEL = 0.12;
 export class Torch {
-  fuel = 1; lit = false; spent = false; refillScale = 1;
+  fuel = 1; lit = false; spent = false; refillScale = 1; burnScale = 1;
   /** Returns true when it was lit or went out. */
   update(seconds, wanted) {
     const was = this.lit;
     if (!wanted) this.spent = false;
     this.lit = wanted && !this.spent && (this.lit ? this.fuel > 0 : this.fuel >= MIN_FUEL);
-    this.fuel += this.lit ? -seconds / 5 : seconds / (14 * this.refillScale);
+    this.fuel += this.lit ? -seconds * this.burnScale / 5 : seconds / (14 * this.refillScale);
     if (this.fuel <= 0 && this.lit) { this.lit = false; this.spent = true; }
     this.fuel = clamp(this.fuel, 0, 1);
     return this.lit !== was;

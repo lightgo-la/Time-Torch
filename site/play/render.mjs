@@ -91,13 +91,13 @@ export class Renderer {
   setup() {
     const gl = this.gl;
     this.programs = {
-      world: this.program(S.WORLD_VS, S.WORLD_FS), thing: this.program(S.THING_VS, S.THING_FS), sky: this.program(S.FULL_VS, S.SKY_FS),
+      world: this.program(S.WORLD_VS, S.WORLD_FS), room: this.program(S.WORLD_VS, S.ROOM_FS), thing: this.program(S.THING_VS, S.THING_FS), sky: this.program(S.FULL_VS, S.SKY_FS),
       house: this.program(S.HOUSE_VS, S.HOUSE_FS), prop: this.program(S.PROP_VS, S.PROP_FS), body: this.program(S.BODY_VS, S.BODY_FS),
       shadowWorld: this.program(S.SHADOW_WORLD_VS, S.SHADOW_FS), shadowThing: this.program(S.SHADOW_THING_VS, S.SHADOW_FS), shadowHouse: this.program(S.SHADOW_HOUSE_VS, S.SHADOW_FS), shadowBody: this.program(S.SHADOW_BODY_VS, S.SHADOW_FS),
       beam: this.program(S.SPRITE_VS, S.BEAM_FS), puff: this.program(S.SPRITE_VS, S.PUFF_FS), name: this.program(S.NAME_VS, S.NAME_FS), panel: this.program(S.PANEL_VS, S.PANEL_FS),
       down: this.program(S.FULL_VS, S.DOWN_FS), up: this.program(S.FULL_VS, S.UP_FS), final: this.program(S.FULL_VS, S.FINAL_FS), corners: this.program(S.FULL_VS, S.AO_FS)
     };
-    this.lit = ['world', 'thing', 'house', 'prop', 'body', 'sky', 'panel'].map(k => this.programs[k]);
+    this.lit = ['world', 'room', 'thing', 'house', 'prop', 'body', 'sky', 'panel'].map(k => this.programs[k]);
     this.empty = gl.createVertexArray();
     this.noise = this.makeNoise();
     this.mazeTexture = gl.createTexture();
@@ -778,8 +778,13 @@ export class Renderer {
     this.drawHouses();
     gl.useProgram(this.programs.world.p);
     const seen = c => visible(c, eye, cam.forward, cam.right, cam.up, lx, ly, false);
-    drawWorld(seen);
-    if (this.upper.world) drawWorld(seen, this.upper.world);
+    const around = game.indoors.at(eye[0], eye[1]);
+    drawWorld(c => (!around || c.house !== around) && seen(c));
+    if (around) {
+      gl.useProgram(this.programs.room.p);
+      drawWorld(c => c.house === around && seen(c));
+      if (this.upper.world) drawWorld(seen, this.upper.world);
+    }
     this.drawPanels();
 
     // The sky only where nothing else is.
@@ -970,6 +975,15 @@ export class Renderer {
       else if (d < 40) this.beams.push({x: t.x, y: t.y, z: t.z, wide: 0.6, tall: t.indoors ? 2.4 : 2.6, color: t.kind === 'health' ? [0.9, 0.14, 0.1] : t.kind === 'cash' ? [0.25, 0.85, 0.3] : [0.25, 0.5, 0.95], strength: 0.8});
       if (d < 60) drawThing(s, props, t, game.real);
       if (goal && d < 25) near.push({d, x: t.x, y: t.y, z: 1.2, reach: 7, color: gold.map(v => v * 4)});
+    }
+    if (!look) {
+      const job = game.errands, green = [0.3, 1.25, 0.45];
+      for (const t of job.things) {
+        const d = Math.hypot(t.x - eye[0], t.y - eye[1]);
+        if (t.kind !== 'beacon') this.beams.push({x: t.x, y: t.y, z: t.z, wide: 0.8, tall: 3 - 0.3 * !!t.level, color: green, strength: 0.8}); // that one has to be heard
+        if (d < 60) drawThing(s, props, t, game.real);
+      }
+      if (job.posted) this.beams.push({x: job.post.at[0] / 100, y: job.post.at[1] / 100, wide: 1, tall: 16, color: green, strength: 0.8});
     }
     const maze = game.maze, bx = maze.x(maze.box), by = maze.y(maze.box), d = Math.hypot(bx - eye[0], by - eye[1]);
     if (!game.boxTaken) {

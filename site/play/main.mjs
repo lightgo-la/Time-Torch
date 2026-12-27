@@ -1,9 +1,10 @@
 // The browser edition of Time Torch: menus, input, display and the loop. The rules are in game.mjs, the picture in render.mjs.
-import {FOLK, HEIST, HERO, LEARN, PHOTO, REGIONS, ROYALE, SHARE, TEACH, TEACH_AFTER, WARDROBE, ZOMBIES} from './data.mjs';
+import {ERRAND, FOLK, HEIST, HERO, LEARN, PHOTO, REGIONS, ROYALE, SHARE, TEACH, TEACH_AFTER, WARDROBE, ZOMBIES} from './data.mjs';
 import {shareCard, shareLink, shareText} from './share.mjs';
 import {BODY, PLACE, SELFIE, nextPose, photoCard, photoWords, stance} from './photo.mjs';
 import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, cleanName, clock as time, jobFor, linesFor, nextSeed, personal, regionFor} from './rules.mjs';
 import {Game, LESSONS} from './game.mjs';
+import {checkedUpgrades} from './folk.mjs';
 import * as Lessons from './lessons.mjs';
 import {placeOf} from './clothes.mjs';
 import {thingIcon, weaponIcon} from './street.mjs';
@@ -22,7 +23,7 @@ const safe = t => String(t).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 // ---- what is remembered, on this device only ---------------------------------------------------
 
 const KEY = 'time-torch';
-const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, game: 'heist', rivals: 50, money: FOLK.start, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, lessons: 0, best: {}, bestZombies: {}, bestRoyale: {}, look: [], ranks: {}, place: 0, found: [], cleared: 0, run: null};
+const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, game: 'heist', rivals: 50, money: FOLK.start, upgrades: 0, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, lessons: 0, best: {}, bestZombies: {}, bestRoyale: {}, look: [], ranks: {}, place: 0, found: [], cleared: 0, run: null};
 try {
   // A damaged entry keeps its default, the others are taken over.
   const kept = JSON.parse(localStorage.getItem(KEY) || '{}') || {};
@@ -33,6 +34,7 @@ state.name = cleanName(state.name);
 state.level = clamp(Math.trunc(Number(state.level) || 0), 0, LEVELS.length - 1);
 state.rivals = crowdFor(Number(state.rivals));
 state.lessons = Lessons.checked(state.lessons);
+state.upgrades = checkedUpgrades(state.upgrades);
 state.money = clamp(Math.trunc(Number(state.money) || 0), 0, FOLK.most);
 // Results from before there was a wardrobe count as well. state.ranks also holds those of explorer mode.
 for (const [k, b] of Object.entries(state.best)) if (b && b.rank > (state.ranks[k] || 0)) state.ranks[k] = b.rank;
@@ -218,6 +220,9 @@ function takePhoto(from) {
   sound.shutter();
   if (!state.calm) { const f = $('flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
   drawFramed(0, true); // the picture is only there until the browser shows it: draw and copy at once
+  // For a side job: what is behind the player, and how high up it is.
+  const at = game.player, home = game.indoors.at(at.x, at.y);
+  game.errands.picture(framed.yaw + Math.PI, home ? game.indoors.level(home, at.foot ?? at.z) : 0);
   const m = moment(), now = new Date(), two = n => String(n).padStart(2, '0'), kept = photo;
   offer({title: 'YOUR PHOTO', card: photoCard(canvas, m, photo.stamp, now), words: photoWords(m), alt: 'Photo of the player', lead: 'Keep it, or show where you have been.',
     name: `TimeTorch_Photo_${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}.png`,
@@ -393,7 +398,8 @@ function tutorial(from, at = 0) {
 }
 function controls(from) {
   const rows = [['Walk, look', 'W A S D, mouse or arrow keys', 'Left stick, right stick'], ['Run, jump', 'Shift, Space', 'Click left stick, A'], ...(isRoyale() ? [] : [['Time Torch', 'hold Q', 'hold B', 1]]), ['Get in / out, talk, buy', 'F', 'Y'], ['Drive', 'W S A D, Space handbrake', 'RT, LT, left stick, A'],
-    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-4 or mouse wheel', 'X, LB / RB'], ...(isZombies() || isRoyale() ? [] : [['Robbery: help, walk on', 'Y, N', 'D-pad up, down']])]), ['Character: clothes and bags', 'C', 'View'], ['Put down a clothing item', 'G', 'D-pad left'], ['Take a photo', 'V', 'Click right stick'], ['Menu', 'Esc or P', 'Start']];
+    ...(isZombies() || isRoyale() ? [] : [['Side quest: yes, no', 'Y, N', 'D-pad up, down']]),
+    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-4 or mouse wheel', 'X, LB / RB']]), ['Character: clothes and bags', 'C', 'View'], ['Put down a clothing item', 'G', 'D-pad left'], ['Take a photo', 'V', 'Click right stick'], ['Menu', 'Esc or P', 'Start']];
   show('HOW TO PLAY', `<table><tr><th></th><th>KEYBOARD AND MOUSE</th><th>GAMEPAD</th></tr>${rows.map(r => `<tr${r[3] ? ' class="mark"' : ''}><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>
     <p>Touch screen: drag on the left to walk or drive, on the right to look. CAR gets in and out${isExplorer() ? '' : ', FIRE aims by itself'}.</p>
     <p>${isRoyale() ? 'The Time Torch does not burn in this mode: everybody has the same time.' : 'The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank.'}</p>
@@ -435,11 +441,15 @@ function openShop(keeper) {
   if (canChange()) framed = frameHero(Math.atan2(keeper.y - game.player.y, keeper.x - game.player.x) + 2.6); // the counter is behind the player
   shopPage(keeper);
 }
-/** Somebody in the city says something. The radio comes first: then it is only read. */
+/** Somebody in the city says something. The radio comes first: then it is only read. But about a job Wick waits, and says his line again. */
 function voice(e) {
   keeperSays = e.text;
   if (mode === 'play') {
-    if (radio.queue.length || game.real < radio.until) { handle({type: 'message', text: `${e.who}: ${e.text}`, seconds: 2.6, tone: 'pale'}); return; }
+    if (e.first) {
+      if (radio.now && game.real < radio.until) radio.queue.unshift(radio.now);
+      radio.now = null;
+      sound.hush();
+    } else if (radio.queue.length || game.real < radio.until) { handle({type: 'message', text: `${e.who}: ${e.text}`, seconds: 2.6, tone: 'pale'}); return; }
     $('radio').classList.remove('WICK', 'HERO', 'ELDER');
     write($('radio').firstElementChild, e.who);
     write($('radio').lastElementChild, e.text);
@@ -553,7 +563,7 @@ function start(run, place = 'city', part = -1) {
   // Asked for at once: a browser gives the mouse only within some seconds of the click, and a slow computer builds the city for longer.
   if (!touch.used) lock();
   const explorer = isExplorer(), royale = isRoyale(), seed = run ? run.seed : (crypto.getRandomValues(new Uint32Array(1))[0] || 1);
-  game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, zombies: isZombies(), lesson: part === Lessons.HEIST ? 0 : part > 0 || state.taught || royale ? LESSONS.length : 0, place, rivals: royale ? state.rivals : 0, found: state.found, money: state.money, lessons: state.lessons});
+  game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, zombies: isZombies(), lesson: part === Lessons.HEIST ? 0 : part > 0 || state.taught || royale ? LESSONS.length : 0, place, rivals: royale ? state.rivals : 0, found: state.found, money: state.money, lessons: state.lessons, upgrades: state.upgrades});
   if (part > 0) game.learn.begin(part);
   game.place = place;
   game.man = state.man;
@@ -679,7 +689,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyG') putDown();
   if (e.code === 'KeyV') { openPhoto(); return; }
   if (e.code === 'KeyC' || e.code === 'KeyI') { openThings(); return; }
-  if (e.code === 'KeyY' || e.code === 'KeyN') game.heist.answer(e.code === 'KeyY');
+  if (e.code === 'KeyY' || e.code === 'KeyN') game.answer(e.code === 'KeyY');
   if (e.code === 'Escape' || e.code === 'KeyP') pause();
 });
 // On a Mac no key tells that it was released while Cmd is held.
@@ -760,7 +770,7 @@ for (const [id, name] of [['tTorch', 'torch'], ['tFire', 'fire'], ['tGun', 'gun'
 }
 
 $('result').addEventListener('touchend', e => { const b = e.target.closest('button'); if (b) { e.preventDefault(); if ('photo' in b.dataset) openPhoto(); else shareNow(); } });
-for (const [id, yes] of [['offerYes', true], ['offerNo', false]]) $(id).addEventListener('touchstart', e => { e.preventDefault(); game.heist.answer(yes); }, {passive: false});
+for (const [id, yes] of [['offerYes', true], ['offerNo', false]]) $(id).addEventListener('touchstart', e => { e.preventDefault(); game.answer(yes); }, {passive: false});
 
 /** Moves through the buttons of a page. */
 function step(by) {
@@ -796,7 +806,7 @@ function readPad(dt) {
     if (hit(2)) wantReload = true;
     if (hit(4)) mouse.wheel = -1;
     if (hit(5)) mouse.wheel = 1;
-    if (hit(12) || hit(13)) game.heist.answer(!!hit(12));
+    if (hit(12) || hit(13)) game.answer(!!hit(12));
     if (hit(15)) shareNow();
     if (hit(14)) putDown();
     if (hit(8)) openThings(); else if (hit(11)) openPhoto(); else if (hit(9)) pause();
@@ -892,6 +902,7 @@ function handle(e) {
     case 'turn': look.yaw = e.yaw; look.pitch = e.pitch; lookedAt = performance.now(); break;
     case 'clothes': putOn(e.id); break;
     case 'money': state.money = e.money; if (Math.abs(e.amount) > FOLK.machine) save(); break;
+    case 'upgrades': state.upgrades = e.upgrades; save(); break;
     case 'voice': voice(e); break;
     case 'shop': openShop(e.keeper); break;
     case 'bell': { const k = game.folk.inside && FOLK.keepers[game.folk.inside.kind]; if (k) for (const n of [1, 2, 3]) sound.want(`${k.voice}Hi${n}`); break; }
@@ -973,6 +984,7 @@ function drawMap(dt) {
   if (hospital) { g.fillStyle = '#d8301f'; g.fillRect(hospital[0] - 8, hospital[1] - 2.5, 16, 5); g.fillRect(hospital[0] - 2.5, hospital[1] - 8, 5, 16); }
   if (station) { g.fillStyle = '#fff'; g.font = '700 16px Roboto, sans-serif'; g.textAlign = 'center'; g.fillText('P', station[0], station[1] + 6); }
   if (game.heist.offered || game.heist.active) mark(game.heist.spot.x, game.heist.spot.y, '#ff5a3c', 9, true, '#fff8e0');
+  for (const j of game.errands.marks()) mark(j.x, j.y, '#6fe08a', 9, true, '#0b2a14');
   if (game.royale) {
     const r = game.royale.ring, circle = (x, y, radius, color, dash) => { g.beginPath(); g.setLineDash(dash); g.lineWidth = 5; g.strokeStyle = color; g.arc(X(y), Y(x), radius * k, 0, 7); g.stroke(); g.setLineDash([]); };
     circle(r.x, r.y, r.radius, r.closes ? '#ff7a3c' : '#6cc4ff', []);
@@ -1019,6 +1031,7 @@ function drawGoals() {
   if (way && way.far) list.push({x: way.x, y: way.y, z: 2.6, ring: true});
   const h = game.heist, far = list.length ? Math.round(Math.min(...list.map(g => Math.hypot(g.x - p.x, g.y - p.y)))) : -1;
   if (h.offered || h.active) list.push({x: h.spot.x, y: h.spot.y, z: 3.2, heist: true});
+  for (const j of game.errands.marks()) list.push({...j, job: true});
   if (game.learn.shown && game.learn.goal) list.push({...game.learn.goal, learn: true});
   while (goalMarks.length < list.length) { const e = document.createElement('div'); e.className = 'goal'; e.innerHTML = '<i></i><span></span>'; $('goals').append(e); goalMarks.push(e); }
   goalMarks.forEach((e, k) => {
@@ -1028,10 +1041,10 @@ function drawGoals() {
     const s = renderer.project(g.x, g.y, g.z);
     let x = s.x, y = s.y;
     if (s.behind) { x = s.side > 0 ? 0.96 : 0.04; y = 0.55; }
-    e.className = g.heist ? 'goal heist' : g.learn ? 'goal learn' : g.gate ? 'goal gate' : 'goal';
+    e.className = g.heist ? 'goal heist' : g.job ? 'goal job' : g.learn ? 'goal learn' : g.gate ? 'goal gate' : 'goal';
     e.style.left = clamp(x, 0.04, 0.96) * 100 + '%';
     e.style.top = clamp(y, 0.12, 0.8) * 100 + '%';
-    write(e.lastChild, `${g.heist ? 'ROBBERY ' : g.ring ? 'RING ' : ''}${Math.round(Math.hypot(g.x - p.x, g.y - p.y))} m`);
+    write(e.lastChild, `${g.heist ? 'ROBBERY ' : g.job ? g.text : g.ring ? 'RING ' : ''}${Math.round(Math.hypot(g.x - p.x, g.y - p.y))} m`);
   });
   return far;
 }
@@ -1066,7 +1079,7 @@ function drawHud(dt) {
   $('car').hidden = !p.car;
   if (p.car) { write('speed', String(Math.round(p.car.fast * 3.6))); write('out', usingPad ? '[Y]  Get out' : '[F]  Get out'); }
   const c = !p.car && !game.inMaze(p, 2) && game.respawn <= 0 ? T.nearest() : null;
-  const near = game.folk.near(), talk = near && (near.shop ? `${[0, 1, 3].includes(near.shop.house.kind) ? 'Buy something' : 'Ask for help'}: ${FOLK.keepers[near.shop.house.kind].place}` : c ? '' : 'Talk');
+  const near = game.folk.near(), talk = near && (near.talk && game.errands.prompt(near.talk) || near.shop ? near.talk ? game.errands.prompt(near.talk) : `${[0, 1, 3].includes(near.shop.house.kind) ? 'Buy something' : 'Ask for help'}: ${FOLK.keepers[near.shop.house.kind].place}` : c ? '' : 'Talk');
   const inside = p.car ? null : game.indoors.at(p.x, p.y), level = inside ? game.indoors.level(inside, p.foot ?? p.z) : 0;
   $('floor').hidden = !level;
   if (level) write('floor', `FLOOR ${level + 1} OF ${inside.plan.floors}`);
@@ -1078,14 +1091,23 @@ function drawHud(dt) {
   write('tFire', p.car ? 'BRAKE' : 'FIRE');
   $('tGun').hidden = !armed;
 
-  const h = game.heist;
-  $('heist').hidden = !h.active;
-  if (h.active) write($('heist').lastElementChild, `Stop the robbers: ${h.standing} left   ${time(h.quest.left)}`);
-  $('offer').hidden = !h.offered;
-  if (h.offered) {
-    const [line, head] = $('offer').children;
-    line.style.width = h.quest.left / HEIST.offer * 100 + '%';
-    write(head, `ROBBERY  ${Math.round(Math.hypot(h.spot.x - p.x, h.spot.y - p.y))} m AWAY`);
+  const h = game.heist, job = game.errands, on = job.active && job.status();
+  $('heist').hidden = !h.active && !on;
+  $('heist').classList.toggle('job', !!on);
+  if (on) {
+    write($('heist').firstElementChild, `SIDE JOB  -  ${job.job.name}`);
+    write($('heist').lastElementChild, `${on.text}${on.bars >= 0 ? `   ${'\u25AE'.repeat(on.bars)}${'\u25AF'.repeat(ERRAND.bars - on.bars)}` : ''}   ${time(Math.ceil(job.board.left))}`);
+  } else if (h.active) {
+    write($('heist').firstElementChild, 'SIDE QUEST  -  ROBBERY');
+    write($('heist').lastElementChild, `Stop the robbers: ${h.standing} left   ${time(h.quest.left)}`);
+  }
+  $('offer').hidden = !h.offered && !job.asked;
+  $('offer').classList.toggle('job', job.asked);
+  if (h.offered || job.asked) {
+    const [line, head, question] = $('offer').children;
+    line.style.width = (h.offered ? h.quest.left / HEIST.offer : job.board.left / ERRAND.ask) * 100 + '%';
+    write(head, h.offered ? `ROBBERY  ${Math.round(Math.hypot(h.spot.x - p.x, h.spot.y - p.y))} m AWAY` : `${job.job.name}   +$${job.job.pay}`);
+    write(question, h.offered ? 'Help the police?' : job.job.question);
     write('offerYes', touch.used ? 'YES' : usingPad ? '[D-pad up]  Yes' : '[Y]  Yes');
     write('offerNo', touch.used ? 'NO' : usingPad ? '[D-pad down]  No' : '[N]  No');
   }
@@ -1098,7 +1120,7 @@ function drawHud(dt) {
     write(warn, T.arrest > 0.15 ? 'BEING ARRESTED - RUN!' : '');
   }
 
-  $('message').classList.toggle('show', game.real < messageUntil && !h.offered);
+  $('message').classList.toggle('show', game.real < messageUntil && !h.offered && !job.asked);
   $('hitMark').style.opacity = game.real < hitUntil ? 1 : 0;
   $('hurtFrom').style.opacity = clamp(hurtUntil - game.real, 0, 1);
   if (game.real < hurtUntil) $('hurtFrom').style.transform = `rotate(${hurtFrom - look.yaw}rad)`;
@@ -1119,7 +1141,7 @@ function drawHud(dt) {
   }
   if (!taught.said && !radio.queue.length && game.real > radio.until + 0.6 && game.real > taught.since + TEACH_AFTER) { taught.said = true; radio.queue.push(words); }
   if (game.real > radio.until && (!radio.queue.length || sound.voiceReady(radio.queue[0][2]) || game.real > radio.until + VOICE_WAIT)) {
-    const next = radio.queue.shift();
+    const next = radio.now = radio.queue.shift();
     $('radio').classList.toggle('show', !!next && state.subtitles);
     if (next) { $('radio').classList.remove('WICK', 'HERO', 'ELDER'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0] === 'HERO' ? state.name.toUpperCase() : next[0]); write($('radio').lastElementChild, next[1]); const spoken = sound.speak(next[2]); radio.until = game.real + (spoken ? spoken + 0.5 : 1.6 + next[1].length * 0.052); }
   }
@@ -1150,9 +1172,11 @@ function advance(passed) {
       sound.streets(game.player.car, siren, game.zombies ? 0 : clamp((-game.player.x - 4) / 30, 0, 1), ear);
       heat += ((hunted ? 1 : game.inMaze() ? 0.12 : 0) - heat) * Math.min(1, dt * 1.5);
       sound.update(heat, game.glow, game.gateLeft >= 0, music.update(dt, game.inMaze() || !!few, chased, game.state === 'escaping' || (few && game.royale.alive <= 3)), game.zombies,
-        game.royale ? 'M_Royale' : game.folk.open && game.folk.inside ? FOLK.keepers[game.folk.inside.kind].music : '');
+        game.royale ? 'M_Royale' : game.errands.song ? 'M_Song' + game.errands.song : game.folk.open && game.folk.inside ? FOLK.keepers[game.folk.inside.kind].music : '');
       const busker = game.folk.music;
-      sound.busker(busker && Math.hypot(busker.x - ear.x, busker.y - ear.y) < 60 ? busker : null, ear);
+      sound.busker(busker && !game.errands.song && Math.hypot(busker.x - ear.x, busker.y - ear.y) < 60 ? busker : null, ear, game.errands.whole ? 'M_Song4' : 'M_Busker');
+      const bomb = game.errands.ticking;
+      sound.ticking(bomb, ear, bomb ? bomb.z - game.player.z : 0);
       renderer.adapt(passed);
       renderer.draw(game, dt);
       drawHud(dt);
