@@ -1,10 +1,10 @@
-// Time Torch for the Mac: the browser edition (site/play) in a window of its own. Built by build.mjs, tested by test.mjs.
+// Time Torch for the Mac and for Ubuntu: the browser edition (site/play) in a window of its own. Built by build.mjs and by Linux/build.mjs, tested by test.mjs.
 // Nothing is loaded from the network. Links open in the browser of the player.
 const {app, BrowserWindow, Menu, protocol, session, shell} = require('electron');
 const fs = require('node:fs'), path = require('node:path');
 
 const HOME = 'timetorch://game/play/index.html', SITE = 'https://lightgo-la.github.io/Time-Torch/';
-const ROOT = __dirname, PLAY = path.join(ROOT, 'play') + path.sep;
+const MAC = process.platform === 'darwin', ROOT = __dirname, PLAY = path.join(ROOT, 'play') + path.sep;
 const TYPES = {'.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mp3': 'audio/mpeg', '.jpg': 'image/jpeg', '.png': 'image/png'};
 
 // Scripts and settings need an address with an origin, which a file on the disk does not have.
@@ -19,7 +19,8 @@ async function serve(request) {
 const outside = url => { if (/^https:\/\//.test(url)) shell.openExternal(url); };
 
 function open() {
-  const win = new BrowserWindow({width: 1280, height: 800, minWidth: 480, minHeight: 320, title: 'Time Torch', backgroundColor: '#020305', webPreferences: {contextIsolation: true, sandbox: true, nodeIntegration: false}});
+  const win = new BrowserWindow({width: 1280, height: 800, minWidth: 480, minHeight: 320, title: 'Time Torch', backgroundColor: '#020305', ...(!MAC && {icon: path.join(ROOT, 'icon.png')}), webPreferences: {contextIsolation: true, sandbox: true, nodeIntegration: false}});
+  if (!MAC) win.setMenuBarVisibility(false); // F11 still works
   win.webContents.setWindowOpenHandler(({url}) => { outside(url); return {action: 'deny'}; });
   win.webContents.on('will-navigate', (e, url) => {
     if (url.startsWith('timetorch://game/play/')) return;
@@ -44,7 +45,9 @@ app.whenReady().then(() => {
     for (let k = 2; fs.existsSync(file); ++k) file = path.join(folder, `${name} ${k}${ext}`);
     item.setSavePath(file);
   });
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{role: 'appMenu'}, {role: 'editMenu'}, {label: 'View', submenu: [{role: 'togglefullscreen'}]}, {role: 'windowMenu'}]));
+  // Outside the Mac the usual menus would bring keys such as Ctrl+W, which closes the window in the middle of a run.
+  const view = {label: 'View', submenu: [{role: 'togglefullscreen'}]};
+  Menu.setApplicationMenu(Menu.buildFromTemplate(MAC ? [{role: 'appMenu'}, {role: 'editMenu'}, view, {role: 'windowMenu'}] : [view]));
   open();
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) open(); });
 });
