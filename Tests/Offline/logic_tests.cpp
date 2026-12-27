@@ -10,9 +10,11 @@
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 #include "../../Source/TimeTorch/TTStreetLogic.h"
 #include "../../Source/TimeTorch/TTFolkLogic.h"
+#include "../../Source/TimeTorch/TTErrandLogic.h"
 #include "../../Source/TimeTorch/TTHouseLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
+#include "../../Source/TimeTorch/TTLessonLogic.h"
 
 #include <atomic>
 #include <chrono>
@@ -700,6 +702,7 @@ static void TestProgress()
 			CHECK(ParSeconds(30, 6, L) < ParSeconds(30, 6, L - 1), "and leaves less time");
 			CHECK(ScoreFor(V, 60, 90, 4, 0, L) > ScoreFor(V, 60, 90, 4, 0, L - 1), "but is worth more");
 			CHECK(LevelFor(L).Refill > LevelFor(L - 1).Refill && LevelFor(L).Regen < LevelFor(L - 1).Regen, "torch and recovery follow");
+			CHECK(LevelFor(L).Own <= LevelFor(L - 1).Own && LevelFor(L).Health >= LevelFor(L - 1).Health && LevelFor(L).Own >= 100.0, "the harder, the less health for the player and the more for them");
 		}
 	}
 	CHECK(&LevelFor(-5) == &LevelFor(0) && &LevelFor(99) == &LevelFor(LevelCount - 1), "a damaged save cannot break the level");
@@ -899,6 +902,55 @@ static void TestHeist()
 	CHECK(Soon > 1850 && Soon < 2150, "two times out of three");
 }
 
+/** The city, the weapons, the zombies and the battle royale. */
+static void TestTutorialParts()
+{
+	using namespace TTLesson;
+	using Part = TTLesson::Step; // there is another Step in the maze
+	int Total = 0;
+	std::set<std::string> Ids;
+	for (int K = 1; K < Chapters; ++K)
+	{
+		const Chapter C = (Chapter)K;
+		CHECK((int)First(C) == Total && SizeOf(C) >= 4, "the parts follow each other");
+		Total += SizeOf(C);
+	}
+	CHECK(Total == Steps && SizeOf(Chapter::Heist) == (int)TTStory::Lesson::Done, "no step is left out");
+	for (int K = 0; K < Chapters; ++K)
+	{
+		const Chapter C = (Chapter)K;
+		CHECK(*TextFor(C).Title && *TextFor(C).About, "every part says what it is about");
+		for (int M = 0; M < 4; ++M)
+		{
+			CHECK(Fits(C, ModeFor(C, (Mode)M)), "chosen from the title, a part begins in a mode it fits");
+			CHECK(!Fits(C, (Mode)M) || ModeFor(C, (Mode)M) == (Mode)M, "and the mode stays when it fits");
+			CHECK(!IsOffered(C, true) || Fits(C, Mode::Explorer), "nothing with weapons in explorer mode");
+		}
+		CHECK(IsFinished(Finish(0, C), C) && IsSettled(Finish(0, C), C) && !IsFinished(Skip(0, C), C) && IsSettled(Skip(0, C), C) && Skip(Finish(0, C), C) == Finish(0, C), "finished and skipped are kept apart");
+	}
+	for (int K = 0; K < Steps; ++K)
+	{
+		const StepText& T = TextFor((Part)K);
+		CHECK(!IsDone((Part)K, Deeds()), "no step ends by itself");
+		CHECK(std::string(T.Title).size() > 2 && std::string(T.Keyboard).size() > 3 && std::string(T.Gamepad).size() > 3 && std::string(T.Touch).size() > 3, "every way to play is explained");
+		CHECK(std::string(T.Keyboard).size() < 56 && std::string(T.Gamepad).size() < 66 && std::string(T.Touch).size() < 56, "short enough for the screen");
+		CHECK(Ids.insert(T.Spoken.Id).second && std::string(T.Spoken.Speaker) == "WICK" && std::string(T.Spoken.Text).size() > 10, "Wick says something else to every step");
+	}
+	Deeds All;
+	All.Aimed = All.Torch = 1.0; All.Ran = 21.0; All.Taken = All.Talked = All.Shopped = All.Dressed = All.Photos = All.Reloads = All.Changes = All.Beaten = All.Level = 1; All.Fired = Shots;
+	All.bInside = All.bArmed = All.bInRing = true;
+	for (int K = 0; K < Steps; ++K) CHECK(IsDone((Part)K, All), "every step can be done");
+	Deeds Two; Two.Fired = Shots - 1;
+	CHECK(!IsDone(Part::Fire, Two) && IsDone(Part::Noise, Two), "three shots to learn it, one to call them");
+	// What begins by itself, for a new player and for one who skips
+	CHECK(Next(0, Mode::Heist) == Chapter::Heist && Next(0, Mode::Zombies) == Chapter::Heist && Next(0, Mode::Royale) == Chapter::Royale, "the first vault comes first");
+	const int One = Finish(0, Chapter::Heist);
+	CHECK(Next(One, Mode::Heist) == Chapter::City && Next(One, Mode::Explorer) == Chapter::City && Next(One, Mode::Zombies) == Chapter::Zombies, "then the city, or the zombies");
+	CHECK(Next(Skip(One, Chapter::City), Mode::Heist) == Chapter::Count && Next(Everything, Mode::Royale) == Chapter::Count, "what is settled does not come back, and the weapons wait until they are chosen");
+	CHECK(IsPractice(Chapter::Weapons, Part::Aim) && IsPractice(Chapter::Weapons, Part::Change) && !IsPractice(Chapter::Weapons, Part::Beat) && !IsPractice(Chapter::City, Part::GoInside), "the machines sleep only while the player learns to shoot");
+	CHECK(Checked(-1) == (Everything | Everything << Skipped) && Checked(1 << 20) == 0, "a damaged file does no harm");
+}
+
 static void TestSpokenLessons()
 {
 	using namespace TTStory;
@@ -1087,6 +1139,128 @@ static void TestFolk()
 		for (int L = 0; L < Lines; ++L) CHECK((*C.Man[L] && (*C.Woman[L] || C.Look.Who == 2)), "everybody has something to say");
 	}
 	CHECK((ForVault(39, 4) > ForVault(0, 0) && ForVault(0, 0) > ForMachine), "harder vaults pay more");
+}
+
+static void TestErrands()
+{
+	using namespace TTErrand;
+	// Everybody comes once before anybody comes again, and nobody comes while the player is hunted.
+	Board B;
+	B.Shuffle(5u);
+	std::vector<int> Came;
+	for (int K = 0; K < 200000 && Came.size() < 60; ++K)
+	{
+		if (B.Update(0.1, false, 0.0) != Event::None) CHECK((false), "nothing begins while the player is busy");
+		if (B.Now != Phase::Quiet || B.Update(0.1, true, 0.0) != Event::Posted) continue;
+		Came.push_back((int)B.Which);
+		CHECK((B.Win() == Event::None && B.Now == Phase::Posted), "nobody is paid for nothing");
+		CHECK((B.Ask() && !B.Ask()), "the question comes once");
+		B.Answer(true, 30.0);
+		const Event Done = Came.size() % 3 ? B.Win() == Event::Won ? Event::Won : Event::None : B.Leave();
+		CHECK((Done == (Came.size() % 3 ? Event::Won : Event::Lost) && B.Now == Phase::Quiet && B.Left >= Gap - 1e-9 && B.Left <= Gap + GapMore + 1e-9), "an end, and then some rest");
+	}
+	CHECK((Came.size() == 60), "jobs come again and again");
+	std::set<int> Two;
+	for (size_t K = 0; K < Came.size(); ++K)
+	{
+		CHECK((!K || Came[K] != Came[K - 1]), "never the same one twice in a row");
+		if (K < (size_t)Kinds) Two.insert(Came[K]);
+	}
+	CHECK(((int)Two.size() == Kinds), "all six come before one comes again");
+	Board No;
+	No.Shuffle(9u);
+	while (No.Update(0.5, true, 0.0) != Event::Posted) {}
+	No.Ask();
+	CHECK((No.Answer(false, 0.0) == Event::Refused && No.Now == Phase::Posted && No.Ask()), "who says no may come back");
+	CHECK((No.Update(AskSeconds + 0.1, true, 0.0) == Event::Refused), "no answer is a no");
+	No.Ask();
+	CHECK((No.Update(0.1, true, AskReach + 1.0) == Event::Refused), "and so is walking away");
+	CHECK((No.Update(0.1, true, TTErrand::Left + 1.0) == Event::Moved && No.Now == Phase::Quiet), "who is far away gives up");
+	No = Board();
+	No.Shuffle(9u);
+	while (No.Update(0.5, true, 0.0) != Event::Posted) {}
+	No.Ask();
+	No.Answer(true, 10.0);
+	CHECK((No.Update(9.0, false, 1.0e6) == Event::None && No.Update(1.1, false, 0.0) == Event::Lost), "the time runs, also while the player is hunted");
+
+	std::vector<TTHouse::House> Town;
+	for (int I = 0; I < 14; ++I)
+		for (int J = 0; J < 14; ++J)
+		{
+			TTHouse::House H;
+			H.At = TTLogic::Vec2(I * 3000.0 - 19500.0, J * 3000.0 - 19500.0);
+			H.SizeX = H.SizeY = 1800.0;
+			H.Pick = TTLogic::Hash(I, J, 1337);
+			H.Floors = 1 + (I * J) % 30;
+			H.bHospital = I == 3 && J == 5;
+			H.bStation = I == 5 && J == 3;
+			Town.push_back(H);
+		}
+	const auto Good = [&Town](const Place& P, int Lowest, int Highest) {
+		if (P.House < 0) return false;
+		const TTHouse::House& H = Town[P.House];
+		return P.Level >= Lowest && P.Level <= Highest && P.Level < H.Floors && TTHouse::Contains(H, P.At);
+	};
+	std::set<int> Machines;
+	for (int K = 0; K < 400; ++K)
+	{
+		const TTLogic::Vec2 From((K * 7919 % 40000) - 20000.0, (K * 104729 % 40000) - 20000.0);
+		const uint32_t Dice = 11u + (uint32_t)K * 40503u;
+		const Place Parcel = ParcelFor(Town, From, K % 9, Dice), Signal = SignalFor(Town, From, K % 9, Dice);
+		CHECK((Good(Parcel, 1, 12) && Good(Signal, 0, 8)), "a parcel goes upstairs, a transmitter is in a house");
+		CHECK((ParcelSeconds(From, Parcel) > Travel({-1, 0, From}, Parcel) * 1.1), "there is time for the way");
+		const std::vector<Place> Papers = PagesFor(Town, From, Dice), Clocks = BombsFor(Town, From, K % 9, Dice);
+		CHECK(((int)Papers.size() == Pages && Papers[0].House != Papers[1].House && Papers[1].House != Papers[2].House && Papers[0].House != Papers[2].House), "three pages in three houses");
+		CHECK(((int)Clocks.size() == Bombs), "four bombs");
+		Place Before{-1, 0, From};
+		for (int N = 0; N < (int)Clocks.size(); ++N)
+		{
+			CHECK((BombSeconds(Before, Clocks[N], N) > Travel(Before, Clocks[N]) * 1.2 + StillSeconds), "every bomb can be reached");
+			Before = Clocks[N];
+		}
+		const Sight S = SightFor(Town, TTLogic::Vec2(26300.0, 0.0), From, Dice);
+		const TTLogic::Vec2 To = S.At - From;
+		const double Ahead = std::atan2(To.Y, To.X), Far = To.Length();
+		const TTLogic::Vec2 Near = S.At - To * ((S.Half + 500.0) / Far);
+		CHECK((InPicture(Near, Ahead, S) && !InPicture(Near, Ahead + 3.1, S)), "a picture shows what the camera looks at");
+		CHECK((Strength(To, 0.0) <= Strength(To * 0.5, 0.0) && BarsOf(1.0) == SignalBars && BarsOf(0.0) == 0 && BeepGap(1.0) > 0.1), "louder when nearer");
+		// All three words fit one person, any two of them fit two.
+		const Party P = PartyFor(Dice);
+		const Look& M = P.Looks[P.Machine];
+		Machines.insert(P.Machine);
+		int All = 0, Pairs[3] = {};
+		for (const Look& L : P.Looks)
+		{
+			const bool bTop = L.Top == M.Top, bHat = L.Hat == M.Hat, bExtra = L.Extra == M.Extra;
+			All += bTop && bHat && bExtra;
+			Pairs[0] += bTop && bHat;
+			Pairs[1] += bHat && bExtra;
+			Pairs[2] += bTop && bExtra;
+		}
+		CHECK((All == 1 && Pairs[0] == 2 && Pairs[1] == 2 && Pairs[2] == 2), "the machine can be found, and only with all three words");
+		CHECK((std::set<int>(P.Places, P.Places + Crowd).size() == (size_t)Crowd && std::set<int>(P.Clues, P.Clues + Witnesses).size() == (size_t)Witnesses), "everybody has a place, every witness another word");
+	}
+	CHECK(((int)Machines.size() == Suspects), "the machine can be anybody");
+	for (int K = 0; K < Kinds; ++K)
+	{
+		const Words& W = WordsOf(static_cast<Kind>(K));
+		CHECK((*W.Voice && *W.Name && *W.Question && *W.Ask && *W.Ty && *W.No && W.Pay >= 100 && W.Pay <= 200), "every job has its words and its pay");
+	}
+	// What was bought for good.
+	int Have = 0, Paid = 0;
+	for (int K = 0; K < 9; ++K)
+		for (const int Which : {TTFolk::Wick, TTFolk::Vest})
+		{
+			if (TTFolk::StepOf(Have, Which) < TTFolk::UpgradeSteps) Paid += TTFolk::UpgradePrice(TTFolk::StepOf(Have, Which));
+			Have = TTFolk::Upgraded(Have, Which);
+			CHECK((TTFolk::CheckedUpgrades(Have) == Have), "upgrades can be saved");
+		}
+	CHECK((TTFolk::StepOf(Have, TTFolk::Wick) == 3 && TTFolk::StepOf(Have, TTFolk::Vest) == 3 && Paid == 3000), "three steps each");
+	CHECK((TTFolk::CheckedUpgrades(-1) == 0 && TTFolk::CheckedUpgrades(99) == 0), "nonsense is nothing");
+	CHECK((std::fabs(TTStory::BurnSeconds / TTFolk::BurnScale(Have, TTStory::BurnSeconds) - TTStory::BurnSeconds - 1.5) < 1e-9), "one and a half seconds more light");
+	TTStory::Torch Plain, Long;
+	Long.BurnScale = TTFolk::BurnScale(Have, TTStory::BurnSeconds);
+	CHECK((Long.BurnScale < Plain.BurnScale), "the torch burns longer");
 }
 
 static void TestHouses()
@@ -1516,17 +1690,17 @@ static void TestZombies()
 static void TestRoyale()
 {
 	using namespace TTRoyale;
-	CHECK(CrowdFor(100) == 100 && CrowdFor(50) == 50 && CrowdFor(0) == 50 && CrowdFor(77) == 50 && CrowdFor(150) == 150 && CrowdFor(200) == 200 && CrowdFor(300) == 300 && CrowdFor(500) == 500 && CrowdFor(250) == 50, "50 to 500");
-	CHECK(NextCrowd(500, 1) == 50 && NextCrowd(50, -1) == 500 && NextCrowd(200, 1) == 300 && NextCrowd(50, 1) == 100, "around");
+	CHECK(CrowdFor(100) == 100 && CrowdFor(50) == 50 && CrowdFor(0) == 50 && CrowdFor(77) == 50 && CrowdFor(150) == 150 && CrowdFor(200) == 200 && CrowdFor(300) == 300 && CrowdFor(500) == 500 && CrowdFor(1000) == 1000 && CrowdFor(1500) == 1500 && CrowdFor(250) == 50, "50 to 1500");
+	CHECK(NextCrowd(1500, 1) == 50 && NextCrowd(50, -1) == 1500 && NextCrowd(1000, 1) == 1500 && NextCrowd(500, 1) == 1000 && NextCrowd(200, 1) == 300 && NextCrowd(50, 1) == 100, "around");
 	CHECK(!bTorchBurns, "no Time Torch here");
 	for (int L = 0; L < TTStory::LevelCount; ++L)
 	{
 		const std::string About = AboutLevel(L, 100);
-		CHECK(About.find("against 100") != std::string::npos && About.find("torch") == std::string::npos && About.find("maze") == std::string::npos && About.size() < 150, "what a level means here");
+		CHECK(About.find("against 100") != std::string::npos && About.find("torch") == std::string::npos && About.find("maze") == std::string::npos && About.size() < 200 && About.find("health") != std::string::npos, "what a level means here");
 	}
 	for (int M = 0; M < (int)Moment::Count; ++M) for (int T = 0; T < TurnsOf((Moment)M); ++T) for (const TTStory::Line& X : LinesFor((Moment)M, T))
 		CHECK(std::string(X.Text).find("torch") == std::string::npos, "nobody speaks of the torch here");
-	for (int Crowd : {50, 100, 150, 200, 300, 500})
+	for (int Crowd : Crowds)
 	{
 		double Before = FirstRadius + 1.0;
 		const Vec2 Final(12000.0, -6000.0);
@@ -1545,11 +1719,20 @@ static void TestRoyale()
 		const Skill S = SkillFor(L);
 		CHECK(L == 0 || (S.PlayerWeight < Last.PlayerWeight && S.Truce < Last.Truce && S.Hearing > Last.Hearing && S.Stroll > Last.Stroll && S.Rest < Last.Rest && S.Dodge >= Last.Dodge && S.Flee >= Last.Flee && S.Follow >= Last.Follow && S.Weakest >= Last.Weakest), "every level is harder than the one before");
 		Last = S;
-		for (int Crowd : {50, 100, 150, 200, 300, 500})
+		CHECK(AboutLevel(L, 1000).find("500 machines and 500 zombies") != std::string::npos && AboutLevel(L, 1000).size() < 220, "a thousand are two crowds");
+		CHECK(AboutLevel(L, 1500).find("500 machines, 500 zombies and 500 people") != std::string::npos && AboutLevel(L, 1500).size() < 240, "and 1500 are three");
+		for (int Crowd : Crowds)
 		{
 			int Kings = 0, Rifles = 0;
 			for (int K = 0; K < Crowd; ++K) { Kings += TypeFor(K, Crowd, L) == RobberType::Boss; Rifles += TypeFor(K, Crowd, L) == RobberType::Rifleman; }
 			CHECK(Kings == TTStory::LevelFor(L).Elites * Crowd / 50 && Rifles * 2 < Crowd, "a mixed crowd");
+			Match M;
+			M.Begin(L + 1, Crowd, L, StartFor(L + 1));
+			int Dead = 0, Giants = 0, Runners = 0, Folk[Characters] = {}, Persons = 0;
+			for (const Rival& R : M.Rivals) if (R.Who != Nobody) { ++Persons; ++Folk[R.Who]; CHECK(!R.bZombie && R.Type != RobberType::Boss, "a person is no zombie"); }
+			CHECK(Persons == (Crowd == 1500 ? 500 : 0) && (Persons == 0 || *std::min_element(Folk, Folk + Characters) >= 41), "500 people among 1500, and as many of every character");
+			for (const Rival& R : M.Rivals) if (R.bZombie) { ++Dead; Giants += R.Type == RobberType::Boss; Runners += R.Type == RobberType::Rusher; CHECK(TTWeapons::Spec(SpecOf(R).Gun).MagSize == 0, "no zombie has a weapon"); }
+			CHECK(Dead == (Crowd >= 1000 ? 500 : 0) && Dead == M.Zombies && Giants * 5 <= Dead && Runners * 3 <= Dead, "500 zombies among a thousand, none among fewer");
 			CHECK(ScoreFor(1, Crowd, 5, L) > ScoreFor(2, Crowd, 5, L) && ScoreFor(2, Crowd, 5, L) > ScoreFor(Crowd, Crowd, 5, L), "a better place gives more points");
 		}
 	}
@@ -1565,7 +1748,7 @@ static void TestRoyale()
 		M.PlayerFalls();
 		int Alive = Crowd, Wrong = 0;
 		double T = 0.0;
-		for (; T < 900.0 && M.Alive > 1; T += 0.5)
+		for (; T < 900.0 && M.Alive > 1 && (M.Alive > M.Zombies || M.Alive > 12); T += 0.5)
 		{
 			M.Update(0.5);
 			Wrong += M.Alive > Alive;
@@ -1574,11 +1757,12 @@ static void TestRoyale()
 			for (const Rival& R : M.Rivals) Wrong += !std::isfinite(R.At.X + R.At.Y) || std::fabs(R.At.X) > TTLogic::HalfExtent + 100.0 || std::fabs(R.At.Y) > TTLogic::HalfExtent + 100.0;
 		}
 		CHECK(Wrong == 0, "nobody leaves the city or comes back");
-		CHECK(M.Alive <= 1 && T > 100.0 && T < RingSeconds(Crowd) + 120.0, "no match is over at once, none takes forever");
+		// Zombies leave each other alone: a few of them may be what the player has to finish.
+		CHECK((M.Alive <= 1 || (M.Alive == M.Zombies && M.Alive <= 12)) && T > 100.0 && T < RingSeconds(Crowd) + 120.0, "no match is over at once, none takes forever");
 		CHECK(M.Place == Crowd + 1, "the place of the player stays");
 	};
 	std::vector<std::pair<int, int>> Matches;
-	for (int Crowd : {500, 300, 200, 150, 100, 50}) for (int L = 0; L < TTStory::LevelCount; ++L) Matches.push_back({L, Crowd});
+	for (int Crowd : {1500, 1000, 500, 300, 200, 150, 100, 50}) for (int L = 0; L < TTStory::LevelCount; ++L) Matches.push_back({L, Crowd});
 	InTurns(Matches.size(), [&](size_t N) { Play(Matches[N].first, Matches[N].second); });
 	CHECK(RankFor(1, 50) == TTStory::Rank::S && RankFor(5, 50) == TTStory::Rank::A && RankFor(16, 50) == TTStory::Rank::B && RankFor(17, 50) == TTStory::Rank::C, "ranks");
 	std::set<std::string> Ids;
@@ -1670,11 +1854,13 @@ int main(int argc, char** argv)
 		{"TestSpread", TestSpread},
 		{"TestHeist", TestHeist},
 		{"TestSpokenLessons", TestSpokenLessons},
+		{"TestTutorialParts", TestTutorialParts},
 		{"TestHero", TestHero},
 		{"TestWardrobe", TestWardrobe},
 		{"TestStreet", TestStreet},
 		{"TestHouses", TestHouses},
 		{"TestFolk", TestFolk},
+		{"TestErrands", TestErrands},
 		{"TestShare", TestShare},
 		{"TestPhoto", TestPhoto},
 		{"TestZombies", TestZombies},

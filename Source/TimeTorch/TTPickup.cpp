@@ -216,6 +216,7 @@ void ATTPickup::TryCollect(AActor* OtherActor)
 			Trigger->SetGenerateOverlapEvents(false);
 			Destroy();
 			GM->Story->PutOn(Item);
+			GM->Story->Note(&TTLesson::Deeds::Taken);
 		}
 		return;
 	}
@@ -227,6 +228,7 @@ void ATTPickup::TryCollect(AActor* OtherActor)
 		{
 			Folk->Earn(Amount);
 		}
+		NoteTaken();
 		return;
 	}
 	if (IsToken())
@@ -247,5 +249,14 @@ void ATTPickup::TryCollect(AActor* OtherActor)
 			FX->Play2D(TEXT("S_Pickup"), 0.7f);
 		}
 		Destroy();
+	}
+	NoteTaken(); // walked over it, that is enough to learn it
+}
+
+void ATTPickup::NoteTaken() const
+{
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
+	{
+		GM->Story->Note(&TTLesson::Deeds::Taken);
 	}
 }

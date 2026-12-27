@@ -45,7 +45,7 @@ def api_key():
 
 def lines():
     found = []
-    for name in ('TTStoryLogic.h', 'TTZombieLogic.h', 'TTRoyaleLogic.h'):
+    for name in ('TTStoryLogic.h', 'TTZombieLogic.h', 'TTRoyaleLogic.h', 'TTLessonLogic.h'):
         with open(os.path.join(ROOT, 'Source', 'TimeTorch', name), encoding='utf-8') as f:
             found += re.findall(r'\{"(\w+)",\s*"(WICK|EMBER|ELDER)",\s*"((?:[^"\\]|\\.)*)"\}', f.read())
     script = {}

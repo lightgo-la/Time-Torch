@@ -31,6 +31,7 @@ public:
 
 protected:
 	virtual bool IsGuard() const override { return false; }
+	virtual bool IsRival() const override { return true; }
 	/** The match leaves it for all of them, also for those without a body. */
 	virtual void DropLoot() override {}
 
@@ -39,6 +40,54 @@ private:
 	float SeeTimer = 0.f;
 	float StuckFor = 0.f;
 	float LastShot = -100.f;
+};
+
+/** One of the people among 1500 rivals: a character with clothes and a voice of its own. Whoever loses goes home in the light of a watch. */
+UCLASS()
+class TIMETORCH_API ATTPersonRival : public ATTRival
+{
+	GENERATED_BODY()
+
+public:
+	ATTPersonRival();
+	/** Which one (TTRoyale::CharacterFor). */
+	void Become(int32 InWho);
+	int32 GetWho() const { return Who; }
+	virtual FString GetVoice() const override;
+
+protected:
+	virtual void UpdateLights() override {}
+	virtual void OnSeen() override;
+	virtual void OnSwitchedOff() override;
+
+private:
+	int32 Who = 0;
+};
+
+/** One of the zombies of a large match: the same rules, bare hands and the look of the mode ZOMBIES. */
+UCLASS()
+class TIMETORCH_API ATTStoppedRival : public ATTRival
+{
+	GENERATED_BODY()
+
+public:
+	ATTStoppedRival();
+	virtual void Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, ATTMazeMission* InMission, const TTStory::Difficulty& InSkill, int32 InNumber = 0) override;
+	virtual void Tick(float DeltaSeconds) override;
+	virtual FString GetVoice() const override;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual const TTWeapons::RobberSpec& GetSpec() const override;
+	virtual void UpdateLights() override;
+	virtual void OnSeen() override;
+	virtual void OnStrike() override;
+	virtual void OnSwitchedOff() override;
+
+private:
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> Eyes;
+	float MoanIn = 0.f;
 };
 
 /** The mode BATTLE ROYALE: runs a match in the city, gives a body to every rival near the player, shows the ring and what lies around. */

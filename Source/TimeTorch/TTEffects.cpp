@@ -10,10 +10,12 @@
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "TTArt.h"
+#include "TTCallLogic.h"
 #include "TTGameMode.h"
 #include "TTPlayerCharacter.h"
 #include "TTProfile.h"
 #include "TTStoryDirector.h"
+#include "TTVehicle.h"
 
 ATTEffects::ATTEffects()
 {
@@ -142,8 +144,14 @@ void ATTEffects::MuzzleFlash(const FVector& Where, const FVector& Direction)
 	Smoke(Where + Direction * 15.f, Direction * 90.f + FVector(0.f, 0.f, 25.f), 9.f, 0.5f, 0.16f);
 }
 
-void ATTEffects::Impact(const FVector& Where, const FVector& Normal, bool bPerson)
+void ATTEffects::Impact(const FVector& Where, const FVector& Normal, bool bPerson, const TCHAR* Sound)
 {
+	// The pellets of one shot are heard as one hit.
+	if (const double Time = GetWorld()->GetRealTimeSeconds(); Sound && Time >= NextHit)
+	{
+		NextHit = Time + 0.05;
+		Play(Sound, Where, 0.45f);
+	}
 	const FVector Out = Normal.IsNearlyZero() ? FVector::UpVector : Normal;
 	const int32 Count = bPerson ? 14 : 10;
 	for (int32 K = 0; K < Count; ++K)
@@ -277,35 +285,68 @@ void ATTEffects::Play(const TCHAR* Name, const FVector& Where, float Volume, flo
 	}
 }
 
-void ATTEffects::Call(const TCHAR* Group, int32 Count, const FVector& Where, float Gap)
+void ATTEffects::Call(const FString& Group, const FVector& Where, float Pitch) { SayOne(Group, &Where, Pitch); }
+
+void ATTEffects::CallOwn(const TCHAR* Moment)
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	if (FCString::Strcmp(Moment, TEXT("Down")) == 0)
+	{
+		NextCall[2] = 0.0; // nothing is more important
+	}
+	SayOne((Player && Player->IsMan() ? TEXT("HM_") : TEXT("H_")) + FString(Moment), nullptr, 1.f);
+}
+
+void ATTEffects::SayOne(const FString& Group, const FVector* Where, float Pitch)
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	const APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
-	const double Time = GetWorld()->GetRealTimeSeconds();
-	double& Next = NextOfGroup.FindOrAdd(Group, 0.0);
-	if (!Pawn || Time < NextCall || Time < Next || FVector::DistSquared(Pawn->GetActorLocation(), Where) > FMath::Square(3000.f) || (GM->Story && GM->Story->GetLine()))
+	if (!Pawn || (Where && FVector::DistSquared(Pawn->GetActorLocation(), *Where) > FMath::Square(TTCalls::Ears)) || (GM->Story && GM->Story->GetLine()))
 	{
 		return;
 	}
-	// The machines have the voice of the player.
-	FString Voice = Group;
-	if (GM->GetPlayerCharacter() && GM->GetPlayerCharacter()->IsMan() && Voice.RemoveFromStart(TEXT("B_")))
+	// Machines with a pistol have the voice of the player.
+	const bool bMan = GM->GetPlayerCharacter() && GM->GetPlayerCharacter()->IsMan();
+	const FString Name = bMan && Group.StartsWith(TEXT("B_"), ESearchCase::CaseSensitive) ? TEXT("BM_") + Group.RightChop(2) : Group;
+	const TTCalls::Group* G = TTCalls::Find(TCHAR_TO_UTF8(*Name));
+	const double Time = GetWorld()->GetRealTimeSeconds();
+	double& Free = NextCall[G ? TTCalls::ChannelOf(G->Name) : 0];
+	double& Next = NextOfGroup.FindOrAdd(Name, 0.0);
+	if (!G || Time < Free || Time < Next)
 	{
-		Voice = TEXT("BM_") + Voice;
+		return;
 	}
-	LastCall = (LastCall + FMath::RandRange(1, FMath::Max(1, Count - 1))) % Count;
-	if (USoundBase* S = Sound(*FString::Printf(TEXT("%s%d"), *Voice, LastCall + 1)))
+	int32& Last = LastOfGroup.FindOrAdd(Name, FMath::RandRange(0, G->Count - 1));
+	Last = (Last + FMath::RandRange(1, FMath::Max(1, G->Count - 1))) % G->Count;
+	if (USoundBase* S = Sound(*FString::Printf(TEXT("%s%d"), *Name, Last + 1)))
 	{
-		const float Pitch = FMath::Lerp(1.f, 0.7f, GM->Story ? GM->Story->GetTorchGlow() : 0.f);
-		UGameplayStatics::PlaySoundAtLocation(this, S, Where, 1.f, Pitch * FMath::FRandRange(0.96f, 1.04f), 0.f, Attenuation);
-		NextCall = Time + S->GetDuration() / Pitch + 0.5;
-		Next = Time + Gap;
+		const float Rate = Pitch * FMath::Lerp(1.f, 0.7f, GM->Story ? GM->Story->GetTorchGlow() : 0.f) * FMath::FRandRange(0.97f, 1.03f);
+		if (Where)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, S, *Where, 1.f, Rate, 0.f, Attenuation);
+		}
+		else
+		{
+			UGameplayStatics::PlaySound2D(this, S, 0.7f, Rate);
+		}
+		Free = Time + S->GetDuration() / Rate + 0.4;
+		Next = Time + G->Gap;
 	}
 }
 
 void ATTEffects::Hush(float Seconds)
 {
-	NextCall = FMath::Max(NextCall, GetWorld()->GetRealTimeSeconds() + Seconds);
+	for (double& Next : NextCall)
+	{
+		Next = FMath::Max(Next, GetWorld()->GetRealTimeSeconds() + Seconds);
+	}
+}
+
+const TCHAR* ATTEffects::HitSound(const AActor* What)
+{
+	const ATTHumanBase* Body = Cast<ATTHumanBase>(What);
+	return Body && !Body->IsMachine() ? TEXT("S_HitCoat") : Body || (What && What->IsA<ATTVehicle>()) ? TEXT("S_HitBot") : TEXT("S_HitWall");
 }
 
 void ATTEffects::Honk(const FVector& Where)

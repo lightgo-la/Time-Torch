@@ -19,15 +19,17 @@
  TTHouseLogic.h   all floors      ──►  TTCityGenerator, TTHouses, TTHumanBase
  TTFolkLogic.h    people, shops,  ──►  TTFolk, TTPedestrian, TTMenu
                   money
+ TTErrandLogic.h  side jobs       ──►  TTErrands, TTHUD, TTHeistQuest
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
                   ranks, lessons,      TTHUD
                   age regions
+ TTLessonLogic.h  tutorial parts  ──►  TTStoryDirector, TTMenu, TTHUD
  TTZombieLogic.h  zombie mode     ──►  TTZombie, TTTrafficManager
       │                                     │
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of thirteen headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of fifteen headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
 **No maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
@@ -51,11 +53,26 @@ house is a shell of walls and roofs with the windows of the whole house, so nobo
 `ATTFolk` puts keepers and guests only into the houses around the player, those upstairs only on the floors around the player, plays one voice at a time and hands over what is bought. `folk.mjs` is the port
 for the browser; one number in `Tests/Web/city.json` proves that both editions sell the same things at the same prices.
 
+**Side jobs.** `TTErrand::Board` decides when somebody needs help, which of the six jobs it is (all six before one comes again) and how long there is; the functions beside it choose the places from the plan of
+the city, so that every parcel can be delivered in time. `ATTErrands` is the only class that knows about them: it borrows its people from `ATTFolk`, the machine in disguise from `ATTHeistQuest`, and the
+music from `ATTStoryDirector`. The lost song is one recording taken apart into its instruments; four mixes of it run in step, and with every page another one is heard. `errands.mjs` is the port.
+
+**Who calls out what.** `TTCalls` (`TTCallLogic.h`) lists the groups of recordings: whose voice, at which moment, how many takes and how many seconds until the next one. `ATTRobber::Cry` asks for a moment,
+`ATTEffects::Call` chooses a take that was not the last one. Machines, people and police speak one at a time, zombies and the player beside them, and nobody speaks over the radio.
+`ATTStoryDirector::UpdateMusic` chooses the piece of music and, beside it, the air of the place: a room, the stopped city, the walls of a level, the edge of the ring, the own heart. The browser reads the same list from `data.mjs`.
+
+**The city behind the windows.** From the second floor on the walls of a room are drawn with `M_InteriorWall`: the same code as `M_Interior`, but the panes are holes. Behind them would stand the inner side of the
+front, so `M_Facade` draws the inner sides of all fronts together into one point. What one sees is the real street with its cars. On the ground floor the windows are shop windows with a picture of the street, as before.
+
 **Two clocks.** The torch sets the global time dilation to 0.32 and gives the player a time of their own, so they run at 0.8.
 Weapons, reloads and recovery of the player use their own clock (`OwnTime()`), the vault clock uses the world's.
 
 **People.** One skeletal body, one code-driven animation instance, one shader that dresses it (shirt, open jacket, suit), and a
 static head on the head bone. The mannequin's own head is cut off in the shader. Hiding the bone instead breaks the motion vectors and smears the face.
+
+**The tutorial.** The first vault has its own eleven steps (`TTStory::Lesson`), because it is a story. The other parts are lists of steps in `TTLesson`: words for keys, gamepad and touch, the line Wick says, and one
+function `IsDone` that looks at what the player did since the step began (`Deeds`). Whoever does something for the player only counts it (`ATTStoryDirector::Note`), so no lesson is known outside the director. The profile keeps
+one bit for every finished and one for every skipped part. While somebody practises with the weapons, the machines at the vault sleep (`IsPractice`). `lessons.mjs` reads the same steps from `data.mjs`.
 
 **The guard machines** (`TTRobber`) patrol, see in a cone of 150 degrees blocked by walls, hear shots, call others by radio and follow
 the shortest way through the maze. From Hard on they share every sighting, and every second one walks to a crossing ahead of the player
@@ -65,11 +82,12 @@ instead of behind them. Only a few may shoot at the same time (`TTMazeMission::C
 (`IsZombies()`, `IsRoyale()`, `IsCityEmpty()`) and clear or fill the streets; the vault stays shut during a battle royale.
 Explorer mode comes before all of them.
 
-**The battle royale is a simulation without the engine.** `TTRoyale::Match` moves all 50 to 500 rivals along the pavements, lets them see, choose
+**The battle royale is a simulation without the engine.** `TTRoyale::Match` moves all 50 to 1500 rivals along the pavements, lets them see, choose
 a target, shoot and fall, and closes the ring, in steps of 0.1 s. `ATTRoyale` gives a body (`ATTRival`) only to the nearest 26 within
-110 m. A body walks by the physics of the engine and reports its place and what it really sees back to the rules; all the others exist as
+110 m, among a thousand to the nearest 40 and among 1500 to the nearest 48. A thousand are two crowds: 500 machines and 500 zombies (`ATTStoppedRival`), which go for everybody but each other;
+500 people (`ATTPersonRival`, twelve characters in `TTRoyale::CharacterFor`) come to them in the largest match. `Match::Tilt` keeps the zombies and the others about equal until the end. A body walks by the physics of the engine and reports its place and what it really sees back to the rules; all the others exist as
 numbers. Shots between rivals are decided by the rules, shots at the player by the world. How fast the rivals beat each other follows a
-plan, so no match ends at once and none takes forever. The browser runs a port of the same class, and `Tests/Web/royale.test.mjs` compares 42 whole
+plan, so no match ends at once and none takes forever. The browser runs a port of the same class, and `Tests/Web/royale_rules.test.mjs` compares 56 whole
 matches step by step.
 
 **The maze** is made by `TTMaze::Generate` from a seed, a size, the share of side ways and the share of walls opened again. The gate is

@@ -1,26 +1,32 @@
 // Recordings: the radio voices (voice/*.mp3, Scripts/voices.py), sounds, calls and music (sound/*.mp3, Scripts/sounds.py).
 // Until a recording is loaded, and without it, the sound is calculated while the game runs.
 
+import {CALLS, VOICES} from './data.mjs';
+
 const FILES = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Reload', 'S_Pickup', 'S_SendHome', 'S_Skid', 'S_Crash', 'S_Step', 'S_Lesson', 'S_Win', 'S_TorchOn', 'S_TorchOff',
   'S_Rewind', 'S_Token', 'S_Unlock', 'S_BotAlert', 'S_BotDown', 'S_Engine', 'S_Siren', 'A_City', 'M_City', 'M_Vault', 'M_Chase', 'M_Escape',
-  'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault', 'S_Claw', 'S_Cash', 'S_Coins', 'S_Bell', 'S_Drink', 'M_Still'];
+  'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault', 'S_Claw', 'S_Cash', 'S_Coins', 'S_Bell', 'S_Drink', 'S_Beep', 'S_Paper', 'S_HitBot', 'S_HitWall', 'S_HitCoat', 'S_Thud', 'S_Empty', 'S_Select', 'S_Alarm', 'S_Cuffs', 'S_Slide', 'S_Cloth',
+  'S_RingWarn', 'S_Lose', 'S_Champion', 'S_Freeze', 'S_Grass', 'S_Wood', 'M_Still'];
 /** More takes of what is heard most often. */
-const TAKES = {S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3, S_Horn: 2};
+const TAKES = {S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3, S_Horn: 2, S_HitBot: 3, S_HitWall: 3, S_HitCoat: 2, S_Thud: 2, S_Grass: 3, S_Wood: 3};
 for (const [name, count] of Object.entries(TAKES)) for (let k = 2; k <= count; ++k) FILES.push(name + k);
 /** The three pieces of the vault have one tempo and one length and play together: a change is only a change of volume. Name: loudness. */
 const TOGETHER = {vault: ['M_Vault', 0.34], chase: ['M_Chase', 0.52], escape: ['M_Escape', 0.52]};
-const PLACES = ['M_Shop', 'M_Cafe', 'M_Store', 'M_Lobby', 'M_Royale'];
+/** The lost song: with every page one more instrument. The four recordings play together, and one of them is heard. */
+const SONG = ['M_Song1', 'M_Song2', 'M_Song3', 'M_Song4'];
+/** Pieces for one place or one moment: loudness. Each is loaded when it is needed for the first time. */
+const PLACES = {M_Shop: 0.36, M_Cafe: 0.36, M_Store: 0.36, M_Lobby: 0.36, M_Hospital: 0.36, M_Station: 0.36, M_Royale: 0.36, M_Final: 0.5, M_Wanted: 0.44, M_Horde: 0.46};
+for (const name of SONG) PLACES[name] = 0.5;
+/** What goes on beside the music: the air of a place, the edge of the ring, the own heart. */
+const AIRS = ['A_City', 'A_Vault', 'A_Hedge', 'A_Steel', 'A_Deep', 'A_Still', 'A_Cafe', 'A_Office', 'A_Hospital', 'A_Station', 'S_RingBurn', 'S_Heart'];
 const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle'];
 /** Event: recording, loudness, distance at which it has half of it (0: always at the ear). */
 const RECORDED = {down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
-  pickup: ['S_Pickup', 0.5, 0], lesson: ['S_Lesson', 0.4, 0], token: ['S_Token', 0.5, 0], unlocked: ['S_Unlock', 0.6, 0], coin: ['S_Unlock', 0.7, 0], secured: ['S_Win', 0.7, 0],
-  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], horn: ['S_Horn', 0.6, 14], cash: ['S_Cash', 0.5, 0], coins: ['S_Coins', 0.5, 0], bell: ['S_Bell', 0.35, 0], drink: ['S_Drink', 0.5, 0], click: ['S_UIPick', 0.35, 0]};
-/** Calls in the world: number of lines, seconds until the next one of the group. */
-const CALLS = {B_Seen: [4, 6], B_Lost: [2, 12], B_Down: [2, 15], P_Halt: [10, 9], C_Fear: [16, 7], Z_Moan: [4, 3], Z_Seen: [3, 4], Z_Down: [2, 2]};
-for (const [group, [count]] of Object.entries(CALLS)) for (let k = 1; k <= count; ++k) { FILES.push(group + k); if (group.startsWith('B_')) FILES.push('BM' + group.slice(1) + k); }
+  pickup: ['S_Pickup', 0.5, 0], lesson: ['S_Lesson', 0.4, 0], learned: ['S_Unlock', 0.6, 0], token: ['S_Token', 0.5, 0], unlocked: ['S_Unlock', 0.6, 0], coin: ['S_Unlock', 0.7, 0], secured: ['S_Win', 0.7, 0],
+  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], horn: ['S_Horn', 0.6, 14], cash: ['S_Cash', 0.5, 0], coins: ['S_Coins', 0.5, 0], bell: ['S_Bell', 0.35, 0], beep: ['S_Beep', 0.8, 1e4], paper: ['S_Paper', 0.6, 0], hurt: ['S_HitCoat', 0.5, 0], empty: ['S_Empty', 0.45, 0], select: ['S_Select', 0.35, 0], wanted: ['S_Alarm', 0.35, 0], arrested: ['S_Cuffs', 0.7, 0], shopDoor: ['S_Slide', 0.4, 6], clothes: ['S_Cloth', 0.5, 0], ringCloses: ['S_RingWarn', 0.7, 0], errand: ['S_Lesson', 0.35, 0], errandWon: ['S_Win', 0.45, 0], drink: ['S_Drink', 0.5, 0], click: ['S_UIPick', 0.35, 0]};
 
 export class Sound {
-  constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); this.files = new Map(); this.loops = new Map(); this.lastTake = {}; this.nextCall = 0; this.nextOf = {}; this.glow = 0; this.asked = new Map(); this.stays = false; }
+  constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); this.files = new Map(); this.loops = new Map(); this.lastTake = {}; this.nextCall = [0, 0, 0]; this.nextOf = {}; this.lastOf = {}; this.glow = 0; this.asked = new Map(); this.stays = false; }
   /** Browsers allow sound only after a click or a key. */
   /** Loads everything at the first click. The world sounds only while somebody plays. */
   start(play = false) {
@@ -49,6 +55,7 @@ export class Sound {
   /** A recording that only some places need: music of the shops, what people say. Fetched once, when it is asked for. */
   want(name) {
     if (!this.context) return Promise.resolve();
+    if (this.files.has(name)) return Promise.resolve();
     if (!this.asked.has(name)) this.asked.set(name, fetch(new URL(`sound/${name}.mp3`, import.meta.url)).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))
       .then(b => this.context.decodeAudioData(b)).then(b => { this.files.set(name, b); }).catch(() => {}));
     return this.asked.get(name);
@@ -68,23 +75,45 @@ export class Sound {
     s.connect(to);
     s.onended = () => { if (this.person === s) this.person = null; };
     s.start();
-    this.nextCall = c.currentTime + buffer.duration + 0.4;
+    this.nextCall.fill(c.currentTime + buffer.duration + 0.4);
   }
   /** A musician in the street, or null: heard from where they stand. */
-  busker(at, ear) {
+  busker(at, ear, song = 'M_Busker') {
     const c = this.context;
     if (!c || c.state !== 'running' || (!at && !this.guitar)) return;
-    if (at) this.want('M_Busker');
-    if (!this.guitar && this.files.has('M_Busker')) {
+    if (at) this.want(song);
+    if (this.guitar && this.guitar.song !== song && this.files.has(song)) { this.guitar.loop.gain.setTargetAtTime(0, c.currentTime, 0.5); this.guitar = null; }
+    if (!this.guitar && this.files.has(song)) {
       const way = c.createStereoPanner ? c.createStereoPanner() : c.createGain();
       way.connect(this.soft);
-      this.guitar = {way, loop: this.loop('M_Busker', way)};
+      this.guitar = {way, song, loop: this.alone(song, way)};
     }
     if (!this.guitar) return;
     const dx = at ? at.x - ear.x : 0, dy = at ? at.y - ear.y : 0, d = Math.hypot(dx, dy);
     this.guitar.loop.gain.setTargetAtTime(at ? 0.55 * Math.max(0, 1 / (1 + (d / 9) ** 2) - 0.03) : 0, c.currentTime, 0.15);
     this.guitar.loop.rate.setTargetAtTime(1 - 0.38 * this.glow, c.currentTime, 0.1);
     if (at && this.guitar.way.pan) this.guitar.way.pan.setTargetAtTime(d > 1 ? Math.max(-0.8, Math.min(0.8, (-dx * Math.sin(ear.yaw) + dy * Math.cos(ear.yaw)) / d)) : 0, c.currentTime, 0.1);
+  }
+  /** A recording that goes on beside the one of the same name in the music. */
+  alone(name, to) {
+    const c = this.context, s = c.createBufferSource(), g = c.createGain();
+    s.buffer = this.files.get(name);
+    s.loop = true;
+    g.gain.value = 0;
+    s.connect(g).connect(to);
+    s.start();
+    this.loops.set(name + ' alone', {gain: g.gain, rate: s.playbackRate});
+    return this.loops.get(name + ' alone');
+  }
+  /** The bomb of a side job that can be heard, or null; far: metres. */
+  ticking(at, ear, high) {
+    const c = this.context;
+    if (!c || c.state !== 'running' || (!at && !this.loops.has('S_Ticking'))) return;
+    this.want('S_Ticking');
+    const l = this.loop('S_Ticking', this.soft), d = at ? Math.hypot(at.x - ear.x, at.y - ear.y, 3 * high) : 1e9;
+    if (!l) return;
+    l.gain.setTargetAtTime(0.8 / (1 + (d / 7) ** 2), c.currentTime, 0.1);
+    l.rate.setTargetAtTime(1 - 0.5 * this.glow, c.currentTime, 0.1);
   }
   /** The curtain of a camera opens and closes. */
   shutter() {
@@ -135,6 +164,8 @@ export class Sound {
         if (r.ok) this.files.set(name, await this.context.decodeAudioData(await r.arrayBuffer()));
       } catch { /* the calculated sound stays */ }
     }
+    // Pain cannot wait for a file.
+    for (let k = 1; k <= CALLS.H_Hurt[0]; ++k) this.want((this.man ? 'HM_Hurt' : 'H_Hurt') + k);
   }
   /** One of the takes of a sound, never the same twice in a row. */
   take(name) {
@@ -169,16 +200,39 @@ export class Sound {
     }
     return l || null;
   }
-  /** Somebody calls out. Never two at once, never over the radio, slower in torch light. */
-  call(group, at, ear) {
-    const now = this.context.currentTime, [count, gap] = CALLS[group];
-    if (this.voice || now < this.nextCall || now < (this.nextOf[group] || 0) || Math.hypot(at.x - ear.x, at.y - ear.y) > 30) return;
-    this.lastCall = ((this.lastCall || 0) + 1 + Math.floor(Math.random() * Math.max(1, count - 1))) % count;
-    // The machines have the voice of the player.
-    const name = (this.man && group.startsWith('B_') ? 'BM' + group.slice(1) : group) + (this.lastCall + 1), rate = 1 - 0.3 * this.glow;
-    if (!this.play(name, this.place(at, ear, 0.9, 12), rate)) return;
-    this.nextCall = now + this.files.get(name).duration / rate + 0.5;
+  /** Somebody calls out, or the player (at: null). Machines, people and police one at a time; zombies and the player beside them. Never over the radio, slower in torch light. */
+  async call(group, at, ear, pitch = 1) {
+    // Machines with a pistol have the voice of the player.
+    if (this.man && group.startsWith('B_')) group = 'BM' + group.slice(1);
+    const c = this.context, now = c.currentTime, [count, gap, channel] = CALLS[group];
+    if (this.voice || now < this.nextCall[channel] || now < (this.nextOf[group] || 0) || (at && Math.hypot(at.x - ear.x, at.y - ear.y) > VOICES.ears)) return;
+    const k = this.lastOf[group] = ((this.lastOf[group] ?? Math.floor(Math.random() * count)) + 1 + Math.floor(Math.random() * Math.max(1, count - 1))) % count, name = group + (k + 1);
+    // Each is fetched when it is heard for the first time. What comes too late is not said.
+    this.nextCall[channel] = now + 1.2;
+    await this.want(name);
+    const buffer = this.files.get(name), rate = pitch * (1 - 0.3 * this.glow);
+    if (!buffer || this.voice || c.currentTime > now + 1.2) return;
+    this.play(name, this.place(at, ear, at ? 0.9 : 0.6, 12), rate);
+    this.nextCall[channel] = c.currentTime + buffer.duration / rate + 0.4;
     this.nextOf[group] = now + gap;
+  }
+  /** What can be heard around the player: {recording: loudness}. What is not named fades out. */
+  air(levels) {
+    const c = this.context;
+    if (!c || c.state !== 'running') return;
+    for (const name of AIRS) {
+      const loud = levels[name] || 0;
+      if (loud) this.want(name);
+      const l = loud ? this.loop(name, this.soft) : this.loops.get(name);
+      if (l) l.gain.setTargetAtTime(loud, c.currentTime, name.startsWith('S_') ? 0.15 : 0.5);
+    }
+  }
+  /** The theme of the title. An element of its own: the world sounds only while somebody plays. */
+  title(on) {
+    if (on && !this.theme) { this.theme = new Audio(new URL('sound/M_Title.mp3', import.meta.url).href); this.theme.loop = true; }
+    if (!this.theme) return;
+    this.theme.volume = Math.min(1, 0.4 * this.musicVolume * this.volume ** 2);
+    if (on) { if (this.theme.paused) this.theme.play().catch(() => {}); } else if (!this.theme.paused) { this.theme.pause(); this.theme.currentTime = 0; }
   }
 
   /** Loads a radio line ahead of time. Without the file the line is only a subtitle. */
@@ -259,11 +313,19 @@ export class Sound {
     const c = this.context;
     if (!c || c.state !== 'running') return;
     const t = c.currentTime + 0.002, own = (gain = 1) => this.place(null, null, gain, 1);
-    if (e.zombie && e.type !== 'slash') { this.call(e.type === 'down' ? 'Z_Down' : 'Z_Seen', e, ear); return; }
-    if (e.zombie && this.play('S_Claw', this.place(e, ear, 0.8, 7))) return;
-    if (e.type === 'alert') this.call('B_Seen', e, ear);
-    if (e.type === 'down') this.call('B_Down', e, ear);
-    if (e.type === 'call') { this.call(e.group, e, ear); return; }
+    if (e.type === 'call') { this.call(e.own ? (this.man ? 'HM_' : 'H_') + e.group : e.group, e.own ? null : e, ear, e.pitch); return; }
+    if (e.voice && e.type === 'alert') this.call(e.voice + 'Seen', e, ear, e.pitch);
+    if (e.voice && e.type === 'down') this.call(e.voice + 'Down', e, ear, e.pitch);
+    // Zombies and people are no machines: no beeps and no iron.
+    if ((e.zombie || e.person) && e.type === 'alert') return;
+    if ((e.zombie || e.person) && e.type === 'down' && this.play('S_Thud', this.place(e, ear, 0.5, 8))) return;
+    if (e.zombie && e.type === 'slash' && this.play('S_Claw', this.place(e, ear, 0.8, 7))) return;
+    if (e.type === 'hurt' && e.burns) return; // the edge of the ring has a sound that goes on
+    if (e.type === 'hurt') { if (e.dead) this.nextCall[2] = 0; this.call((this.man ? 'HM_' : 'H_') + (e.dead ? 'Down' : 'Hurt'), null, ear); }
+    if (e.type === 'impact' && this.play(e.coat ? 'S_HitCoat' : e.machine ? 'S_HitBot' : 'S_HitWall', this.place(e, ear, 0.34, 6))) return;
+    if (e.type === 'step' && e.ground && this.play(e.ground, own(0.35 * e.loud))) return;
+    if (e.type === 'royale' && this.play(e.place === 1 ? 'S_Champion' : 'S_Lose', own(0.7))) return;
+    if (e.type === 'errandLost' && this.play(e.froze ? 'S_Freeze' : 'S_Lose', own(e.froze ? 0.8 : 0.45))) return;
     if (e.type === 'shot' && this.play(SHOTS[e.weapon], this.place(e.own ? null : e, ear, e.weapon === 2 ? 0.75 : 0.55, 9))) return;
     const r = RECORDED[e.type];
     if (r && this.play(r[0], this.place(r[2] ? e : null, ear, r[1] * (e.loud || e.hard || 1), r[2] || 1))) return;
@@ -324,13 +386,11 @@ export class Sound {
       air.buffer = this.noise; air.loop = true; air.connect(low).connect(hum); air.start();
       this.engine = {loud, muffle, a: osc('sawtooth', muffle), b: osc('square', muffle), wail, way, level, s: osc('triangle', level), hum};
     }
-    const motor = this.loop('S_Engine', this.soft), horn = this.loop('S_Siren', this.engine.way), town = this.loop('A_City', this.soft), vault = this.loop('A_Vault', this.soft);
-    if (vault) vault.gain.setTargetAtTime((1 - city) * 0.35, c.currentTime, 0.5);
+    const motor = this.loop('S_Engine', this.soft), horn = this.loop('S_Siren', this.engine.way), town = this.files.has('A_City');
     const t = c.currentTime, e = this.engine, kmh = car ? car.fast * 3.6 : 0, pitch = 0.7 + Math.min(kmh, 159) / 40 % 1 * 0.65 + Math.min(kmh / 400, 0.4), to = (p, v, s = 0.05) => p.setTargetAtTime(v, t, s);
     const push = car ? 0.11 + 0.09 * Math.abs(car.throttle) : 0;
     to(e.loud.gain, motor ? 0 : push, 0.08);
     if (motor) { to(motor.gain, push * 2.2, 0.08); to(motor.rate, pitch); }
-    if (town) to(town.gain, city * 0.5, 0.5);
     if (horn) { to(horn.gain, siren ? 2.6 : 0, 0.1); to(e.level.gain, 0); } else to(e.level.gain, 1);
     to(e.a.frequency, 52 * pitch); to(e.b.frequency, 26.4 * pitch); to(e.muffle.frequency, 240 + 420 * pitch * (0.5 + Math.abs(car ? car.throttle : 0)));
     to(e.hum.gain, town ? 0 : city * 0.10, 0.5);
@@ -341,7 +401,7 @@ export class Sound {
   }
 
   /** The clock in the walls: a tick, and a bass that comes when machines hunt. heat 0 to 1, glow of the torch 0 to 1. track: city, vault, chase or escape. */
-  /** still: the city of the mode ZOMBIES has its own music. place: the piece of the shop the player is in, or of the battle royale. */
+  /** still: the city of the mode ZOMBIES has its own music. place: the piece of the shop the player is in, of the battle royale, or of a hunt in the city. */
   update(heat, glow, hurry, track = 'city', still = false, place = '') {
     const c = this.context;
     if (!c || c.state !== 'running') return;
@@ -351,14 +411,11 @@ export class Sound {
     if (calm && pieces.every(([name]) => this.files.has(name))) {
       const start = c.currentTime + 0.05, quick = track === 'chase' || track === 'escape';
       const set = (l, v) => { l.gain.setTargetAtTime(v, c.currentTime, quick ? 0.25 : 0.8); l.rate.setTargetAtTime((hurry ? 1.08 : 1) * (1 - 0.38 * glow), c.currentTime, 0.1); };
-      if (place) this.want(place);
-      const here = track === 'city' && place && this.loop(place, this.music);
-      for (const name of PLACES) { const l = this.loops.get(name); if (l) set(l, here && name === place ? 0.36 : 0); }
-      if (place === 'M_Cafe') this.want('A_Cafe');
-      const guests = place === 'M_Cafe' && this.files.has('A_Cafe') ? this.loop('A_Cafe', this.soft) : this.loops.get('A_Cafe');
-      if (guests) guests.gain.setTargetAtTime(place === 'M_Cafe' ? 0.4 : 0, c.currentTime, 0.5);
+      if (SONG.includes(place)) { for (const name of SONG) this.want(name); if (SONG.every(name => this.files.has(name))) for (const name of SONG) this.loop(name, this.music, start); } else if (place) this.want(place);
+      const here = track === 'city' && place && (!SONG.includes(place) || this.loops.has(place)) && this.loop(place, this.music);
+      for (const [name, loud] of Object.entries(PLACES)) { const l = this.loops.get(name); if (l) set(l, here && name === place ? loud : 0); }
       set(calm, track === 'city' && !here && !(still && quiet) ? 0.32 : 0);
-      if (quiet) set(quiet, track === 'city' && still ? 0.4 : 0);
+      if (quiet) set(quiet, track === 'city' && still && !here ? 0.4 : 0);
       for (const [key, [name, loud]] of Object.entries(TOGETHER)) set(this.loop(name, this.music, start), track === key ? loud : 0);
       this.next = c.currentTime;
       return;

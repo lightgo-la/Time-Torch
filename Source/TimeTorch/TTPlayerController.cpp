@@ -1,6 +1,7 @@
 #include "TTPlayerController.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
+#include "TTErrands.h"
 #include "TTHeistQuest.h"
 
 #include "EnhancedInputSubsystems.h"
@@ -230,12 +231,19 @@ bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Params)
 		}
 		return true;
 	}
-	if (ATTGameMode* GM = Params.Event == IE_Pressed ? ATTGameMode::Get(this) : nullptr; GM && GM->Heist && GM->Heist->IsOffered())
+	if (ATTGameMode* GM = Params.Event == IE_Pressed ? ATTGameMode::Get(this) : nullptr; GM && GM->Heist && GM->Errands && (GM->Heist->IsOffered() || GM->Errands->IsAsked()))
 	{
 		const bool bYes = Params.Key == EKeys::Y || Params.Key == EKeys::Gamepad_DPad_Up;
 		if (bYes || Params.Key == EKeys::N || Params.Key == EKeys::Gamepad_DPad_Down)
 		{
-			GM->Heist->Answer(bYes);
+			if (GM->Heist->IsOffered())
+			{
+				GM->Heist->Answer(bYes);
+			}
+			else
+			{
+				GM->Errands->Answer(bYes);
+			}
 			return true;
 		}
 	}

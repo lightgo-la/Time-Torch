@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "InputCoreTypes.h"
+#include "TTLessonLogic.h"
 #include "TTPhotoLogic.h"
 
 class ATTPlayerController;
@@ -27,6 +28,7 @@ enum class ETTScreen : uint8
 	Photo,     // the player looks into the camera: view, pose, background, stamp
 	Shot,      // the photo that has just been taken
 	Shop,      // at the counter of a house (TTFolk.h)
+	Tutorial,  // the parts of the tutorial (TTLessonLogic.h)
 };
 
 /** How the next photo looks. View, pose and stamp stay for the one after it. */
@@ -79,6 +81,7 @@ public:
 	static const TCHAR* ThingsLabel() { return TEXT("HATS, BAGS AND MORE"); }
 	/** Something for the back is chosen. */
 	bool ShowsBack() const;
+	static const TCHAR* TutorialLabel() { return TEXT("TUTORIAL"); }
 	static const TCHAR* WardrobeLabel() { return TEXT("WARDROBE"); }
 	/** How to earn the choice shown in a line of the wardrobe; empty when it is free. */
 	FString HowToEarn(const FString& Label, bool& bOpen) const;
@@ -116,6 +119,8 @@ public:
 private:
 	void Build();
 	void ShowMode();
+	/** Begins a part of the tutorial, in the mode it needs. */
+	void Learn(TTLesson::Chapter Which);
 	void Move(int32 Step);
 	/** To the next tile in the same row. */
 	void MoveAside(int32 Step);

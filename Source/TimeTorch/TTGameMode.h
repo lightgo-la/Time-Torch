@@ -10,6 +10,7 @@ class ATTFolk;
 class ATTHouses;
 class ATTEffects;
 class ATTEnvironment;
+class ATTErrands;
 class ATTHeistQuest;
 class ATTMazeMission;
 class ATTPlayerCharacter;
@@ -69,6 +70,10 @@ public:
 	/** Side quest: a robbery in the city. */
 	UPROPERTY(Transient)
 	TObjectPtr<ATTHeistQuest> Heist;
+
+	/** Side jobs: somebody in the street needs help. */
+	UPROPERTY(Transient)
+	TObjectPtr<ATTErrands> Errands;
 
 	/** The mode BATTLE ROYALE. */
 	UPROPERTY(Transient)

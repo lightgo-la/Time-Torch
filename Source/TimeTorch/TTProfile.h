@@ -5,6 +5,7 @@
 #include "TTCoreLogic.h"
 #include "TTFolkLogic.h"
 #include "TTHeroLogic.h"
+#include "TTLessonLogic.h"
 #include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
 #include "TTWardrobeLogic.h"
@@ -59,6 +60,8 @@ public:
 	UPROPERTY() int32 FoundItems = 0;
 	/** For the shops of the city: part of the game, never real. */
 	UPROPERTY() int32 Money = TTFolk::StartMoney;
+	/** Longer wick and better vest: how many steps of each were bought (TTFolk::StepOf). */
+	UPROPERTY() int32 Upgrades = 0;
 	/** What the player wears: a choice for each TTWardrobe::Slot. */
 	UPROPERTY() TArray<uint8> Look;
 	/** What the player really wears while something is only tried on. Never saved itself: Save() uses it. */
@@ -86,6 +89,8 @@ public:
 	UPROPERTY() bool bCalmEffects = false;
 
 	UPROPERTY() bool bTutorialDone = false;
+	/** The parts of the tutorial that are finished or skipped (TTLesson::IsFinished, IsSettled). */
+	UPROPERTY() int32 Lessons = 0;
 	UPROPERTY() int32 VaultsCleared = 0;
 	UPROPERTY() int32 TotalScore = 0;
 	UPROPERTY() int32 BestScore = 0;

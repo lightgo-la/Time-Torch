@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "TTCoreLogic.h"
+#include "TTLessonLogic.h"
 #include "TTPhotoLogic.h"
 #include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
@@ -91,6 +92,8 @@ public:
 	// ---- radio ----
 	void Say(TTStory::Moment Moment, bool bInterrupt = false);
 	void Speak(const std::vector<TTStory::Line>& Lines, bool bInterrupt);
+	/** Somebody next to the player speaks first: the line on the radio is said again afterwards. */
+	void HoldRadio();
 	/** Everything has been said. */
 	bool IsSilent() const { return Queue.IsEmpty() && LineLeft < -0.4f; }
 	/** Line on the radio right now; null when silent. */
@@ -100,18 +103,36 @@ public:
 	TTStory::Track GetTrack() const { return Music.Now; }
 	/** Machines or the police are after the player. */
 	bool IsHunted() const;
+	/** By the police. */
+	bool IsWanted() const;
 
 	// ---- torch ----
 	const TTStory::Torch& GetTorch() const { return Torch; }
 	/** 0 = normal time, 1 = the torch burns. */
 	float GetTorchGlow() const { return Glow; }
-	void RefillTorch() { Torch.Refill(1.0); }
+	void RefillTorch(double Share = 1.0) { Torch.Refill(Share); }
 
 	// ---- tutorial ----
 	TTStory::Lesson GetLesson() const { return Lesson; }
 	bool IsTeaching() const { return bStarted && !IsRoyale() && Lesson != TTStory::Lesson::Done; }
 	void RestartTutorial();
 	void SkipTutorial();
+	// The parts after the first vault (TTLessonLogic.h).
+	/** Begins a part, also in the middle of a game; the mode has to fit already. bChosen: nothing else is said before. */
+	void BeginPart(TTLesson::Chapter Which, bool bChosen = false);
+	void HushRadio();
+	/** The part that runs; Count = none. */
+	TTLesson::Chapter GetPart() const { return Part; }
+	TTLesson::Step GetStep() const { return static_cast<TTLesson::Step>(static_cast<int32>(TTLesson::First(Part)) + PartStep); }
+	int32 GetPartStep() const { return PartStep; }
+	/** Its step is on the screen. In the maze the steps of the city wait. */
+	bool IsLearning() const;
+	/** The machines at the gate sleep. */
+	bool IsPractice() const { return Part == TTLesson::Chapter::Weapons && TTLesson::IsPractice(Part, GetStep()); }
+	/** Where the step can be done; null = anywhere, or nowhere near. */
+	const FVector* GetPartGoal() const { return bPartGoal ? &PartGoal : nullptr; }
+	/** The player did something a step may wait for. */
+	void Note(int TTLesson::Deeds::*What) { ++(PartDeeds.*What); }
 
 	// ---- vault ----
 	void OnVaultOpened();
@@ -201,6 +222,12 @@ private:
 	double PictureSince = 0.0;
 	TTPicture::Watch PictureWatch;
 	void StartLesson(TTStory::Lesson Next);
+	/** Goes on with the next part that begins by itself. */
+	void FollowLesson();
+	void SetStep(int32 Step);
+	/** Ran: centimetres. */
+	void UpdatePart(float RealSeconds, double Ran);
+	bool FindPartGoal(int32 House, int32 Level, FVector& Out) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTTProfile> Profile;
@@ -220,6 +247,9 @@ private:
 	/** Music and sounds that only some places have (shops, battle royale), from the first visit on, and how much of each is heard. */
 	UPROPERTY() TMap<FString, TObjectPtr<UAudioComponent>> Places;
 	TMap<FString, float> PlaceMix;
+	/** A hunt in the city has a piece of its own, and it goes on for some seconds. */
+	FString HuntPiece;
+	float HuntLeft = 0.f;
 	UAudioComponent* Loop(const TCHAR* Name);
 
 	UPROPERTY(Transient)
@@ -236,6 +266,8 @@ private:
 	void FindTitleHeights();
 
 	TArray<FTTRadioLine> Queue;
+	/** The radio waits so long before its next line. */
+	float RadioRests = 0.f;
 	FTTRadioLine Line;
 	float LineLeft = 0.f;
 	float WantedLineAfter = 0.f;
@@ -259,6 +291,16 @@ private:
 	/** The step Wick still has to talk about. */
 	bool bLessonUnsaid = false;
 	float LessonAge = 0.f;
+	TTLesson::Chapter Part = TTLesson::Chapter::Count;
+	int32 PartStep = 0;
+	TTLesson::Deeds PartDeeds;
+	float PartAge = 0.f;
+	float PartLook = 0.f;
+	FVector PartGoal = FVector::ZeroVector;
+	bool bPartGoal = false;
+	bool bPartUnsaid = false;
+	/** The part about the weapons still has to bring the player to the gate. */
+	bool bToGate = false;
 	bool bGuardSpoke = false;
 	bool bGuardFell = false;
 	double Clock = 0.0;

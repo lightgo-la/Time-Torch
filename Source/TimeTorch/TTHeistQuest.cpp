@@ -3,6 +3,7 @@
 #include "Engine/World.h"
 #include "TimeTorch.h"
 #include "TTEffects.h"
+#include "TTErrands.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTMazeMission.h"
@@ -55,7 +56,7 @@ bool ATTHeistQuest::IsFree() const
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	const APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
-	if (!bEnabled || !Pawn || !GM->Story || !GM->Story->HasStarted() || !GM->Mission || !GM->Wanted || GM->Wanted->GetWantedLevel() > 0)
+	if (!bEnabled || !Pawn || (GM->Errands && GM->Errands->IsBusy()) || !GM->Story || !GM->Story->HasStarted() || !GM->Mission || !GM->Wanted || GM->Wanted->GetWantedLevel() > 0)
 	{
 		return false;
 	}
@@ -63,7 +64,7 @@ bool ATTHeistQuest::IsFree() const
 	// Not on the ground in front of the maze, except between two vaults (the gate is where the player comes out), not over the result, and only after the player has learned to drive. A question that was asked may be talked about.
 	return (State == ETTMissionState::GoToMaze || State == ETTMissionState::Complete)
 		&& (Quest.bBetween || Pawn->GetActorLocation().X < TTLogic::HalfExtent + TTLogic::RoadWidth) && !GM->Story->GetResult()
-		&& GM->Story->GetLesson() >= TTStory::Lesson::LeaveCar && (IsOffered() || !GM->Story->GetLine());
+		&& GM->Story->GetLesson() >= TTStory::Lesson::LeaveCar && !GM->Story->IsPractice() && (IsOffered() || !GM->Story->GetLine());
 }
 
 void ATTHeistQuest::Answer(bool bYes)
@@ -91,6 +92,18 @@ void ATTHeistQuest::Tick(float DeltaSeconds)
 	if (!Player || !Pawn || !GM->Story)
 	{
 		return;
+	}
+	if (SingleDone)
+	{
+		if (GetMachinesLeft() == 0)
+		{
+			const TFunction<void()> Done = MoveTemp(SingleDone);
+			SingleDone = nullptr;
+			Quest.Leave();
+			SendAway();
+			Done();
+		}
+		return; // whether the player is still there is up to the job
 	}
 	if (GM->Story->IsExplorer() || GM->Story->IsCityEmpty() || Player->IsDead() || GM->IsPlayerRespawning() || (GM->Mission && GM->Mission->IsInMaze(Pawn->GetActorLocation(), Quest.bBetween ? 0.f : 400.f)))
 	{
@@ -190,13 +203,47 @@ void ATTHeistQuest::Begin()
 	UE_LOG(LogTimeTorch, Log, TEXT("Robbery: %d machines at %s"), Machines.Num(), *Spot.ToCompactString());
 }
 
-void ATTHeistQuest::Finish(TTQuest::Event Event)
+void ATTHeistQuest::Single(const FVector& Where, TFunction<void()> OnDone)
 {
-	ATTGameMode* GM = ATTGameMode::Get(this);
-	if (Event == TTQuest::Event::None || !GM)
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
+	if (!Pawn)
 	{
 		return;
 	}
+	Finish(Quest.Leave());
+	Quest.Now = TTQuest::Phase::Active;
+	Spot = Where;
+	Along = FVector::ForwardVector;
+	bFiring = true;
+	SingleDone = MoveTemp(OnDone);
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	const TTWeapons::RobberType Type = TTQuest::CrewFor(GM->Story->GetVault(), static_cast<uint32>(FMath::Rand()))[1];
+	if (ATTRobber* M = GetWorld()->SpawnActor<ATTRobber>(ATTRobber::StaticClass(), Where, (Pawn->GetActorLocation() - Where).GetSafeNormal2D().Rotation(), Params))
+	{
+		M->SetupInCity(Type, this, TTStory::ForVault(GM->Story->GetVault(), GM->Mission ? GM->Mission->GetLevel() : TTStory::NormalLevel), 0);
+		M->OpenFire();
+		Machines.Add(M);
+	}
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->TimeBurst(Where - FVector(0.f, 0.f, 90.f));
+	}
+}
+
+void ATTHeistQuest::EndSingle()
+{
+	if (SingleDone)
+	{
+		SingleDone = nullptr;
+		Quest.Leave();
+		SendAway();
+	}
+}
+
+void ATTHeistQuest::SendAway()
+{
 	for (const TWeakObjectPtr<ATTRobber>& M : Machines)
 	{
 		if (M.IsValid() && !M->IsDead())
@@ -220,6 +267,16 @@ void ATTHeistQuest::Finish(TTQuest::Event Event)
 	Officers.Reset();
 	bFiring = false;
 	ExcusedUntil = GetWorld()->GetTimeSeconds() + 5.0;
+}
+
+void ATTHeistQuest::Finish(TTQuest::Event Event)
+{
+	ATTGameMode* GM = ATTGameMode::Get(this);
+	if (Event == TTQuest::Event::None || !GM)
+	{
+		return;
+	}
+	SendAway();
 	if (Event == TTQuest::Event::Won)
 	{
 		if (ATTPlayerCharacter* Player = GM->GetPlayerCharacter())

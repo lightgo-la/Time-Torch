@@ -452,7 +452,7 @@ namespace TTHouse
 		for (int I = 0; I < 4; ++I) R.Next();
 		const int Dice = R.Range(100), Which = R.Range(100);
 		const Kind K = KindOf(H);
-		const Loot Cash{Find::Cash, TTWeapons::Weapon::Pistol, 15 + 5 * (Which % 10)};
+		const Loot Cash{Find::Cash, TTWeapons::Weapon::Pistol, 5 + 5 * (Which % 4)};
 		const bool bLast = H.Floors > 2 && LevelOfSpot(Spot) == H.Floors - 1;
 		if (!bArmed) return Dice < 34 ? Loot{Find::Clothes, TTWeapons::Weapon::Pistol, 1} : Dice >= 66 || bLast ? Cash : Loot{};
 		if (!bRoyale && Dice >= 78) return Cash; // nobody sells anything in a battle royale

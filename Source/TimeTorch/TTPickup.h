@@ -52,6 +52,8 @@ protected:
 
 	void TryCollect(AActor* OtherActor);
 	void CollectAtOnce();
+	/** For the tutorial. */
+	void NoteTaken() const;
 
 	UPROPERTY(VisibleAnywhere, Category = "Pickup")
 	TObjectPtr<USphereComponent> Trigger;

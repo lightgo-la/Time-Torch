@@ -49,6 +49,12 @@ public:
 	int32 GetNumber() const { return Number; }
 	/** Begins with this share of its health: the damage of an earlier try. */
 	void Wear(float Share) { Health = MaxHealth * FMath::Clamp(Share, 0.05f, 1.f); }
+	/** Says something (TTCallLogic.h) with its own voice; Share: how often it does. */
+	void Cry(const TCHAR* What, float Share = 1.f) const;
+	/** The beginning of the names of its recordings: every kind of machine has a voice of its own. */
+	virtual FString GetVoice() const;
+	/** Hand to body: from skin to skin on the ground, so that a giant reaches as far as the others. */
+	float ReachTo(const APawn* Target) const;
 	bool IsHunting() const { return State == ETTRobberState::Hunt; }
 	TTWeapons::RobberType GetType() const { return Type; }
 
@@ -60,8 +66,13 @@ protected:
 	/** Guard machines hold the gate and do not follow into the city. */
 	virtual bool HoldsGate() const { return true; }
 	/** The one that knows the player and speaks. */
+	/** In the part of the tutorial about the weapons the machines at the vault wait. */
+	bool IsAsleep() const;
 	virtual bool IsGuard() const { return Type == TTWeapons::RobberType::Boss; }
 	virtual float GetPatrolSpeed() const { return 170.f; }
+	/** When one falls, another machine that saw it may say something. */
+	virtual bool HasKin() const { return !IsRival() && bAndroid; }
+	virtual bool IsRival() const { return false; }
 	/** What is heard and what is left behind. */
 	virtual void OnSeen();
 	virtual void OnLost();
@@ -75,8 +86,6 @@ protected:
 	/** Who the machine in the city fights: the nearest one it sees, the player or an officer. */
 	APawn* FindPrey(float& OutDistance) const;
 	void UpdatePerception();
-	/** Hand to body: from skin to skin on the ground, so that a giant reaches as far as the others. */
-	float ReachTo(const APawn* Target) const;
 	bool CanSeeTarget(const APawn* Target, float& OutDistance) const;
 	void SetPathTo(const FVector& Goal);
 	/** Walks the current path; returns true when it is finished. */
@@ -91,6 +100,8 @@ protected:
 	virtual void UpdateLights();
 
 	FTimerHandle SendHomeTimer;
+	/** Until it talks to itself on patrol. */
+	float IdleIn = 0.f;
 	float AimPitch = 0.f;
 	TWeakObjectPtr<ATTMazeMission> Mission;
 	TWeakObjectPtr<ATTHeistQuest> Heist;

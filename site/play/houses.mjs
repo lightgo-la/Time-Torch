@@ -214,7 +214,7 @@ export function lootAt(h, spot, round, armed, royale, level) {
   const r = new Rng((Math.imul(h.pick, 2654435761) + spot * 977 + round * 7919 + 31) >>> 0);
   for (let i = 0; i < 4; ++i) r.next();
   const dice = r.range(100), which = r.range(100), kind = kindOf(h);
-  const cash = () => ({what: 'cash', gun: 0, amount: 15 + 5 * (which % 10)});
+  const cash = () => ({what: 'cash', gun: 0, amount: 5 + 5 * (which % 4)});
   const last = h.floors > 2 && levelOfSpot(spot) === h.floors - 1;
   if (!armed) return dice < 34 ? {what: 'clothes', gun: 0, amount: 1} : dice >= 66 || last ? cash() : null;
   if (!royale && dice >= 78) return cash(); // nobody sells anything in a battle royale

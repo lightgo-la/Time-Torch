@@ -60,10 +60,11 @@ h2{font-size:1em;font-weight:700}
 .goal{position:absolute;transform:translate(-50%,-50%);text-align:center;font-size:calc(18*var(--u));color:var(--gold);white-space:nowrap;will-change:left,top}
 .goal i{display:block;width:.9em;height:.9em;margin:0 auto .3em;transform:rotate(45deg);border:2px solid currentColor;background:#12151c90}
 .goal.gate{color:var(--good)}
-.goal.heist{color:#ff8a6a}
+.goal.heist{color:#ff8a6a}.goal.job{color:#7fe89a}.goal.learn{color:#bfe3ff}
 #heist{left:var(--pad);top:calc(140*var(--u));padding:calc(8*var(--u)) calc(22*var(--u)) calc(9*var(--u)) calc(18*var(--u));border-left:calc(4*var(--u)) solid #ff5a3c}
 #heist h2,#offer h2{font-size:calc(17*var(--u));color:#ff8a6a}
-#heist p{font-size:calc(21*var(--u));font-weight:700}
+#heist p{font-size:calc(21*var(--u));font-weight:700;white-space:pre}
+#heist.job{border-color:#4fc46d}#heist.job h2,#offer.job h2{color:#7fe89a}#offer.job i{background:#4fc46d}
 #offer{left:50%;top:31%;transform:translateX(-50%);padding:calc(12*var(--u)) calc(34*var(--u)) calc(14*var(--u));text-align:center;white-space:nowrap}
 #offer i{position:absolute;left:0;bottom:0;height:calc(4*var(--u));background:#ff5a3c}
 #offer p{font-size:calc(27*var(--u));font-weight:700}

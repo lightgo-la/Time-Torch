@@ -435,6 +435,14 @@ nn += (Ud * (r2 - .5) + float3(0, 0, r3 - .5)) * g * .012; Nrm = normalize(nn);
 return col;"""
 
 
+# The fronts of the houses are thin boxes (ShellOf in TTCityGenerator.cpp, OuterWall = 18). Their inner sides are drawn together into
+# one point: nobody would see them but somebody who looks out of a window, and there they would hide the city.
+INNER = """
+float2 q = P.xy - D0.xy, edge = D1.xy * .5 - 19; float3 n = round(Nv);
+bool inner = (abs(n.x) > .5 && n.x * q.x < 0 && abs(q.x) > edge.x) || (abs(n.y) > .5 && n.y * q.y < 0 && abs(q.y) > edge.y);
+return inner ? D0 - P : float3(0, 0, 0);"""
+
+
 def facade():
     """Buildings. Custom data per instance: centre x/y, base z, size x/y, height, seed, style, lit share, colour."""
     b = Builder('M_Facade', world_normal=True)
@@ -443,6 +451,7 @@ def facade():
     c = b.custom(FACADE, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'C': d[3]},
                  [('Rough', 1), ('Spec', 1), ('Glow', 3), ('Nrm', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'SPECULAR', 'Spec'); b.out(c, 'EMISSIVE_COLOR', 'Glow'); b.out(c, 'NORMAL', 'Nrm')
+    b.out(b.custom(INNER, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'D0': d[0], 'D1': d[1]}), 'WORLD_POSITION_OFFSET')
     return b.done()
 
 
@@ -452,7 +461,7 @@ float3 q = P - D0; float2 H = D1.xy; int surf = (int)(D1.z + .5), house = (int)(
 float3 n = normalize(Nv), v = V;
 float aa = max(fwidth(P.x) + fwidth(P.y), fwidth(P.z)) + .001, nearF = saturate(1.2 - aa / 5);
 float f = N_.fbm(P.xy * .011 + P.z * .007 + seed), g = N_.vn(float2(P.x + P.y, P.z) * .13);
-float3 c = C.rgb, glow = 0; float rough = .6, metal = 0;
+float3 c = C.rgb, glow = 0; float rough = .6, metal = 0; Hole = 0;
 if (surf == 0)
 {
     // Furniture: the vertex alpha says painted (1), cloth or label in the colour of the house (.75), metal (.5) or light (0).
@@ -474,7 +483,7 @@ else if (surf == 1)
         float al = (frac((abs(n.x) > .5 ? P.y : P.x) / 260) - .5) * 260, night = step(Light, .4); float2 e = float2(72, 62) - abs(float2(al, q.z - 171)); float ed = min(e.x, e.y);
         if (ed > -7)
         {
-            float pane = step(0, ed) * step(2, abs(al)); float3 day = lerp(float3(.62, .72, .80), float3(.34, .55, .86), saturate((q.z - 125) / 100)) * (.92 + .16 * f);
+            float pane = step(0, ed) * step(2, abs(al)); Hole = pane; float3 day = lerp(float3(.62, .72, .80), float3(.34, .55, .86), saturate((q.z - 125) / 100)) * (.92 + .16 * f);
             c = lerp(float3(.60, .59, .56), lerp(day, float3(.03, .04, .09), night), pane); rough = .35; glow = day * pane * .35 * (1 - night);
         }
     }
@@ -509,14 +518,24 @@ return c * .7;"""
 
 
 def interior():
-    """Ground floors of the houses. Custom data per instance: middle of the room x/y and its floor, half size x/y, surface (0 furniture, 1 wall, 2 floor, 3 ceiling), kind of house, number of the house, floor (0 or 1)."""
-    b = Builder('M_Interior')
+    """The floors of the houses. Custom data per instance: middle of the room x/y and its floor, half size x/y, surface (0 furniture, 1 wall, 2 floor, 3 ceiling), kind of house, number of the house, floor.
+    M_InteriorWall is for the walls of the upper floors: the same, but the panes of its windows are holes."""
+    room('M_Interior')
+    room('M_InteriorWall', 'BLEND_MASKED')
+
+
+def room(name, blend='BLEND_OPAQUE'):
+    b = Builder(name, blend=blend)
     zero = unreal.LinearColor(0, 0, 0, 1)
     d = [b.node('PerInstanceCustomData3Vector', data_index=i * 3, const_default_value=zero) for i in range(3)]
     v = b.node('VertexColor')
     c = b.custom(INTERIOR, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'C': v, 'A': (v, 'A'), 'Light': b.num('Light', .5)},
-                 [('Rough', 1), ('Metal', 1), ('Glow', 3)])
+                 [('Rough', 1), ('Metal', 1), ('Glow', 3), ('Hole', 1)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'METALLIC', 'Metal'); b.out(c, 'EMISSIVE_COLOR', 'Glow')
+    if blend == 'BLEND_MASKED':
+        solid = b.node('OneMinus')
+        b.link(c, solid, '', 'Hole')
+        b.out(solid, 'OPACITY_MASK')
     return b.done()
 
 

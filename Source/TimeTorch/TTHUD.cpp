@@ -17,6 +17,7 @@
 #include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHouses.h"
+#include "TTErrands.h"
 #include "TTHeistQuest.h"
 #include "TTRobber.h"
 #include "TTMazeMission.h"
@@ -42,6 +43,7 @@ namespace
 	const FLinearColor Ink(0.012f, 0.014f, 0.02f, 0.72f);
 	const FLinearColor Gold(1.f, 0.62f, 0.16f, 1.f);
 	const FLinearColor Alarm(1.f, 0.25f, 0.13f, 1.f);
+	const FLinearColor Help(0.35f, 1.f, 0.45f, 1.f); // somebody needs help
 	const FLinearColor Pale(0.93f, 0.92f, 0.88f, 1.f);
 	const FLinearColor Dim(0.55f, 0.56f, 0.58f, 1.f);
 
@@ -197,9 +199,20 @@ void ATTHUD::DrawHUD()
 		const float MapSize = 236.f * UIScale;
 		const float MapY = Canvas->ClipY - Margin - MapSize;
 		DrawMarker(GM, Pawn);
+		if (const FVector* Goal = Pawn && GM->Story->IsLearning() ? GM->Story->GetPartGoal() : nullptr)
+		{
+			DrawPointer(Pawn, *Goal, FString::Printf(TEXT("%d m"), FMath::RoundToInt32(FVector::Dist2D(Pawn->GetActorLocation(), *Goal) / 100.0)), FLinearColor(0.6f, 0.85f, 1.f));
+		}
 		if (Pawn && GM->Heist && (GM->Heist->IsOffered() || GM->Heist->IsActive()))
 		{
 			DrawPointer(Pawn, GM->Heist->GetSpot() + FVector(0.f, 0.f, 230.f), FString::Printf(TEXT("ROBBERY   %d m"), FMath::RoundToInt32(FVector::Dist2D(Pawn->GetActorLocation(), GM->Heist->GetSpot()) / 100.0)), Alarm);
+		}
+		if (Pawn && GM->Errands)
+		{
+			for (const FTTErrandMark& M : GM->Errands->GetMarks())
+			{
+				DrawPointer(Pawn, M.At, FString::Printf(TEXT("%s   %d m"), *M.Text, FMath::RoundToInt32(FVector::Dist2D(Pawn->GetActorLocation(), M.At) / 100.0)), Help);
+			}
 		}
 		DrawWanted(GM);
 		DrawMinimap(GM, Pawn, Margin, MapY, MapSize);
@@ -212,7 +225,7 @@ void ATTHUD::DrawHUD()
 		}
 		DrawVehicleInfo(Pawn);
 		DrawObjective(GM, Pawn);
-		DrawHeist(GM, Pawn);
+		DrawQuests(GM, Pawn);
 		DrawLesson(GM);
 		DrawRadio(GM);
 		if (const FTTResult* Result = GM->Story->GetResult())
@@ -544,6 +557,20 @@ void ATTHUD::DrawMinimap(const ATTGameMode* GM, const APawn* Pawn, float X, floa
 		}
 	}
 
+	if (GM->Errands)
+	{
+		for (const FTTErrandMark& M : GM->Errands->GetMarks())
+		{
+			float JX, JY;
+			const float J = 6.f * UIScale;
+			ToScreen(M.At, JX, JY);
+			JX = FMath::Clamp(JX, X + J, X + Size - J);
+			JY = FMath::Clamp(JY, Y + J, Y + Size - J);
+			DrawRect(FLinearColor(0.02f, 0.08f, 0.03f, 1.f), JX - J, JY - J, J * 2.f, J * 2.f);
+			DrawRect(Help, JX - J * 0.7f, JY - J * 0.7f, J * 1.4f, J * 1.4f);
+		}
+	}
+
 	// Things to put on.
 	for (TActorIterator<ATTPickup> It(GetWorld()); It; ++It)
 	{
@@ -814,7 +841,7 @@ void ATTHUD::DrawObjective(const ATTGameMode* GM, const APawn* Pawn)
 	if (Royale)
 	{
 		const TTRoyale::Match& M = Royale->GetMatch();
-		Facts = FString::Printf(TEXT("%d of %d left   %d switched off   %s"), M.Alive, M.Crowd, M.PlayerOut, *ClockText(static_cast<float>(M.Time)));
+		Facts = FString::Printf(TEXT("%d of %d left   %d %s   %s"), M.Alive, M.Crowd, M.PlayerOut, UTF8_TO_TCHAR(TTRoyale::OutWord(M.Crowd)), *ClockText(static_cast<float>(M.Time)));
 	}
 	else if (Mission->GetState() == ETTMissionState::Searching || Mission->GetState() == ETTMissionState::Escaping)
 	{
@@ -845,42 +872,75 @@ void ATTHUD::DrawObjective(const ATTGameMode* GM, const APawn* Pawn)
 	}
 }
 
-void ATTHUD::DrawHeist(const ATTGameMode* GM, const APawn* Pawn)
+void ATTHUD::DrawQuestPanel(const FString& Head, const FString& Text, const FLinearColor& Color, int32 Bars)
+{
+	const float T = TextScale, Left = 20.f * UIScale, BarW = 13.f * UIScale * T, BarGap = 5.f * UIScale * T;
+	const float TextW = static_cast<float>(Measure(Text, 21.f * T, true).X), More = Bars < 0 ? 0.f : TTErrand::SignalBars * (BarW + BarGap) + 16.f * UIScale;
+	const float W = FMath::Max(static_cast<float>(Measure(Head, 17.f * T, true).X), TextW + More) + 2.f * Left;
+	const float X = 32.f * UIScale, Y = 28.f * UIScale + 104.f * UIScale * T, H = 64.f * UIScale * T;
+	Panel(X, Y, W, H, 1.f);
+	DrawRect(Color, X, Y, 4.f * UIScale, H);
+	Label(Head, X + Left, Y + 8.f * UIScale * T, 17.f * T, Color, true);
+	Label(Text, X + Left, Y + 29.f * UIScale * T, 21.f * T, Pale, true);
+	for (int32 K = 0; Bars >= 0 && K < TTErrand::SignalBars; ++K)
+	{
+		// Higher from bar to bar, as on a radio.
+		const float Tall = (8.f + 3.f * K) * UIScale * T, BX = X + Left + TextW + 16.f * UIScale + K * (BarW + BarGap);
+		DrawRect(K < Bars ? Color : Fade(Pale, 0.22f), BX, Y + 55.f * UIScale * T - Tall, BarW, Tall);
+	}
+}
+
+void ATTHUD::DrawQuestion(const FString& Head, const FString& Text, const FLinearColor& Color, float Share)
+{
+	const float T = TextScale;
+	const FString Keys = bGamepad ? TEXT("[D-pad up]  Yes        [D-pad down]  No") : TEXT("[Y]  Yes        [N]  No");
+	const float W = FMath::Max3(Measure(Head, 17.f * T, true).X, Measure(Text, 27.f * T, true).X, Measure(Keys, 20.f * T, true).X) + 80.f * UIScale;
+	const float H = 110.f * UIScale * T, C = Canvas->ClipX * 0.5f, X = C - W * 0.5f, Y = Canvas->ClipY * 0.31f;
+	Panel(X, Y, W, H, 1.15f);
+	DrawRect(Color, X, Y + H - 4.f * UIScale, W * FMath::Clamp(Share, 0.f, 1.f), 4.f * UIScale);
+	Label(Head, C, Y + 10.f * UIScale * T, 17.f * T, Color, true, 0.5f);
+	Label(Text, C, Y + 32.f * UIScale * T, 27.f * T, Pale, true, 0.5f);
+	Label(Keys, C, Y + 70.f * UIScale * T, 20.f * T, Gold, true, 0.5f);
+}
+
+void ATTHUD::DrawQuests(const ATTGameMode* GM, const APawn* Pawn)
 {
 	const ATTHeistQuest* Heist = GM->Heist;
-	if (!Heist || !Pawn || GM->IsPlayerRespawning())
+	const ATTErrands* Errands = GM->Errands;
+	if (!Heist || !Errands || !Pawn || GM->IsPlayerRespawning())
 	{
 		return;
 	}
-	const float T = TextScale;
-	if (Heist->IsActive())
+	if (Errands->IsActive())
 	{
-		const FString Head = TEXT("SIDE QUEST  -  ROBBERY");
-		const FString Text = FString::Printf(TEXT("Stop the robbers: %d left   %s"), Heist->GetMachinesLeft(), *ClockText(Heist->GetSecondsLeft()));
-		const float W = FMath::Max(Measure(Head, 17.f * T, true).X, Measure(Text, 21.f * T, true).X) + 40.f * UIScale;
-		const float X = 32.f * UIScale, Y = 28.f * UIScale + 104.f * UIScale * T;
-		Panel(X, Y, W, 64.f * UIScale * T, 1.f);
-		DrawRect(Alarm, X, Y, 4.f * UIScale, 64.f * UIScale * T);
-		Label(Head, X + 20.f * UIScale, Y + 8.f * UIScale * T, 17.f * T, Alarm, true);
-		Label(Text, X + 20.f * UIScale, Y + 29.f * UIScale * T, 21.f * T, Pale, true);
+		int32 Bars = -1;
+		const FString Text = Errands->GetStatus(Bars);
+		DrawQuestPanel(FString(TEXT("SIDE JOB  -  ")) + UTF8_TO_TCHAR(Errands->GetJob().Name), FString::Printf(TEXT("%s   %s"), *Text, *ClockText(FMath::CeilToFloat(Errands->GetSecondsLeft()))), Help, Bars);
+	}
+	else if (Heist->IsActive())
+	{
+		DrawQuestPanel(TEXT("SIDE QUEST  -  ROBBERY"), FString::Printf(TEXT("Stop the robbers: %d left   %s"), Heist->GetMachinesLeft(), *ClockText(Heist->GetSecondsLeft())), Alarm);
 	}
 	if (Heist->IsOffered())
 	{
-		const FString Head = FString::Printf(TEXT("ROBBERY  %d m AWAY"), FMath::RoundToInt32(FVector::Dist2D(Pawn->GetActorLocation(), Heist->GetSpot()) / 100.0));
-		const FString Text = TEXT("Help the police?");
-		const FString Keys = bGamepad ? TEXT("[D-pad up]  Yes        [D-pad down]  No") : TEXT("[Y]  Yes        [N]  No");
-		const float W = FMath::Max3(Measure(Head, 17.f * T, true).X, Measure(Text, 27.f * T, true).X, Measure(Keys, 20.f * T, true).X) + 80.f * UIScale;
-		const float H = 110.f * UIScale * T, C = Canvas->ClipX * 0.5f, X = C - W * 0.5f, Y = Canvas->ClipY * 0.31f;
-		Panel(X, Y, W, H, 1.15f);
-		DrawRect(Alarm, X, Y + H - 4.f * UIScale, W * FMath::Clamp(Heist->GetSecondsLeft() / static_cast<float>(TTQuest::OfferSeconds), 0.f, 1.f), 4.f * UIScale);
-		Label(Head, C, Y + 10.f * UIScale * T, 17.f * T, Alarm, true, 0.5f);
-		Label(Text, C, Y + 32.f * UIScale * T, 27.f * T, Pale, true, 0.5f);
-		Label(Keys, C, Y + 70.f * UIScale * T, 20.f * T, Gold, true, 0.5f);
+		DrawQuestion(FString::Printf(TEXT("ROBBERY  %d m AWAY"), FMath::RoundToInt32(FVector::Dist2D(Pawn->GetActorLocation(), Heist->GetSpot()) / 100.0)), TEXT("Help the police?"), Alarm,
+			Heist->GetSecondsLeft() / static_cast<float>(TTQuest::OfferSeconds));
+	}
+	else if (Errands->IsAsked())
+	{
+		DrawQuestion(FString::Printf(TEXT("%s   +$%d"), UTF8_TO_TCHAR(Errands->GetJob().Name), Errands->GetJob().Pay), UTF8_TO_TCHAR(Errands->GetJob().Question), Help,
+			Errands->GetSecondsLeft() / static_cast<float>(TTErrand::AskSeconds));
 	}
 }
 
 void ATTHUD::DrawLesson(const ATTGameMode* GM)
 {
+	if (GM->Story->IsLearning())
+	{
+		const TTLesson::StepText& Step = TTLesson::TextFor(GM->Story->GetStep());
+		DrawStep(UTF8_TO_TCHAR(Step.Title), bGamepad ? UTF8_TO_TCHAR(Step.Gamepad) : UTF8_TO_TCHAR(Step.Keyboard), GM->Story->GetPartStep(), TTLesson::SizeOf(GM->Story->GetPart()));
+		return;
+	}
 	if (!GM->Story->IsTeaching() || GM->IsPlayerRespawning())
 	{
 		return;
@@ -892,14 +952,19 @@ void ATTHUD::DrawLesson(const ATTGameMode* GM)
 	{
 		How = TEXT("Walk in through the gate - the clock starts inside");
 	}
+	DrawStep(UTF8_TO_TCHAR(Words.Title), How, static_cast<int32>(L), static_cast<int32>(TTStory::Lesson::Done));
+}
+
+void ATTHUD::DrawStep(const FString& Title, const FString& How, int32 Step, int32 Steps)
+{
 	const float T = TextScale;
-	const FString Head = FString::Printf(TEXT("%s   %d / %d"), UTF8_TO_TCHAR(Words.Title), static_cast<int32>(L) + 1, static_cast<int32>(TTStory::Lesson::Done));
+	const FString Head = FString::Printf(TEXT("%s   %d / %d"), *Title, Step + 1, Steps);
 	const float W = FMath::Max(Measure(Head, 18.f * T, true).X, Measure(How, 22.f * T, false).X) + 44.f * UIScale;
 	const float X = Canvas->ClipX * 0.5f - W * 0.5f;
 	// Large text and a narrow screen: below the objective, not over it.
 	const float Y = X < ObjectiveEnd.X ? FMath::Max(Canvas->ClipY * 0.135f, static_cast<float>(ObjectiveEnd.Y) + 10.f * UIScale) : Canvas->ClipY * 0.135f;
 	Panel(X, Y, W, 72.f * UIScale * T, 1.15f);
-	DrawRect(Gold, X, Y, W * (static_cast<float>(L) + 0.5f) / static_cast<float>(TTStory::Lesson::Done), 3.f * UIScale);
+	DrawRect(Gold, X, Y, W * (static_cast<float>(Step) + 0.5f) / static_cast<float>(Steps), 3.f * UIScale);
 	Label(Head, Canvas->ClipX * 0.5f, Y + 11.f * UIScale * T, 18.f * T, Gold, true, 0.5f);
 	Label(How, Canvas->ClipX * 0.5f, Y + 36.f * UIScale * T, 22.f * T, Pale, false, 0.5f);
 }
@@ -946,7 +1011,7 @@ void ATTHUD::DrawCard(const FTTResult& R)
 	const float X = Canvas->ClipX * 0.07f;
 	Label(TEXT("TIME TORCH"), X, 48.f * UIScale, 64.f, Gold, true);
 	Label(R.Title(), X, Y + 30.f * UIScale, 80.f, Gold, true);
-	Label(FString::Printf(TEXT("%s     time %s     %s%d points"), UTF8_TO_TCHAR(TTStory::LevelFor(R.Level).Name), *ClockText(R.Seconds), R.bRoyale ? *FString::Printf(TEXT("%d switched off     "), R.Out) : TEXT(""), R.Score), X, Y + 150.f * UIScale, 44.f, Pale);
+	Label(FString::Printf(TEXT("%s     time %s     %s%d points"), UTF8_TO_TCHAR(TTStory::LevelFor(R.Level).Name), *ClockText(R.Seconds), R.bRoyale ? *FString::Printf(TEXT("%d %s     "), R.Out, UTF8_TO_TCHAR(TTRoyale::OutWord(R.Crowd))) : TEXT(""), R.Score), X, Y + 150.f * UIScale, 44.f, Pale);
 	Label(FString::Printf(TEXT("Can you beat that?   %s"), UTF8_TO_TCHAR(TTShare::Page)), X, Y + 280.f * UIScale, 32.f, Pale, true);
 	Label(TEXT("RANK"), Canvas->ClipX * 0.93f, Y + 30.f * UIScale, 32.f, Pale, true, 1.f);
 	Label(UTF8_TO_TCHAR(TTStory::RankName(R.Rank)), Canvas->ClipX * 0.93f, Y + 50.f * UIScale, 260.f, Gold, true, 1.f);
@@ -1198,7 +1263,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		DrawMode(*P, X + W);
 	}
 
-	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("CHARACTER"), TEXT("TAKE A PHOTO"), TEXT("YOUR PHOTO"), TEXT("SHOP")};
+	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("CHARACTER"), TEXT("TAKE A PHOTO"), TEXT("YOUR PHOTO"), TEXT("SHOP"), TEXT("TUTORIAL")};
 	const TTFolk::Keeper* Seller = Screen == ETTScreen::Shop && GM->Folk ? GM->Folk->GetSellerWords() : nullptr;
 	float Y = Canvas->ClipY * (bTitle ? 0.07f : 0.1f);
 	const float TW = W - 70.f * UIScale;
@@ -1241,7 +1306,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		if (P->IsRoyale())
 		{
 			const int32 Slot = P->RoyaleSlot(P->RoyaleCrowd, P->Level);
-			Text(FString::Printf(TEXT("You against %d machines, without the Time Torch. The last one standing wins."), P->RoyaleCrowd) + (P->RoyaleBest.IsValidIndex(Slot) && P->RoyaleBest[Slot] > 0
+			Text(FString::Printf(TEXT("You against %s, without the Time Torch. The last one standing wins."), UTF8_TO_TCHAR(TTRoyale::WhoFor(P->RoyaleCrowd).c_str())) + (P->RoyaleBest.IsValidIndex(Slot) && P->RoyaleBest[Slot] > 0
 				? FString::Printf(TEXT(" Best here: place %d, %d points"), P->RoyaleBest[Slot], P->RoyaleScores[Slot]) : FString()), Dim, 19.f * Fit);
 		}
 		else if (P->VaultsCleared > 0)
@@ -1278,7 +1343,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		{
 			Text(R->Place == 1 ? FString(TEXT("The last one standing!")) : FString::Printf(TEXT("Place %d of %d"), R->Place, R->Crowd + 1), Gold, 32.f);
 			Text(FString::Printf(TEXT("%s, rank %s, %d points%s"), UTF8_TO_TCHAR(TTStory::LevelFor(R->Level).Name), UTF8_TO_TCHAR(TTStory::RankName(R->Rank)), R->Score, R->bBestScore ? TEXT(" - new best") : TEXT("")), Pale, 23.f);
-			Text(FString::Printf(TEXT("%d switched off, %s"), R->Out, *ClockText(R->Seconds)), Dim);
+			Text(FString::Printf(TEXT("%d %s, %s"), R->Out, UTF8_TO_TCHAR(TTRoyale::OutWord(R->Crowd)), *ClockText(R->Seconds)), Dim);
 			if (!R->NewClothes.IsEmpty())
 			{
 				Text(TEXT("New in your wardrobe: ") + R->NewClothes, Gold, 23.f);
@@ -1291,6 +1356,9 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		{
 			Text(FString(UTF8_TO_TCHAR(Seller->Title)) + TEXT(":  ") + GM->Folk->GetKeeperSays(), Pale, 21.f);
 		}
+		break;
+	case ETTScreen::Tutorial:
+		Text(TEXT("One thing at a time, while you play. A step ends when you have really done it."), Pale, 22.f);
 		break;
 	case ETTScreen::Photo:
 		Text(TEXT("The game waits. Choose how the picture looks."), Dim, 19.f);
@@ -1317,7 +1385,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	case ETTScreen::Advice:
 		if (P->GetAudience() == TTStory::Audience::OldEnough)
 		{
-			Text(TEXT("This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases, a mode with zombies and a battle royale against machines. There is no blood: who goes down vanishes in sparks. Passers-by and police officers are never killed."), Pale);
+			Text(TEXT("This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases, a mode with zombies and a battle royale against machines and zombies. There is no blood: who goes down vanishes in sparks. Passers-by and police officers are never killed."), Pale);
 			Text(TEXT("No bad language, no gambling, no online chat. The money in the shops is part of the game: nothing can be bought with real money. The Bitcoin in the story is only a prop."), Pale);
 			Text(FString::Printf(TEXT("The author recommends the full game from %d years (%s). This is not an official rating."), Region.MinAge, UTF8_TO_TCHAR(Region.Name)), Gold);
 			Text(TEXT("You can switch off all fighting at any time: Settings, Explorer mode."), Dim, 19.f);
@@ -1340,14 +1408,14 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		}
 		Row(TEXT("Get in / out, talk, buy"), TEXT("F"), TEXT("Y"));
 		Row(TEXT("Drive"), TEXT("W S A D, Space handbrake"), TEXT("RT, LT, left stick, A"));
+		if (!GM->Story->IsCityEmpty())
+		{
+			Row(TEXT("Side quest: yes, no"), TEXT("Y, N"), TEXT("D-pad up, down"));
+		}
 		if (!GM->Story->IsExplorer())
 		{
 			Row(TEXT("Aim, fire"), TEXT("Right, left mouse button"), TEXT("LT, RT"));
 			Row(TEXT("Reload, weapon"), TEXT("R, 1-4 or mouse wheel"), TEXT("X, LB / RB"));
-			if (!GM->Story->IsCityEmpty())
-			{
-				Row(TEXT("Robbery: help, walk on"), TEXT("Y, N"), TEXT("D-pad up, down"));
-			}
 		}
 		Row(TEXT("Character: clothes and bags"), TEXT("C"), TEXT("View"));
 		Row(TEXT("Put down a clothing item"), TEXT("G"), TEXT("D-pad left"));
@@ -1358,7 +1426,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		Row(TEXT("Menu"), TEXT("Esc or P"), TEXT("Start"));
 		Y += 14.f * UIScale;
 		Text(GM->Story->IsRoyale() ? TEXT("The Time Torch does not burn in this mode: everybody has the same time.") : TEXT("The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank."), Pale, 20.f);
-		Text(GM->Story->IsRoyale() ? TEXT("Battle royale: one life, no rewind. Outside the ring of light your health runs out. Machines with red lights are after you; the others fight each other.")
+		Text(GM->Story->IsRoyale() ? TEXT("Battle royale: one life, no rewind. Outside the ring of light your health runs out. Whoever has red lights or red eyes is after you; the others fight each other.")
 			: TEXT("If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank. From the third try on, the damage you do stays."), Dim, 19.f);
 		break;
 	case ETTScreen::Ratings:
@@ -1369,7 +1437,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		}
 		Y += 10.f * UIScale;
 		Text(TEXT("These ages are the author's own recommendation for the full game. No rating board has rated it."), Gold, 19.f);
-		Text(TEXT("Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases with real money, no contact with strangers."), Pale, 19.f);
+		Text(TEXT("Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines and zombies, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases with real money, no contact with strangers."), Pale, 19.f);
 		Text(GM->Story->IsExplorer() ? TEXT("Now active: explorer mode, without weapons, machines and chases.") : TEXT("Now active: full game."), Dim, 19.f);
 		Text(FlashWarning, Dim, 19.f);
 		break;
@@ -1413,6 +1481,24 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 				Out.Add({I->About, I->bOfUse ? Pale : Gold, 20.f});
 			}
 		}
+		else if (Screen == ETTScreen::Tutorial)
+		{
+			for (int32 K = 0; K < TTLesson::Chapters; ++K)
+			{
+				const TTLesson::Chapter C = static_cast<TTLesson::Chapter>(K);
+				if (Item != UTF8_TO_TCHAR(TTLesson::TextFor(C).Title))
+				{
+					continue;
+				}
+				const bool bPrize = K > 0 && !TTLesson::IsFinished(P->Lessons, C);
+				Out.Add({UTF8_TO_TCHAR(TTLesson::TextFor(C).About), Pale, 20.f});
+				Out.Add({FString::Printf(TEXT("%d steps"), TTLesson::SizeOf(C)) + (bPrize ? FString::Printf(TEXT(", and $%d for the shops"), TTLesson::Prize) : FString()), bPrize ? Gold : Dim, 19.f});
+				if (C == TTLesson::Chapter::Weapons && GM->Story->HasStarted())
+				{
+					Out.Add({TEXT("The vault starts again, at its gate."), Gold, 19.f});
+				}
+			}
+		}
 		else if (Screen == ETTScreen::Wardrobe)
 		{
 			bool bOpen = true;
@@ -1448,12 +1534,14 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		{
 			static const TCHAR* Crowds[TTRoyale::CrowdCount] = {TEXT("A match of about 4 minutes."), TEXT("A crowded city, a match of about 6 minutes, and half as many points again."),
 				TEXT("Somebody at every second corner, a match of about 7 minutes, and twice the points."), TEXT("The whole city is full of them. A match of about 8 minutes, and two and a half times the points."),
-				TEXT("Three hundred. A match of about 9 minutes, and three times the points."), TEXT("Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points.")};
+				TEXT("Three hundred. A match of about 9 minutes, and three times the points."), TEXT("Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points."),
+				TEXT("A thousand: 500 machines and 500 zombies. A match of about 12 minutes, and four times the points."),
+				TEXT("Fifteen hundred: 500 machines, 500 zombies and 500 people. A match of about 12 minutes, and four and a half times the points.")};
 			Out.Add({Crowds[TTRoyale::CrowdIndex(P->RoyaleCrowd)], Pale, 20.f});
 		}
 		else if (Item == FTTMenu::ModeLabel())
 		{
-			Out.Add({P->bRoyale ? TEXT("You against 50 to 500 armed machines in the whole city. They also fight each other. Find weapons, stay inside the closing ring, and be the last one standing.")
+			Out.Add({P->bRoyale ? TEXT("You against 50 to 1500 rivals in the whole city, who also fight each other: machines, from a thousand on 500 zombies as well, and in the largest match 500 people. Find weapons, stay inside the closing ring, and be the last one standing.")
 				: P->bZombies ? TEXT("The city has fallen asleep on its feet. Weapons, cars, nobody to help.")
 				: TEXT("Bring the coin out of the vaults, past armed guard machines, through a living city."), Pale, 20.f});
 		}

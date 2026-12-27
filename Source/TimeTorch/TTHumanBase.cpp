@@ -1,5 +1,6 @@
 #include "TTHumanBase.h"
 
+#include "Algo/AnyOf.h"
 #include "AnimationRuntime.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -15,6 +16,7 @@
 #include "Misc/Paths.h"
 #include "TTArt.h"
 #include "TTEffects.h"
+#include "TTFolkLogic.h"
 #include "TTHouses.h"
 #include "TTHumanAnim.h"
 #include "TTPhotoLogic.h"
@@ -283,6 +285,36 @@ void ATTHumanBase::SetGun(ETTGunLook Look)
 	{
 		Gun->EmptyOverrideMaterials();
 		PaintGun();
+	}
+}
+
+void ATTHumanBase::Dress(const TTFolk::Dress& Look)
+{
+	const auto Paint = [](const TTFolk::Paint& P) { return FLinearColor(P.R, P.G, P.B); };
+	if (Look.Hair.IsSet())
+	{
+		HairColor = Paint(Look.Hair);
+	}
+	if (Look.Top.IsSet())
+	{
+		bOpenJacket = Look.Cut == 1;
+		ShortSleeves = Look.Cut == 2 ? 1.f : 0.f;
+		bSuit = Look.Cut == 3;
+	}
+	SetBodyColors(Look.Top.IsSet() ? Paint(Look.Top) : ShirtColor, Look.Legs.IsSet() ? Paint(Look.Legs) : PantsColor, SkinColor);
+	if (Look.Cap.IsSet())
+	{
+		SetCap(Paint(Look.Cap));
+	}
+	static const TCHAR* OnHead[] = {TEXT("Beanie"), TEXT("HardHat"), TEXT("TopHat"), TEXT("Headphones"), TEXT("Shades"), TEXT("RoundGlasses"), TEXT("Goggles")};
+	for (int32 K = 0; K < 2; ++K)
+	{
+		const FString Shape = UTF8_TO_TCHAR(Look.Things[K].Shape);
+		if (!Shape.IsEmpty())
+		{
+			const bool bHead = Algo::AnyOf(OnHead, [&Shape](const TCHAR* Name) { return Shape == Name; });
+			SetWorn(K, Shape, bHead, Paint(Look.Things[K].Color));
+		}
 	}
 }
 

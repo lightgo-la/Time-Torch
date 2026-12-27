@@ -8,6 +8,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "TimeTorch.h"
 #include "TTArt.h"
+#include "TTCallLogic.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
@@ -19,6 +20,8 @@
 #include "TTHumanAnim.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include "TTZombie.h"
+#include "TTZombieLogic.h"
 
 namespace
 {
@@ -88,7 +91,9 @@ void ATTRival::Tick(float DeltaSeconds)
 		const FVector To = At - GetActorLocation();
 		AimPitch = static_cast<float>(To.Rotation().Pitch);
 		FaceTowards(At, DeltaSeconds);
-		bWantsAimPose = GetSpec().Gun != TTWeapons::Weapon::Knife && To.Size() < GetSpec().FireRange;
+		// The arms of a zombie go up when it comes near.
+		bWantsAimPose = bReaches ? To.Size() < 1000.f : GetSpec().Gun != TTWeapons::Weapon::Knife && To.Size() < GetSpec().FireRange;
+		AimPitch = bReaches ? 0.f : AimPitch;
 	}
 
 	if (R.Speed > 0.0)
@@ -117,6 +122,10 @@ float ATTRival::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, 
 		return 0.f;
 	}
 	Match->Hurt(Number, DamageAmount);
+	if (!bDead)
+	{
+		Cry(TEXT("Hurt"), static_cast<float>(TTCalls::HurtShare));
+	}
 	Flinch(DamageCauser ? DamageCauser->GetActorLocation() : GetActorLocation() + GetActorForwardVector());
 	return DamageAmount;
 }
@@ -129,7 +138,11 @@ void ATTRival::AttackPlayer(APawn* Target)
 	}
 	LastShot = Now();
 	RoundsInMag = 99; // the rules count
-	Attack(Target, static_cast<float>(FVector::Dist(GetActorLocation(), Target->GetActorLocation())));
+	Attack(Target, GetSpec().Gun == TTWeapons::Weapon::Knife ? ReachTo(Target) : static_cast<float>(FVector::Dist(GetActorLocation(), Target->GetActorLocation())));
+	if (const ATTHumanBase* Body = Cast<ATTHumanBase>(Target); Body && Body->IsDead())
+	{
+		Cry(TEXT("Won")); // only people have something to say to that
+	}
 }
 
 void ATTRival::ShootAt(const FVector& Where, bool bHit)
@@ -144,17 +157,96 @@ void ATTRival::ShootAt(const FVector& Where, bool bHit)
 	if (Held == TTWeapons::Weapon::Knife)
 	{
 		PlayAction(ETTAction::Strike, 0.8f);
+		OnStrike();
 		return;
 	}
 	ShowShot();
 	const FVector From = GetMuzzleLocation(), Aim = bHit ? Where : Where + FMath::VRand() * 130.f;
 	FX->Play(ShotOf(Held), From, 0.7f, 0.92f);
+	Cry(TEXT("Fire"), static_cast<float>(0.5 * TTCalls::FireShare));
 	FX->Tracer(From, Aim, FLinearColor(3.f, 0.4f, 0.2f));
 	if (bHit)
 	{
 		FX->Impact(Aim, (From - Aim).GetSafeNormal(), true);
 	}
 }
+
+// ---- one of the people ---------------------------------------------------------------------------
+
+ATTPersonRival::ATTPersonRival()
+{
+	bAndroid = false;
+	BodyType = -1;
+	ShortSleeves = -1.f;
+}
+
+void ATTPersonRival::Become(int32 InWho)
+{
+	Who = InWho;
+	const TTFolk::Dress& Look = TTRoyale::CharacterFor(Who).Look;
+	BodyType = Look.Who == 1 ? 1 : 0;
+	HeadName.Reset();
+	SkinColor = FMath::Lerp(FLinearColor(0.68f, 0.46f, 0.34f), FLinearColor(0.17f, 0.09f, 0.05f), FMath::FRand());
+	DressBody();
+	Dress(Look);
+	// The clothes tell who it is, but no two are quite the same.
+	const FLinearColor Top = ShirtColor * (0.75f + 0.5f * (Number * 7 % 11) / 10.f);
+	SetBodyColors(FLinearColor(Top.R, Top.G, Top.B), PantsColor, SkinColor);
+}
+
+FString ATTPersonRival::GetVoice() const { return UTF8_TO_TCHAR(TTCalls::PersonVoice(Who).c_str()); }
+void ATTPersonRival::OnSeen() { Cry(TEXT("Seen")); }
+void ATTPersonRival::OnSwitchedOff()
+{
+	Cry(TEXT("Down"));
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(TEXT("S_Thud"), GetActorLocation(), 0.6f);
+	}
+}
+
+// ---- one of the zombies ---------------------------------------------------------------------------
+
+ATTStoppedRival::ATTStoppedRival()
+{
+	bAndroid = false;
+	bReaches = true;
+	BodyType = -1;
+	ShortSleeves = -1.f;
+}
+
+void ATTStoppedRival::BeginPlay()
+{
+	FTTStopped::Colour(ShirtColor, PantsColor, SkinColor);
+	Super::BeginPlay();
+	FTTStopped::AddEyes(this, Head, Eyes);
+	MoanIn = FMath::FRandRange(1.f, 9.f);
+}
+
+const TTWeapons::RobberSpec& ATTStoppedRival::GetSpec() const { return TTZombie::Spec(Type); }
+
+void ATTStoppedRival::Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, ATTMazeMission* InMission, const TTStory::Difficulty& InSkill, int32 InNumber)
+{
+	Super::Setup(InType, InHome, InMission, InSkill, InNumber);
+	SetGun(ETTGunLook::None);
+}
+
+void ATTStoppedRival::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	MoanIn -= DeltaSeconds;
+	if (MoanIn <= 0.f && !bDead)
+	{
+		MoanIn = FMath::FRandRange(5.f, 14.f);
+		FTTStopped::Moan(this);
+	}
+}
+
+void ATTStoppedRival::UpdateLights() { FTTStopped::LightEyes(Eyes, State == ETTRobberState::Hunt, State == ETTRobberState::Dead); }
+FString ATTStoppedRival::GetVoice() const { return UTF8_TO_TCHAR(TTCalls::ZombieVoice(BodyType == 1)); }
+void ATTStoppedRival::OnSeen() { Cry(TEXT("Seen")); }
+void ATTStoppedRival::OnStrike() { Recoil = 1.f; FTTStopped::Claw(this); }
+void ATTStoppedRival::OnSwitchedOff() { Cry(TEXT("Down")); }
 
 // ---- the match -----------------------------------------------------------------------------------
 
@@ -283,7 +375,7 @@ void ATTRoyale::Begin()
 	}
 	GM->Houses->Clear();
 	GM->Story->OnMatchBegins();
-	GM->ShowMessage(FString::Printf(TEXT("%d RIVALS - FIND A BETTER WEAPON BEFORE THEY FIND YOU"), Match.Crowd), 5.f, Warm);
+	GM->ShowMessage((Match.Zombies ? FString(UTF8_TO_TCHAR(TTRoyale::WhoFor(Match.Crowd).c_str())).ToUpper() : FString::Printf(TEXT("%d RIVALS"), Match.Crowd)) + TEXT(" - FIND A BETTER WEAPON BEFORE THEY FIND YOU"), 5.f, Warm);
 	Speak(TTRoyale::Moment::Open, true);
 	UE_LOG(LogTimeTorch, Log, TEXT("Battle royale: %d rivals, level %d, seed %u"), Match.Crowd, Match.Level, Seed);
 }
@@ -324,11 +416,12 @@ void ATTRoyale::ChooseBodies()
 		const double Far = (R.At - P).Length() * (R.bHeld ? 0.88 : 1.0);
 		if (!R.bDead && Far < TTRoyale::BodyRange)
 		{
-			Near.Add({R.Number, Far});
+			// In a large crowd there are not enough bodies for all: first those in the same street, then those behind the houses.
+			Near.Add({R.Number, Far * (TTRoyale::Sees(P, R.At) ? 1.0 : 1.6)});
 		}
 	}
 	Near.Sort([](const FNear& A, const FNear& B) { return A.Far < B.Far; });
-	Near.SetNum(FMath::Min(Near.Num(), TTRoyale::MostBodies));
+	Near.SetNum(FMath::Min(Near.Num(), TTRoyale::BodiesFor(Match.Crowd)));
 	TArray<bool> Wanted;
 	Wanted.Init(false, Bodies.Num());
 	for (const FNear& N : Near)
@@ -357,9 +450,13 @@ void ATTRoyale::ChooseBodies()
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
 			const FRotator Look(0.f, FMath::RadiansToDegrees(FMath::Atan2(R.Face.Y, R.Face.X)), 0.f);
 			// Something stands there: the rules go on moving it, and the next time it works.
-			if (ATTRival* Body = GetWorld()->SpawnActor<ATTRival>(ATTRival::StaticClass(), TT::ToVector(R.At, StandingHeight), Look, Params))
+			if (ATTRival* Body = GetWorld()->SpawnActor<ATTRival>(R.bZombie ? ATTStoppedRival::StaticClass() : R.Who >= 0 ? ATTPersonRival::StaticClass() : ATTRival::StaticClass(), TT::ToVector(R.At, StandingHeight), Look, Params))
 			{
 				Body->SetupRival(this, R, Skill);
+				if (ATTPersonRival* Person = Cast<ATTPersonRival>(Body))
+				{
+					Person->Become(R.Who);
+				}
 				Bodies[N.Who] = Body;
 			}
 		}
@@ -414,6 +511,10 @@ void ATTRoyale::Happened(const TTRoyale::Happening& E)
 		if (ATTRival* Body = GetBody(E.Who))
 		{
 			const ATTRival* Other = GetBody(E.Whom);
+			if (Other && E.bHit)
+			{
+				Other->Cry(TEXT("Hurt"), static_cast<float>(0.5 * TTCalls::HurtShare));
+			}
 			Body->ShootAt(Other ? Other->GetActorLocation() + FVector(0.f, 0.f, 25.f) : TT::ToVector(Match.Rivals[E.Whom].At, StandingHeight + 25.0), E.bHit);
 		}
 		else
@@ -422,6 +523,10 @@ void ATTRoyale::Happened(const TTRoyale::Happening& E)
 		}
 		break;
 	case Event::Down:
+		if (const ATTRival* By = E.Whom >= 0 ? GetBody(E.Whom) : nullptr)
+		{
+			By->Cry(TEXT("Won"), 0.4f);
+		}
 		if (ATTRival* Body = GetBody(E.Who))
 		{
 			Body->Die(E.Whom == TTRoyale::Player ? GetWorld()->GetFirstPlayerController() : nullptr);
@@ -429,7 +534,7 @@ void ATTRoyale::Happened(const TTRoyale::Happening& E)
 		LeaveBehind(Match.Rivals[E.Who]);
 		if (E.Whom == TTRoyale::Player && !bOver)
 		{
-			GM->ShowMessage(FString::Printf(TEXT("%d SWITCHED OFF - %d LEFT"), Match.PlayerOut, Match.Alive), 1.6f, Good);
+			GM->ShowMessage(FString::Printf(TEXT("%d %s - %d LEFT"), Match.PlayerOut, *FString(TTRoyale::OutWord(Match.Crowd)).ToUpper(), Match.Alive), 1.6f, Good);
 		}
 		break;
 	case Event::Closes:
@@ -438,7 +543,7 @@ void ATTRoyale::Happened(const TTRoyale::Happening& E)
 			GM->ShowMessage(TEXT("THE RING IS CLOSING"), 3.f, News);
 			if (GM->Effects)
 			{
-				GM->Effects->Play2D(TEXT("S_Unlock"), 0.8f);
+				GM->Effects->Play2D(TEXT("S_RingWarn"), 0.8f);
 			}
 			if (E.Who < 3)
 			{
@@ -467,7 +572,7 @@ void ATTRoyale::Happened(const TTRoyale::Happening& E)
 void ATTRoyale::DistantShot(const TTRoyale::Rival& R)
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
-	const TTWeapons::Weapon W = TTWeapons::Robber(R.Type).Gun;
+	const TTWeapons::Weapon W = TTRoyale::SpecOf(R).Gun;
 	if (GM->Effects && W != TTWeapons::Weapon::Knife && (R.At - TT::ToVec2(GM->GetPlayerPawn()->GetActorLocation())).Length() < 16000.0)
 	{
 		GM->Effects->Play(ShotOf(W), TT::ToVector(R.At, StandingHeight), 0.7f, 0.92f, true);
@@ -476,9 +581,12 @@ void ATTRoyale::DistantShot(const TTRoyale::Rival& R)
 
 void ATTRoyale::LeaveBehind(const TTRoyale::Rival& R)
 {
-	const TTRoyale::Supply L = TTRoyale::LootOf(R.Type);
+	const TTRoyale::Supply L = TTRoyale::LootOf(R);
 	Things.RemoveAll([](const TWeakObjectPtr<ATTPickup>& T) { return !T.IsValid(); });
-	Things.Add(ATTPickup::SpawnPickup(GetWorld(), TT::ToVector(R.At, TTLogic::SidewalkHeight + 50.0), L.bHealth ? ETTPickupKind::Health : ETTPickupKind::Ammo, L.Gun, L.Amount, 90.f));
+	if (L.Amount > 0) // not every zombie had something in the pockets
+	{
+		Things.Add(ATTPickup::SpawnPickup(GetWorld(), TT::ToVector(R.At, TTLogic::SidewalkHeight + 50.0), L.bHealth ? ETTPickupKind::Health : ETTPickupKind::Ammo, L.Gun, L.Amount, 90.f));
+	}
 	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
 	{
 		GM->Story->MaybeDropClothes(TT::ToVector(R.At, TTLogic::SidewalkHeight + 50.0) + FVector(-90.f, 0.f, 0.f));

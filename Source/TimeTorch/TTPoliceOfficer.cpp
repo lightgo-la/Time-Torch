@@ -169,7 +169,7 @@ void ATTPoliceOfficer::TickChase(float DeltaSeconds)
 	bWantsAimPose = bMayShoot && bSees;
 	if (ATTEffects* FX = bSees ? ATTEffects::Get(this) : nullptr)
 	{
-		FX->Call(TEXT("P_Halt"), 10, GetActorLocation(), 9.f);
+		FX->Call(TEXT("P_Halt"), GetActorLocation());
 	}
 	AimPitch = static_cast<float>((Target->GetActorLocation() - GetActorLocation()).Rotation().Pitch);
 
@@ -220,9 +220,13 @@ void ATTPoliceOfficer::ShootAt(APawn* Target, float Accuracy)
 	{
 		FX->Tracer(GetMuzzleLocation(), bHit ? FVector(Hit.ImpactPoint) : End, FLinearColor(0.6f, 0.8f, 3.f));
 		FX->Play(TEXT("S_Pistol"), Muzzle, 0.7f, 0.94f);
+		if (FMath::FRand() < 0.25f)
+		{
+			FX->Call(TEXT("P_Fire"), GetActorLocation());
+		}
 		if (bHit)
 		{
-			FX->Impact(Hit.ImpactPoint, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>());
+			FX->Impact(Hit.ImpactPoint, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>(), ATTEffects::HitSound(Hit.GetActor()));
 		}
 	}
 	// At a robbery only the machines are hurt.

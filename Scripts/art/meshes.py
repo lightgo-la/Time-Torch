@@ -607,6 +607,21 @@ def people_props():
     for x, y, z in ((2, 10, 5), (-3, 6, 7), (4, -10, 5)): m.cyl(2.6, 1.4, (x, y, z), gold, METAL, steps=12)
     m.save('SM_Cash')
 
+    # Things of the side jobs. A page of the lost song, on both sides four lines with a note on each.
+    ink = (.04, .04, .05)
+    m = Model().box((1.2, 30, 42), (0, 0, 0), (.86, .82, .70))
+    for s in (-1, 1):
+        for k in range(4): m.box((.4, 24, 1.2), (s * .7, 0, 12 - 9 * k), ink).box((.5, 3, 3), (s * .8, -8 + 5 * (k * 3 % 4), 13.5 - 9 * k), ink)
+    m.save('SM_Page')
+    m = Model().box((24, 36, 26), (0, 0, 14), (.06, .07, .08), METAL, bevel=1.5)                  # a hidden transmitter with an aerial; it stands on the floor
+    m.cyl(1, 80, (0, 12, 22), (.30, .30, .32), METAL, steps=10).ball(4.5, (0, 12, 104), (1, .06, .03), LAMP).box((1, 16, 8), (12.4, -6, 17), (.1, 1, .35), LAMP)
+    m.save('SM_Beacon')
+    m = Model()                                             # a clock bomb: an alarm clock between two cartridges of light
+    for y in (-17, 17): m.cyl(11, 42, (0, y, 3), (.62, .28, .05), METAL, steps=24).cyl(11.4, 4, (0, y, 14), (1, .5, .08), LAMP, steps=24).cyl(11.4, 4, (0, y, 30), (1, .5, .08), LAMP, steps=24)
+    m.box((12, 50, 5), (0, 0, 24), DARK, bevel=1).ball(15, (2, 0, 32), gold, METAL, scale=(.7, 1, 1)).ball(11, (9, 0, 32), (.85, .82, .70), scale=(.4, 1, 1))
+    m.box((1.2, 2, 9), (14.2, 0, 35), DARK).box((1.2, 7, 2), (14.2, 2.5, 32), DARK).ball(3.5, (0, 0, 50), (1, .08, .04), LAMP)
+    m.save('SM_Bomb')
+
     m = Model().cyl(2.0, 40, (0, 0, -20), (.10, .06, .035), top=2.9, steps=10).cyl(4.4, 9, (0, 0, 18), gold, METAL, top=5.6, steps=14).ball(4.8, (0, 0, 30), (1, .62, .18), LAMP, scale=(1, 1, 1.5))
     m.save('SM_Torch')                                      # the Time Torch
 

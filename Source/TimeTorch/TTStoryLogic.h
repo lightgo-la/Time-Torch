@@ -24,6 +24,8 @@ namespace TTStory
 		bool bSpent = false;
 		/** Set by the level: more than 1 = slower refill. */
 		double RefillScale = 1.0;
+		/** Less than 1 with a longer wick: the full torch burns longer. */
+		double BurnScale = 1.0;
 
 		/** Returns true when the torch was lit or went out in this step. */
 		bool Update(double RealSeconds, bool bWanted)
@@ -31,7 +33,7 @@ namespace TTStory
 			const bool bWas = bLit;
 			if (!bWanted) bSpent = false;
 			bLit = bWanted && !bSpent && (bLit ? Fuel > 0.0 : Fuel >= MinFuelToLight);
-			Fuel += bLit ? -RealSeconds / BurnSeconds : RealSeconds / (RefillSeconds * RefillScale);
+			Fuel += bLit ? -RealSeconds * BurnScale / BurnSeconds : RealSeconds / (RefillSeconds * RefillScale);
 			if (Fuel <= 0.0 && bLit)
 			{
 				bLit = false;
@@ -70,6 +72,7 @@ namespace TTStory
 		double Score = 0;
 		double Refill = 0;    // scales the refill time of the torch
 		double Regen = 0;     // health comes back up to this share
+		double Own = 0;       // health of the player
 		// The machines
 		double Size = 1;      // of the body, 1 = as tall as a person
 		double Health = 0;
@@ -78,6 +81,9 @@ namespace TTStory
 		double Sight = 0;
 		double Radio = 0;     // cm, how far a machine calls the others
 	};
+
+	/** What the menu says about the health of both sides. */
+	inline std::string HealthWords(double Own, double Theirs) { return "You have " + std::to_string((int)Own) + " health; theirs is at " + std::to_string((int)std::lround(Theirs * 100.0)) + "%."; }
 
 	constexpr int StepsPerTier = 5;
 	constexpr int TierCount = 5;
@@ -102,15 +108,15 @@ namespace TTStory
 	inline const Level& LevelFor(int L)
 	{
 		// The first step of every tier and the very last level; the steps between them are mixed.
-		struct Row { int At; double V[18]; };
+		struct Row { int At; double V[19]; };
 		static const Row Rows[TierCount + 1] = {
-			//    crew  max elites accur react damage par  score refill regen  size health speed cadence sight radio  braid  branch
-			{0,  {  3,   6,  1,    0.55, 1.60, 0.50, 1.50, 0.6,  0.60, 1.00,  0.92, 0.80, 0.85, 1.30,   0.80, 1200, 0.160, 0.00}},
-			{5,  {  6,  10,  1,    1.00, 1.00, 1.00, 1.00, 1.0,  1.00, 0.60,  1.00, 1.00, 1.00, 1.00,   1.00, 1800, 0.080, 0.00}},
-			{10, { 13,  20,  1,    1.07, 0.86, 1.06, 0.96, 1.9,  1.07, 0.52,  1.14, 1.14, 1.05, 0.94,   1.07, 2300, 0.068, 0.04}},
-			{15, { 24,  34,  2,    1.12, 0.76, 1.11, 0.92, 3.2,  1.14, 0.46,  1.28, 1.26, 1.10, 0.90,   1.14, 2800, 0.058, 0.07}},
-			{20, { 39,  50,  3,    1.16, 0.67, 1.16, 0.87, 5.0,  1.22, 0.39,  1.42, 1.36, 1.14, 0.86,   1.21, 3300, 0.048, 0.10}},
-			{24, { 54,  70,  5,    1.20, 0.60, 1.21, 0.82, 7.0,  1.30, 0.32,  1.55, 1.45, 1.18, 0.82,   1.30, 3800, 0.040, 0.12}}};
+			//    crew  max elites accur react damage par  score refill regen  size health speed cadence sight radio  braid  branch  own
+			{0,  {  3,   6,  1,    0.55, 1.60, 0.50, 1.50, 0.6,  0.60, 1.00,  0.92, 0.80, 0.85, 1.30,   0.80, 1200, 0.160, 0.00, 200}},
+			{5,  {  6,  10,  1,    1.00, 1.00, 1.00, 1.00, 1.0,  1.00, 0.60,  1.00, 1.00, 1.00, 1.00,   1.00, 1800, 0.080, 0.00, 150}},
+			{10, { 13,  20,  1,    1.07, 0.86, 1.06, 0.96, 1.9,  1.07, 0.52,  1.14, 1.08, 1.05, 0.94,   1.07, 2300, 0.068, 0.04, 145}},
+			{15, { 24,  34,  2,    1.12, 0.76, 1.11, 0.92, 3.2,  1.14, 0.46,  1.28, 1.12, 1.10, 0.90,   1.14, 2800, 0.058, 0.07, 140}},
+			{20, { 39,  50,  3,    1.16, 0.67, 1.16, 0.87, 5.0,  1.22, 0.39,  1.42, 1.20, 1.14, 0.86,   1.21, 3300, 0.048, 0.10, 135}},
+			{24, { 54,  70,  5,    1.20, 0.60, 1.21, 0.82, 7.0,  1.30, 0.32,  1.55, 1.26, 1.18, 0.82,   1.30, 3800, 0.040, 0.12, 130}}};
 		struct Table
 		{
 			Level All[LevelCount];
@@ -130,8 +136,8 @@ namespace TTStory
 					int K = 0;
 					while (K < TierCount - 1 && L >= Rows[K + 1].At) ++K;
 					const double T = (double)(L - Rows[K].At) / (Rows[K + 1].At - Rows[K].At);
-					double V[18];
-					for (int C = 0; C < 18; ++C) V[C] = Rows[K].V[C] + (Rows[K + 1].V[C] - Rows[K].V[C]) * T;
+					double V[19];
+					for (int C = 0; C < 19; ++C) V[C] = Rows[K].V[C] + (Rows[K + 1].V[C] - Rows[K].V[C]) * T;
 					Level& X = All[L];
 					X.Robbers = (int)(V[0] + 0.5);
 					X.MaxRobbers = (int)(V[1] + 0.5);
@@ -155,12 +161,13 @@ namespace TTStory
 					X.Radio = V[15];
 					X.Braid = V[16];
 					X.Branch = V[17];
+					X.Own = 5.0 * std::floor(V[18] / 5.0 + 0.5);
 					const std::string Side = std::to_string(X.Cells);
 					const int Percent = (int)std::lround((X.Size - 1.0) * 100.0);
 					Words.push_back(std::string(Tiers[L / StepsPerTier]) + " " + std::to_string(L % StepsPerTier + 1));
 					X.Name = Words.back().c_str();
 					Words.push_back("Level " + std::to_string(L + 1) + " of " + std::to_string(LevelCount) + ": " + WallsFor(L).Maze + " of " + Side + " x " + Side + ", " + std::to_string(X.Robbers) + " to "
-						+ std::to_string(X.MaxRobbers) + " machines" + (Percent > 0 ? ", " + std::to_string(Percent) + "% larger than people. " : ". ") + About[L / StepsPerTier]);
+						+ std::to_string(X.MaxRobbers) + " machines" + (Percent > 0 ? ", " + std::to_string(Percent) + "% larger than people. " : ". ") + About[L / StepsPerTier] + " " + HealthWords(X.Own, X.Health));
 					X.Text = Words.back().c_str();
 				}
 			}

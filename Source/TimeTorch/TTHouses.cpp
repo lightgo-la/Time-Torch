@@ -296,7 +296,7 @@ void ATTHouses::SlideDoors(float DeltaSeconds)
 			bMoved = true;
 			if (Was == 0.f && GM && GM->Effects)
 			{
-				GM->Effects->Play(TEXT("S_Door"), TT::ToVector(S.Doors[D].At, 150.0), 0.28f, 1.35f);
+				GM->Effects->Play(TEXT("S_Slide"), TT::ToVector(S.Doors[D].At, 150.0), 0.5f);
 			}
 		}
 	}
@@ -421,6 +421,7 @@ void ATTHouses::Tell(const FVector& Here)
 {
 	ATTGameMode* GM = ATTGameMode::Get(this);
 	const ATTPlayerCharacter* Player = GM->GetPlayerCharacter();
+	bTold |= GM->Story->IsLearning(); // the tutorial says it
 	if (bTold || !Player || Player->IsDead() || Player->IsInVehicle() || GM->GetPlayTime() < 12.f || GM->GetMessageAlpha() > 0.f || At(Here, 350.0) == INDEX_NONE)
 	{
 		return;

@@ -6,8 +6,10 @@
 #include "Misc/DateTime.h"
 #include "Misc/Paths.h"
 #include "TTEffects.h"
+#include "TTErrands.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
+#include "TTHouses.h"
 #include "TTHUD.h"
 #include "TTMazeMission.h"
 #include "TTPlayerCharacter.h"
@@ -68,6 +70,10 @@ void FTTMenu::Open(ETTScreen New)
 	Profile()->Worn = Profile()->Look;
 	Screen = New;
 	Selected = 0;
+	if (Screen == ETTScreen::Things)
+	{
+		Story()->Note(&TTLesson::Deeds::Dressed);
+	}
 	bSure = false;
 	Note.Reset();
 	if (Screen == ETTScreen::Photo)
@@ -148,6 +154,26 @@ void FTTMenu::ShowMode()
 	if (!Story()->HasStarted())
 	{
 		Story()->ApplyMode();
+	}
+}
+
+void FTTMenu::Learn(TTLesson::Chapter Which)
+{
+	UTTProfile* P = Profile();
+	const TTLesson::Mode Now = P->IsExplorer() ? TTLesson::Mode::Explorer : P->IsZombies() ? TTLesson::Mode::Zombies : P->IsRoyale() ? TTLesson::Mode::Royale : TTLesson::Mode::Heist;
+	const TTLesson::Mode Mode = TTLesson::ModeFor(Which, Now);
+	if (Mode != Now)
+	{
+		P->bZombies = Mode == TTLesson::Mode::Zombies;
+		P->bRoyale = Mode == TTLesson::Mode::Royale;
+		ShowMode();
+	}
+	Close(); // in a game this changes the mode
+	Story()->StartGame();
+	Story()->BeginPart(Which, true);
+	if (ATTGameMode* GM = ATTGameMode::Get(Owner))
+	{
+		GM->ShowMessage(FString(TEXT("TUTORIAL: ")) + UTF8_TO_TCHAR(TTLesson::TextFor(Which).Title), 3.f);
 	}
 }
 
@@ -471,6 +497,7 @@ void FTTMenu::Build()
 		Mode();
 		Level();
 		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
+		Button(TutorialLabel(), Go(ETTScreen::Tutorial));
 		Button(TEXT("HOW TO PLAY"), Go(ETTScreen::Controls));
 		Button(TEXT("SETTINGS"), Go(ETTScreen::Settings));
 		Button(TEXT("AGE AND CONTENT"), Go(ETTScreen::Ratings));
@@ -512,17 +539,13 @@ void FTTMenu::Build()
 				}
 			});
 		}
-		if (P->IsRoyale())
-		{
-			// Nothing to teach in a match.
-		}
-		else if (Story()->IsTeaching())
+		if (Story()->IsTeaching() || Story()->GetPart() != TTLesson::Chapter::Count)
 		{
 			Button(TEXT("SKIP THE TUTORIAL"), [this](int32) { Story()->SkipTutorial(); Close(); });
 		}
 		else
 		{
-			Button(TEXT("REPLAY THE TUTORIAL"), [this](int32) { Story()->RestartTutorial(); Close(); });
+			Button(TutorialLabel(), Go(ETTScreen::Tutorial));
 		}
 		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
 		if (Story()->CanChange())
@@ -611,6 +634,21 @@ void FTTMenu::Build()
 					GM->AskAgain(true);
 				}
 			});
+		}
+		Button(TEXT("BACK"), [this](int32) { Back(); });
+		break;
+	case ETTScreen::Tutorial:
+		for (int32 K = 0; K < TTLesson::Chapters; ++K)
+		{
+			const TTLesson::Chapter C = static_cast<TTLesson::Chapter>(K);
+			if (!TTLesson::IsOffered(C, P->IsExplorer()))
+			{
+				continue;
+			}
+			const bool bDone = C == TTLesson::Chapter::Heist ? P->bTutorialDone : TTLesson::IsFinished(P->Lessons, C);
+			Button(UTF8_TO_TCHAR(TTLesson::TextFor(C).Title), [this, C](int32) { Learn(C); });
+			Items.Last().Price = bDone ? TEXT("DONE") : TEXT("");
+			Items.Last().About = UTF8_TO_TCHAR(TTLesson::TextFor(C).About);
 		}
 		Button(TEXT("BACK"), [this](int32) { Back(); });
 		break;
@@ -818,6 +856,14 @@ void FTTMenu::TakePhoto()
 	{
 		Shared = Folder() / FString::Printf(TEXT("TimeTorch_Photo_%s.png"), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
 		HUD->SavePhoto(Shared, Photo.bStamp);
+		Story()->Note(&TTLesson::Deeds::Photos);
+		// For a side job: what is behind the player, and how high up it is.
+		if (const ATTGameMode* GM = ATTGameMode::Get(Owner); GM && GM->Errands && GM->Houses && GM->GetPlayerPawn() && Owner->PlayerCameraManager)
+		{
+			const FVector At = GM->GetPlayerPawn()->GetActorLocation();
+			const int32 House = GM->Houses->At(At);
+			GM->Errands->TakePicture(static_cast<float>(Owner->PlayerCameraManager->GetCameraRotation().Yaw), House == INDEX_NONE ? 0 : GM->Houses->LevelAt(House, At));
+		}
 		Open(ETTScreen::Shot);
 	}
 }

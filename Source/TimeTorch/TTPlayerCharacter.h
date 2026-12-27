@@ -71,6 +71,10 @@ public:
 	bool Heal(float Amount);
 	/** Reward of the side quest: full health and one magazine for every weapon found. */
 	void Resupply();
+	/** The level and the vest from the shop say how much health there is. The same share is left as before. */
+	void SetMostHealth(float Most);
+	/** The level that counts now: that of the match or that of the vault. */
+	int32 GetLevel() const;
 	/** What the player begins with; the battle royale leaves only the pistol. */
 	void ResetWeapons(bool bOnlyPistol);
 
@@ -148,6 +152,10 @@ protected:
 	float RunView = 0.f;
 	float SparkTimer = 0.f;
 	float StepTravel = 0.f;
+	/** Seconds of the run that is going on. */
+	float RanFor = 0.f;
+	/** Stone, grass or wood. */
+	const TCHAR* StepSound() const;
 	bool bAiming = false;
 	bool bSprinting = false;
 	float NextShotTime = 0.f;

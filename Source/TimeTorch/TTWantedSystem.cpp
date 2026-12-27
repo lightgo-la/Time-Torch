@@ -2,6 +2,7 @@
 
 #include "Engine/World.h"
 #include "TimeTorch.h"
+#include "TTEffects.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
 #include "TTMazeMission.h"
@@ -133,12 +134,41 @@ void ATTWantedSystem::SetLevel(int32 NewLevel)
 		if (ATTGameMode* GM = ATTGameMode::Get(this))
 		{
 			GM->ShowMessage(FString::Printf(TEXT("WANTED LEVEL %d"), Level), 2.5f, FLinearColor(1.f, 0.35f, 0.2f));
+			if (GM->Effects)
+			{
+				GM->Effects->Play2D(TEXT("S_Alarm"), 0.4f);
+			}
 			if (GM->Story)
 			{
 				GM->Story->OnWanted();
 			}
 		}
 		SpawnTimer = 0.f;
+	}
+}
+
+void ATTWantedSystem::OfficerSays(const TCHAR* Group) const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const APawn* Player = GM ? GM->GetPlayerPawn() : nullptr;
+	if (!Player || !GM->Effects)
+	{
+		return;
+	}
+	const ATTPoliceOfficer* Best = nullptr;
+	double Least = TNumericLimits<double>::Max();
+	for (const TWeakObjectPtr<ATTPoliceOfficer>& W : Officers)
+	{
+		const double Far = W.IsValid() && !W->IsDead() ? FVector::DistSquared(W->GetActorLocation(), Player->GetActorLocation()) : Least;
+		if (Far < Least)
+		{
+			Least = Far;
+			Best = W.Get();
+		}
+	}
+	if (Best)
+	{
+		GM->Effects->Call(Group, Best->GetActorLocation());
 	}
 }
 
@@ -170,6 +200,7 @@ void ATTWantedSystem::Clear(bool bAnnounce)
 		if (ATTGameMode* GM = ATTGameMode::Get(this))
 		{
 			GM->ShowMessage(TEXT("You lost the police"), 2.5f, FLinearColor(0.5f, 1.f, 0.5f));
+			OfficerSays(TEXT("P_Lost"));
 		}
 	}
 }
@@ -304,6 +335,11 @@ void ATTWantedSystem::UpdateArrest(float DeltaSeconds)
 		if (ArrestTimer >= TTLogic::ArrestSeconds)
 		{
 			ArrestTimer = 0.0;
+			OfficerSays(TEXT("P_Got"));
+			if (GM->Effects)
+			{
+				GM->Effects->Play2D(TEXT("S_Cuffs"), 0.8f);
+			}
 			GM->OnPlayerArrested(Player);
 		}
 	}

@@ -33,7 +33,14 @@ public:
 	bool bEnabled = true;
 
 	bool IsOffered() const { return Quest.Now == TTQuest::Phase::Offered; }
-	bool IsActive() const { return Quest.Now == TTQuest::Phase::Active; }
+	bool IsActive() const { return Quest.Now == TTQuest::Phase::Active && !SingleDone; }
+	/** Nothing goes on, and nothing is about to come on the way to the next vault. */
+	bool IsQuiet() const { return Quest.Now == TTQuest::Phase::Quiet && !Quest.bBetween; }
+
+	/** One machine alone in the street, for a side job that has a clock of its own. OnDone: it is switched off. */
+	void Single(const FVector& Where, TFunction<void()> OnDone);
+	/** The job is over: the machine goes, too. */
+	void EndSingle();
 	/** The fight has begun: machines and officers shoot. */
 	bool IsFiring() const { return bFiring; }
 	float GetSecondsLeft() const { return static_cast<float>(Quest.Left); }
@@ -53,12 +60,15 @@ private:
 	bool IsFree() const;
 	void Begin();
 	void Finish(TTQuest::Event Event);
+	/** The machines go through time, the officers back on patrol. */
+	void SendAway();
 
 	TTQuest::Heist Quest;
 	FVector Spot = FVector::ZeroVector;
 	FVector Along = FVector::ForwardVector; // the street
 	bool bFiring = false;
 	double ExcusedUntil = -1.0;
+	TFunction<void()> SingleDone;
 	TArray<TWeakObjectPtr<ATTRobber>> Machines;
 	TArray<TWeakObjectPtr<ATTPoliceOfficer>> Officers;
 };

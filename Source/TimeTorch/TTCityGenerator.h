@@ -55,12 +55,15 @@ public:
 
 	/** Blocks that are parks instead of buildings. */
 	static bool IsParkBlock(int32 BI, int32 BJ);
+	/** In the grass of a park, not on the pavement around it. */
+	static bool IsOnGrass(const TTLogic::Vec2& Where);
 
 private:
 	/** What floors are made of. */
 	struct FRoomLayers
 	{
 		UInstancedStaticMeshComponent* Rooms = nullptr;
+		UInstancedStaticMeshComponent* Walls = nullptr; // with windows: from the second floor on
 		UInstancedStaticMeshComponent* Stops = nullptr;
 		UInstancedStaticMeshComponent* Lamps = nullptr;
 		UInstancedStaticMeshComponent* Furniture[TTHouse::Things] = {};
@@ -148,6 +151,10 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> RoomMaterial;
+
+	/** The same with holes where the windows are. */
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> WindowMaterial;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> SignMaterial;

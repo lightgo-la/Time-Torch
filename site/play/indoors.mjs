@@ -119,7 +119,7 @@ export class Indoors {
     const home = p.car ? null : this.at(p.x, p.y), mine = home ? this.level(home, p.foot ?? p.z) : 0;
     this.build(home, mine);
     if (!p.car) add(p);
-    g.everyMachine.forEach(add);
+    g.closeMachines.forEach(add);
     g.traffic.people.forEach(add);
     this.close = this.houses.filter(h => Math.abs(h.x - p.x) < 70 && Math.abs(h.y - p.y) < 70);
     for (const h of this.close) h.doors.forEach((d, k) => {
@@ -141,6 +141,7 @@ export class Indoors {
         }
       } else if (far < NEAR) this.fill(h, s);
     }
+    if (g.learn && g.learn.on) this.told = true; // the tutorial says it
     if (!this.told && !p.car && !p.dead && this.at(p.x, p.y, 3.5)) { this.told = true; g.say(g.explorer ? 'THE HOUSES ARE OPEN: CLOTHES INSIDE' : 'THE HOUSES ARE OPEN: SUPPLIES INSIDE', 3); }
   }
 }

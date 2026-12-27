@@ -8,17 +8,19 @@ import {Heist} from './heist.mjs';
 import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
 import {Clothes} from './clothes.mjs';
-import {Folk, forVault} from './folk.mjs';
+import {Folk, VEST, VEST_HEALTH, burnScale, checkedUpgrades, forVault, stepOf, upgraded} from './folk.mjs';
+import {Errands} from './errands.mjs';
 import {Indoors} from './indoors.mjs';
-import {FOLK, ROYALE} from './data.mjs';
+import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
+import {FOLK, ROYALE, VOICES} from './data.mjs';
 import {weaponIcon} from './street.mjs';
-import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt} from './city.mjs';
+import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt, onGrass} from './city.mjs';
 
 const {WEAPONS, ROBBERS, ZOMBIES} = R;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
 const turn = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * Math.min(1, share);
-const PLAYER_HEALTH = 150, PLAYER_RADIUS = 0.34;
+const PLAYER_RADIUS = 0.34;
 const PIVOT = 1.55; // height of the point the camera turns around
 const GUARD_SEES = 8.5; // the machines in front of the gate notice the player late, so that there is time to look and to aim
 const DOORSTEP = [-1.6, 0];
@@ -26,7 +28,8 @@ const DOORSTEP = [-1.6, 0];
 class Machine {
   constructor(maze, number, type, cell, skill, zombie = false) {
     const spec = (zombie ? ZOMBIES.kinds : ROBBERS)[type];
-    Object.assign(this, {zombie, blade: spec.gun === 4, reach: false, look: Math.random(), number, type, home: cell, skill, spec, gun: WEAPONS[spec.gun]});
+    Object.assign(this, {zombie, blade: spec.gun === 4, reach: false, look: Math.random(), who: -1, number, type, home: cell, skill, spec, gun: WEAPONS[spec.gun]});
+    this.woman = zombie && Math.floor(this.look * 997) % 2 === 1; // as drawn by figures.mjs
     this.x = maze.x(cell); this.y = maze.y(cell);
     this.yaw = rand(-Math.PI, Math.PI);
     this.size = skill.size * (type === 4 ? 1.12 : 1);
@@ -42,7 +45,7 @@ class Machine {
 }
 
 export class Game {
-  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0, found = [], money = FOLK.start} = {}) {
+  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0, found = [], money = FOLK.start, lessons, upgrades = 0} = {}) {
     const [x, y] = place === 'city' ? START : [-14, 0];
     Object.assign(this, {level, vault, explorer, zombies: zombies && !explorer && !rivals, rivals: explorer ? 0 : rivals, royale: null, lesson, seed: seed >>> 0 || 1});
     this.time = 0;      // of the world: slow in torch light
@@ -55,7 +58,7 @@ export class Game {
     this.total = 0;
     this.player = {
       x, y, z: groundAt(x, y), car: null, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, speed: 0, walked: 0, turned: 0, steps: 0, own: 0,
-      health: PLAYER_HEALTH, maxHealth: PLAYER_HEALTH, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, ready: false, held: false,
+      health: R.LEVELS[level].own, maxHealth: R.LEVELS[level].own, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, ready: false, held: false,
       weapon: 0, owned: [true, true, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
       arm: 3.8, side: 0.55, zoom: 1, room: 1};
     this.clothes = new Clothes(this, found);
@@ -66,7 +69,7 @@ export class Game {
     this.streets = new Streets(this, (px, py, k, type, skill) => new Machine({x: () => px, y: () => py}, k, type, 0, skill, true));
     if (this.rivals) {
       const p = this.player;
-      this.royale = new Royale(this, this.rivals, (px, py, k, type) => new Machine({x: () => px, y: () => py}, k, type, 0, R.forVault(1, this.level)));
+      this.royale = new Royale(this, this.rivals, (px, py, k, type, zombie) => new Machine({x: () => px, y: () => py}, k, type, 0, R.forVault(1, this.level), zombie));
       [p.x, p.y] = this.royale.start;
       p.z = groundAt(p.x, p.y);
       p.owned[1] = false; // the better weapons have to be found
@@ -74,15 +77,55 @@ export class Game {
     this.folk = new Folk(this);
     this.folk.money = money;
     this.traffic = new Traffic(this);
+    this.learn = new Learning(this, lessons);
+    if (lesson >= LESSONS.length) this.taught();
+    this.errands = new Errands(this);
+    this.upgrades = checkedUpgrades(upgrades);
+    this.equip();
     this.camera(1);
   }
+  /** The health of the level, and what was bought for good; in a battle royale nobody has bought anything. The same share is left as before. */
+  equip() {
+    const p = this.player, left = p.health / p.maxHealth;
+    this.torch.burnScale = burnScale(this.upgrades);
+    p.maxHealth = R.LEVELS[this.level].own + (this.rivals ? 0 : VEST_HEALTH * stepOf(this.upgrades, VEST));
+    p.health = left * p.maxHealth;
+  }
+  upgrade(which) { this.upgrades = upgraded(this.upgrades, which); this.equip(); this.tell('upgrades', {upgrades: this.upgrades}); }
+  /** Yes or no to the question on the screen. */
+  answer(yes) { if (this.heist.offered) this.heist.answer(yes); else this.errands.answer(yes); }
   /** Nobody else is in the city: no traffic, no people, no police. */
   get empty() { return this.zombies || this.rivals > 0; }
   tell(type, more) { this.events.push({type, ...more}); }
   say(text, seconds = 2.5, tone = 'gold', more = {}) { this.tell('message', {text, seconds, tone, ...more}); }
-  radio(moment, interrupt) {
+  radio(moment, interrupt, wait = 0) {
     const turn = this.said[moment] = (this.said[moment] ?? -1) + 1;
-    this.tell('radio', {lines: R.linesFor(moment, this.vault, this.explorer, turn, this.zombies), interrupt});
+    this.tell('radio', {lines: R.linesFor(moment, this.vault, this.explorer, turn, this.zombies), interrupt, wait});
+  }
+  /** Who it is, for an event with a voice. */
+  voiced(m) { return {x: m.x, y: m.y, zombie: m.zombie, person: m.who >= 0, voice: R.voiceOf(m), pitch: R.pitchOf(m)}; }
+  /** A machine, a zombie or one of the people of a match says something; share: how often it does. */
+  cry(m, what, share = 1) { if (Math.random() < share) this.tell('call', {group: R.voiceOf(m) + what, x: m.x, y: m.y, pitch: R.pitchOf(m)}); }
+  /** The nearest zombie moans or talks in its sleep before it is seen, a machine on patrol talks to itself. */
+  murmur(world) {
+    const p = this.player, near = fits => { let best = null, least = 24; for (const m of this.closeMachines) if (!m.dead && fits(m)) { const d = Math.hypot(m.x - p.x, m.y - p.y); if (d < least) { least = d; best = m; } } return best; };
+    if ((this.moan = (this.moan ?? 3) - world) <= 0) {
+      this.moan = rand(...VOICES.moan);
+      const one = near(m => m.zombie);
+      if (one) this.cry(one, !one.hunting && Math.random() < VOICES.say ? 'Say' : 'Moan');
+    }
+    if ((this.idle = (this.idle ?? 6) - world) <= 0) {
+      this.idle = rand(...VOICES.idle);
+      const one = near(m => !m.zombie && m.who < 0 && !m.hunting && !m.aiming);
+      if (one) this.cry(one, 'Idle');
+    }
+  }
+  /** What the player walks on, by the name of its step; nothing: stone. */
+  get ground() {
+    const p = this.player;
+    if (this.inMaze()) return this.level < 5 ? 'S_Grass' : '';
+    if (this.indoors.at(p.x, p.y)) return 'S_Wood';
+    return onGrass(p.x, p.y) ? 'S_Grass' : '';
   }
   /** The vault guard sees the player, or is switched off: speaks once per vault. */
   guard(down) {
@@ -109,6 +152,7 @@ export class Game {
     }
     this.guardSpoke = this.guardFell = false;
     this.populate();
+    if (this.upgrades !== undefined) this.equip(); // perhaps another level
     this.tell('maze');
   }
   /** Puts everything to its place, also after a rewind. */
@@ -158,15 +202,20 @@ export class Game {
     line.forEach((m, k) => { m.post = [DOORSTEP[0], k ? 2.7 : -2.7]; [m.x, m.y] = m.post; m.yaw = Math.PI; });
   }
   /** Those of the maze and those of a robbery in the city. */
+  /** Those that can touch the player. In a battle royale the rest is moved by the rules only. */
+  get closeMachines() { return this.royale ? this.royale.near : this.everyMachine; }
   get everyMachine() { const more = this.royale ? this.royale.bodies : this.zombies ? this.streets.walkers : this.heist.crew; return more.length ? [...this.machines, ...more] : this.machines; }
   /** From the menu: the other game mode, or explorer mode. The vault starts again. */
   setMode(explorer, zombies) {
     if (this.player.car) this.traffic.leave();
+    this.errands.stop();
     this.heist.stop();
     this.explorer = explorer;
     this.zombies = zombies && !explorer;
     this.streets.walkers = [];
     this.traffic = new Traffic(this);
+    if (this.learn.on && !fits(this.learn.part, modeOf(this))) this.learn.begin(-1);
+    if (this.lesson >= LESSONS.length && !this.learn.on) this.taught();
     // Between two vaults there is nothing to start again: the old crew goes home.
     if (this.state === 'complete') { this.machines = []; this.alive = this.crewSize = 0; }
     this.restart();
@@ -237,14 +286,10 @@ export class Game {
     if (playing && p.car) this.drive(own, input); else if (playing) this.movePlayer(own, input); else p.speed = 0;
     this.traffic.update(world);
     this.heist.update(world);
+    this.errands.update(world, own);
     this.streets.update(world);
     if (this.royale) this.royale.update(world);
-    if (this.zombies && (this.moan = (this.moan ?? 3) - world) <= 0) {
-      // The nearest one can be heard before it is seen.
-      const near = this.everyMachine.filter(m => !m.dead).map(m => [Math.hypot(m.x - p.x, m.y - p.y), m]).sort((a, b) => a[0] - b[0])[0];
-      this.moan = rand(3, 8);
-      if (near && near[0] < 24) this.tell('call', {group: 'Z_Moan', x: near[1].x, y: near[1].y});
-    }
+    if (playing) this.murmur(world);
     if (p.car) Object.assign(p, {x: p.car.x, y: p.car.y, z: p.car.z, face: p.car.yaw, speed: p.car.fast});
     this.camera(own);
     if (playing && !p.car) this.weapons(input);
@@ -293,15 +338,17 @@ export class Game {
     const l = Math.hypot(f, r);
     if (l > 1) { f /= l; r /= l; }
     p.sprinting = !!input.sprint && l > 0.3 && !p.combat;
+    // After a long run: out of breath.
+    if (p.sprinting) p.ranFor = (p.ranFor || 0) + dt; else { if (p.ranFor > 7) this.tell('call', {group: 'Breath', own: true}); p.ranFor = 0; }
     // Where machines are, the weapon is up and can be seen; it costs no speed.
-    p.ready = !this.explorer && !p.sprinting && (p.combat || this.inMaze() || this.everyMachine.some(m => !m.dead && (m.hunting || m.post || m.street) && Math.hypot(m.x - p.x, m.y - p.y) < 26));
+    p.ready = !this.explorer && !p.sprinting && (p.combat || this.inMaze() || this.closeMachines.some(m => !m.dead && (m.hunting || m.post || m.street) && Math.hypot(m.x - p.x, m.y - p.y) < 26));
     const speed = p.combat ? 2.34 : (p.sprinting ? 6.8 : 3.6) * (this.real < p.quickUntil ? FOLK.quick : 1), c = Math.cos(p.yaw), s = Math.sin(p.yaw), k = Math.min(1, 12 * dt);
     p.vx += ((f * c - r * s) * speed - p.vx) * k;
     p.vy += ((f * s + r * c) * speed - p.vy) * k;
     const x = p.x, y = p.y;
     if (!(Math.abs(p.foot - p.z) < 1.5)) p.foot = p.z; // somewhere else at once
     this.walls.move(p, p.vx * dt, p.vy * dt, PLAYER_RADIUS);
-    for (const m of this.everyMachine) {
+    for (const m of this.closeMachines) {
       if (m.dead || Math.abs((m.z || 0) - p.z) > 1.7) continue;
       const dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy), need = PLAYER_RADIUS + m.radius;
       if (d < need && d > 1e-4) this.walls.move(p, dx / d * (need - d), dy / d * (need - d), PLAYER_RADIUS);
@@ -310,7 +357,7 @@ export class Game {
     p.speed = moved / dt;
     p.walked += moved;
     const steps = Math.floor(p.walked / (p.sprinting ? 1.25 : 0.8));
-    if (steps !== p.steps && l > 0.1) this.tell('step', {loud: p.sprinting ? 1 : 0.55});
+    if (steps !== p.steps && l > 0.1) this.tell('step', {loud: p.sprinting ? 1 : 0.55, ground: this.ground});
     p.steps = steps;
     if (p.ready) p.face = turn(p.face, p.yaw, 18 * dt); else if (moved > 0.2 * dt) p.face = turn(p.face, Math.atan2(p.vy, p.vx), 11 * dt);
     const floor = p.foot = this.indoors.floor(p.x, p.y, p.foot);
@@ -319,7 +366,7 @@ export class Game {
     if (p.rise) {
       p.z += p.rise * dt;
       p.rise = (p.rise - 9.8 * dt) || -0.01;
-      if (p.z <= floor && p.rise < 0) { p.z = floor; p.rise = 0; this.tell('step', {loud: 1}); }
+      if (p.z <= floor && p.rise < 0) { p.z = floor; p.rise = 0; this.tell('step', {loud: 1, ground: this.ground}); }
     } else this.indoors.stand(p, dt, 14);
     const here = this.maze.at(p.x, p.y);
     if (here >= 0) this.seen[here] = 1;
@@ -374,11 +421,13 @@ export class Game {
     const p = this.player, w = WEAPONS[p.weapon], a = p.ammo[p.weapon];
     if (a.mag >= w.mag || a.reserve === 0) return false;
     p.reloadEnd = p.own + w.reload;
+    this.learn.note('reloads');
     this.tell('reload');
     return true;
   }
   select(k) {
     const p = this.player;
+    if (p.weapon !== k) this.learn.note('changes');
     p.weapon = k;
     p.reloadEnd = 0;
     p.nextShot = Math.max(p.nextShot, p.own + 0.25); // a change does not shorten the pause after a shot
@@ -389,6 +438,7 @@ export class Game {
     // The rest of the frame counts, so that a slow device does not fire more slowly.
     p.nextShot = Math.max(p.nextShot, p.own - (p.ownStep || 0)) + w.interval;
     p.lastShot = p.own;
+    this.learn.note('fired');
     p.shotAt = this.real;
     p.face = p.yaw;
     const out = p.weapon ? 0.25 : 0.22, mx = p.x + c * 0.78 - s * out, my = p.y + s * 0.78 + c * out, mz = 1.36 + p.z + Math.sin(p.pitch) * 0.5;
@@ -407,7 +457,7 @@ export class Game {
       this.tell('tracer', {from: [mx, my, mz], to: [at.x, at.y, at.z], own: true});
       if (hit.machine) {
         hurt.set(hit.machine, (hurt.get(hit.machine) || 0) + w.damage);
-        this.tell('impact', {...at, n: [-d[0], -d[1], -d[2]], machine: true});
+        this.tell('impact', {...at, n: [-d[0], -d[1], -d[2]], machine: true, coat: hit.machine.zombie || hit.machine.who >= 0});
       } else if (hit.person) hurt.set(hit.person, (hurt.get(hit.person) || 0) + w.damage);
       else if (hit.car) { this.traffic.shotAtCar(hit.car, w.damage); this.tell('impact', {...at, n: [-d[0], -d[1], 0.3], machine: true}); }
       else if (hit.n) this.tell('impact', {...at, n: hit.n});
@@ -435,10 +485,11 @@ export class Game {
     return best;
   }
   hurtMachine(m, damage, byPlayer = true) {
-    if (m.rival !== undefined) { m.hitAt = this.time; this.tell('hit', {killed: this.royale.hurt(m, damage)}); return; }
+    if (m.rival !== undefined) { m.hitAt = this.time; const killed = this.royale.hurt(m, damage); if (killed) this.learn.note('beaten'); else this.cry(m, 'Hurt', VOICES.hurt); this.tell('hit', {killed}); return; }
     m.health -= damage;
     m.hitAt = this.time;
     if (byPlayer) this.tell('hit', {killed: m.health <= 0});
+    if (m.health > 0) this.cry(m, 'Hurt', VOICES.hurt);
     if (byPlayer && m.street) m.provoked = this.time + 6; // knows where the shots come from, also from far away
     if (m.health > 0 && m.street) { if (m.wild) this.streets.notice(m, this.player.x, this.player.y); return; }
     if (m.health > 0) {
@@ -450,9 +501,12 @@ export class Game {
     m.deadAt = this.time;
     m.aiming = false;
     if (!m.street) --this.alive;
-    if (byPlayer) this.folk.earn(FOLK.machine, true);
+    if (byPlayer) { this.folk.earn(FOLK.machine, true); this.learn.note('beaten'); }
     if (R.staysHome(this.level, this.rewinds) && !m.street) this.sentHome.add(m.number);
-    this.tell('down', {x: m.x, y: m.y, size: m.size, zombie: m.zombie});
+    // Its own last words, or those of another machine that saw it.
+    const kin = !m.zombie && Math.random() < VOICES.kin && this.everyMachine.find(o => !o.dead && !o.zombie && Math.hypot(o.x - m.x, o.y - m.y) < VOICES.kinRange);
+    if (kin) this.cry(kin, 'Kin');
+    this.tell('down', {...this.voiced(m), size: m.size});
     const g = m.spec.gun, boss = m.type === 4, until = this.time + 120;
     if (m.zombie) { const l = R.zombieLoot(m.number, m.type); if (l.amount) this.things.push({...l, x: m.x, y: m.y, z: m.z, until}); }
     else if (g === 4) this.things.push({kind: 'health', weapon: 0, amount: 40, x: m.x, y: m.y, z: m.z, until});
@@ -486,6 +540,7 @@ export class Game {
     m.visible = d <= m.spec.sight * m.skill.sight
       && (m.hunting || !m.post || d <= GUARD_SEES) && (m.hunting || d <= 4 || (dx * Math.cos(m.yaw) + dy * Math.sin(m.yaw)) / d >= Math.cos(75 * Math.PI / 180))
       && this.walls.sees(m.x, m.y, 1.5 * m.size, p.x, p.y, 1.2);
+    if (this.learn.practice && !m.street) m.visible = false;
     if (!m.visible) return;
     if (m.type === 4 && !m.zombie) this.guard(false);
     const first = !m.hunting;
@@ -503,10 +558,10 @@ export class Game {
   }
   calm(m) { m.hunting = false; m.path = []; m.aiming = false; }
   alert(m, x, y, tellOthers) {
-    if (m.dead) return;
+    if (m.dead || (this.learn.practice && !m.street)) return;
     const was = m.hunting;
     m.hunting = true;
-    if (!was && tellOthers) this.tell('alert', {x: m.x, y: m.y, zombie: m.zombie});
+    if (!was && tellOthers) this.tell('alert', this.voiced(m));
     m.known = {x, y};
     m.lastSeen = Math.max(m.lastSeen, this.time);
     m.repath = 0;
@@ -556,6 +611,7 @@ export class Game {
     m.speed = Math.hypot(m.x - wasX, m.y - wasY) / dt;
   }
   patrol(m, dt) {
+    if (this.learn.practice && !m.street) return; // they sleep
     m.aiming = m.reach = false;
     if (m.post && Math.hypot(m.post[0] - m.x, m.post[1] - m.y) < 0.8) { m.yaw = turn(m.yaw, Math.PI, 5 * dt); m.path = []; return; }
     if (m.wait > 0) { m.wait -= dt; return; }
@@ -600,7 +656,7 @@ export class Game {
       this.pathTo(m, goal.x, goal.y);
     }
     // In a crowd not everybody gets to the place where the player was.
-    if ((this.follow(m, dt, run) && this.time - m.lastSeen > 10) || this.time - m.lastSeen > 30) { this.calm(m); m.wait = 1; if (!m.zombie) this.tell('call', {group: 'B_Lost', x: m.x, y: m.y}); }
+    if ((this.follow(m, dt, run) && this.time - m.lastSeen > 10) || this.time - m.lastSeen > 30) { this.calm(m); m.wait = 1; if (!m.zombie) this.cry(m, 'Lost'); }
   }
   /** Only a few shoot at the same time; a turn lasts a moment. */
   mayShoot(m) {
@@ -631,6 +687,7 @@ export class Game {
       m.nextShot = this.time + g.interval * m.skill.cadence;
       m.shotAt = this.time;
       this.tell('slash', {x: m.x, y: m.y, zombie: m.zombie});
+      if (m.zombie) this.cry(m, 'Grab');
       if (p === this.player) this.hurtPlayer(damage, m); else this.traffic.hurt(p, damage, m.x, m.y, false, false);
       return;
     }
@@ -640,6 +697,7 @@ export class Game {
     m.shotAt = this.time;
     const x = m.x + Math.cos(m.yaw) * 0.6 * m.size, y = m.y + Math.sin(m.yaw) * 0.6 * m.size, z = 1.35 * m.size + (m.z || 0);
     this.tell('shot', {weapon: m.spec.gun, x, y, z});
+    this.cry(m, 'Fire', VOICES.fire);
     const ex = p.x - x, ey = p.y - y, ez = 1.15 + (p.z || 0) - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l];
     const chance = Math.min(0.95, R.hitChance(m.type, distance) * m.skill.accuracy * R.evadeScale(p.speed));
     let hurt = 0;
@@ -658,7 +716,7 @@ export class Game {
     p.health -= damage;
     p.quiet = 6;
     p.hurtAt = this.real;
-    this.tell('hurt', {damage, from: Math.atan2(from.y - p.y, from.x - p.x)});
+    this.tell('hurt', {damage, from: Math.atan2(from.y - p.y, from.x - p.x), burns: from.burns && p.health > 0, dead: p.health <= 0});
     if (p.health > 0) return;
     if (p.car) this.traffic.leave();
     p.health = 0;
@@ -675,7 +733,7 @@ export class Game {
     this.wake = place;
     this.say(text, 3, tone);
   }
-  arrested() { this.leaveTo(STATION_DOOR, 'ARRESTED', 'police'); this.radio('arrested', true); this.tell('arrested'); }
+  arrested() { this.leaveTo(STATION_DOOR, 'ARRESTED', 'police'); this.tell('arrested'); this.radio('arrested', true, 1.8); }
 
   // ---- the job ---------------------------------------------------------------------------------
 
@@ -724,7 +782,7 @@ export class Game {
     for (const t of this.things) {
       if (t.gone || Math.hypot(t.x - p.x, t.y - p.y) > 1.15 || Math.abs((t.z || 0) - p.z) > 1.7) continue;
       if (t.kind === 'health') {
-        if (p.health >= p.maxHealth) continue;
+        if (p.health >= p.maxHealth) { this.learn.note('taken'); continue; } // walked over it, that is enough to learn it
         p.health = Math.min(p.maxHealth, p.health + t.amount);
         this.say(`+${t.amount} HEALTH`, 1.2, 'good');
         this.tell('pickup');
@@ -733,6 +791,7 @@ export class Game {
         this.tell('pickup');
       } else if (t.kind === 'cash') this.folk.earn(t.amount);
       else this.takeToken(t);
+      this.learn.note('taken');
       t.gone = true;
     }
     if (this.boxTaken || this.state === 'complete' || Math.hypot(maze.x(maze.box) - p.x, maze.y(maze.box) - p.y) > 1.3) return;
@@ -816,8 +875,10 @@ export class Game {
 
   // ---- tutorial --------------------------------------------------------------------------------
 
+  /** The first vault is behind the player: the next part, if there is one for this mode. */
+  taught() { this.learn.memory = finish(this.learn.memory, HEIST); this.learn.follow(); }
   teach(dt, moved) {
-    if (this.lesson >= LESSONS.length) return;
+    if (this.lesson >= LESSONS.length) { this.learn.update(dt, moved); return; }
     const p = this.player, d = this.deeds;
     d.walked = (d.walked || 0) + moved;
     d.ran = (d.ran || 0) + (p.sprinting ? moved : 0);
@@ -830,7 +891,7 @@ export class Game {
     this.tell('lesson');
     // Steps that are behind the player already are not shown.
     while (++this.lesson < LESSONS.length && LESSONS[this.lesson].car && this.nearMaze());
-    if (this.lesson >= LESSONS.length) this.tell('taught');
+    if (this.lesson >= LESSONS.length) { this.tell('taught'); this.taught(); }
   }
 }
 

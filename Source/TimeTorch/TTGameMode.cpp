@@ -8,6 +8,7 @@
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTEnvironment.h"
+#include "TTErrands.h"
 #include "TTHeistQuest.h"
 #include "TTFolk.h"
 #include "TTHouses.h"
@@ -78,6 +79,7 @@ void ATTGameMode::StartPlay()
 	Heist = GetWorld()->SpawnActor<ATTHeistQuest>(ATTHeistQuest::StaticClass(), FTransform::Identity, Params);
 	Royale = GetWorld()->SpawnActor<ATTRoyale>(ATTRoyale::StaticClass(), FTransform::Identity, Params);
 	Folk = GetWorld()->SpawnActor<ATTFolk>(ATTFolk::StaticClass(), FTransform::Identity, Params);
+	Errands = GetWorld()->SpawnActor<ATTErrands>(ATTErrands::StaticClass(), FTransform::Identity, Params);
 	Super::StartPlay();
 	StartTime = GetWorld()->GetTimeSeconds();
 }

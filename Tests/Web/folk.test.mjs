@@ -12,7 +12,7 @@ import {WEAR} from '../../site/play/wear.mjs';
 const golden = JSON.parse(fs.readFileSync(new URL('city.json', import.meta.url)));
 const STILL = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1};
 const KINDS = KIND_NAMES.length, [SHOP, CAFE, , STORE, HOSPITAL, STATION] = KIND_NAMES.map((_, k) => k);
-const WARES = ['clothes', 'coffee', 'meal', 'kit', 'rounds', 'torch', 'police', 'treatment', 'pills', 'vitamins'];
+const WARES = ['clothes', 'coffee', 'meal', 'kit', 'rounds', 'torch', 'police', 'treatment', 'pills', 'vitamins', 'upgrade'];
 class Hash {
   h = 2166136261;
   add(...numbers) { for (const v of numbers) for (let k = 0; k < 4; ++k) this.h = Math.imul(this.h ^ (v >>> (8 * k) & 255), 16777619); return this; }
@@ -48,6 +48,9 @@ test('shops, roles, guests and places equal the C++ version', () => {
   for (let i = 0; i < C.BLOCKS; ++i) for (let j = 0; j < C.BLOCKS; ++j) { const b = F.buskerAt(i, j); all.at(b.x, b.y).at(...b.front).add(b.turn); }
   for (let level = 0; level < LEVELS.length; ++level) for (let rank = 0; rank < 5; ++rank) all.add(F.forVault(level, rank));
   for (const v of [-60, -10, 5, 9990]) all.add(F.purse(40, v));
+  for (let upgrades = 0; upgrades < 16; ++upgrades) for (let kind = 0; kind < KINDS; ++kind) for (const o of F.offersOf(kind, 4, kind % 2 > 0, 0, [], upgrades)) all.add(o.price, o.amount);
+  for (let v = -2; v < 20; ++v) all.add(F.checkedUpgrades(v));
+  for (let v = 0; v < 16; ++v) all.add(F.upgraded(v, 0), F.upgraded(v, 1), Math.floor(F.burnScale(v) * 1e6));
   assert.equal(all.value, golden.folk);
 });
 

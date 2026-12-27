@@ -167,7 +167,7 @@ namespace
 			ATTMazeMission* Mission = GM->Mission;
 			const FVector Here = Player()->GetActorLocation();
 			// Catches breath when hurt, unless a gate is closing.
-			const float Full = 150.f * static_cast<float>(TTStory::LevelFor(Level).Regen);
+			const float Full = Player()->GetMaxHealth() * static_cast<float>(TTStory::LevelFor(Level).Regen);
 			if (Player()->GetHealth() < FMath::Min(90.f, Full - 2.f) && Clock - LastEnemy > 1.0 && Mission->GetGateLeft() < 0.f)
 			{
 				Hold(EKeys::W, false);

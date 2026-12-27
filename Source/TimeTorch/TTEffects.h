@@ -31,7 +31,10 @@ public:
 	/** The player asked for calm effects: no muzzle flashes, no blinking police lights. */
 	bool IsCalm() const;
 	/** Bullet on a surface: sparks and a puff of dust. */
-	void Impact(const FVector& Where, const FVector& Normal, bool bPerson);
+	/** bPerson: amber sparks, no dust. What was hit gives the sound; without it there is none. */
+	void Impact(const FVector& Where, const FVector& Normal, bool bPerson, const TCHAR* Sound = nullptr);
+	/** What a bullet sounds like on this: iron, a coat or a wall. */
+	static const TCHAR* HitSound(const AActor* What);
 	/** Sparks in the colour of the torch rising from a person who is sent home. */
 	void TimeBurst(const FVector& Where, int32 Count = 46);
 	void Smoke(const FVector& Where, const FVector& Velocity, float Size, float Life, float Alpha = 0.35f);
@@ -40,8 +43,11 @@ public:
 	/** bFar: heard over many streets. */
 	void Play(const TCHAR* Name, const FVector& Where, float Volume = 1.f, float Pitch = 1.f, bool bFar = false);
 	void Play2D(const TCHAR* Name, float Volume = 1.f, float Pitch = 1.f);
-	/** Somebody near the player calls out one of the lines <Group>1..<Count>. Never two at once, never over the radio, slower in torch light. */
-	void Call(const TCHAR* Group, int32 Count, const FVector& Where, float Gap);
+	/** Somebody near the player calls out one of the recordings of a group of TTCallLogic.h; unknown groups are silent.
+	 * Machines, people and police one at a time; zombies and the player beside them. Never over the radio, slower in torch light. */
+	void Call(const FString& Group, const FVector& Where, float Pitch = 1.f);
+	/** The player: Hurt, Down or Breath, with the voice of Ember or of the man. */
+	void CallOwn(const TCHAR* Moment);
 	/** Somebody speaks to the player: nobody calls out for so long. */
 	void Hush(float Seconds);
 	/** A driver is annoyed with the player; not all of them at once. */
@@ -73,6 +79,8 @@ private:
 		float Growth = 0.f;
 	};
 
+	/** Where: null for the player. */
+	void SayOne(const FString& Group, const FVector* Where, float Pitch);
 	void AddSpark(const FVector& Where, const FVector& Velocity, float Life, float Size, float Length, float Gravity);
 	void Update(TArray<FParticle>& Particles, UInstancedStaticMeshComponent* Layer, int32 Capacity, float DeltaSeconds);
 
@@ -103,9 +111,10 @@ private:
 	TArray<FParticle> Puffs;
 	float FlashTime = 0.f;
 	/** Real time from which the next call may be heard: of anybody, and of each group. */
-	double NextCall = 0.0;
+	double NextCall[3] = {};
 	double NextHorn = 0.0;
 	TMap<FString, double> NextOfGroup;
 	TMap<FString, FIntPoint> Takes;
-	int32 LastCall = 0;
+	TMap<FString, int32> LastOfGroup;
+	double NextHit = 0.0;
 };

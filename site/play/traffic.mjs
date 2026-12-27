@@ -402,14 +402,14 @@ export class Traffic {
       for (const [c, s] of [[a, 1], [b, -1]]) { c.vx -= vx; c.vy -= vy; const hard = c.bump(x, y, nx * s, ny * s); c.vx += vx; c.vy += vy; this.crash(c, hard * 2, x, y); }
     }
     // People in front of a car.
-    const p = g.player;
+    const p = g.player, machines = g.closeMachines;
     for (const c of cars) {
       const v = c.fast;
       for (const o of this.people) {
         if (o.down || Math.abs(o.x - c.x) > 3 || Math.abs(o.y - c.y) > 3 || !c.covers(o.x, o.y, 0.3)) continue;
         if (v > 2.5 && !g.explorer) { this.hurt(o, v > 9 ? 999 : v * 8, c.x, c.y, c.player, true); if (!o.down) g.walls.move(o, c.vx * 0.12, c.vy * 0.12, 0.3); } else this.shove(c, o, 0.3);
       }
-      for (const m of g.everyMachine) { // the guards in front of the gate, robbers in the city
+      for (const m of machines) { // the guards in front of the gate, robbers in the city
         if (m.dead || Math.abs(m.x - c.x) > 3.5 || Math.abs(m.y - c.y) > 3.5 || !c.covers(m.x, m.y, m.radius)) continue;
         if (v > 4 && c.player && !(this.time - m.hitAt < 0.4)) { g.hurtMachine(m, v * 14); this.crash(c, v * 0.5, m.x, m.y); }
         if (!m.dead) this.shove(c, m, m.radius);
@@ -535,7 +535,14 @@ export class Traffic {
     this.arrest = 0;
     for (const o of this.people) if (o.cop && o.engaged) { o.engaged = o.aiming = false; this.settle(o); }
     for (const c of this.cars) if (c.police && c.driver) this.setMode(c, 'patrol');
-    if (announce && had) this.game.say('YOU LOST THE POLICE', 2.5, 'good');
+    if (!announce || !had) return;
+    this.game.say('YOU LOST THE POLICE', 2.5, 'good');
+    this.officer('P_Lost');
+  }
+  /** The nearest officer says something. */
+  officer(group) {
+    const p = this.game.player, far = o => Math.hypot(o.x - p.x, o.y - p.y), one = this.people.filter(o => o.cop && !o.down).sort((a, b) => far(a) - far(b))[0];
+    if (one) this.game.tell('call', {group, x: one.x, y: one.y});
   }
   police(dt) {
     const g = this.game, p = g.player;
@@ -562,6 +569,7 @@ export class Traffic {
     if (slow && this.people.some(o => o.cop && o.engaged && !o.down && Math.abs(o.z - p.z) < 1.7 && Math.hypot(o.x - p.x, o.y - p.y) < reach)) {
       if ((this.arrest += dt) < C.ARREST_SECONDS) return;
       this.arrest = 0;
+      this.officer('P_Got');
       g.arrested();
     } else this.arrest = Math.max(0, this.arrest - 2 * dt);
   }
@@ -615,6 +623,7 @@ export class Traffic {
     const g = this.game, p = g.player, c = Math.cos(o.yaw), s = Math.sin(o.yaw), x = o.x + c * 0.6 - s * 0.12, y = o.y + s * 0.6 + c * 0.12, z = 1.42;
     o.shotAt = this.time;
     g.tell('shot', {weapon: 0, x, y, z});
+    if (Math.random() < 0.25) g.tell('call', {group: 'P_Fire', x, y});
     const ex = p.x - x, ey = p.y - y, ez = (p.car ? 1 : 1.2) + p.z - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l], d = Math.random() < 0.45 ? aim : cone(...aim, 6), hit = g.trace(x, y, z, ...d, 25, true, o), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
     g.tell('tracer', {from: [x, y, z], to, police: true});
     if (hit.player) g.hurtPlayer(7, o);
