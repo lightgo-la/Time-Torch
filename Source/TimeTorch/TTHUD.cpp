@@ -5,6 +5,7 @@
 #include "Engine/Font.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
@@ -146,6 +147,12 @@ void ATTHUD::DrawHUD()
 	TextScale = GM->Story->GetProfile()->TextScale;
 	bGamepad = PC->IsUsingGamepad();
 	PC->Menu.ViewSize = FVector2D(Canvas->ClipX, Canvas->ClipY);
+	if (GM->Story->IsFramed() && GetWorld()->IsPaused() && PC->PlayerCameraManager)
+	{
+		// While the game waits, the engine takes the last camera of the game for the one of the picture before. Without a cut in every
+		// picture the way from there to here stays as motion blur, unless the camera has turned round far enough to be a cut by itself.
+		PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+	}
 
 	if (!CardFile.IsEmpty())
 	{

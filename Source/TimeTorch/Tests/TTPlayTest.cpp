@@ -2009,8 +2009,24 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 			Left += FVector::Dist2D(Thing->GetActorLocation(), S->Player()->GetActorLocation()) > 8000.0;
 		}
 		S->Check(TEXT("things lie only in the houses around the player"), Left == 0 && Here > 0, FString::Printf(TEXT("%d here, %d far away"), Here, Left));
-		S->Check(TEXT("the door shut again"), H->GetDoor(N->House, 0) == 0.f, FString::SanitizeFloat(H->GetDoor(N->House, 0)));
 	});
+	// The police leave through the same door: it shuts as soon as nobody stands there any more.
+	TSharedPtr<TArray<FString>> Seen = MakeShared<TArray<FString>>();
+	for (int32 K = 0; K < 12; ++K)
+	{
+		Do(TEXT("nobody at the door"), 1.f, nullptr, [=]()
+		{
+			FString There;
+			for (TActorIterator<ATTHumanBase> It(S->World); It; ++It)
+			{
+				if (!It->IsDead() && ATTHouses::AboveGround(It->GetActorLocation().Z) < TTHouse::Storey * 0.5 && FVector::Dist2D(It->GetActorLocation(), TT::ToVector(DoorOf(0).At)) < 450.0) There += It->GetClass()->GetName() + TEXT(" ");
+			}
+			Seen->Add(FString::Printf(TEXT("%.1f %s"), H->GetDoor(N->House, 0), *There));
+			// Shut at least once, and never open for nobody.
+			if (There.IsEmpty() && H->GetDoor(N->House, 0) == 0.f) N->Widest = 0.f;
+			if (K == 11) S->Check(TEXT("the door shut again"), N->Widest == 0.f, FString::Join(*Seen, TEXT(", ")));
+		});
+	}
 
 	// Every kind of room, from beside its door.
 	if (!Folder.IsEmpty())

@@ -93,7 +93,9 @@ public:
 	ATTGuest* GetKeeper() const;
 	/** Somebody next to the player to talk to, or null. */
 	ATTPedestrian* GetNeighbour() const;
-	/** True when the key was for somebody here. A car next to the player comes before a talk. */
+	/** At a counter: opens its shop. Called where keys arrive, as for every other page. */
+	bool OpenShop();
+	/** True when somebody next to the player answers. A car next to the player comes first. */
 	bool Use(bool bCar);
 	/** What the key would do; empty = nothing. */
 	FString GetPrompt(bool bCar) const;

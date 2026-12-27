@@ -158,6 +158,8 @@ public:
 	bool CanChange() const;
 	/** The character window: puts a choice on, or takes the place empty with 0. */
 	void Wear(int32 Slot, int32 Choice);
+	/** The camera of a page looks at the player. */
+	bool IsFramed() const { return bFramed; }
 	/** While the game waits, the player turns to the camera; bBack shows what is worn on the back. From: where the camera would like to stand. */
 	void FrameHero(bool bOn, bool bBack, const FTTPhoto* Photo = nullptr, const float* From = nullptr);
 	/** What the picture would show right now, for the words on it. */

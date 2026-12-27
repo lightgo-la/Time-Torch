@@ -653,21 +653,25 @@ FString ATTFolk::GetPrompt(bool bCar) const
 	return !bCar && GetNeighbour() ? FString(TEXT("Talk")) : FString();
 }
 
+bool ATTFolk::OpenShop()
+{
+	ATTGuest* Keeper = GetKeeper();
+	ATTPlayerController* PC = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController());
+	if (!Keeper || !PC)
+	{
+		return false;
+	}
+	Seller = Keeper;
+	if (KeeperSays.IsEmpty() || Greeted != Keeper->GetHouse())
+	{
+		KeeperSays = UTF8_TO_TCHAR(GetSellerWords()->Hi[0]);
+	}
+	PC->Menu.Open(ETTScreen::Shop);
+	return true;
+}
+
 bool ATTFolk::Use(bool bCar)
 {
-	if (ATTGuest* Keeper = GetKeeper())
-	{
-		Seller = Keeper;
-		if (KeeperSays.IsEmpty() || Greeted != Keeper->GetHouse())
-		{
-			KeeperSays = UTF8_TO_TCHAR(GetSellerWords()->Hi[0]);
-		}
-		if (ATTPlayerController* PC = Cast<ATTPlayerController>(GetWorld()->GetFirstPlayerController()))
-		{
-			PC->Menu.Open(ETTScreen::Shop);
-		}
-		return true;
-	}
 	ATTPedestrian* Who = bCar ? nullptr : GetNeighbour();
 	if (!Who)
 	{
