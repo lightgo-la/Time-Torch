@@ -96,12 +96,25 @@ namespace
 		FVector Mark = FVector::ZeroVector;
 		float HealthMark = 0.f;
 		float LowestHealth = 0.f;
-		int32 PedCount = 0;
+		TSet<uint32> Known; // see KnowPeople
 
 		int32 CountPeds() const
 		{
 			int32 N = 0;
 			for (TActorIterator<ATTPedestrian> It(World); It; ++It) N += It->IsDead() ? 0 : 1;
+			return N;
+		}
+		/** Everybody who is in the city now, to tell later who is new. */
+		void KnowPeople()
+		{
+			Known.Reset();
+			for (TActorIterator<ATTPedestrian> It(World); It; ++It) Known.Add(It->GetUniqueID());
+		}
+		/** New people near a place. The city fills its streets only far away from the player. */
+		int32 CountNewPeople(const FVector& Where, float Range) const
+		{
+			int32 N = 0;
+			for (TActorIterator<ATTPedestrian> It(World); It; ++It) N += !It->IsDead() && !Known.Contains(It->GetUniqueID()) && FVector::Dist2D(It->GetActorLocation(), Where) < Range ? 1 : 0;
 			return N;
 		}
 
@@ -419,7 +432,7 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("a driver stops for the player"), V && V->HasAIDriver() && V->GetSpeedKmh() < 5.f, V ? FString::Printf(TEXT("%.0f km/h, %.0f cm away"), V->GetSpeedKmh(), FVector::Dist2D(V->GetActorLocation(), S->Player()->GetActorLocation())) : TEXT("no car found"));
 		if (!V) return;
 		S->Teleport(V->GetExitLocation(true) + FVector(0.f, 0.f, 60.f));
-		S->PedCount = S->CountPeds();
+		S->KnowPeople();
 	}});
 	S->Steps.Add({TEXT("at the door"), nullptr, 0.4f, [S]() { S->Key(EKeys::F, IE_Pressed); }});
 	S->Steps.Add({TEXT("jack"), nullptr, 0.5f, [S]()
@@ -427,7 +440,8 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 		S->Key(EKeys::F, IE_Released);
 		const ATTVehicle* V = S->Car.Get();
 		S->Check(TEXT("F takes the car from its driver"), V && V->GetPlayerDriver() == S->Player() && !V->HasAIDriver(), FString());
-		S->Check(TEXT("the driver is thrown out"), S->CountPeds() == S->PedCount + 1, FString::Printf(TEXT("%d -> %d people"), S->PedCount, S->CountPeds()));
+		const int32 Thrown = V ? S->CountNewPeople(V->GetActorLocation(), 1200.f) : 0;
+		S->Check(TEXT("the driver is thrown out"), Thrown == 1, FString::Printf(TEXT("%d new people next to the car"), Thrown));
 		S->Check(TEXT("stealing it in front of people is a crime"), S->GM->Wanted->GetWantedLevel() >= 1, FString::Printf(TEXT("level %d"), S->GM->Wanted->GetWantedLevel()));
 		S->Mark = S->Player()->GetActorLocation();
 		S->Key(EKeys::W, IE_Pressed);
