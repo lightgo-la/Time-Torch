@@ -41,6 +41,31 @@ private:
 	float LastShot = -100.f;
 };
 
+/** One of the zombies among a thousand: the same rules, bare hands and the look of the mode ZOMBIES. */
+UCLASS()
+class TIMETORCH_API ATTStoppedRival : public ATTRival
+{
+	GENERATED_BODY()
+
+public:
+	ATTStoppedRival();
+	virtual void Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, ATTMazeMission* InMission, const TTStory::Difficulty& InSkill, int32 InNumber = 0) override;
+	virtual void Tick(float DeltaSeconds) override;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual const TTWeapons::RobberSpec& GetSpec() const override;
+	virtual void UpdateLights() override;
+	virtual void OnSeen() override;
+	virtual void OnStrike() override;
+	virtual void OnSwitchedOff() override;
+
+private:
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> Eyes;
+	float MoanIn = 0.f;
+};
+
 /** The mode BATTLE ROYALE: runs a match in the city, gives a body to every rival near the player, shows the ring and what lies around. */
 UCLASS()
 class TIMETORCH_API ATTRoyale : public AActor

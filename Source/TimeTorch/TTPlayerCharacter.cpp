@@ -33,7 +33,7 @@
 
 ATTPlayerCharacter::ATTPlayerCharacter()
 {
-	MaxHealth = OwnHealth;
+	MaxHealth = static_cast<float>(TTStory::LevelFor(TTStory::NormalLevel).Own);
 	Health = MaxHealth;
 	ShirtColor = FLinearColor(0.50f, 0.15f, 0.035f);
 	PantsColor = FLinearColor(0.10f, 0.16f, 0.32f);
@@ -452,13 +452,19 @@ void ATTPlayerCharacter::Resupply()
 	}
 }
 
-void ATTPlayerCharacter::SetVest(float More)
+void ATTPlayerCharacter::SetMostHealth(float Most)
 {
-	if (const float Most = OwnHealth + More; Most != MaxHealth)
+	if (Most != MaxHealth)
 	{
-		Health = Health >= MaxHealth ? Most : FMath::Min(Health, Most);
+		Health = Health >= MaxHealth ? Most : Health / MaxHealth * Most;
 		MaxHealth = Most;
 	}
+}
+
+int32 ATTPlayerCharacter::GetLevel() const
+{
+	const ATTGameMode* Rules = ATTGameMode::Get(this);
+	return Rules && Rules->Royale && Rules->Royale->IsOn() ? Rules->Royale->GetMatch().Level : Rules && Rules->Mission ? Rules->Mission->GetLevel() : TTStory::NormalLevel;
 }
 
 bool ATTPlayerCharacter::Heal(float Amount)
@@ -657,9 +663,7 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 	}
 
 	// Slow regeneration after a few quiet seconds; how far depends on the level.
-	const ATTGameMode* Rules = ATTGameMode::Get(this);
-	const int32 Level = Rules && Rules->Royale && Rules->Royale->IsOn() ? Rules->Royale->GetMatch().Level : Rules && Rules->Mission ? Rules->Mission->GetLevel() : TTStory::NormalLevel;
-	const float RegenTo = MaxHealth * static_cast<float>(TTStory::LevelFor(Level).Regen);
+	const float RegenTo = MaxHealth * static_cast<float>(TTStory::LevelFor(GetLevel()).Regen);
 	HealthRegenDelay -= DeltaSeconds;
 	if (HealthRegenDelay <= 0.f && Health < RegenTo)
 	{

@@ -82,7 +82,7 @@ int main(int Argc, char** Argv)
 		std::fprintf(F, "  {name: %s, text: %s, robbers: %d, maxRobbers: %d, elites: %d, shooters: %d, tactics: %d, staysHome: %s, cells: %d",
 			Q(X.Name).c_str(), Q(X.Text).c_str(), X.Robbers, X.MaxRobbers, X.Elites, X.Shooters, X.Tactics, X.bStaysHome ? "true" : "false", X.Cells);
 		const struct { const char* Key; double V; } Values[] = {{"braid", X.Braid}, {"branch", X.Branch}, {"accuracy", X.Accuracy}, {"reaction", X.Reaction}, {"damage", X.Damage},
-			{"par", X.Par}, {"score", X.Score}, {"refill", X.Refill}, {"regen", X.Regen}, {"size", X.Size}, {"health", X.Health}, {"speed", X.Speed}, {"cadence", X.Cadence}, {"sight", X.Sight}, {"radio", X.Radio}};
+			{"par", X.Par}, {"score", X.Score}, {"refill", X.Refill}, {"regen", X.Regen}, {"own", X.Own}, {"size", X.Size}, {"health", X.Health}, {"speed", X.Speed}, {"cadence", X.Cadence}, {"sight", X.Sight}, {"radio", X.Radio}};
 		for (const auto& V : Values) std::fprintf(F, ", %s: %s", V.Key, N(V.V).c_str());
 		std::fprintf(F, "},\n");
 	}
@@ -253,18 +253,22 @@ int main(int Argc, char** Argv)
 	}
 	std::fprintf(F, "};\n");
 	// The mode BATTLE ROYALE
-	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, supplies come in this order, loot goes by kind.\nexport const ROYALE = {crowds: [50, 100, 150, 200, 300, 500], longer: [%s, %s, %s, %s, %s, %s], corners: %d, beat: %s, first: %s, body: %s, bodies: %d, blade: %s,\n  stages: [",
-		N(TTRoyale::TimeScale(50)).c_str(), N(TTRoyale::TimeScale(100)).c_str(), N(TTRoyale::TimeScale(150)).c_str(), N(TTRoyale::TimeScale(200)).c_str(), N(TTRoyale::TimeScale(300)).c_str(), N(TTRoyale::TimeScale(500)).c_str(), TTRoyale::Corners, N(TTRoyale::Beat).c_str(), N(TTRoyale::FirstRadius).c_str(), N(TTRoyale::BodyRange).c_str(), TTRoyale::MostBodies,
+	auto Each = [](auto Of) { std::string Out; for (int Crowd : TTRoyale::Crowds) Out += (Out.empty() ? "" : ", ") + Of(Crowd); return Out; };
+	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, dead are the zombies among a thousand, supplies come in this order, loot goes by kind.\nexport const ROYALE = {crowds: [%s], longer: [%s], corners: %d, beat: %s, first: %s, body: %s, bodies: [%s], zombies: [%s], stroll: %s, ears: %s, blade: %s,\n  stages: [",
+		Each([](int Crowd) { return std::to_string(Crowd); }).c_str(), Each([](int Crowd) { return N(TTRoyale::TimeScale(Crowd)); }).c_str(), TTRoyale::Corners, N(TTRoyale::Beat).c_str(), N(TTRoyale::FirstRadius).c_str(), N(TTRoyale::BodyRange).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::BodiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::ZombiesFor(Crowd)); }).c_str(), N(TTRoyale::ZombieStroll).c_str(), N(TTRoyale::ZombieEars).c_str(),
 		N(TTWeapons::Spec(TTWeapons::Weapon::Knife).Range).c_str());
 	for (int K = 0; K < TTRoyale::Stages; ++K)
 	{
 		const TTRoyale::Stage& S = TTRoyale::StageFor(K);
 		std::fprintf(F, "%s{wait: %s, close: %s, radius: %s, hurt: %s}", K ? ", " : "", N(S.Wait).c_str(), N(S.Close).c_str(), N(S.Radius).c_str(), N(S.Hurt).c_str());
 	}
-	std::fprintf(F, "],\n  kinds: [");
-	for (int R = 0; R < (int)TTWeapons::RobberType::Count; ++R)
+	for (const bool bZombie : {false, true}) for (int R = 0; R < (int)TTWeapons::RobberType::Count; ++R)
 	{
-		const TTWeapons::RobberSpec& S = TTWeapons::Robber((TTWeapons::RobberType)R);
+		TTRoyale::Rival One;
+		One.bZombie = bZombie;
+		One.Type = (TTWeapons::RobberType)R;
+		const TTWeapons::RobberSpec& S = TTRoyale::SpecOf(One);
+		if (R == 0) std::fprintf(F, bZombie ? "],\n  dead: [" : "],\n  kinds: [");
 		std::fprintf(F, "%s{gun: %d, health: %s, run: %s, sight: %s, range: %s, accuracy: %s, reaction: %s, damage: %s}", R ? ",\n    " : "", (int)S.Gun, N(S.Health).c_str(),
 			N(S.RunSpeed).c_str(), N(S.SightRange).c_str(), N(S.FireRange).c_str(), N(S.Accuracy).c_str(), N(S.ReactionSeconds).c_str(), N(S.DamageScale).c_str());
 	}
@@ -276,8 +280,8 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "],\n  torch: %s, about: [", TTRoyale::bTorchBurns ? "true" : "false");
 	for (int L = 0; L < LevelCount; L += StepsPerTier)
 	{
-		const std::string All = TTRoyale::AboutLevel(L, TTRoyale::SmallCrowd);
-		std::fprintf(F, "%s\"%s\"", L ? ", " : "", All.substr(All.find(". ") + 2).c_str());
+		const std::string All = TTRoyale::AboutLevel(L, TTRoyale::SmallCrowd), Words = " " + HealthWords(LevelFor(L).Own, LevelFor(L).Health);
+		std::fprintf(F, "%s\"%s\"", L ? ", " : "", All.substr(All.find(". ") + 2, All.size() - Words.size() - All.find(". ") - 2).c_str());
 	}
 	std::fprintf(F, "]};\n// What Wick says there: [moment][turn]\nexport const ROYALE_LINES = {\n");
 	const char* RoyaleMoments[(int)TTRoyale::Moment::Count] = {"open", "ring", "ten", "last", "won", "out"};
@@ -696,7 +700,7 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "[\n");
 	bool bFirstMatch = true;
 	for (int L = 0; L < LevelCount; L += 4)
-		for (int Crowd : {50, 100, 150, 200, 300, 500})
+		for (int Crowd : TTRoyale::Crowds)
 		{
 			const uint32_t Seed = 1000u + (uint32_t)(L * 77 + Crowd);
 			const TTLogic::Vec2 Start = TTRoyale::StartFor(Seed);

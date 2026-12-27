@@ -9,7 +9,7 @@ import * as Lessons from './lessons.mjs';
 import {placeOf} from './clothes.mjs';
 import {thingIcon, weaponIcon} from './street.mjs';
 import {BACK, CAP, GUNS, THINGS, checkFound, checkLook, isThing, slotToEmpty, dress, isOpen, opened, nextChoice, slots, tiles, toggled} from './wardrobe.mjs';
-import {crowdFor, crowdIndex, nextCrowd, royaleLines} from './royale.mjs';
+import {crowdFor, crowdIndex, nextCrowd, royaleLines, whoFor} from './royale.mjs';
 import * as C from './city.mjs';
 import {Renderer} from './render.mjs';
 import {Sound} from './audio.mjs';
@@ -123,7 +123,7 @@ function agePage() {
 /** ABOUT THIS GAME: what it shows, before it starts for the first time. */
 function advice() {
   const r = region(), old = state.audience === 'oldEnough';
-  show('ABOUT THIS GAME', (old ? `<p>This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases, a mode with zombies and a battle royale against machines. There is no blood: who goes down vanishes in sparks. Passers-by and police officers are never killed.</p>
+  show('ABOUT THIS GAME', (old ? `<p>This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases, a mode with zombies and a battle royale against machines and zombies. There is no blood: who goes down vanishes in sparks. Passers-by and police officers are never killed.</p>
       <p>No bad language, no gambling, no online chat. The money in the shops is part of the game: nothing can be bought with real money. The Bitcoin in the story is only a prop.</p>
       <p class="gold">The author recommends the full game from ${r.age} years (${safe(r.name)}). This is not an official rating.</p>
       <p class="dim">You can switch off all fighting at any time: Settings, Explorer mode.</p>`
@@ -298,17 +298,17 @@ let armed = false, behind = false;
 /** Younger players always play in explorer mode, so there is nothing to choose. */
 const MODES = {heist: ['HEIST', 'Armed guard machines in the maze, a living city with traffic, people and police.'],
   zombies: ['ZOMBIES', 'The clock has stopped, and everybody in the streets with it. Hordes instead of guard machines: they carry no weapons, but they come to noise and to the light of your torch. No traffic, no police.'],
-  royale: ['BATTLE ROYALE', 'You against 50 to 500 armed machines, spread over the whole city. They also fight each other, and nobody has a Time Torch. Find weapons, stay inside the closing ring, and be the last one standing. The level decides how well they aim, how much they take and how much they care about you.']};
+  royale: ['BATTLE ROYALE', 'You against 50 to 1000 armed machines, spread over the whole city. They also fight each other, and nobody has a Time Torch. Among a thousand every second one is a zombie. Find weapons, stay inside the closing ring, and be the last one standing. The level decides how well they aim, how much they take and how much they care about you.']};
 /** During a game only the two modes with vaults can be changed; a match is started from the title. */
 const openModes = () => mode === 'pause' ? ['heist', 'zombies'] : Object.keys(MODES);
 const modeItem = again => isExplorer() || (mode === 'pause' && game.royale) ? [] : [{...value('GAME MODE', MODES[state.game][0], by => {
   state.game = openModes()[(openModes().indexOf(state.game) + by + openModes().length) % openModes().length];
   if (mode === 'pause') { game.setMode(isExplorer(), isZombies()); remember(); } else setStage();
 }, again), more: () => `<figure class="mode"><img src="pic/${state.game}.jpg" width="960" height="540" alt=""><figcaption>${MODES[state.game][0]}<span>${openModes().map(k => `<i${k === state.game ? ' class="on"' : ''}></i>`).join('')}</span></figcaption></figure><p>${MODES[state.game][1]}</p>${mode === 'pause' ? '<p class="gold">A change starts the vault again. BATTLE ROYALE starts from the title.</p>' : ''}`},
-  ...(isRoyale() ? [{...value('RIVALS', String(state.rivals), by => { state.rivals = nextCrowd(state.rivals, by); }, again), more: () => `<p>${['A match of about 4 minutes.', 'A crowded city, a match of about 6 minutes, and half as many points again.', 'Somebody at every second corner, a match of about 7 minutes, and twice the points.', 'The whole city is full of them. A match of about 8 minutes, and two and a half times the points.', 'Three hundred. A match of about 9 minutes, and three times the points.', 'Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points.'][crowdIndex(state.rivals)]}</p>`}] : [])];
+  ...(isRoyale() ? [{...value('RIVALS', String(state.rivals), by => { state.rivals = nextCrowd(state.rivals, by); }, again), more: () => `<p>${['A match of about 4 minutes.', 'A crowded city, a match of about 6 minutes, and half as many points again.', 'Somebody at every second corner, a match of about 7 minutes, and twice the points.', 'The whole city is full of them. A match of about 8 minutes, and two and a half times the points.', 'Three hundred. A match of about 9 minutes, and three times the points.', 'Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points.', 'A thousand: 500 machines and 500 zombies. A match of about 12 minutes, and four times the points.'][crowdIndex(state.rivals)]}</p>`}] : [])];
 const levelItem = again => ({...value('DIFFICULTY', LEVELS[state.level].name, by => { state.level = (state.level + by + LEVELS.length) % LEVELS.length; }, again), more: () => {
   const b = bests()[state.level];
-  return `<p>${isExplorer() ? `Level ${state.level + 1} of 25: a maze of ${LEVELS[state.level].cells} x ${LEVELS[state.level].cells}, against the clock.` : isRoyale() ? `Level ${state.level + 1} of 25: you against ${state.rivals}. ${safe(ROYALE.about[Math.floor(state.level / 5)])}` : safe(LEVELS[state.level].text)}</p>${b ? `<p class="dim">Best result: ${b.place ? `place ${b.place} of ${state.rivals + 1}, ` : ''}rank ${RANKS[b.rank]}, ${b.score} points</p>` : ''}${mode === 'pause' && game.level !== state.level ? `<p class="gold">${game.royale ? 'It counts from the next match.' : 'It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu.'}</p>` : ''}`;
+  return `<p>${isExplorer() ? `Level ${state.level + 1} of 25: a maze of ${LEVELS[state.level].cells} x ${LEVELS[state.level].cells}, against the clock.` : isRoyale() ? `Level ${state.level + 1} of 25: you against ${whoFor(state.rivals)}. ${safe(ROYALE.about[Math.floor(state.level / 5)])} You have ${LEVELS[state.level].own} health; theirs is at ${Math.round(LEVELS[state.level].health * 100)}%.` : safe(LEVELS[state.level].text)}</p>${b ? `<p class="dim">Best result: ${b.place ? `place ${b.place} of ${state.rivals + 1}, ` : ''}rank ${RANKS[b.rank]}, ${b.score} points</p>` : ''}${mode === 'pause' && game.level !== state.level ? `<p class="gold">${game.royale ? 'It counts from the next match.' : 'It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu.'}</p>` : ''}`;
 }});
 /** The level item, where a click opens all 25 levels. */
 const levelLink = again => { const i = levelItem(again), act = i.act; return {...i, act: by => by ? act(by) : levels(() => again(0))}; };
@@ -323,7 +323,7 @@ function title(at = 0) {
   show('TIME TORCH', `<p class="sub">Burn a little time. Bring the coin home.</p>
     <p class="gold">The torch is carried by ${safe(state.name)}.</p>
     <p id="turn" class="gold">Turn the phone sideways to play.</p>
-    <p class="${isExplorer() ? 'gold' : 'dim'}">${isExplorer() ? `EXPLORER MODE: no weapons, no guard machines, no chases.${state.audience === 'oldEnough' ? '' : ' It follows from the year of birth. SETTINGS, DELETE SAVED DATA asks for it again.'}` : `${isRoyale() ? `BATTLE ROYALE: you against ${state.rivals} machines. The last one standing wins.${best ? `<br>Best on this level: place ${best.place}, ${best.score} points` : ''}` : isZombies() ? 'ZOMBIES: the city has fallen asleep on its feet. Weapons, cars, nobody to help.' : 'FULL GAME: armed guard machines, weapons, cars and police.'}${state.cleared && !isRoyale() ? `<br>Vaults ${state.cleared}${best ? `, best rank on this level ${RANKS[best.rank]}, best score ${best.score}` : ''}` : ''}`}</p>`,
+    <p class="${isExplorer() ? 'gold' : 'dim'}">${isExplorer() ? `EXPLORER MODE: no weapons, no guard machines, no chases.${state.audience === 'oldEnough' ? '' : ' It follows from the year of birth. SETTINGS, DELETE SAVED DATA asks for it again.'}` : `${isRoyale() ? `BATTLE ROYALE: you against ${whoFor(state.rivals)}. The last one standing wins.${best ? `<br>Best on this level: place ${best.place}, ${best.score} points` : ''}` : isZombies() ? 'ZOMBIES: the city has fallen asleep on its feet. Weapons, cars, nobody to help.' : 'FULL GAME: armed guard machines, weapons, cars and police.'}${state.cleared && !isRoyale() ? `<br>Vaults ${state.cleared}${best ? `, best rank on this level ${RANKS[best.rank]}, best score ${best.score}` : ''}` : ''}`}</p>`,
   [...(isRoyale() ? [{label: 'START THE MATCH', act: () => start(null), more: () => `<p>One life. ${state.rivals} rivals, ${LEVELS[state.level].name}. You begin somewhere in the city with a pistol; better weapons lie on the pavements.</p>`}] : [...(run ? [{label: `CONTINUE: VAULT ${run.vault}`, act: () => start(run, city)}] : []),
     {label: 'START AT THE VAULT GATE', act: () => start(null, 'gate'), more: () => `<p>Straight to the maze.${isExplorer() ? '' : isZombies() ? ' They stand in front of the gate.' : ' Guard machines stand in front of you.'} The city lies behind you.</p>`},
     {label: 'START IN THE CITY', act: () => start(null, 'city'), more: () => isZombies() ? '<p>Find a car, drive north and find the vault maze. Whoever walks in the streets is not awake.</p>' : `<p>Take a car, drive north and find the vault maze. The streets have traffic, people and police.${isExplorer() ? '' : ' The guard machines wait at the maze, 270 m away.'}</p>`}]),
@@ -403,13 +403,13 @@ function controls(from) {
   show('HOW TO PLAY', `<table><tr><th></th><th>KEYBOARD AND MOUSE</th><th>GAMEPAD</th></tr>${rows.map(r => `<tr${r[3] ? ' class="mark"' : ''}><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>
     <p>Touch screen: drag on the left to walk or drive, on the right to look. CAR gets in and out${isExplorer() ? '' : ', FIRE aims by itself'}.</p>
     <p>${isRoyale() ? 'The Time Torch does not burn in this mode: everybody has the same time.' : 'The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank.'}</p>
-    <p class="dim">${isRoyale() ? 'Battle royale: one life, no rewind. Outside the ring of light your health runs out. Machines with red lights are after you; the others fight each other.' : 'If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank. From the third try on, the damage you do stays.'}</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
+    <p class="dim">${isRoyale() ? 'Battle royale: one life, no rewind. Outside the ring of light your health runs out. Whoever has red lights or red eyes is after you; the others fight each other.' : 'If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank. From the third try on, the damage you do stays.'}</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
 function ratings(from) {
   const mine = region();
   show('AGE AND CONTENT', `<table><tr><th>REGION</th><th>RECOMMENDED AGE</th><th></th></tr>${REGIONS.map(r => `<tr${r === mine ? ' class="mark"' : ''}><td>${safe(r.name)}</td><td>${r.age}+</td><td>${r === mine ? 'your region' : ''}</td></tr>`).join('')}</table>
     <p class="gold">These ages are the author's own recommendation for the full game. No rating board has rated it.</p>
-    <p>Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases with real money, no contact with strangers.</p>
+    <p>Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines and zombies, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases with real money, no contact with strangers.</p>
     <p class="dim">Now active: ${isExplorer() ? 'explorer mode, without weapons, machines and chases' : isZombies() ? 'full game, mode ZOMBIES' : isRoyale() ? 'full game, mode BATTLE ROYALE' : 'full game'}.</p><p class="dim">${FLASH}</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
 function credits(from) {
@@ -581,7 +581,7 @@ function start(run, place = 'city', part = -1) {
   resume();
   if (royale) {
     say(royaleLines('open', matches++), true);
-    game.say(`${game.rivals} RIVALS - FIND A BETTER WEAPON BEFORE THEY FIND YOU`, 5);
+    game.say(`${game.royale.match.zombies ? whoFor(game.rivals).toUpperCase() : `${game.rivals} RIVALS`} - FIND A BETTER WEAPON BEFORE THEY FIND YOU`, 5);
     return;
   }
   if (part > 0) { game.say(`TUTORIAL: ${Lessons.PARTS[part].title}`, 3); return; }

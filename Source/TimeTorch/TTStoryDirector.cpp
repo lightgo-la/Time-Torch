@@ -421,11 +421,11 @@ void ATTStoryDirector::UpdateTorch(float RealSeconds)
 		GM->ShowMessage(TEXT("NO TIME TORCH IN BATTLE ROYALE"), 1.5f);
 	}
 	const bool bWanted = bCan && bBurns && (PC->IsInputKeyDown(EKeys::Q) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Right));
-	// What was bought for good. In a battle royale everybody is equal.
+	// The health of the level, and what was bought for good; in a battle royale nobody has bought anything.
 	Torch.BurnScale = TTFolk::BurnScale(Profile->Upgrades, TTStory::BurnSeconds);
 	if (Player)
 	{
-		Player->SetVest(IsRoyale() ? 0.f : static_cast<float>(TTFolk::VestHealth * TTFolk::StepOf(Profile->Upgrades, TTFolk::Vest)));
+		Player->SetMostHealth(static_cast<float>(TTStory::LevelFor(Player->GetLevel()).Own + (IsRoyale() ? 0.0 : TTFolk::VestHealth * TTFolk::StepOf(Profile->Upgrades, TTFolk::Vest))));
 	}
 	Torch.RefillScale = GM && GM->Mission ? TTStory::LevelFor(GM->Mission->GetLevel()).Refill : 1.0;
 	if (Torch.Update(RealSeconds, bWanted) && GM && GM->Effects)

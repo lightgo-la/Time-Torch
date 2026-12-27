@@ -19,6 +19,8 @@
 #include "TTHumanAnim.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include "TTZombie.h"
+#include "TTZombieLogic.h"
 
 namespace
 {
@@ -88,7 +90,9 @@ void ATTRival::Tick(float DeltaSeconds)
 		const FVector To = At - GetActorLocation();
 		AimPitch = static_cast<float>(To.Rotation().Pitch);
 		FaceTowards(At, DeltaSeconds);
-		bWantsAimPose = GetSpec().Gun != TTWeapons::Weapon::Knife && To.Size() < GetSpec().FireRange;
+		// The arms of a zombie go up when it comes near.
+		bWantsAimPose = bReaches ? To.Size() < 1000.f : GetSpec().Gun != TTWeapons::Weapon::Knife && To.Size() < GetSpec().FireRange;
+		AimPitch = bReaches ? 0.f : AimPitch;
 	}
 
 	if (R.Speed > 0.0)
@@ -144,6 +148,7 @@ void ATTRival::ShootAt(const FVector& Where, bool bHit)
 	if (Held == TTWeapons::Weapon::Knife)
 	{
 		PlayAction(ETTAction::Strike, 0.8f);
+		OnStrike();
 		return;
 	}
 	ShowShot();
@@ -155,6 +160,48 @@ void ATTRival::ShootAt(const FVector& Where, bool bHit)
 		FX->Impact(Aim, (From - Aim).GetSafeNormal(), true);
 	}
 }
+
+// ---- a zombie among a thousand --------------------------------------------------------------------
+
+ATTStoppedRival::ATTStoppedRival()
+{
+	bAndroid = false;
+	bReaches = true;
+	BodyType = -1;
+	ShortSleeves = -1.f;
+}
+
+void ATTStoppedRival::BeginPlay()
+{
+	FTTStopped::Colour(ShirtColor, PantsColor, SkinColor);
+	Super::BeginPlay();
+	FTTStopped::AddEyes(this, Head, Eyes);
+	MoanIn = FMath::FRandRange(1.f, 9.f);
+}
+
+const TTWeapons::RobberSpec& ATTStoppedRival::GetSpec() const { return TTZombie::Spec(Type); }
+
+void ATTStoppedRival::Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, ATTMazeMission* InMission, const TTStory::Difficulty& InSkill, int32 InNumber)
+{
+	Super::Setup(InType, InHome, InMission, InSkill, InNumber);
+	SetGun(ETTGunLook::None);
+}
+
+void ATTStoppedRival::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	MoanIn -= DeltaSeconds;
+	if (MoanIn <= 0.f && !bDead)
+	{
+		MoanIn = FMath::FRandRange(5.f, 14.f);
+		FTTStopped::Moan(this);
+	}
+}
+
+void ATTStoppedRival::UpdateLights() { FTTStopped::LightEyes(Eyes, State == ETTRobberState::Hunt, State == ETTRobberState::Dead); }
+void ATTStoppedRival::OnSeen() { FTTStopped::Cry(this); }
+void ATTStoppedRival::OnStrike() { Recoil = 1.f; FTTStopped::Claw(this); }
+void ATTStoppedRival::OnSwitchedOff() { FTTStopped::Fall(this); }
 
 // ---- the match -----------------------------------------------------------------------------------
 
@@ -283,7 +330,7 @@ void ATTRoyale::Begin()
 	}
 	GM->Houses->Clear();
 	GM->Story->OnMatchBegins();
-	GM->ShowMessage(FString::Printf(TEXT("%d RIVALS - FIND A BETTER WEAPON BEFORE THEY FIND YOU"), Match.Crowd), 5.f, Warm);
+	GM->ShowMessage((Match.Zombies ? FString(UTF8_TO_TCHAR(TTRoyale::WhoFor(Match.Crowd).c_str())).ToUpper() : FString::Printf(TEXT("%d RIVALS"), Match.Crowd)) + TEXT(" - FIND A BETTER WEAPON BEFORE THEY FIND YOU"), 5.f, Warm);
 	Speak(TTRoyale::Moment::Open, true);
 	UE_LOG(LogTimeTorch, Log, TEXT("Battle royale: %d rivals, level %d, seed %u"), Match.Crowd, Match.Level, Seed);
 }
@@ -324,11 +371,12 @@ void ATTRoyale::ChooseBodies()
 		const double Far = (R.At - P).Length() * (R.bHeld ? 0.88 : 1.0);
 		if (!R.bDead && Far < TTRoyale::BodyRange)
 		{
-			Near.Add({R.Number, Far});
+			// In a large crowd there are not enough bodies for all: first those in the same street, then those behind the houses.
+			Near.Add({R.Number, Far * (TTRoyale::Sees(P, R.At) ? 1.0 : 1.6)});
 		}
 	}
 	Near.Sort([](const FNear& A, const FNear& B) { return A.Far < B.Far; });
-	Near.SetNum(FMath::Min(Near.Num(), TTRoyale::MostBodies));
+	Near.SetNum(FMath::Min(Near.Num(), TTRoyale::BodiesFor(Match.Crowd)));
 	TArray<bool> Wanted;
 	Wanted.Init(false, Bodies.Num());
 	for (const FNear& N : Near)
@@ -357,7 +405,7 @@ void ATTRoyale::ChooseBodies()
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
 			const FRotator Look(0.f, FMath::RadiansToDegrees(FMath::Atan2(R.Face.Y, R.Face.X)), 0.f);
 			// Something stands there: the rules go on moving it, and the next time it works.
-			if (ATTRival* Body = GetWorld()->SpawnActor<ATTRival>(ATTRival::StaticClass(), TT::ToVector(R.At, StandingHeight), Look, Params))
+			if (ATTRival* Body = GetWorld()->SpawnActor<ATTRival>(R.bZombie ? ATTStoppedRival::StaticClass() : ATTRival::StaticClass(), TT::ToVector(R.At, StandingHeight), Look, Params))
 			{
 				Body->SetupRival(this, R, Skill);
 				Bodies[N.Who] = Body;
@@ -467,7 +515,7 @@ void ATTRoyale::Happened(const TTRoyale::Happening& E)
 void ATTRoyale::DistantShot(const TTRoyale::Rival& R)
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
-	const TTWeapons::Weapon W = TTWeapons::Robber(R.Type).Gun;
+	const TTWeapons::Weapon W = TTRoyale::SpecOf(R).Gun;
 	if (GM->Effects && W != TTWeapons::Weapon::Knife && (R.At - TT::ToVec2(GM->GetPlayerPawn()->GetActorLocation())).Length() < 16000.0)
 	{
 		GM->Effects->Play(ShotOf(W), TT::ToVector(R.At, StandingHeight), 0.7f, 0.92f, true);
@@ -476,9 +524,12 @@ void ATTRoyale::DistantShot(const TTRoyale::Rival& R)
 
 void ATTRoyale::LeaveBehind(const TTRoyale::Rival& R)
 {
-	const TTRoyale::Supply L = TTRoyale::LootOf(R.Type);
+	const TTRoyale::Supply L = TTRoyale::LootOf(R);
 	Things.RemoveAll([](const TWeakObjectPtr<ATTPickup>& T) { return !T.IsValid(); });
-	Things.Add(ATTPickup::SpawnPickup(GetWorld(), TT::ToVector(R.At, TTLogic::SidewalkHeight + 50.0), L.bHealth ? ETTPickupKind::Health : ETTPickupKind::Ammo, L.Gun, L.Amount, 90.f));
+	if (L.Amount > 0) // not every zombie had something in the pockets
+	{
+		Things.Add(ATTPickup::SpawnPickup(GetWorld(), TT::ToVector(R.At, TTLogic::SidewalkHeight + 50.0), L.bHealth ? ETTPickupKind::Health : ETTPickupKind::Ammo, L.Gun, L.Amount, 90.f));
+	}
 	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
 	{
 		GM->Story->MaybeDropClothes(TT::ToVector(R.At, TTLogic::SidewalkHeight + 50.0) + FVector(-90.f, 0.f, 0.f));

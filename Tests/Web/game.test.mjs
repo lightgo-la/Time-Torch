@@ -278,6 +278,23 @@ test('guard machines on MASTER do not follow into the city', () => {
   for (const m of crew) assert.ok(m.x > -18, `machine at ${m.x.toFixed(1)}`);
 });
 
+test('the level says how much health both sides have: in the heist, among zombies and in the battle royale', () => {
+  LEVELS.forEach((l, k) => assert.ok(!k || l.own <= LEVELS[k - 1].own && l.health >= LEVELS[k - 1].health, l.name));
+  assert.ok(LEVELS[0].own >= 180 && LEVELS[5].own === 150 && LEVELS[24].own >= 100 && LEVELS[24].own < 150);
+  for (const level of [0, 5, 12, 24]) {
+    for (const more of [{}, {zombies: true}, {rivals: 1000}]) assert.equal(new Game({level, seed: 3, ...more}).player.maxHealth, LEVELS[level].own);
+    const g = new Game({level, seed: 3}), guard = g.machines.find(m => m.type === 0), other = new Game({level: 5, seed: 3}).machines.find(m => m.type === guard?.type);
+    assert.ok(guard && other, "a guard to compare");
+    assert.ok(Math.abs(guard.maxHealth / other.maxHealth - LEVELS[level].health / LEVELS[5].health) < 0.02, `${guard.maxHealth} and ${other.maxHealth}`);
+  }
+  // Another level in the menu: the same share of the health is left.
+  const g = new Game({level: 5, seed: 3});
+  g.player.health = 75;
+  g.restart(24);
+  assert.equal(g.player.maxHealth, LEVELS[24].own);
+  assert.ok(g.player.health <= g.player.maxHealth && g.player.health >= 0.49 * g.player.maxHealth);
+});
+
 test('from the third try on a machine that goes down stays down and the others keep their damage, on the upper levels at once', () => {
   for (const [level, help] of [[5, 2], [10, 2], [15, 0], [24, 0]]) {
     const g = new Game({level, seed: 9, lesson: LESSONS.length}), crew = g.machines.length;

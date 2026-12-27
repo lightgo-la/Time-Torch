@@ -1306,7 +1306,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		if (P->IsRoyale())
 		{
 			const int32 Slot = P->RoyaleSlot(P->RoyaleCrowd, P->Level);
-			Text(FString::Printf(TEXT("You against %d machines, without the Time Torch. The last one standing wins."), P->RoyaleCrowd) + (P->RoyaleBest.IsValidIndex(Slot) && P->RoyaleBest[Slot] > 0
+			Text(FString::Printf(TEXT("You against %s, without the Time Torch. The last one standing wins."), UTF8_TO_TCHAR(TTRoyale::WhoFor(P->RoyaleCrowd).c_str())) + (P->RoyaleBest.IsValidIndex(Slot) && P->RoyaleBest[Slot] > 0
 				? FString::Printf(TEXT(" Best here: place %d, %d points"), P->RoyaleBest[Slot], P->RoyaleScores[Slot]) : FString()), Dim, 19.f * Fit);
 		}
 		else if (P->VaultsCleared > 0)
@@ -1385,7 +1385,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	case ETTScreen::Advice:
 		if (P->GetAudience() == TTStory::Audience::OldEnough)
 		{
-			Text(TEXT("This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases, a mode with zombies and a battle royale against machines. There is no blood: who goes down vanishes in sparks. Passers-by and police officers are never killed."), Pale);
+			Text(TEXT("This game shows fights with guns and blades against human-shaped guard machines, car theft and police chases, a mode with zombies and a battle royale against machines and zombies. There is no blood: who goes down vanishes in sparks. Passers-by and police officers are never killed."), Pale);
 			Text(TEXT("No bad language, no gambling, no online chat. The money in the shops is part of the game: nothing can be bought with real money. The Bitcoin in the story is only a prop."), Pale);
 			Text(FString::Printf(TEXT("The author recommends the full game from %d years (%s). This is not an official rating."), Region.MinAge, UTF8_TO_TCHAR(Region.Name)), Gold);
 			Text(TEXT("You can switch off all fighting at any time: Settings, Explorer mode."), Dim, 19.f);
@@ -1426,7 +1426,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		Row(TEXT("Menu"), TEXT("Esc or P"), TEXT("Start"));
 		Y += 14.f * UIScale;
 		Text(GM->Story->IsRoyale() ? TEXT("The Time Torch does not burn in this mode: everybody has the same time.") : TEXT("The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank."), Pale, 20.f);
-		Text(GM->Story->IsRoyale() ? TEXT("Battle royale: one life, no rewind. Outside the ring of light your health runs out. Machines with red lights are after you; the others fight each other.")
+		Text(GM->Story->IsRoyale() ? TEXT("Battle royale: one life, no rewind. Outside the ring of light your health runs out. Whoever has red lights or red eyes is after you; the others fight each other.")
 			: TEXT("If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank. From the third try on, the damage you do stays."), Dim, 19.f);
 		break;
 	case ETTScreen::Ratings:
@@ -1437,7 +1437,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		}
 		Y += 10.f * UIScale;
 		Text(TEXT("These ages are the author's own recommendation for the full game. No rating board has rated it."), Gold, 19.f);
-		Text(TEXT("Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases with real money, no contact with strangers."), Pale, 19.f);
+		Text(TEXT("Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines and zombies, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases with real money, no contact with strangers."), Pale, 19.f);
 		Text(GM->Story->IsExplorer() ? TEXT("Now active: explorer mode, without weapons, machines and chases.") : TEXT("Now active: full game."), Dim, 19.f);
 		Text(FlashWarning, Dim, 19.f);
 		break;
@@ -1534,12 +1534,13 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		{
 			static const TCHAR* Crowds[TTRoyale::CrowdCount] = {TEXT("A match of about 4 minutes."), TEXT("A crowded city, a match of about 6 minutes, and half as many points again."),
 				TEXT("Somebody at every second corner, a match of about 7 minutes, and twice the points."), TEXT("The whole city is full of them. A match of about 8 minutes, and two and a half times the points."),
-				TEXT("Three hundred. A match of about 9 minutes, and three times the points."), TEXT("Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points.")};
+				TEXT("Three hundred. A match of about 9 minutes, and three times the points."), TEXT("Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points."),
+				TEXT("A thousand: 500 machines and 500 zombies. A match of about 12 minutes, and four times the points.")};
 			Out.Add({Crowds[TTRoyale::CrowdIndex(P->RoyaleCrowd)], Pale, 20.f});
 		}
 		else if (Item == FTTMenu::ModeLabel())
 		{
-			Out.Add({P->bRoyale ? TEXT("You against 50 to 500 armed machines in the whole city. They also fight each other. Find weapons, stay inside the closing ring, and be the last one standing.")
+			Out.Add({P->bRoyale ? TEXT("You against 50 to 1000 armed machines in the whole city. They also fight each other, and among a thousand every second one is a zombie. Find weapons, stay inside the closing ring, and be the last one standing.")
 				: P->bZombies ? TEXT("The city has fallen asleep on its feet. Weapons, cars, nobody to help.")
 				: TEXT("Bring the coin out of the vaults, past armed guard machines, through a living city."), Pale, 20.f});
 		}

@@ -25,7 +25,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
   together from three pieces, and at last a key card and a closing gate together.
 - **A rank for every vault** (C to S). Going down rewinds you to the gate of the same maze, but costs the S.
 - **25 levels**: five tiers (Beginner, Normal, Hard, Very Hard, Master) of five steps. Every step has a larger maze, from 13 x 13
-  to 61 x 61 cells, and more machines that are also bigger, tougher and faster. From Hard on they share what they see and cut off your way;
+  to 61 x 61 cells, and more machines that are also bigger, tougher and faster, while you have less health yourself: from 200 on Beginner 1 to 130 on Master 5. From Hard on they share what they see and cut off your way;
   from Very Hard on they close in while they shoot. There a machine you have switched off stays off when the torch rewinds you, and the others keep their damage;
   on the lower levels this starts with the third try.
 
@@ -60,7 +60,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 - **Share a result**: after a vault or a battle royale, make a picture of it and open a post on X, Threads or Facebook with the text filled in. The game posts nothing by itself.
 - **Three game modes**: the heist, and two more in the same city, each on all 25 levels.
   - **Zombies**: the clock has stopped and the city has fallen asleep on its feet. A horde without weapons comes to noise and to the light of the torch.
-  - **Battle royale**: you against 50 to 500 armed machines that also fight each other. A ring of light closes, and the higher the level, the more cleverly they play. One life, no Time Torch: find better weapons, be the last one standing.
+  - **Battle royale**: you against 50 to 1000 armed machines that also fight each other; among a thousand, 500 are zombies. A ring of light closes, and the higher the level, the more cleverly they play. One life, no Time Torch: find better weapons, be the last one standing.
 - **Explorer mode** without weapons, guard machines or police. Younger players always get it ([age rating](docs/AGE_RATING.md)).
 
 > **Flashing lights:** muzzle flashes and police lights can trigger seizures in people with photosensitive epilepsy.

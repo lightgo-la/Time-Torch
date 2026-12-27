@@ -4,6 +4,19 @@
 #include "TTRobber.h"
 #include "TTZombie.generated.h"
 
+/** What makes somebody whose time has stopped out of a person: also used for the zombies of the battle royale. */
+struct FTTStopped
+{
+	/** Before BeginPlay of the body: the clothes of everybody, but without colour. */
+	static void Colour(FLinearColor& Shirt, FLinearColor& Pants, FLinearColor& Skin);
+	static void AddEyes(AActor* Body, UStaticMeshComponent* Head, TArray<TObjectPtr<UStaticMeshComponent>>& Eyes);
+	static void LightEyes(const TArray<TObjectPtr<UStaticMeshComponent>>& Eyes, bool bHunts, bool bOff);
+	static void Moan(const AActor* Body);
+	static void Cry(const AActor* Body);
+	static void Claw(const AActor* Body);
+	static void Fall(const AActor* Body);
+};
+
 /** Somebody whose time has stopped (mode ZOMBIES): walks the maze or the empty streets, without a weapon, towards noise and torch light. */
 UCLASS()
 class TIMETORCH_API ATTZombie : public ATTRobber

@@ -483,13 +483,13 @@ namespace TTWeapons
 	}
 
 	/** Hit chance falls off with distance and is zero beyond fire range. */
-	inline double HitChance(RobberType T, double Distance)
+	inline double HitChance(const RobberSpec& S, double Distance)
 	{
-		const RobberSpec& S = Robber(T);
 		if (Distance > S.FireRange) return 0.0;
 		const double Falloff = std::max(0.3, std::min(1.0, 1.2 - Distance / S.FireRange));
 		return S.Accuracy * Falloff;
 	}
+	inline double HitChance(RobberType T, double Distance) { return HitChance(Robber(T), Distance); }
 
 	/** The crew for one maze run: the guard first, then a mix of the others. */
 	inline std::vector<RobberType> MazeRoster()

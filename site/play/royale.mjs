@@ -1,10 +1,10 @@
 // The mode BATTLE ROYALE. Match is a port of Source/TimeTorch/TTRoyaleLogic.h: centimetres, the middle of the city at (0, 0).
 // Tests/Web/royale.test.mjs compares whole matches with the C++ version. Royale below brings a match into the browser game.
 import {LEVELS, ROYALE, ROYALE_LINES} from './data.mjs';
-import {Rng, WEAPONS, forVault, clock} from './rules.mjs';
+import {Rng, WEAPONS, forVault, clock, zombieLoot} from './rules.mjs';
 import {CX, groundAt} from './city.mjs';
 
-const {stages: STAGES, kinds: KINDS, supplies: SUPPLIES, loot: LOOT, corners: CORNERS, beat: BEAT, first: FIRST} = ROYALE;
+const {stages: STAGES, kinds: KINDS, dead: DEAD, supplies: SUPPLIES, loot: LOOT, corners: CORNERS, beat: BEAT, first: FIRST} = ROYALE;
 export const NOBODY = -1, PLAYER = -2, RING = -3;
 const HALF = 24000, PITCH = 6000, WALL = 1100, EDGE = 900, BLOCKS = 8;
 const len = (x, y) => Math.sqrt(x * x + y * y);
@@ -61,6 +61,11 @@ export function typeFor(number, crowd, level) {
   const t = MIX[number % 10];
   return t === 0 && number * 7 % 48 < level ? 2 : t;
 }
+/** The largest crowd is two crowds: machines, and as many zombies, which go for everybody but each other. */
+export const zombiesFor = crowd => ROYALE.zombies[crowdIndex(crowd)];
+export const whoFor = crowd => zombiesFor(crowd) ? `${crowd - zombiesFor(crowd)} machines and ${zombiesFor(crowd)} zombies` : `${crowd} machines`;
+const zombieFor = (number, zombies, level) => number < Math.trunc(LEVELS[level].elites * zombies / 100) ? 4 : number % 4 === 3 ? 3 : 0;
+const specOf = r => (r.zombie ? DEAD : KINDS)[r.type];
 export const suppliesFor = (level, crowd) => Math.trunc((34 - Math.trunc(level / 2)) * (3 + crowdIndex(crowd)) / 3);
 const seeded = seed => new Rng((Math.imul(seed, 2654435761) + 7) >>> 0);
 export function startFor(seed) {
@@ -78,7 +83,7 @@ export class Match {
   constructor(seed, crowd, level, [sx, sy]) {
     const r = this.rng = seeded(seed);
     for (let k = 0; k < 4; ++k) r.next();
-    Object.assign(this, {crowd: crowdFor(crowd), level: Math.max(0, Math.min(LEVELS.length - 1, level)), time: 0, carry: 0, beats: 0, lastStage: -1, rivals: [], supplies: [], events: [], turns: [], playerOut: 0, place: 0, player: {x: sx, y: sy}, playerThere: true, playerHealth: 1});
+    Object.assign(this, {crowd: crowdFor(crowd), level: Math.max(0, Math.min(LEVELS.length - 1, level)), time: 0, carry: 0, beats: 0, lastStage: -1, rivals: [], supplies: [], events: [], turns: [], zombies: zombiesFor(crowd), playerOut: 0, place: 0, player: {x: sx, y: sy}, playerThere: true, playerHealth: 1});
     this.skill = skillFor(this.level);
     const fi = r.range(5), fj = r.range(5);
     this.final = [(fi - 2) * PITCH, (fj - 2) * PITCH];
@@ -90,9 +95,9 @@ export class Match {
       const pick = r.range(free.length), c = free[pick];
       free[pick] = free[free.length - 1];
       free.pop();
-      const type = typeFor(n, this.crowd, this.level), i = Math.trunc(c / CORNERS), j = c % CORNERS, [x, y] = this.spot(n, i, j), health = KINDS[type].health * this.skill.health;
-      this.rivals.push({number: n, type, x, y, gx: x, gy: y, fx: 1, fy: 0, speed: 0, health, maxHealth: health, i, j, backI: i, backJ: j, target: NOBODY, wait: r.unit() * 4, nextShot: 0, hurtAt: -99, heardUntil: -1, fleeUntil: -1, braveUntil: -1, hx: 0, hy: 0,
-        rounds: WEAPONS[KINDS[type].gun].mag, out: 0, dead: false, held: false, seesPlayer: false});
+      const robots = this.crowd - this.zombies, zombie = n >= robots, type = zombie ? zombieFor(n - robots, this.zombies, this.level) : typeFor(n, robots, this.level), i = Math.trunc(c / CORNERS), j = c % CORNERS, [x, y] = this.spot(n, i, j), spec = specOf({zombie, type}), health = spec.health * this.skill.health;
+      this.rivals.push({number: n, type, zombie, x, y, gx: x, gy: y, fx: 1, fy: 0, speed: 0, health, maxHealth: health, i, j, backI: i, backJ: j, target: NOBODY, wait: r.unit() * 4, nextShot: 0, hurtAt: -99, heardUntil: -1, fleeUntil: -1, braveUntil: -1, hx: 0, hy: 0,
+        rounds: WEAPONS[spec.gun].mag, out: 0, dead: false, held: false, seesPlayer: false});
     }
     this.alive = this.crowd;
     const i = nearestLine(sx), j = nearestLine(sy);
@@ -112,13 +117,14 @@ export class Match {
     r.hurtAt = this.time;
     if (r.health > 0) {
       if (by !== RING && r.fleeUntil < this.time && r.target !== by && (r.target === NOBODY || by === PLAYER)) {
-        if (r.target === NOBODY) r.nextShot = Math.max(r.nextShot, this.time + 0.5 * KINDS[r.type].reaction * this.skill.reaction);
+        if (r.target === NOBODY) r.nextShot = Math.max(r.nextShot, this.time + 0.5 * specOf(r).reaction * this.skill.reaction);
         r.target = by;
       }
       return false;
     }
     Object.assign(r, {health: 0, dead: true, speed: 0, target: NOBODY});
     --this.alive;
+    if (r.zombie) --this.zombies;
     if (by === PLAYER) ++this.playerOut; else if (by >= 0) ++this.rivals[by].out;
     this.events.push({what: 'down', who, whom: by});
     if (this.alive === 10) this.events.push({what: 'ten'});
@@ -132,7 +138,7 @@ export class Match {
   outside(x, y) { return len(x - this.ring.middle[0], y - this.ring.middle[1]) > this.ring.radius; }
   /** cm to the next circle, 0 = is inside. */
   wayToRing(x, y) { return Math.max(0, len(x - this.ring.nextMiddle[0], y - this.ring.nextMiddle[1]) - this.ring.next); }
-  planned() { const f = Math.max(0, 1 - this.time / ringSeconds(this.crowd)); return 1 + (this.crowd - 1) * f * (0.45 + 0.55 * f); }
+  planned() { const f = Math.max(0, 1 - this.time / ringSeconds(this.crowd)); return 1 + (this.crowd - 1) * f * (this.crowd > 500 ? 0.15 + 0.85 * f : 0.45 + 0.55 * f); }
 
   step() {
     this.time += BEAT;
@@ -159,7 +165,7 @@ export class Match {
   placeOf(who) { return who === PLAYER ? this.player : this.rivals[who]; }
   look(r) {
     if (this.time < this.skill.truce || r.fleeUntil > this.time) return;
-    const range = KINDS[r.type].sight * this.skill.sight, before = r.target;
+    const range = specOf(r).sight * this.skill.sight, before = r.target;
     let least = 1e12, best = NOBODY;
     const look = (who, weight) => {
       const o = this.placeOf(who), dx = o.x - r.x, dy = o.y - r.y, d = len(dx, dy), counts = d * weight * (who === before ? 0.7 : 1) * (1 - this.skill.weakest * (1 - this.healthOf(who)));
@@ -170,13 +176,17 @@ export class Match {
       best = who;
     };
     if (this.playerThere) look(PLAYER, this.skill.weight);
-    for (const o of this.rivals) if (!o.dead && o !== r) look(o.number, 1);
+    // Most of a large crowd are far away: they are left out at once, with the same result.
+    const nearer = this.zombies ? Math.max(0.3, Math.min(1, this.tilt())) : 1;
+    for (const o of this.rivals) if (!o.dead && o !== r && !(r.zombie && o.zombie) && Math.abs(o.x - r.x) <= range && Math.abs(o.y - r.y) <= range) look(o.number, !r.zombie && o.zombie ? nearer : 1);
     if (best === NOBODY && before === PLAYER && this.playerThere) Object.assign(r, {hx: this.player.x, hy: this.player.y, heardUntil: this.time + 6});
     r.target = best;
-    if (best !== NOBODY && best !== before) r.nextShot = Math.max(r.nextShot, this.time + KINDS[r.type].reaction * this.skill.reaction);
+    if (best !== NOBODY && best !== before) r.nextShot = Math.max(r.nextShot, this.time + specOf(r).reaction * this.skill.reaction);
   }
+  /** Machines and zombies thin out side by side: while there are more zombies, the machines leave each other alone and strike home more often. */
+  tilt() { const share = (this.alive - this.zombies + 1) / (this.zombies + 1); return Math.max(0.1, Math.min(2, share * share)); }
   fight(r, pace) {
-    const s = KINDS[r.type], w = WEAPONS[s.gun], o = this.placeOf(r.target), dx = o.x - r.x, dy = o.y - r.y, d = len(dx, dy);
+    const s = specOf(r), w = WEAPONS[s.gun], o = this.placeOf(r.target), dx = o.x - r.x, dy = o.y - r.y, d = len(dx, dy);
     if (d > 1) { r.fx = dx * (1 / d); r.fy = dy * (1 / d); }
     // Badly hurt: away from here, around the next corners. Once, then it stands its ground for a while.
     if (w.mag && d > 500 && r.health < this.skill.flee * r.maxHealth && r.braveUntil < this.time && !this.outside(r.x, r.y)) {
@@ -201,12 +211,13 @@ export class Match {
     if (w.mag) --r.rounds;
     r.nextShot = this.time + w.interval * this.skill.cadence * (w.mag ? 2.5 * (0.8 + 0.5 * this.rng.unit()) : 1);
     if (r.target === PLAYER) { this.events.push({what: 'atPlayer', who: r.number, whom: PLAYER}); return; }
-    const chance = Math.min(0.95, hitChance(s, d) * this.skill.accuracy * pace), whom = r.target;
+    const dead = this.rivals[r.target].zombie, sides = !this.zombies ? 1 : r.zombie ? this.tilt() : dead ? 1 / this.tilt() : Math.min(1, this.tilt());
+    const chance = Math.min(0.95, hitChance(s, d) * this.skill.accuracy * pace * sides), whom = r.target;
     let damage = 0;
     for (let p = 0; p < w.pellets; ++p) if (this.rng.unit() < chance) damage += w.damage * s.damage * this.skill.damage * 1.5;
     this.events.push({what: 'shot', who: r.number, whom, hit: damage > 0});
-    // The better ones know that who fights does not look around: every third of them comes.
-    if (this.skill.follow > 0) for (const q of this.rivals) if (!q.dead && q.target === NOBODY && q.heardUntil < this.time && q.fleeUntil < this.time && (q.number + r.number) % 3 === 0 && q.number !== whom && len(q.x - r.x, q.y - r.y) < this.skill.follow) Object.assign(q, {hx: r.x, hy: r.y, heardUntil: this.time + 8});
+    // The better ones know that who fights does not look around: every third of them comes. Zombies come to every noise.
+    if (this.skill.follow > 0 || (this.zombies > 0 && w.mag > 0)) for (const q of this.rivals) if (!q.dead && q.target === NOBODY && q.heardUntil < this.time && q.fleeUntil < this.time && (q.number + r.number) % 3 === 0 && q.number !== whom && len(q.x - r.x, q.y - r.y) < (q.zombie ? w.mag > 0 ? ROYALE.ears : 0 : this.skill.follow)) Object.assign(q, {hx: r.x, hy: r.y, heardUntil: this.time + 8});
     if (damage > 0) this.hurt(whom, damage, r.number);
   }
   mayShoot(who) {
@@ -216,7 +227,8 @@ export class Match {
     this.turns.push({who, until: this.time + 2.2});
     return true;
   }
-  hurrySpeed(r) { return Math.min(760, KINDS[r.type].run * this.skill.speed); }
+  hurrySpeed(r) { return Math.min(760, specOf(r).run * this.skill.speed); }
+  strollSpeed(r) { return r.zombie ? ROYALE.stroll : this.skill.stroll; }
   walk(r) {
     const hurry = this.mustGo(r.x, r.y) || r.heardUntil > this.time || r.fleeUntil > this.time;
     if (r.wait > 0 && !hurry) { r.wait -= BEAT; r.speed = 0; return; }
@@ -228,7 +240,7 @@ export class Match {
       return;
     }
     r.fx = dx * (1 / d); r.fy = dy * (1 / d);
-    r.speed = hurry ? this.hurrySpeed(r) : this.skill.stroll;
+    r.speed = hurry ? this.hurrySpeed(r) : this.strollSpeed(r);
   }
   /** The next corner: into the next circle, towards a noise, or anywhere inside but not back. */
   next(r, hurry) {
@@ -258,7 +270,7 @@ export class Match {
     j = Math.max(0, Math.min(CORNERS - 1, j));
     Object.assign(r, {backI: r.i, backJ: r.j, i, j});
     [r.gx, r.gy] = this.spot(r.number, i, j);
-    r.speed = hurry ? this.hurrySpeed(r) : this.skill.stroll;
+    r.speed = hurry ? this.hurrySpeed(r) : this.strollSpeed(r);
   }
 }
 
@@ -282,9 +294,10 @@ export class Royale {
     this.match = new Match(game.seed, crowd, game.level, start);
     this.start = [X(start[0]), Y(start[1])];
     this.bodies = this.match.rivals.map(r => {
-      const m = makeMachine(X(r.x), Y(r.y), r.number, r.type);
+      const m = makeMachine(X(r.x), Y(r.y), r.number, r.type, r.zombie);
       return Object.assign(m, {rival: r.number, street: true, z: groundAt(X(r.x), Y(r.y)), stuck: 0, aside: 0});
     });
+    this.numbered = [...this.bodies];
     game.indoors.clear();
     game.things = this.match.supplies.map(s => ({kind: s.kind, weapon: s.weapon, amount: s.amount, x: X(s.x), y: Y(s.y)}));
   }
@@ -307,7 +320,7 @@ export class Royale {
     if ((this.choose -= dt) <= 0) {
       this.choose = 0.5;
       const range = ROYALE.body / 100, far = m => Math.hypot(m.x - p.x, m.y - p.y);
-      this.near = this.bodies.filter(m => !m.dead && far(m) < range).sort((a, b) => far(a) - far(b)).slice(0, ROYALE.bodies);
+      this.near = this.bodies.filter(m => !m.dead && far(m) < range).sort((a, b) => far(a) - far(b)).slice(0, ROYALE.bodies[crowdIndex(M.crowd)]);
       for (const m of this.bodies) M.rivals[m.rival].held = false;
       for (const m of this.near) M.rivals[m.rival].held = true;
     }
@@ -318,7 +331,7 @@ export class Royale {
     M.update(dt);
     for (const m of this.bodies) if (!m.dead) this.move(m, M.rivals[m.rival], dt);
     for (const e of M.events.splice(0)) this.happened(e);
-    this.bodies = this.bodies.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); return false; });
+    this.bodies = this.bodies.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); this.numbered[m.rival] = null; return false; });
     if (this.over) return;
     if (!p.dead && this.outside() && (this.burn += dt) >= 0.5) {
       const r = this.ring;
@@ -328,15 +341,16 @@ export class Royale {
     }
     if (p.dead) { M.playerFalls(); this.end(); }
   }
-  body(number) { return this.bodies.find(m => m.rival === number) || null; }
+  body(number) { return this.numbered[number] || null; }
   move(m, r, dt) {
     const g = this.game, p = g.player, was = m.hunting;
     m.speed = 0;
     m.health = r.health;
     m.hunting = r.target === PLAYER;
-    if (m.hunting && !was) g.tell('alert', {x: m.x, y: m.y});
+    if (m.hunting && !was) g.tell('alert', {x: m.x, y: m.y, zombie: m.zombie});
     const o = r.target >= 0 ? this.body(r.target) : m.hunting ? p : null, d = o ? Math.hypot(o.x - m.x, o.y - m.y) : 0;
     m.aiming = !!o && !m.blade && d < m.spec.range;
+    m.reach = m.zombie && !!o && d < 10;
     if (o) { m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt); m.pitch = Math.atan2(1.2 - 1.4 * m.size, Math.max(1, d)); }
     if (!r.held) {
       // By the rules only, smoothly from one step to the next.
@@ -370,7 +384,7 @@ export class Royale {
         const o = this.body(e.whom), far = m && Math.hypot(m.x - p.x, m.y - p.y);
         if (!m || !o || far > 160) return;
         m.shotAt = g.time;
-        if (m.blade) { g.tell('slash', {x: m.x, y: m.y}); return; }
+        if (m.blade) { if (far < 40) g.tell('slash', {x: m.x, y: m.y, zombie: m.zombie}); if (e.hit) o.hitAt = g.time; return; }
         const a = Math.atan2(o.y - m.y, o.x - m.x), from = [m.x + Math.cos(a) * 0.6, m.y + Math.sin(a) * 0.6, 1.35 * m.size + m.z], off = () => e.hit ? 0 : (Math.random() - 0.5) * 2.4;
         g.tell('shot', {weapon: m.spec.gun, x: from[0], y: from[1], z: from[2]});
         if (far < 110) { const to = [o.x + off(), o.y + off(), 1.2 + o.z + off() / 2]; g.tell('tracer', {from, to}); if (e.hit) { o.hitAt = g.time; g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-Math.cos(a), -Math.sin(a), 0.2], machine: true}); } }
@@ -379,8 +393,9 @@ export class Royale {
       case 'down': {
         if (!m) return;
         Object.assign(m, {dead: true, deadAt: g.time, aiming: false, hunting: false, speed: 0});
-        g.tell('down', {x: m.x, y: m.y, size: m.size});
-        g.things.push({...LOOT[m.type], x: m.x, y: m.y, z: m.z, until: g.time + 90});
+        g.tell('down', {x: m.x, y: m.y, size: m.size, zombie: m.zombie});
+        const loot = m.zombie ? zombieLoot(m.number, m.type) : LOOT[m.type];
+        if (loot.amount) g.things.push({...loot, x: m.x, y: m.y, z: m.z, until: g.time + 90});
         g.clothes.maybe(m.x, m.y, m.z);
         if (e.whom === PLAYER) g.say(`${this.match.playerOut} SWITCHED OFF - ${this.alive} LEFT`, 1.6, 'good');
         break;

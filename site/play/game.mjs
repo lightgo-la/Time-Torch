@@ -20,7 +20,7 @@ const {WEAPONS, ROBBERS, ZOMBIES} = R;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
 const turn = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * Math.min(1, share);
-const PLAYER_HEALTH = 150, PLAYER_RADIUS = 0.34;
+const PLAYER_RADIUS = 0.34;
 const PIVOT = 1.55; // height of the point the camera turns around
 const GUARD_SEES = 8.5; // the machines in front of the gate notice the player late, so that there is time to look and to aim
 const DOORSTEP = [-1.6, 0];
@@ -57,7 +57,7 @@ export class Game {
     this.total = 0;
     this.player = {
       x, y, z: groundAt(x, y), car: null, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, speed: 0, walked: 0, turned: 0, steps: 0, own: 0,
-      health: PLAYER_HEALTH, maxHealth: PLAYER_HEALTH, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, ready: false, held: false,
+      health: R.LEVELS[level].own, maxHealth: R.LEVELS[level].own, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, ready: false, held: false,
       weapon: 0, owned: [true, true, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
       arm: 3.8, side: 0.55, zoom: 1, room: 1};
     this.clothes = new Clothes(this, found);
@@ -68,7 +68,7 @@ export class Game {
     this.streets = new Streets(this, (px, py, k, type, skill) => new Machine({x: () => px, y: () => py}, k, type, 0, skill, true));
     if (this.rivals) {
       const p = this.player;
-      this.royale = new Royale(this, this.rivals, (px, py, k, type) => new Machine({x: () => px, y: () => py}, k, type, 0, R.forVault(1, this.level)));
+      this.royale = new Royale(this, this.rivals, (px, py, k, type, zombie) => new Machine({x: () => px, y: () => py}, k, type, 0, R.forVault(1, this.level), zombie));
       [p.x, p.y] = this.royale.start;
       p.z = groundAt(p.x, p.y);
       p.owned[1] = false; // the better weapons have to be found
@@ -83,12 +83,12 @@ export class Game {
     this.equip();
     this.camera(1);
   }
-  /** What was bought for good. In a battle royale everybody is equal. */
+  /** The health of the level, and what was bought for good; in a battle royale nobody has bought anything. The same share is left as before. */
   equip() {
-    const p = this.player, whole = p.health >= p.maxHealth;
+    const p = this.player, left = p.health / p.maxHealth;
     this.torch.burnScale = burnScale(this.upgrades);
-    p.maxHealth = PLAYER_HEALTH + (this.rivals ? 0 : VEST_HEALTH * stepOf(this.upgrades, VEST));
-    if (whole) p.health = p.maxHealth;
+    p.maxHealth = R.LEVELS[this.level].own + (this.rivals ? 0 : VEST_HEALTH * stepOf(this.upgrades, VEST));
+    p.health = left * p.maxHealth;
   }
   upgrade(which) { this.upgrades = upgraded(this.upgrades, which); this.equip(); this.tell('upgrades', {upgrades: this.upgrades}); }
   /** Yes or no to the question on the screen. */
@@ -126,6 +126,7 @@ export class Game {
     }
     this.guardSpoke = this.guardFell = false;
     this.populate();
+    if (this.upgrades !== undefined) this.equip(); // perhaps another level
     this.tell('maze');
   }
   /** Puts everything to its place, also after a rewind. */
@@ -260,9 +261,9 @@ export class Game {
     this.errands.update(world, own);
     this.streets.update(world);
     if (this.royale) this.royale.update(world);
-    if (this.zombies && (this.moan = (this.moan ?? 3) - world) <= 0) {
+    if ((this.zombies || (this.royale && this.royale.match.zombies)) && (this.moan = (this.moan ?? 3) - world) <= 0) {
       // The nearest one can be heard before it is seen.
-      const near = this.everyMachine.filter(m => !m.dead).map(m => [Math.hypot(m.x - p.x, m.y - p.y), m]).sort((a, b) => a[0] - b[0])[0];
+      const near = this.everyMachine.filter(m => m.zombie && !m.dead).map(m => [Math.hypot(m.x - p.x, m.y - p.y), m]).sort((a, b) => a[0] - b[0])[0];
       this.moan = rand(3, 8);
       if (near && near[0] < 24) this.tell('call', {group: 'Z_Moan', x: near[1].x, y: near[1].y});
     }

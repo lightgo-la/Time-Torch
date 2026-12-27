@@ -1278,9 +1278,9 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("BATTLE ROYALE the third"), Who->IsRoyale() && !Who->IsZombies() && PC->Menu.Items[0].Label == TEXT("START THE MATCH"), PC->Menu.Items[0].Label);
 		Choose(FTTMenu::CrowdLabel());
 		Tap(EKeys::Right);
-		S->Check(TEXT("50, 100, 150, 200, 300 or 500 rivals"), Who->RoyaleCrowd == 100, FString::FromInt(Who->RoyaleCrowd));
-		for (int32 K = 0; K < 4; ++K) Tap(EKeys::Right);
-		S->Check(TEXT("500 is the most"), Who->RoyaleCrowd == 500, FString::FromInt(Who->RoyaleCrowd));
+		S->Check(TEXT("50, 100, 150, 200, 300, 500 or 1000 rivals"), Who->RoyaleCrowd == 100, FString::FromInt(Who->RoyaleCrowd));
+		for (int32 K = 0; K < 5; ++K) Tap(EKeys::Right);
+		S->Check(TEXT("1000 is the most"), Who->RoyaleCrowd == 1000, FString::FromInt(Who->RoyaleCrowd));
 	});
 	Shot(TEXT("r0_title"));
 	Do(TEXT("back to the heist"), 0.2f, nullptr, [=]()
@@ -2543,7 +2543,7 @@ bool FTTFolkTest::RunTest(const FString& Parameters)
 
 	Do(TEXT("bought for good"), 0.5f, nullptr, [=]()
 	{
-		S->Check(TEXT("the torch burns longer, and there is more health"), S->GM->Story->GetTorch().BurnScale < 0.95 && FMath::IsNearlyEqual(S->Player()->GetMaxHealth(), ATTPlayerCharacter::OwnHealth + 10.f),
+		S->Check(TEXT("the torch burns longer, and there is more health"), S->GM->Story->GetTorch().BurnScale < 0.95 && FMath::IsNearlyEqual(S->Player()->GetMaxHealth(), static_cast<float>(TTStory::LevelFor(S->Player()->GetLevel()).Own) + 10.f),
 			FString::Printf(TEXT("%.2f, %.0f"), S->GM->Story->GetTorch().BurnScale, S->Player()->GetMaxHealth()));
 	});
 
@@ -2914,7 +2914,10 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 		int32 Things = 0;
 		for (TActorIterator<ATTPickup> It(S->World); It; ++It) ++Things;
 		S->Check(TEXT("weapons lie around"), Things >= TTRoyale::SuppliesFor(M.Level, Crowd) - 3, FString::FromInt(Things));
-		S->Check(TEXT("who is near has a body"), Royale->CountBodies() > 0 && Royale->CountBodies() <= TTRoyale::MostBodies, FString::FromInt(Royale->CountBodies()));
+		S->Check(TEXT("who is near has a body"), Royale->CountBodies() > 0 && Royale->CountBodies() <= TTRoyale::BodiesFor(Crowd), FString::FromInt(Royale->CountBodies()));
+		int32 Stopped = 0;
+		for (TActorIterator<ATTStoppedRival> It(S->World); It; ++It) ++Stopped;
+		S->Check(TEXT("zombies only among a thousand, and then half of them"), M.Zombies == TTRoyale::ZombiesFor(Crowd) && (Crowd == 1000) == (M.Zombies == 500) && (M.Zombies > 0) == (Stopped > 0), FString::Printf(TEXT("%d of %d, %d bodies"), M.Zombies, M.Alive, Stopped));
 		S->Key(EKeys::Q, IE_Pressed); // held while they walk
 		N->At.Reset();
 		for (const TTRoyale::Rival& R : M.Rivals) N->At.Add(TT::ToVector(R.At));
@@ -3060,7 +3063,7 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 	{
 		UGameplayStatics::SetGlobalTimeDilation(S->World, 1.f);
 		S->Check(TEXT("the ring and the others leave few"), Royale->GetMatch().Alive <= (Crowd > 100 ? Crowd * 2 / 3 : 12) && Royale->GetMatch().Time > 200.0, FString::Printf(TEXT("%d left after %.0f s"), Royale->GetMatch().Alive, Royale->GetMatch().Time));
-		S->Check(TEXT("all bodies stayed in the streets"), N->Wrong == 0 && N->Most <= TTRoyale::MostBodies, FString::Printf(TEXT("%d wrong, %d at most"), N->Wrong, N->Most));
+		S->Check(TEXT("all bodies stayed in the streets"), N->Wrong == 0 && N->Most <= TTRoyale::BodiesFor(Crowd), FString::Printf(TEXT("%d wrong, %d at most"), N->Wrong, N->Most));
 	}, nullptr);
 	Do(TEXT("win"), 1.5f, [=]()
 	{

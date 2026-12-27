@@ -8,7 +8,7 @@ the author's recommendation, and does not name the boards. The table below compa
 
 | Subject | Full game | Explorer mode |
 |---|---|---|
-| Violence | Guns against human-shaped guard machines that shoot and stab back; police shoot at the player. A mode with zombies, and a battle royale among machines | None |
+| Violence | Guns against human-shaped guard machines that shoot and stab back; police shoot at the player. A mode with zombies, and a battle royale among machines and zombies | None |
 | Blood, injuries | None. Machines and zombies go out in sparks | None |
 | Harm to passers-by and police | They are knocked over and get up again, they cannot be killed | Cars push people aside |
 | Crime | Taking cars, police chases, arrest | Parked cars can be borrowed |

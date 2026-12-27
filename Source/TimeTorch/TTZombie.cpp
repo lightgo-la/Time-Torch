@@ -14,6 +14,56 @@
 #include "TTStoryDirector.h"
 #include "TTZombieLogic.h"
 
+void FTTStopped::Colour(FLinearColor& Shirt, FLinearColor& Pants, FLinearColor& Skin)
+{
+	// They have stood outside for a long time.
+	const float Grey = FMath::FRandRange(0.06f, 0.24f);
+	Shirt = FMath::Lerp(FLinearColor(Grey, Grey, Grey), FLinearColor::MakeFromHSV8(static_cast<uint8>(FMath::RandRange(0, 255)), 150, 110), 0.35f);
+	Pants = FLinearColor(0.04f, 0.045f, 0.055f) * FMath::FRandRange(0.6f, 1.8f);
+	Skin = FLinearColor(0.27f, 0.33f, 0.24f) * FMath::FRandRange(0.65f, 1.05f);
+}
+
+void FTTStopped::AddEyes(AActor* Body, UStaticMeshComponent* Head, TArray<TObjectPtr<UStaticMeshComponent>>& Eyes)
+{
+	// The light of a stopped clock in the eyes. The head is modelled around a pivot 165 cm up, the eyes sit at (3.15, 6.95, 165.4).
+	if (!Head || !Head->GetStaticMesh())
+	{
+		return;
+	}
+	for (const float Side : {-1.f, 1.f})
+	{
+		UStaticMeshComponent* Eye = NewObject<UStaticMeshComponent>(Body);
+		Eye->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TT::SpherePath()));
+		Eye->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Eye->SetCastShadow(false);
+		Eye->SetupAttachment(Head);
+		Eye->SetRelativeLocation(FVector(3.15f * Side, 7.35f, 0.4f));
+		Eye->SetRelativeScale3D(FVector(0.0215f));
+		Eye->SetMaterial(0, TTArt::Make(Body, TEXT("M_Solid"), FLinearColor(1.f, 0.62f, 0.12f), {0.3f, 0.f, 6.f}));
+		Eye->RegisterComponent();
+		Body->AddInstanceComponent(Eye);
+		Eyes.Add(Eye);
+	}
+}
+
+void FTTStopped::LightEyes(const TArray<TObjectPtr<UStaticMeshComponent>>& Eyes, bool bHunts, bool bOff)
+{
+	for (UStaticMeshComponent* Eye : Eyes)
+	{
+		if (UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Eye->GetMaterial(0)))
+		{
+			MID->SetVectorParameterValue(TT::ColorParam(), bHunts ? FLinearColor(1.f, 0.05f, 0.02f) : FLinearColor(1.f, 0.62f, 0.12f));
+			MID->SetScalarParameterValue(TEXT("Emissive"), bHunts ? 14.f : 6.f);
+		}
+		Eye->SetVisibility(!bOff);
+	}
+}
+
+void FTTStopped::Moan(const AActor* Body) { if (ATTEffects* FX = ATTEffects::Get(Body)) FX->Call(TEXT("Z_Moan"), 4, Body->GetActorLocation(), 3.f); }
+void FTTStopped::Cry(const AActor* Body) { if (ATTEffects* FX = ATTEffects::Get(Body)) FX->Call(TEXT("Z_Seen"), 3, Body->GetActorLocation(), 4.f); }
+void FTTStopped::Claw(const AActor* Body) { if (ATTEffects* FX = ATTEffects::Get(Body)) FX->Play(TEXT("S_Claw"), Body->GetActorLocation(), 0.8f, FMath::FRandRange(0.9f, 1.1f)); }
+void FTTStopped::Fall(const AActor* Body) { if (ATTEffects* FX = ATTEffects::Get(Body)) FX->Call(TEXT("Z_Down"), 2, Body->GetActorLocation(), 2.f); }
+
 ATTZombie::ATTZombie()
 {
 	bAndroid = false;
@@ -25,32 +75,10 @@ ATTZombie::ATTZombie()
 
 void ATTZombie::BeginPlay()
 {
-	// The clothes of everybody, but without colour: they have stood outside for a long time.
-	const float Grey = FMath::FRandRange(0.06f, 0.24f);
-	ShirtColor = FMath::Lerp(FLinearColor(Grey, Grey, Grey), FLinearColor::MakeFromHSV8(static_cast<uint8>(FMath::RandRange(0, 255)), 150, 110), 0.35f);
-	PantsColor = FLinearColor(0.04f, 0.045f, 0.055f) * FMath::FRandRange(0.6f, 1.8f);
-	SkinColor = FLinearColor(0.27f, 0.33f, 0.24f) * FMath::FRandRange(0.65f, 1.05f);
+	FTTStopped::Colour(ShirtColor, PantsColor, SkinColor);
 	Super::BeginPlay();
 	MoanIn = FMath::FRandRange(1.f, 9.f);
-
-	// The light of a stopped clock in the eyes. The head is modelled around a pivot 165 cm up, the eyes sit at (3.15, 6.95, 165.4).
-	if (Head->GetStaticMesh())
-	{
-		for (const float Side : {-1.f, 1.f})
-		{
-			UStaticMeshComponent* Eye = NewObject<UStaticMeshComponent>(this);
-			Eye->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TT::SpherePath()));
-			Eye->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Eye->SetCastShadow(false);
-			Eye->SetupAttachment(Head);
-			Eye->SetRelativeLocation(FVector(3.15f * Side, 7.35f, 0.4f));
-			Eye->SetRelativeScale3D(FVector(0.0215f));
-			Eye->SetMaterial(0, TTArt::Make(this, TEXT("M_Solid"), FLinearColor(1.f, 0.62f, 0.12f), {0.3f, 0.f, 6.f}));
-			Eye->RegisterComponent();
-			AddInstanceComponent(Eye);
-			Eyes.Add(Eye);
-		}
-	}
+	FTTStopped::AddEyes(this, Head, Eyes);
 }
 
 const TTWeapons::RobberSpec& ATTZombie::GetSpec() const { return TTZombie::Spec(Type); }
@@ -71,16 +99,7 @@ void ATTZombie::SetupInStreet(TTWeapons::RobberType InType, const TTStory::Diffi
 
 void ATTZombie::UpdateLights()
 {
-	const bool bHunt = State == ETTRobberState::Hunt;
-	for (UStaticMeshComponent* Eye : Eyes)
-	{
-		if (UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Eye->GetMaterial(0)))
-		{
-			MID->SetVectorParameterValue(TT::ColorParam(), bHunt ? FLinearColor(1.f, 0.05f, 0.02f) : FLinearColor(1.f, 0.62f, 0.12f));
-			MID->SetScalarParameterValue(TEXT("Emissive"), bHunt ? 14.f : 6.f);
-		}
-		Eye->SetVisibility(State != ETTRobberState::Dead);
-	}
+	FTTStopped::LightEyes(Eyes, State == ETTRobberState::Hunt, State == ETTRobberState::Dead);
 }
 
 void ATTZombie::Tick(float DeltaSeconds)
@@ -113,10 +132,7 @@ void ATTZombie::Tick(float DeltaSeconds)
 	if (MoanIn <= 0.f)
 	{
 		MoanIn = FMath::FRandRange(5.f, 14.f);
-		if (ATTEffects* FX = ATTEffects::Get(this))
-		{
-			FX->Call(TEXT("Z_Moan"), 4, GetActorLocation(), 3.f);
-		}
+		FTTStopped::Moan(this);
 	}
 }
 
@@ -168,27 +184,18 @@ void ATTZombie::TickStreet(float DeltaSeconds)
 
 void ATTZombie::OnSeen()
 {
-	if (ATTEffects* FX = ATTEffects::Get(this))
-	{
-		FX->Call(TEXT("Z_Seen"), 3, GetActorLocation(), 4.f);
-	}
+	FTTStopped::Cry(this);
 }
 
 void ATTZombie::OnStrike()
 {
 	Recoil = 1.f;
-	if (ATTEffects* FX = ATTEffects::Get(this))
-	{
-		FX->Play(TEXT("S_Claw"), GetActorLocation(), 0.8f, FMath::FRandRange(0.9f, 1.1f));
-	}
+	FTTStopped::Claw(this);
 }
 
 void ATTZombie::OnSwitchedOff()
 {
-	if (ATTEffects* FX = ATTEffects::Get(this))
-	{
-		FX->Call(TEXT("Z_Down"), 2, GetActorLocation(), 2.f);
-	}
+	FTTStopped::Fall(this);
 }
 
 void ATTZombie::DropLoot()

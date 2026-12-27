@@ -702,6 +702,7 @@ static void TestProgress()
 			CHECK(ParSeconds(30, 6, L) < ParSeconds(30, 6, L - 1), "and leaves less time");
 			CHECK(ScoreFor(V, 60, 90, 4, 0, L) > ScoreFor(V, 60, 90, 4, 0, L - 1), "but is worth more");
 			CHECK(LevelFor(L).Refill > LevelFor(L - 1).Refill && LevelFor(L).Regen < LevelFor(L - 1).Regen, "torch and recovery follow");
+			CHECK(LevelFor(L).Own <= LevelFor(L - 1).Own && LevelFor(L).Health >= LevelFor(L - 1).Health && LevelFor(L).Own >= 100.0, "the harder, the less health for the player and the more for them");
 		}
 	}
 	CHECK(&LevelFor(-5) == &LevelFor(0) && &LevelFor(99) == &LevelFor(LevelCount - 1), "a damaged save cannot break the level");
@@ -1689,17 +1690,17 @@ static void TestZombies()
 static void TestRoyale()
 {
 	using namespace TTRoyale;
-	CHECK(CrowdFor(100) == 100 && CrowdFor(50) == 50 && CrowdFor(0) == 50 && CrowdFor(77) == 50 && CrowdFor(150) == 150 && CrowdFor(200) == 200 && CrowdFor(300) == 300 && CrowdFor(500) == 500 && CrowdFor(250) == 50, "50 to 500");
-	CHECK(NextCrowd(500, 1) == 50 && NextCrowd(50, -1) == 500 && NextCrowd(200, 1) == 300 && NextCrowd(50, 1) == 100, "around");
+	CHECK(CrowdFor(100) == 100 && CrowdFor(50) == 50 && CrowdFor(0) == 50 && CrowdFor(77) == 50 && CrowdFor(150) == 150 && CrowdFor(200) == 200 && CrowdFor(300) == 300 && CrowdFor(500) == 500 && CrowdFor(1000) == 1000 && CrowdFor(250) == 50, "50 to 1000");
+	CHECK(NextCrowd(1000, 1) == 50 && NextCrowd(50, -1) == 1000 && NextCrowd(500, 1) == 1000 && NextCrowd(200, 1) == 300 && NextCrowd(50, 1) == 100, "around");
 	CHECK(!bTorchBurns, "no Time Torch here");
 	for (int L = 0; L < TTStory::LevelCount; ++L)
 	{
 		const std::string About = AboutLevel(L, 100);
-		CHECK(About.find("against 100") != std::string::npos && About.find("torch") == std::string::npos && About.find("maze") == std::string::npos && About.size() < 150, "what a level means here");
+		CHECK(About.find("against 100") != std::string::npos && About.find("torch") == std::string::npos && About.find("maze") == std::string::npos && About.size() < 200 && About.find("health") != std::string::npos, "what a level means here");
 	}
 	for (int M = 0; M < (int)Moment::Count; ++M) for (int T = 0; T < TurnsOf((Moment)M); ++T) for (const TTStory::Line& X : LinesFor((Moment)M, T))
 		CHECK(std::string(X.Text).find("torch") == std::string::npos, "nobody speaks of the torch here");
-	for (int Crowd : {50, 100, 150, 200, 300, 500})
+	for (int Crowd : Crowds)
 	{
 		double Before = FirstRadius + 1.0;
 		const Vec2 Final(12000.0, -6000.0);
@@ -1718,11 +1719,17 @@ static void TestRoyale()
 		const Skill S = SkillFor(L);
 		CHECK(L == 0 || (S.PlayerWeight < Last.PlayerWeight && S.Truce < Last.Truce && S.Hearing > Last.Hearing && S.Stroll > Last.Stroll && S.Rest < Last.Rest && S.Dodge >= Last.Dodge && S.Flee >= Last.Flee && S.Follow >= Last.Follow && S.Weakest >= Last.Weakest), "every level is harder than the one before");
 		Last = S;
-		for (int Crowd : {50, 100, 150, 200, 300, 500})
+		CHECK(AboutLevel(L, 1000).find("500 machines and 500 zombies") != std::string::npos && AboutLevel(L, 1000).size() < 220, "a thousand are two crowds");
+		for (int Crowd : Crowds)
 		{
 			int Kings = 0, Rifles = 0;
 			for (int K = 0; K < Crowd; ++K) { Kings += TypeFor(K, Crowd, L) == RobberType::Boss; Rifles += TypeFor(K, Crowd, L) == RobberType::Rifleman; }
 			CHECK(Kings == TTStory::LevelFor(L).Elites * Crowd / 50 && Rifles * 2 < Crowd, "a mixed crowd");
+			Match M;
+			M.Begin(L + 1, Crowd, L, StartFor(L + 1));
+			int Dead = 0, Giants = 0, Runners = 0;
+			for (const Rival& R : M.Rivals) if (R.bZombie) { ++Dead; Giants += R.Type == RobberType::Boss; Runners += R.Type == RobberType::Rusher; CHECK(TTWeapons::Spec(SpecOf(R).Gun).MagSize == 0, "no zombie has a weapon"); }
+			CHECK(Dead == (Crowd == 1000 ? 500 : 0) && Dead == M.Zombies && Giants * 5 <= Dead && Runners * 3 <= Dead, "500 zombies among a thousand, none among fewer");
 			CHECK(ScoreFor(1, Crowd, 5, L) > ScoreFor(2, Crowd, 5, L) && ScoreFor(2, Crowd, 5, L) > ScoreFor(Crowd, Crowd, 5, L), "a better place gives more points");
 		}
 	}
@@ -1738,7 +1745,7 @@ static void TestRoyale()
 		M.PlayerFalls();
 		int Alive = Crowd, Wrong = 0;
 		double T = 0.0;
-		for (; T < 900.0 && M.Alive > 1; T += 0.5)
+		for (; T < 900.0 && M.Alive > 1 && (M.Alive > M.Zombies || M.Alive > 12); T += 0.5)
 		{
 			M.Update(0.5);
 			Wrong += M.Alive > Alive;
@@ -1747,11 +1754,12 @@ static void TestRoyale()
 			for (const Rival& R : M.Rivals) Wrong += !std::isfinite(R.At.X + R.At.Y) || std::fabs(R.At.X) > TTLogic::HalfExtent + 100.0 || std::fabs(R.At.Y) > TTLogic::HalfExtent + 100.0;
 		}
 		CHECK(Wrong == 0, "nobody leaves the city or comes back");
-		CHECK(M.Alive <= 1 && T > 100.0 && T < RingSeconds(Crowd) + 120.0, "no match is over at once, none takes forever");
+		// Zombies leave each other alone: a few of them may be what the player has to finish.
+		CHECK((M.Alive <= 1 || (M.Alive == M.Zombies && M.Alive <= 12)) && T > 100.0 && T < RingSeconds(Crowd) + 120.0, "no match is over at once, none takes forever");
 		CHECK(M.Place == Crowd + 1, "the place of the player stays");
 	};
 	std::vector<std::pair<int, int>> Matches;
-	for (int Crowd : {500, 300, 200, 150, 100, 50}) for (int L = 0; L < TTStory::LevelCount; ++L) Matches.push_back({L, Crowd});
+	for (int Crowd : {1000, 500, 300, 200, 150, 100, 50}) for (int L = 0; L < TTStory::LevelCount; ++L) Matches.push_back({L, Crowd});
 	InTurns(Matches.size(), [&](size_t N) { Play(Matches[N].first, Matches[N].second); });
 	CHECK(RankFor(1, 50) == TTStory::Rank::S && RankFor(5, 50) == TTStory::Rank::A && RankFor(16, 50) == TTStory::Rank::B && RankFor(17, 50) == TTStory::Rank::C, "ranks");
 	std::set<std::string> Ids;

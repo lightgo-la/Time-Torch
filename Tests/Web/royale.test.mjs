@@ -14,8 +14,8 @@ const hash = numbers => {
 };
 const whole = v => Math.floor(v + 0.5);
 
-test('whole matches with 50 to 500 rivals on many levels equal the C++ version', () => {
-  assert.equal(golden.length, 42);
+test('whole matches with 50 to 1000 rivals on many levels equal the C++ version', () => {
+  assert.equal(golden.length, 49);
   for (const g of golden) {
     const at = `level ${g.level}, ${g.crowd} rivals`, start = startFor(g.seed), m = new Match(g.seed, g.crowd, g.level, start), steps = [];
     assert.deepEqual(start, g.start, at);
@@ -42,12 +42,12 @@ test('whole matches with 50 to 500 rivals on many levels equal the C++ version',
 
 test('BATTLE ROYALE in the browser: every match ends, the first levels can be won, a higher level is harder', () => {
   const places = {}, hits = {};
-  for (const [level, rivals] of [[0, 50], [0, 100], [5, 50], [12, 100], [24, 50], [24, 100], [5, 200], [24, 200], [5, 500]]) {
+  for (const [level, rivals] of [[0, 50], [0, 100], [5, 50], [12, 100], [24, 50], [24, 100], [5, 200], [24, 200], [5, 500], [5, 1000]]) {
     let sum = 0, hurt = 0;
     for (const seed of [11, 22, 33, 44]) {
       const {game, events, result: r} = playRoyale({level, rivals, seed, skill: 0.3}), at = `level ${level}, ${rivals} rivals, seed ${seed}`;
       assert.ok(r, `${at}: the match ends`);
-      assert.ok(r.place >= 1 && r.place <= rivals + 1 && r.seconds < 760, `${at}: place ${r.place} after ${r.seconds} s`);
+      assert.ok(r.place >= 1 && r.place <= rivals + 1 && r.seconds < 860, `${at}: place ${r.place} after ${r.seconds} s`);
       assert.equal(events.filter(e => e.type === 'royale').length, 1, `${at}: one result`);
       assert.ok(r.place > 1 === game.player.dead, `${at}: who stands has won`);
       assert.equal(game.royale.alive, r.place - 1, at);
