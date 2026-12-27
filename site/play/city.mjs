@@ -84,6 +84,11 @@ export function hash(a, b, c) {
   return h >>> 0;
 }
 export const HOSPITAL = [1, 1], STATION = [6, 6];
+/** In the grass of a park, not on the pavement around it. */
+export const onGrass = (x, y) => {
+  const [i, j] = blockOf(x, y), edge = ROAD / 2 + WALK, dx = x - nodeX(node(i, j)), dy = y - nodeY(node(i, j));
+  return isPark(i, j) && dx > edge && dx < PITCH - edge && dy > edge && dy < PITCH - edge;
+};
 export const isPark = (i, j) => {
   if ((i === HOSPITAL[0] && j === HOSPITAL[1]) || (i === STATION[0] && j === STATION[1]) || (i >= 3 && i <= 4 && j >= 3 && j <= 4)) return false;
   return hash(i, j, 77) % 6 === 0;

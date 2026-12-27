@@ -955,6 +955,12 @@ export class Renderer {
       if (crowd.full) break;
       if (d > 11 && !seen(m.x, m.y, 1.4 + (m.z || 0)) && !seen(m.x, m.y, m.height + (m.z || 0))) continue;
       if (d > 11 && (m.x - eye[0]) * f[0] + (m.y - eye[1]) * f[1] < 0) continue;
+      if (m.person) {
+        const down = m.dead ? Math.max(0.001, Math.min(1, (time - m.deadAt) * 1.6)) : 0;
+        drawPerson(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {speed: down ? 0 : m.speed / m.size, walked: m.walked / m.size, aim: !down && (m.aiming || (m.blade && m.hunting)), pitch: m.pitch, gun: down ? -1 : m.spec.gun, kick: Math.max(0, 1 - (time - m.shotAt) * (m.blade ? 3 : 8)),
+          flinch: Math.max(0, 1 - (time - m.hitAt) * 4), load: 0, time: time + m.number, down, far: d > 18, far2: d > 70}, m.person);
+        continue;
+      }
       if (m.zombie) {
         m.arms = (m.arms || 0) + ((m.reach ? 1 : 0) - (m.arms || 0)) * (1 - Math.exp(-7.7 * this.passed));
         drawZombie(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {look: m.look, speed: m.speed / m.size, walked: m.walked / m.size, hunting: m.hunting, reach: m.arms, time, far: d > 18, kick: Math.max(0, 1 - (time - m.shotAt) * 3), flinch: Math.max(0, 1 - (time - m.hitAt) * 4), off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0});

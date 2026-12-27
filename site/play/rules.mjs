@@ -1,7 +1,7 @@
 // The rules of Time Torch in JavaScript: a port of Source/TimeTorch/TTMazeLogic.h and TTStoryLogic.h.
 // Tests/Web/rules.test.mjs compares it with the C++ version. Tables and texts come from data.mjs.
 // Lengths are metres; x points north, y points east, the gate is at (0, 0).
-import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES, CROWD, HEIST, HERO, ZOMBIES, ZOMBIE_LINES, REGIONS, COUNTRIES} from './data.mjs';
+import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES, CROWD, HEIST, HERO, ZOMBIES, ZOMBIE_LINES, REGIONS, COUNTRIES, VOICES} from './data.mjs';
 
 export const CELL = 4.2, WALL = 0.4, WALL_HEIGHT = 4.2;
 export const CHAPTERS = JOBS.length, NORMAL = 5;
@@ -268,6 +268,10 @@ export const cleanName = raw => {
   const seen = [...String(raw ?? '').normalize('NFC')].filter(c => { const u = c.codePointAt(0); return u >= 0x20 && !(u >= 0x7f && u <= 0x9f) && !(u >= 0x200b && u <= 0x200f) && !(u >= 0x2028 && u <= 0x202e) && !(u >= 0x2060 && u <= 0x206f) && !(u >= 0xd800 && u <= 0xf8ff) && u !== 0xad && u !== 0xfeff && u < 0xfff0; });
   return [...seen.join('').replace(/^ +/, '').replace(/ {2,}/g, ' ')].slice(0, HERO.longest).join('').trimEnd() || HERO.names[0];
 };
+/** The voice of a machine, a zombie or one of the people of a battle royale: the beginning of the names of the recordings. */
+export const voiceOf = m => m.zombie ? (m.woman ? 'ZW_' : 'Z_') : m.who >= 0 ? `R${m.who}_` : VOICES.bots[m.type];
+/** Two with the same voice do not sound the same. */
+export const pitchOf = m => 0.93 + (m.number * 7 % 15) / 100;
 /** TTStory::Music: which piece plays. The chase goes on for some seconds after the last machine gave up. */
 export const CALM = 5;
 export class Music {

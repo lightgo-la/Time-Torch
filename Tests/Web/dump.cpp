@@ -10,6 +10,7 @@
 #include "../../Source/TimeTorch/TTWardrobeLogic.h"
 #include "../../Source/TimeTorch/TTQuestLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
+#include "../../Source/TimeTorch/TTCallLogic.h"
 #include "../../Source/TimeTorch/TTPhotoLogic.h"
 #include "../../Source/TimeTorch/TTShareLogic.h"
 #include "../../Source/TimeTorch/TTStoryLogic.h"
@@ -20,6 +21,8 @@
 #include "../../Source/TimeTorch/TTLessonLogic.h"
 #include "../../Source/TimeTorch/TTErrandLogic.h"
 
+#include <atomic>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -163,7 +166,7 @@ int main(int Argc, char** Argv)
 	for (int K = 0; K < TTHouse::Kinds; ++K)
 	{
 		const TTFolk::Keeper& P = TTFolk::KeeperOf(static_cast<TTHouse::Kind>(K));
-		std::fprintf(F, "    {voice: %s, title: %s, place: %s, music: %s, look: %s,\n      hi: %s, ty: %s, no: %s},\n", Q(P.Voice).c_str(), Q(P.Title).c_str(), Q(P.Place).c_str(), Q(TTFolk::MusicOf(static_cast<TTHouse::Kind>(K))).c_str(),
+		std::fprintf(F, "    {voice: %s, title: %s, place: %s, music: %s, air: %s, look: %s,\n      hi: %s, ty: %s, no: %s},\n", Q(P.Voice).c_str(), Q(P.Title).c_str(), Q(P.Place).c_str(), Q(TTFolk::MusicOf(static_cast<TTHouse::Kind>(K))).c_str(), Q(TTFolk::AirOf(static_cast<TTHouse::Kind>(K))).c_str(),
 			Clothes(P.Look).c_str(), List(P.Hi, TTFolk::Hellos).c_str(), List(P.Ty, TTFolk::Thanks).c_str(), Q(P.No).c_str());
 	}
 	std::fprintf(F, "  ],\n  roles: [\n");
@@ -252,10 +255,16 @@ int main(int Argc, char** Argv)
 		std::fprintf(F, "],\n");
 	}
 	std::fprintf(F, "};\n");
+	// Who calls out in the world
+	std::fprintf(F, "// Calls in the world (TTCallLogic.h). group: [recordings, seconds until the next one, who may speak at the same time]\nexport const CALLS = {");
+	for (const TTCalls::Group& G : TTCalls::All()) std::fprintf(F, "%s%s: [%d, %g, %d]", &G == &TTCalls::All()[0] ? "" : ", ", G.Name.c_str(), G.Count, G.Gap, TTCalls::ChannelOf(G.Name));
+	std::fprintf(F, "};\nexport const VOICES = {bots: [");
+	for (int T = 0; T < TTCalls::BotVoices; ++T) std::fprintf(F, "%s%s", T ? ", " : "", Q(TTCalls::BotVoice(T)).c_str());
+	std::fprintf(F, "], fire: %g, hurt: %g, say: %g, kin: %g, idle: [%g, %g], moan: [%g, %g], kinRange: %g, ears: %g};\n", TTCalls::FireShare, TTCalls::HurtShare, TTCalls::SayShare, TTCalls::KinShare, TTCalls::IdleLeast, TTCalls::IdleMost, TTCalls::MoanLeast, TTCalls::MoanMost, TTCalls::KinRange / 100.0, TTCalls::Ears / 100.0);
 	// The mode BATTLE ROYALE
 	auto Each = [](auto Of) { std::string Out; for (int Crowd : TTRoyale::Crowds) Out += (Out.empty() ? "" : ", ") + Of(Crowd); return Out; };
-	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, dead are the zombies among a thousand, supplies come in this order, loot goes by kind.\nexport const ROYALE = {crowds: [%s], longer: [%s], corners: %d, beat: %s, first: %s, body: %s, bodies: [%s], zombies: [%s], stroll: %s, ears: %s, blade: %s,\n  stages: [",
-		Each([](int Crowd) { return std::to_string(Crowd); }).c_str(), Each([](int Crowd) { return N(TTRoyale::TimeScale(Crowd)); }).c_str(), TTRoyale::Corners, N(TTRoyale::Beat).c_str(), N(TTRoyale::FirstRadius).c_str(), N(TTRoyale::BodyRange).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::BodiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::ZombiesFor(Crowd)); }).c_str(), N(TTRoyale::ZombieStroll).c_str(), N(TTRoyale::ZombieEars).c_str(),
+	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, dead are the zombies, characters the people of the largest crowd, supplies come in this order, loot goes by kind.\nexport const ROYALE = {crowds: [%s], longer: [%s], corners: %d, beat: %s, first: %s, body: %s, bodies: [%s], zombies: [%s], people: [%s], stroll: %s, ears: %s, blade: %s,\n  stages: [",
+		Each([](int Crowd) { return std::to_string(Crowd); }).c_str(), Each([](int Crowd) { return N(TTRoyale::TimeScale(Crowd)); }).c_str(), TTRoyale::Corners, N(TTRoyale::Beat).c_str(), N(TTRoyale::FirstRadius).c_str(), N(TTRoyale::BodyRange).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::BodiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::ZombiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::PeopleFor(Crowd)); }).c_str(), N(TTRoyale::ZombieStroll).c_str(), N(TTRoyale::ZombieEars).c_str(),
 		N(TTWeapons::Spec(TTWeapons::Weapon::Knife).Range).c_str());
 	for (int K = 0; K < TTRoyale::Stages; ++K)
 	{
@@ -277,6 +286,12 @@ int main(int Argc, char** Argv)
 	for (int K = 0; K < 5; ++K) Item(TTRoyale::KindFor(K), K == 0);
 	std::fprintf(F, "],\n  loot: [");
 	for (int R = 0; R < (int)TTWeapons::RobberType::Count; ++R) Item(TTRoyale::LootOf((TTWeapons::RobberType)R), R == 0);
+	std::fprintf(F, "],\n  characters: [");
+	for (int W = 0; W < TTRoyale::Characters; ++W)
+	{
+		const TTRoyale::Character& C = TTRoyale::CharacterFor(W);
+		std::fprintf(F, "%s{title: %s, type: %d, look: %s}", W ? ",\n    " : "", Q(C.Title).c_str(), (int)C.Type, Clothes(C.Look).c_str());
+	}
 	std::fprintf(F, "],\n  torch: %s, about: [", TTRoyale::bTorchBurns ? "true" : "false");
 	for (int L = 0; L < LevelCount; L += StepsPerTier)
 	{
@@ -698,18 +713,22 @@ int main(int Argc, char** Argv)
 	F = std::fopen(Argv[4], "wb");
 	if (!F) return 1;
 	std::fprintf(F, "[\n");
-	bool bFirstMatch = true;
-	for (int L = 0; L < LevelCount; L += 4)
-		for (int Crowd : TTRoyale::Crowds)
+	// Matches do not need each other: several at the same time, written in the old order.
+	std::vector<std::pair<int, int>> Games;
+	for (int L = 0; L < LevelCount; L += 4) for (int Crowd : TTRoyale::Crowds) Games.push_back({L, Crowd});
+	std::vector<std::string> Texts(Games.size());
+	const auto Play = [&Games, &Texts](size_t Number)
 		{
+			const int L = Games[Number].first, Crowd = Games[Number].second;
+			std::string& Out = Texts[Number];
+			const auto Put = [&Out](const char* Format, auto... Values) { char Buffer[512]; std::snprintf(Buffer, sizeof Buffer, Format, Values...); Out += Buffer; };
 			const uint32_t Seed = 1000u + (uint32_t)(L * 77 + Crowd);
 			const TTLogic::Vec2 Start = TTRoyale::StartFor(Seed);
 			TTRoyale::Match M;
 			M.Begin(Seed, Crowd, L, Start);
 			Hash Things;
 			for (const TTRoyale::Supply& S : M.Supplies) { Things.Add(S.At); Things.Add((uint32_t)S.Amount); }
-			std::fprintf(F, "%s{\"seed\": %u, \"crowd\": %d, \"level\": %d, \"start\": [%s, %s], \"supplies\": %u, \"steps\": [", bFirstMatch ? "" : ",\n", Seed, Crowd, L, N(Start.X).c_str(), N(Start.Y).c_str(), Things.H);
-			bFirstMatch = false;
+			Put("{\"seed\": %u, \"crowd\": %d, \"level\": %d, \"start\": [%s, %s], \"supplies\": %u, \"steps\": [", Seed, Crowd, L, N(Start.X).c_str(), N(Start.Y).c_str(), Things.H);
 			int Shots = 0, Aimed = 0;
 			for (int K = 1; K <= 4000 && M.Alive > 0; ++K)
 			{
@@ -729,11 +748,16 @@ int main(int Argc, char** Argv)
 				{
 					Hash All;
 					for (const TTRoyale::Rival& R : M.Rivals) { All.Add(R.At); All.Add((uint32_t)R.Target); All.Add((uint32_t)R.Out); }
-					std::fprintf(F, "%s[%d, %d, %d, %d, %u]", K > 400 ? ", " : "", M.Alive, M.PlayerOut, Shots, Aimed, All.H);
+					Put("%s[%d, %d, %d, %d, %u]", K > 400 ? ", " : "", M.Alive, M.PlayerOut, Shots, Aimed, All.H);
 				}
 			}
-			std::fprintf(F, "], \"rank\": %d, \"score\": %d}", (int)TTRoyale::RankFor(1 + L * 3, Crowd), TTRoyale::ScoreFor(1 + L * 3, Crowd, L, L));
-		}
+			Put("], \"rank\": %d, \"score\": %d}", (int)TTRoyale::RankFor(1 + L * 3, Crowd), TTRoyale::ScoreFor(1 + L * 3, Crowd, L, L));
+		};
+	std::atomic<size_t> Next{Games.size()}; // the longest first: the largest crowds stand at the end
+	std::vector<std::thread> Hands;
+	for (unsigned K = 0; K < std::max(1u, std::min(6u, std::thread::hardware_concurrency() / 2)); ++K) Hands.emplace_back([&]() { for (size_t Number; (Number = Next--) > 0 && Number <= Games.size();) Play(Number - 1); });
+	for (std::thread& Hand : Hands) Hand.join();
+	for (size_t K = 0; K < Texts.size(); ++K) std::fprintf(F, "%s%s", K ? ",\n" : "", Texts[K].c_str());
 	std::fprintf(F, "\n]\n");
 	std::fclose(F);
 	return 0;

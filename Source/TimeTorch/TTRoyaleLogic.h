@@ -1,10 +1,12 @@
 // The mode BATTLE ROYALE: the whole match without Unreal, shared with the tests and ported to the browser (site/play/royale.mjs).
-// 50 to 1000 rivals in the city, each against all others and against the player. Up to 500 all are machines; among a thousand every second one is a zombie. A ring of light closes; who stands last has won.
+// 50 to 1500 rivals in the city, each against all others and against the player. Up to 500 all are machines; a thousand are 500 machines and 500 zombies;
+// with 1500 come 500 people, twelve characters with their own clothes and voices. A ring of light closes; who stands last has won.
 // The rules move everybody. Whoever is near the player gets a body from the edition, which then reports its place back (Rival::bHeld).
 // Only sums, products and square roots, so that both editions play exactly the same match from the same seed.
 #pragma once
 
 #include "TTCoreLogic.h"
+#include "TTFolkLogic.h"
 #include "TTStoryLogic.h"
 #include "TTZombieLogic.h"
 
@@ -19,7 +21,7 @@ namespace TTRoyale
 	using TTWeapons::RobberType;
 	using TTWeapons::Weapon;
 
-	constexpr int CrowdCount = 7, Crowds[CrowdCount] = {50, 100, 150, 200, 300, 500, 1000};
+	constexpr int CrowdCount = 8, Crowds[CrowdCount] = {50, 100, 150, 200, 300, 500, 1000, 1500};
 	constexpr int SmallCrowd = Crowds[0], LargestCrowd = Crowds[CrowdCount - 1];
 	constexpr int CrowdAt(int Index) { return Crowds[Index]; }
 	constexpr int CrowdIndex(int Crowd)
@@ -31,20 +33,22 @@ namespace TTRoyale
 	constexpr int CrowdFor(int Setting) { return Crowds[CrowdIndex(Setting)]; }
 	constexpr int NextCrowd(int Crowd, int By) { return CrowdAt((CrowdIndex(Crowd) + (By < 0 ? CrowdCount - 1 : 1)) % CrowdCount); }
 
-	/** The largest crowd is two crowds: machines, and as many zombies, which go for everybody but each other. */
-	constexpr int ZombiesFor(int Crowd) { return Crowd > 500 ? Crowd / 2 : 0; }
-	constexpr int MachinesFor(int Crowd) { return Crowd - ZombiesFor(Crowd); }
+	/** The largest crowds are several crowds: machines, as many zombies, which go for everybody but each other, and as many people. */
+	constexpr int ZombiesFor(int Crowd) { return Crowd >= 1000 ? 500 : 0; }
+	constexpr int PeopleFor(int Crowd) { return Crowd >= 1500 ? 500 : 0; }
+	constexpr int MachinesFor(int Crowd) { return Crowd - ZombiesFor(Crowd) - PeopleFor(Crowd); }
 	/** "1000 rivals", for the texts: who they are. */
 	inline std::string WhoFor(int Crowd)
 	{
-		return ZombiesFor(Crowd) ? std::to_string(MachinesFor(Crowd)) + " machines and " + std::to_string(ZombiesFor(Crowd)) + " zombies" : std::to_string(Crowd) + " machines";
+		const std::string Machines = std::to_string(MachinesFor(Crowd)) + " machines", Zombies = std::to_string(ZombiesFor(Crowd)) + " zombies";
+		return PeopleFor(Crowd) ? Machines + ", " + Zombies + " and " + std::to_string(PeopleFor(Crowd)) + " people" : ZombiesFor(Crowd) ? Machines + " and " + Zombies : Machines;
 	}
 
 	constexpr int Nobody = -1, Player = -2, TheRing = -3;
 	constexpr double Beat = 0.1;       // seconds of one step of the match
 	constexpr double BodyRange = 11000.0; // cm: nearer ones get a body
 	/** How many of them at the same time. Among a thousand many more stand in the same street. */
-	constexpr int BodiesFor(int Crowd) { return Crowd > 500 ? 40 : 26; }
+	constexpr int BodiesFor(int Crowd) { return Crowd > 1000 ? 48 : Crowd > 500 ? 40 : 26; }
 
 	// ---- the way: the corners of all pavements, 16 by 16 of them; every step goes along a block or over a street -------------
 	constexpr int Corners = 2 * TTLogic::Blocks;
@@ -108,7 +112,7 @@ namespace TTRoyale
 	/** A large crowd needs more time. */
 	inline double TimeScale(int Crowd)
 	{
-		constexpr double Longer[CrowdCount] = {1.0, 1.3, 1.5, 1.7, 2.0, 2.3, 2.6};
+		constexpr double Longer[CrowdCount] = {1.0, 1.3, 1.5, 1.7, 2.0, 2.3, 2.6, 2.9};
 		return Longer[CrowdIndex(Crowd)];
 	}
 	inline double RingSeconds(int Crowd)
@@ -199,6 +203,37 @@ namespace TTRoyale
 		if (Number < TTStory::LevelFor(LevelIndex).Elites * Zombies / 100) return RobberType::Boss;
 		return Number % 4 == 3 ? RobberType::Rusher : RobberType::Thug;
 	}
+	/** Who the people are. Everybody wears a watch that takes them home when they lose: nobody is killed. The recordings are R0_Seen1, R0_Seen2 and so on (Scripts/sounds.py). */
+	struct Character
+	{
+		const char* Title;
+		RobberType Type; // with this weapon
+		TTFolk::Dress Look;
+	};
+	constexpr int Characters = 12;
+	inline const Character& CharacterFor(int Who)
+	{
+		static const Character All[Characters] = {
+			{"THE ROOKIE", RobberType::Thug, {2, 0, {.10f, .22f, .42f}, {.05f, .07f, .13f}, {.16f, .08f, .03f}, {}, {{"Headphones", {.75f, .12f, .05f}}, {"Backpack", {.12f, .13f, .15f}}}}},
+			{"THE SPRINTER", RobberType::Rusher, {1, 2, {.70f, .10f, .30f}, {.02f, .02f, .025f}, {.33f, .21f, .09f}, {}, {{"Shades", {.02f, .02f, .022f}}, {}}}},
+			{"THE MECHANIC", RobberType::Shotgunner, {1, 0, {.09f, .14f, .24f}, {.07f, .10f, .17f}, {.16f, .045f, .015f}, {}, {{"HardHat", {.75f, .50f, .03f}}, {"Gloves", {.07f, .035f, .018f}}}}},
+			{"THE HUNTER", RobberType::Rifleman, {2, 1, {.10f, .13f, .05f}, {.09f, .07f, .04f}, {.22f, .21f, .20f}, {.09f, .11f, .05f}, {{"Scarf", {.16f, .09f, .04f}}, {}}}},
+			{"THE TOURIST", RobberType::Thug, {2, 2, {.62f, .36f, .04f}, {.37f, .27f, .15f}, {.11f, .055f, .025f}, {.62f, .60f, .56f}, {{"Shades", {.02f, .02f, .022f}}, {"Backpack", {.40f, .06f, .03f}}}}},
+			{"THE PROFESSOR", RobberType::Rifleman, {2, 3, {.18f, .12f, .07f}, {.12f, .09f, .06f}, {.55f, .53f, .50f}, {}, {{"RoundGlasses", {.35f, .28f, .15f}}, {}}}},
+			{"THE GRANDMOTHER", RobberType::Shotgunner, {1, 1, {.36f, .16f, .34f}, {.10f, .09f, .11f}, {.55f, .53f, .50f}, {}, {{"RoundGlasses", {.60f, .40f, .10f}}, {"Scarf", {.45f, .03f, .03f}}}}},
+			{"THE COURIER", RobberType::Rusher, {1, 0, {.42f, .04f, .03f}, {.03f, .03f, .035f}, {.012f, .009f, .008f}, {.42f, .04f, .03f}, {{"Backpack", {.42f, .04f, .03f}}, {}}}},
+			{"THE BANKER", RobberType::Thug, {2, 3, {.03f, .035f, .05f}, {.03f, .035f, .05f}, {.035f, .018f, .010f}, {}, {{"Chain", {.85f, .55f, .12f}}, {}}}},
+			{"THE STREAMER", RobberType::Thug, {1, 0, {.16f, .055f, .27f}, {.02f, .02f, .025f}, {.02f, .07f, .22f}, {}, {{"Headphones", {.02f, .45f, .50f}}, {}}}},
+			{"THE COOK", RobberType::Rusher, {2, 2, {.62f, .61f, .58f}, {.05f, .05f, .055f}, {.012f, .009f, .008f}, {.62f, .61f, .58f}, {{"Apron", {.62f, .61f, .58f}}, {}}}},
+			{"THE NURSE", RobberType::Thug, {1, 2, {.16f, .42f, .44f}, {.16f, .42f, .44f}, {.05f, .025f, .012f}, {}, {{"Gloves", {.68f, .67f, .64f}}, {}}}}};
+		return All[(Who % Characters + Characters) % Characters];
+	}
+	/** Each with the own weapon; the higher the level, the more of those with pistols have brought a rifle. */
+	inline RobberType PersonFor(int Number, int LevelIndex)
+	{
+		const RobberType T = CharacterFor(Number).Type;
+		return T == RobberType::Thug && Number * 7 % 48 < LevelIndex ? RobberType::Rifleman : T;
+	}
 	constexpr double ZombieStroll = 110.0; // cm/s
 	constexpr double ZombieEars = 3500.0;  // cm: any shot brings some of them, on every level
 
@@ -259,6 +294,7 @@ namespace TTRoyale
 		int Out = 0;           // how many it has beaten
 		bool bDead = false;
 		bool bZombie = false;  // bare hands, and no quarrel with the others of its kind
+		int Who = Nobody;      // one of the people: which character
 		bool bHeld = false;    // has a body: the edition moves it and says if it sees the player
 		bool bSeesPlayer = false;
 	};
@@ -337,7 +373,13 @@ namespace TTRoyale
 				Rival R;
 				R.Number = N;
 				R.bZombie = N >= MachinesFor(Crowd);
-				R.Type = R.bZombie ? ZombieFor(N - MachinesFor(Crowd), ZombiesFor(Crowd), Level) : TypeFor(N, MachinesFor(Crowd), Level);
+				if (const int Person = N - MachinesFor(Crowd) - ZombiesFor(Crowd); Person >= 0)
+				{
+					R.bZombie = false;
+					R.Who = Person % Characters;
+					R.Type = PersonFor(Person, Level);
+				}
+				else R.Type = R.bZombie ? ZombieFor(N - MachinesFor(Crowd), ZombiesFor(Crowd), Level) : TypeFor(N, MachinesFor(Crowd), Level);
 				R.I = R.BackI = C / Corners;
 				R.J = R.BackJ = C % Corners;
 				R.At = R.Goal = Spot(R, R.I, R.J);
@@ -488,10 +530,10 @@ namespace TTRoyale
 		bool MustGo(const Vec2& Where) const { return (Where - Circle.NextMiddle).Length() > Circle.NextRadius && (Ability.bEarly || Circle.bCloses || IsOutside(Where)); }
 		static double RunOf(const Rival& R, const Skill& A) { return std::min(760.0, SpecOf(R).RunSpeed * A.Speed); }
 		static double StrollOf(const Rival& R, const Skill& A) { return R.bZombie ? ZombieStroll : A.Stroll; }
-		/** Machines and zombies thin out side by side: while there are more zombies, the machines leave each other alone and strike home more often. */
+		/** The living and the zombies thin out side by side: while there are too many zombies, the others leave each other alone and strike home more often. */
 		double Tilt() const
 		{
-			const double Share = (Alive - Zombies + 1.0) / (Zombies + 1.0);
+			const double Share = ((double)(Alive - Zombies) * ZombiesFor(Crowd) / (Crowd - ZombiesFor(Crowd)) + 1.0) / (Zombies + 1.0);
 			return std::max(0.1, std::min(2.0, Share * Share));
 		}
 		double HealthOf(int Who) const { return Who == Player ? PlayerHealth : Rivals[Who].Health / Rivals[Who].MaxHealth; }

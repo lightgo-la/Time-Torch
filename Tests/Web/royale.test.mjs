@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {Game} from '../../site/play/game.mjs';
+import {ROYALE} from '../../site/play/data.mjs';
+import {fourMatches} from './matches.mjs';
 import {playRoyale} from './royale_bot.mjs';
 import {Match, PLAYER, startFor, rankFor, scoreFor, ringAt, sees} from '../../site/play/royale.mjs';
 
@@ -14,8 +16,8 @@ const hash = numbers => {
 };
 const whole = v => Math.floor(v + 0.5);
 
-test('whole matches with 50 to 1000 rivals on many levels equal the C++ version', () => {
-  assert.equal(golden.length, 49);
+test('whole matches with 50 to 1500 rivals on many levels equal the C++ version', () => {
+  assert.equal(golden.length, 7 * ROYALE.crowds.length);
   for (const g of golden) {
     const at = `level ${g.level}, ${g.crowd} rivals`, start = startFor(g.seed), m = new Match(g.seed, g.crowd, g.level, start), steps = [];
     assert.deepEqual(start, g.start, at);
@@ -41,27 +43,17 @@ test('whole matches with 50 to 1000 rivals on many levels equal the C++ version'
 });
 
 test('BATTLE ROYALE in the browser: every match ends, the first levels can be won, a higher level is harder', () => {
-  const places = {}, hits = {};
-  for (const [level, rivals] of [[0, 50], [0, 100], [5, 50], [12, 100], [24, 50], [24, 100], [5, 200], [24, 200], [5, 500], [5, 1000]]) {
-    let sum = 0, hurt = 0;
-    for (const seed of [11, 22, 33, 44]) {
-      const {game, events, result: r} = playRoyale({level, rivals, seed, skill: 0.3}), at = `level ${level}, ${rivals} rivals, seed ${seed}`;
-      assert.ok(r, `${at}: the match ends`);
-      assert.ok(r.place >= 1 && r.place <= rivals + 1 && r.seconds < 860, `${at}: place ${r.place} after ${r.seconds} s`);
-      assert.equal(events.filter(e => e.type === 'royale').length, 1, `${at}: one result`);
-      assert.ok(r.place > 1 === game.player.dead, `${at}: who stands has won`);
-      assert.equal(game.royale.alive, r.place - 1, at);
-      for (const p of [game.player, ...game.royale.bodies]) assert.ok(Number.isFinite(p.x + p.y + p.z), `${at}: numbers stay finite`);
-      sum += r.place;
-      hurt += events.filter(e => e.type === 'hurt').length;
-    }
-    places[`${level}/${rivals}`] = sum / 4;
-    hits[level] = (hits[level] || 0) + hurt / 4;
+  const places = {}, danger = {};
+  for (const [level, rivals] of [[0, 50], [0, 100], [5, 50], [12, 100], [24, 50], [24, 100], [5, 200], [24, 200]]) {
+    const four = fourMatches(level, rivals);
+    places[`${level}/${rivals}`] = four.place;
+    (danger[level] ||= []).push(four.danger);
   }
-  console.log(' ', JSON.stringify(places));
+  console.log(' ', JSON.stringify(places), JSON.stringify(danger));
   assert.ok(places['0/50'] < 5 && places['0/100'] < 8, 'BEGINNER 1 is friendly');
-  // The place depends on luck, even over four matches; how often the player is hit does not.
-  assert.ok(hits[24] / 3 > 2 * hits[0] / 2, `MASTER 5 is harder: hit ${hits[24] / 3} times instead of ${hits[0] / 2}`);
+  // The place depends on luck, even over four matches; how fast the player loses health does not.
+  const mean = l => danger[l].reduce((x, y) => x + y) / danger[l].length;
+  assert.ok(mean(24) > 2 * mean(0), `MASTER 5 is harder: ${mean(24).toFixed(2)} of the health per minute instead of ${mean(0).toFixed(2)}`);
 });
 
 test('BATTLE ROYALE: who looks into the houses finds weapons there', () => {

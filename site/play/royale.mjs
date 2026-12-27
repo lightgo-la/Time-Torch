@@ -1,8 +1,10 @@
 // The mode BATTLE ROYALE. Match is a port of Source/TimeTorch/TTRoyaleLogic.h: centimetres, the middle of the city at (0, 0).
 // Tests/Web/royale.test.mjs compares whole matches with the C++ version. Royale below brings a match into the browser game.
-import {LEVELS, ROYALE, ROYALE_LINES} from './data.mjs';
+import {LEVELS, ROYALE, ROYALE_LINES, VOICES} from './data.mjs';
 import {Rng, WEAPONS, forVault, clock, zombieLoot} from './rules.mjs';
 import {CX, groundAt} from './city.mjs';
+import {clothe} from './folk.mjs';
+import {Person} from './traffic.mjs';
 
 const {stages: STAGES, kinds: KINDS, dead: DEAD, supplies: SUPPLIES, loot: LOOT, corners: CORNERS, beat: BEAT, first: FIRST} = ROYALE;
 export const NOBODY = -1, PLAYER = -2, RING = -3;
@@ -61,9 +63,11 @@ export function typeFor(number, crowd, level) {
   const t = MIX[number % 10];
   return t === 0 && number * 7 % 48 < level ? 2 : t;
 }
-/** The largest crowd is two crowds: machines, and as many zombies, which go for everybody but each other. */
-export const zombiesFor = crowd => ROYALE.zombies[crowdIndex(crowd)];
-export const whoFor = crowd => zombiesFor(crowd) ? `${crowd - zombiesFor(crowd)} machines and ${zombiesFor(crowd)} zombies` : `${crowd} machines`;
+/** The largest crowds are several crowds: machines, as many zombies, which go for everybody but each other, and as many people. */
+export const zombiesFor = crowd => ROYALE.zombies[crowdIndex(crowd)], peopleFor = crowd => ROYALE.people[crowdIndex(crowd)], robotsFor = crowd => crowdFor(crowd) - zombiesFor(crowd) - peopleFor(crowd);
+export const whoFor = crowd => peopleFor(crowd) ? `${robotsFor(crowd)} machines, ${zombiesFor(crowd)} zombies and ${peopleFor(crowd)} people` : zombiesFor(crowd) ? `${robotsFor(crowd)} machines and ${zombiesFor(crowd)} zombies` : `${crowd} machines`;
+/** Which weapon one of the people has. */
+export const personFor = (number, level) => { const t = ROYALE.characters[number % ROYALE.characters.length].type; return t === 0 && number * 7 % 48 < level ? 2 : t; };
 const zombieFor = (number, zombies, level) => number < Math.trunc(LEVELS[level].elites * zombies / 100) ? 4 : number % 4 === 3 ? 3 : 0;
 const specOf = r => (r.zombie ? DEAD : KINDS)[r.type];
 export const suppliesFor = (level, crowd) => Math.trunc((34 - Math.trunc(level / 2)) * (3 + crowdIndex(crowd)) / 3);
@@ -95,8 +99,8 @@ export class Match {
       const pick = r.range(free.length), c = free[pick];
       free[pick] = free[free.length - 1];
       free.pop();
-      const robots = this.crowd - this.zombies, zombie = n >= robots, type = zombie ? zombieFor(n - robots, this.zombies, this.level) : typeFor(n, robots, this.level), i = Math.trunc(c / CORNERS), j = c % CORNERS, [x, y] = this.spot(n, i, j), spec = specOf({zombie, type}), health = spec.health * this.skill.health;
-      this.rivals.push({number: n, type, zombie, x, y, gx: x, gy: y, fx: 1, fy: 0, speed: 0, health, maxHealth: health, i, j, backI: i, backJ: j, target: NOBODY, wait: r.unit() * 4, nextShot: 0, hurtAt: -99, heardUntil: -1, fleeUntil: -1, braveUntil: -1, hx: 0, hy: 0,
+      const robots = robotsFor(this.crowd), person = n - robots - this.zombies, zombie = n >= robots && person < 0, type = person >= 0 ? personFor(person, this.level) : zombie ? zombieFor(n - robots, this.zombies, this.level) : typeFor(n, robots, this.level), i = Math.trunc(c / CORNERS), j = c % CORNERS, [x, y] = this.spot(n, i, j), spec = specOf({zombie, type}), health = spec.health * this.skill.health;
+      this.rivals.push({number: n, type, zombie, who: person >= 0 ? person % ROYALE.characters.length : NOBODY, x, y, gx: x, gy: y, fx: 1, fy: 0, speed: 0, health, maxHealth: health, i, j, backI: i, backJ: j, target: NOBODY, wait: r.unit() * 4, nextShot: 0, hurtAt: -99, heardUntil: -1, fleeUntil: -1, braveUntil: -1, hx: 0, hy: 0,
         rounds: WEAPONS[spec.gun].mag, out: 0, dead: false, held: false, seesPlayer: false});
     }
     this.alive = this.crowd;
@@ -146,6 +150,9 @@ export class Match {
     const ring = this.ring = ringAt(this.time, this.crowd, this.final);
     if (ring.closes && ring.stage !== this.lastStage) { this.lastStage = ring.stage; this.events.push({what: 'closes', who: ring.stage}); }
     const plan = this.planned(), pace = this.alive < plan ? Math.max(0.05, 1 - 6 * (plan - this.alive) / plan) : Math.min(4, 1 + 6 * (this.alive - plan) / plan);
+    // Who stands in which block: nobody has to look at everybody.
+    const cells = this.cells = Array.from({length: BLOCKS * BLOCKS}, () => []);
+    for (const r of this.rivals) if (!r.dead) cells[blockAt(r.x) * BLOCKS + blockAt(r.y)].push(r);
     this.rivals.forEach((r, k) => {
       if (r.dead) return;
       if (this.outside(r.x, r.y) && this.hurt(k, ring.hurt * BEAT, RING)) return;
@@ -176,15 +183,17 @@ export class Match {
       best = who;
     };
     if (this.playerThere) look(PLAYER, this.skill.weight);
-    // Most of a large crowd are far away: they are left out at once, with the same result.
+    // Only those in the blocks around, with the same result. Nobody walks 2 m between two looks.
     const nearer = this.zombies ? Math.max(0.3, Math.min(1, this.tilt())) : 1;
-    for (const o of this.rivals) if (!o.dead && o !== r && !(r.zombie && o.zombie) && Math.abs(o.x - r.x) <= range && Math.abs(o.y - r.y) <= range) look(o.number, !r.zombie && o.zombie ? nearer : 1);
+    const far = range + 200, i1 = blockAt(r.x + far), j0 = blockAt(r.y - far), j1 = blockAt(r.y + far);
+    for (let i = blockAt(r.x - far); i <= i1; ++i) for (let j = j0; j <= j1; ++j)
+      for (const o of this.cells[i * BLOCKS + j]) if (!o.dead && o !== r && !(r.zombie && o.zombie) && Math.abs(o.x - r.x) <= range && Math.abs(o.y - r.y) <= range) look(o.number, !r.zombie && o.zombie ? nearer : 1);
     if (best === NOBODY && before === PLAYER && this.playerThere) Object.assign(r, {hx: this.player.x, hy: this.player.y, heardUntil: this.time + 6});
     r.target = best;
     if (best !== NOBODY && best !== before) r.nextShot = Math.max(r.nextShot, this.time + specOf(r).reaction * this.skill.reaction);
   }
-  /** Machines and zombies thin out side by side: while there are more zombies, the machines leave each other alone and strike home more often. */
-  tilt() { const share = (this.alive - this.zombies + 1) / (this.zombies + 1); return Math.max(0.1, Math.min(2, share * share)); }
+  /** The living and the zombies thin out side by side: while there are too many zombies, the others leave each other alone and strike home more often. */
+  tilt() { const all = zombiesFor(this.crowd), share = ((this.alive - this.zombies) * all / (this.crowd - all) + 1) / (this.zombies + 1); return Math.max(0.1, Math.min(2, share * share)); }
   fight(r, pace) {
     const s = specOf(r), w = WEAPONS[s.gun], o = this.placeOf(r.target), dx = o.x - r.x, dy = o.y - r.y, d = len(dx, dy);
     if (d > 1) { r.fx = dx * (1 / d); r.fy = dy * (1 / d); }
@@ -290,12 +299,17 @@ const X = cm => cm / 100 + CX, Y = cm => cm / 100, turn = (from, to, share) => f
 export class Royale {
   constructor(game, crowd, makeMachine) {
     const start = startFor(game.seed);
-    Object.assign(this, {game, near: [], choose: 0, burn: 0, said: {}, over: false});
+    Object.assign(this, {game, near: [], fallen: 0, choose: 0, burn: 0, said: {}, over: false});
     this.match = new Match(game.seed, crowd, game.level, start);
     this.start = [X(start[0]), Y(start[1])];
     this.bodies = this.match.rivals.map(r => {
       const m = makeMachine(X(r.x), Y(r.y), r.number, r.type, r.zombie);
-      return Object.assign(m, {rival: r.number, street: true, z: groundAt(X(r.x), Y(r.y)), stuck: 0, aside: 0});
+      Object.assign(m, {rival: r.number, street: true, z: groundAt(X(r.x), Y(r.y)), stuck: 0, aside: 0, who: r.who});
+      if (r.who < 0) return m;
+      // One of the people: the clothes tell who it is, but no two are quite the same.
+      const o = m.person = clothe(new Person(m.x, m.y), ROYALE.characters[r.who].look), shade = 0.75 + 0.5 * (r.number * 7 % 11) / 10;
+      o.shirt = o.shirt.map(v => v * shade);
+      return Object.assign(m, {woman: o.woman, size: o.tall, radius: 0.32, height: 1.8 * o.tall});
     });
     this.numbered = [...this.bodies];
     game.indoors.clear();
@@ -331,11 +345,11 @@ export class Royale {
     M.update(dt);
     for (const m of this.bodies) if (!m.dead) this.move(m, M.rivals[m.rival], dt);
     for (const e of M.events.splice(0)) this.happened(e);
-    this.bodies = this.bodies.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); this.numbered[m.rival] = null; return false; });
+    if (this.fallen) this.bodies = this.bodies.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); this.numbered[m.rival] = null; --this.fallen; return false; });
     if (this.over) return;
     if (!p.dead && this.outside() && (this.burn += dt) >= 0.5) {
       const r = this.ring;
-      g.hurtPlayer(M.ring.hurt * this.burn, {x: 2 * p.x - r.x, y: 2 * p.y - r.y});
+      g.hurtPlayer(M.ring.hurt * this.burn, {x: 2 * p.x - r.x, y: 2 * p.y - r.y, burns: true});
       this.burn = 0;
       if (g.real - (this.warned ?? -9) > 4) { this.warned = g.real; g.say('OUTSIDE THE RING - RUN', 2, 'bad'); }
     }
@@ -347,7 +361,9 @@ export class Royale {
     m.speed = 0;
     m.health = r.health;
     m.hunting = r.target === PLAYER;
-    if (m.hunting && !was) g.tell('alert', {x: m.x, y: m.y, zombie: m.zombie});
+    if (m.hunting && !was) g.tell('alert', g.voiced(m));
+    // Far away nobody sees more than a place.
+    if (!r.held && !m.hunting && Math.abs(m.x - p.x) + Math.abs(m.y - p.y) > 220) { m.x = X(r.x); m.y = Y(r.y); return; }
     const o = r.target >= 0 ? this.body(r.target) : m.hunting ? p : null, d = o ? Math.hypot(o.x - m.x, o.y - m.y) : 0;
     m.aiming = !!o && !m.blade && d < m.spec.range;
     m.reach = m.zombie && !!o && d < 10;
@@ -379,29 +395,35 @@ export class Royale {
         if (!m || p.dead) return;
         m.mag = 99;
         g.attack(m, Math.hypot(p.x - m.x, p.y - m.y));
+        if (p.dead && m.who >= 0) g.cry(m, 'Won');
         break;
       case 'shot': {
         const o = this.body(e.whom), far = m && Math.hypot(m.x - p.x, m.y - p.y);
         if (!m || !o || far > 160) return;
         m.shotAt = g.time;
+        if (far < VOICES.ears) { if (e.hit) g.cry(o, 'Hurt', 0.5 * VOICES.hurt); else if (!m.blade) g.cry(m, 'Fire', 0.5 * VOICES.fire); }
         if (m.blade) { if (far < 40) g.tell('slash', {x: m.x, y: m.y, zombie: m.zombie}); if (e.hit) o.hitAt = g.time; return; }
         const a = Math.atan2(o.y - m.y, o.x - m.x), from = [m.x + Math.cos(a) * 0.6, m.y + Math.sin(a) * 0.6, 1.35 * m.size + m.z], off = () => e.hit ? 0 : (Math.random() - 0.5) * 2.4;
         g.tell('shot', {weapon: m.spec.gun, x: from[0], y: from[1], z: from[2]});
-        if (far < 110) { const to = [o.x + off(), o.y + off(), 1.2 + o.z + off() / 2]; g.tell('tracer', {from, to}); if (e.hit) { o.hitAt = g.time; g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-Math.cos(a), -Math.sin(a), 0.2], machine: true}); } }
+        if (far < 110) { const to = [o.x + off(), o.y + off(), 1.2 + o.z + off() / 2]; g.tell('tracer', {from, to}); if (e.hit) { o.hitAt = g.time; g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-Math.cos(a), -Math.sin(a), 0.2], machine: true, coat: o.zombie || o.who >= 0}); } }
         break;
       }
       case 'down': {
         if (!m) return;
+        ++this.fallen;
         Object.assign(m, {dead: true, deadAt: g.time, aiming: false, hunting: false, speed: 0});
-        g.tell('down', {x: m.x, y: m.y, size: m.size, zombie: m.zombie});
+        // Whoever has won a fight near the player may say so.
+        const by = e.whom >= 0 && this.body(e.whom);
+        if (by && by.who >= 0 && Math.random() < 0.4) g.cry(by, 'Won');
+        g.tell('down', {...g.voiced(m), size: m.size});
         const loot = m.zombie ? zombieLoot(m.number, m.type) : LOOT[m.type];
         if (loot.amount) g.things.push({...loot, x: m.x, y: m.y, z: m.z, until: g.time + 90});
         g.clothes.maybe(m.x, m.y, m.z);
-        if (e.whom === PLAYER) g.say(`${this.match.playerOut} SWITCHED OFF - ${this.alive} LEFT`, 1.6, 'good');
+        if (e.whom === PLAYER) g.say(`${this.match.playerOut} ${this.match.crowd > 500 ? 'OUT' : 'SWITCHED OFF'} - ${this.alive} LEFT`, 1.6, 'good');
         break;
       }
       // Who is out hears nothing more about the match.
-      case 'closes': if (this.over) break; g.say('THE RING IS CLOSING', 3); g.tell('unlocked'); if (e.who < 3) this.say('ring'); break;
+      case 'closes': if (this.over) break; g.say('THE RING IS CLOSING', 3); g.tell('ringCloses'); if (e.who < 3) this.say('ring'); break;
       case 'ten': if (this.over) break; g.say('TEN RIVALS LEFT', 2.5); this.say('ten'); break;
       case 'last': if (this.over) break; g.say('ONE LEFT', 2.5); this.say('last'); break;
       case 'won': if (!this.over) { this.say('won'); this.end(); } break;

@@ -28,11 +28,66 @@ RAW, OUT, WEB = (os.path.join(ROOT, *p) for p in (('Sounds', 'raw'), ('Sounds',)
 # Name: (seconds to order, seconds to keep, peak, loop, description). Peaks are those of the synthesised sounds.
 EFFECTS = {
     'Z_Moan1': (3.0, 2.4, .7, False, 'One long low tired groan of a sleepwalking man, breathy, close, no words, no music'),
-    'Z_Moan2': (3.0, 2.4, .7, False, 'One slow raspy moan of a woman half asleep, hollow and sad, close, no words, no music'),
+    'ZW_Moan1': (3.0, 2.4, .7, False, 'One slow raspy moan of a woman half asleep, hollow and sad, close, no words, no music'),
+    'Z_Moan2': (3.0, 2.4, .7, False, 'One hoarse gurgling groan of a big man who sleeps on his feet, slow, close, no words, no music'),
+    'Z_Moan5': (2.5, 2.2, .7, False, 'One thin dry wheeze of a zombie that ends in a creaking groan, male, close, no words, no music'),
+    'ZW_Moan2': (3.0, 2.4, .7, False, 'One long trembling breathy groan of an old woman, eerie, close, no words, no music'),
+    'ZW_Moan3': (2.5, 2.0, .7, False, 'Female zombie breathing: one rattling breath in and a soft low whimper out, close, no music'),
+    'ZW_Moan4': (3.0, 2.4, .7, False, 'One hollow moan of a young woman, sliding slowly down in pitch, dazed, close, no words, no music'),
     'Z_Moan3': (2.5, 2.0, .7, False, 'Zombie breathing: one rattling breath in and a low growl out, close, no music'),
     'Z_Moan4': (3.0, 2.2, .7, False, 'One deep wavering groan of an old man, slow, falling in pitch, no words, no music'),
     'Z_Seen1': (1.5, 1.3, .8, False, 'Zombie notices somebody: one sudden hoarse rising snarl, starts at once, no music'),
-    'Z_Seen2': (1.5, 1.3, .8, False, 'One sharp hungry growl of a zombie woman, rising, starts at once, no music'),
+    'ZW_Seen1': (1.5, 1.3, .8, False, 'One sharp hungry growl of a zombie woman, rising, starts at once, no music'),
+    'Z_Seen2': (1.5, 1.3, .8, False, 'One guttural barking growl of a big male zombie, short, starts at once, no music'),
+    'Z_Seen4': (1.5, 1.3, .8, False, 'One raspy rising shriek of a male zombie, hoarse, starts at once, no music'),
+    'Z_Seen5': (1.5, 1.4, .8, False, 'One deep gargling snarl of a zombie that wakes up, starts at once, no music'),
+    'ZW_Seen2': (1.5, 1.3, .8, False, 'One piercing hoarse shriek of a female zombie, short, starts at once, no music'),
+    'ZW_Seen3': (1.5, 1.3, .8, False, 'One hissing breath of a zombie woman that turns into a snarl, starts at once, no music'),
+    'ZW_Seen4': (1.5, 1.3, .8, False, 'One throaty growl of an old woman zombie, trembling and angry, starts at once, no music'),
+    'ZW_Seen5': (1.5, 1.4, .8, False, 'One rising wail of a zombie woman that breaks at the end, starts at once, no music'),
+    'Z_Grab1': (1.0, .9, .8, False, 'One short violent grunt of a male zombie that lunges, starts at once, no music'),
+    'Z_Grab2': (1.0, .9, .8, False, 'One short wet snarl of a male zombie that grabs somebody, starts at once, no music'),
+    'Z_Grab3': (1.0, .9, .8, False, 'One hoarse gasp and growl of a zombie that reaches out, male, starts at once, no music'),
+    'ZW_Grab1': (1.0, .9, .8, False, 'One short violent grunt of a female zombie that lunges, starts at once, no music'),
+    'ZW_Grab2': (1.0, .9, .8, False, 'One short sharp snarl of a female zombie that grabs somebody, starts at once, no music'),
+    'ZW_Grab3': (1.0, .9, .8, False, 'One hoarse shriek of a zombie woman that reaches out, very short, starts at once, no music'),
+    'Z_Hurt1': (1.0, .8, .75, False, 'One dull surprised groan of a male zombie that is pushed back, short, starts at once, no music'),
+    'Z_Hurt2': (1.0, .8, .75, False, 'One short low grunt of a zombie that stumbles, male, starts at once, no music'),
+    'Z_Hurt3': (1.0, .8, .75, False, 'One short hoarse cough and growl of a male zombie, starts at once, no music'),
+    'ZW_Hurt1': (1.0, .8, .75, False, 'One dull surprised groan of a female zombie that is pushed back, short, starts at once, no music'),
+    'ZW_Hurt2': (1.0, .8, .75, False, 'One short raspy yelp of a zombie woman, starts at once, no music'),
+    'ZW_Hurt3': (1.0, .8, .75, False, 'One short hoarse hiss of a zombie woman that stumbles, starts at once, no music'),
+    'Z_Down3': (2.0, 1.6, .7, False, 'One long rattling breath out of a big man who finally falls asleep, soft fall of a body, no music'),
+    'Z_Down4': (2.0, 1.6, .7, False, 'A male zombie groans, his voice sinks lower and lower and stops, no music'),
+    'ZW_Down1': (2.0, 1.6, .7, False, 'A zombie woman sinks down with one long relieved sigh and falls asleep, soft fall of a body on concrete, no music'),
+    'ZW_Down2': (2.0, 1.6, .7, False, 'One fading moan of a woman that ends in a peaceful breath out, no music'),
+    'ZW_Down3': (2.0, 1.6, .7, False, 'An old woman yawns hoarsely and falls asleep, soft rustle of a coat on the ground, no music'),
+    'ZW_Down4': (2.0, 1.6, .7, False, 'One trembling breath out of a woman, slower and slower, then silence, no music'),
+    'S_HitBot': (.8, .45, .7, False, 'One bullet hits the metal armour of a robot: hard bright clang with a short ricochet, starts at once'),
+    'S_HitWall': (.8, .4, .6, False, 'One bullet hits a concrete wall: dry crack and a few falling crumbs, starts at once'),
+    'S_HitCoat': (.7, .35, .65, False, 'One dull thump of a heavy blow on a thick winter coat, no voice, starts at once'),
+    'S_Thud': (.7, .4, .7, False, 'One heavy dull body blow, padded, low thud with a short breathless cloth sound, no voice, starts at once'),
+    'S_Empty': (.6, .2, .6, False, 'Dry fire: one single metallic click of an empty pistol, close, starts at once'),
+    'S_Select': (.8, .45, .5, False, 'Changing the weapon: quick cloth rustle and one firm metal click, close, starts at once'),
+    'S_Alarm': (1.4, 1.2, .5, False, 'Two short urgent electronic warning beeps, then one more, clean police dispatch alert tone, no voices'),
+    'S_Cuffs': (1.2, 1.0, .65, False, 'Handcuffs close: two quick ratcheting metal clicks right after each other, close, starts at once'),
+    'S_Slide': (1.4, 1.2, .45, False, 'An automatic glass sliding door of a shop opens: soft motor whirr, air and a gentle stop, close, starts at once'),
+    'S_Cloth': (1.0, .8, .5, False, 'Somebody quickly puts on a jacket: fabric rustle and one short zipper, close, starts at once'),
+    'S_RingWarn': (2.4, 2.2, .65, False, 'A deep ship-like horn with an electric shimmer, one long low warning blast that echoes over a city, no music'),
+    'S_RingBurn': (4.0, 0, .55, True, 'Steady crackling electric field, buzzing energy close to the ear, even level, seamless, no music'),
+    'S_Heart': (4.0, 0, .75, True, 'Slow heavy heartbeat of a tired person, dull and close, even beats, nothing else, seamless'),
+    'S_Lose': (2.5, 2.3, .65, False, 'Short sad falling phrase of a cello and a low clock bell that winds down, game defeat'),
+    'S_Champion': (4.0, 3.6, .75, False, 'Big triumphant fanfare of brass, timpani and bright clock tower bells, last one standing, game victory'),
+    'S_Freeze': (2.6, 2.4, .8, False, 'A clock bomb goes off: a deep soft boom, all sound is sucked away, reversed bells and a frozen shimmer'),
+    'S_Grass': (.7, .22, .4, False, 'One single footstep on short grass, soft and dry, close, then silence'),
+    'S_Wood': (.7, .2, .45, False, 'One single footstep of a rubber sole on an old wooden floor indoors, dull knock, close, then silence'),
+    'A_Hospital': (20.0, 0, .35, True, 'Inside a quiet hospital ward: a slow soft heart monitor beep, quiet ventilation, a trolley far away, no voices, no music'),
+    'A_Station': (20.0, 0, .35, True, 'Inside a small police station: a police radio murmurs far away without clear words, a typewriter-like keyboard, a phone rings once softly, no music'),
+    'A_Office': (20.0, 0, .3, True, 'Inside a quiet office lobby: soft air conditioning, distant keyboard typing, an elevator chime now and then, no voices, no music'),
+    'A_Still': (20.0, 0, .4, True, 'A dead city in which all clocks have stopped: cold wind between high houses, a loose metal sign creaks, papers rustle, no voices, no traffic, no music'),
+    'A_Hedge': (20.0, 0, .4, True, 'Inside a high hedge maze in a park: leaves in a light wind, a few distant birds, soft insects, no voices, no footsteps, no music'),
+    'A_Steel': (20.0, 0, .4, True, 'Inside a maze of steel walls: low electric hum of transformers, now and then a distant metallic groan and a drop of water, no voices, no music'),
+    'A_Deep': (20.0, 0, .4, True, 'Inside a maze of black volcanic glass deep below the ground: very low rumble, a slow glassy resonance, faint whispering air, no voices, no music'),
     'Z_Seen3': (1.5, 1.3, .8, False, 'One short throaty roar of a zombie, aggressive, starts at once, no music'),
     'Z_Down1': (2.0, 1.6, .7, False, 'A zombie sinks down with one long relieved sigh and falls asleep, soft fall of a body on concrete, no music'),
     'Z_Down2': (2.0, 1.6, .7, False, 'One fading groan that ends in a peaceful breath out, soft fall of a body, no music'),
@@ -75,7 +130,7 @@ EFFECTS = {
     'A_City': (20.0, 0, .5, True, 'Calm city ambience by day: distant traffic, light wind, a few birds, no voices, no horns, no music'),
 }
 # More takes of what is heard most often: S_Step2, S_Step3... The game chooses one and never the same twice in a row.
-TAKES = {'S_Step': 4, 'S_Pistol': 3, 'S_SMG': 3, 'S_Shotgun': 3, 'S_Rifle': 3, 'S_Horn': 2}
+TAKES = {'S_Step': 4, 'S_Pistol': 3, 'S_SMG': 3, 'S_Shotgun': 3, 'S_Rifle': 3, 'S_Horn': 2, 'S_HitBot': 3, 'S_HitWall': 3, 'S_HitCoat': 2, 'S_Thud': 2, 'S_Grass': 3, 'S_Wood': 3}
 EFFECTS.update({f'{name}{k}': EFFECTS[name] for name, count in TAKES.items() for k in range(2, count + 1)})
 for k in (2, 3):
     EFFECTS[f'S_SMG{k}'] = (.8, .4, .89, False, 'Single gunshot of a small calibre gun, close and loud, sharp punchy crack with a very short tail, one shot only, starts at once')
@@ -99,7 +154,23 @@ MUSIC = {
     'M_Royale': (90000, .68, 'Instrumental music for a last-one-standing match in a big modern city. 104 bpm, D minor. Low pulsing synth bass, tense '
                  'marching snare and taiko drums played softly, a ticking clock, cold brass swells, short plucked strings. Watchful and dangerous, no '
                  'melody on top. Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Final': (90000, .72, 'Instrumental music for the last ten people of a last-one-standing match in a big modern city. 104 bpm, D minor. Driving taiko drums, a fast '
+                'ticking clock, growling synth bass in eighth notes, rising string stabs, distant siren-like brass. Merciless and close, no melody on top. Even '
+                'level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Wanted': (90000, .7, 'Instrumental music for a police chase through a sunny modern city. 126 bpm, E minor. Funky driving bass guitar, tight breakbeat drums, wah-wah '
+                 'guitar, short brass hits, a cowbell that ticks like a clock. Cheeky, fast and dangerous like a heist film of the seventies, no melody on top. Even '
+                 'level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Horde': (90000, .7, 'Instrumental music for being hunted by a crowd of sleepwalking zombies in a dead city. 100 bpm, A minor. Heavy slow dragging drums, a detuned music '
+                'box that repeats three notes, scraping low cellos, a distorted sub bass, breathing-like noise swells. Dreadful and pushing, no jump scares, no melody '
+                'on top. Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Title': (90000, .6, 'Instrumental main theme of a video game about a torch that slows down time and a heist in a maze. 84 bpm, A minor. A ticking pocket watch, warm felt '
+                'piano with a simple memorable tune, soft strings, a low synth pad and a small golden bell. Mysterious, elegant and hopeful. Even level from the '
+                'first to the last bar, no intro, no ending, made to loop.'),
     # Inside the houses, by what they are, and the musician in the street.
+    'M_Hospital': (60000, .42, 'Instrumental background music of a calm hospital. 66 bpm. Soft felt piano, warm slow pads and a gentle harp. Comforting, clean and quiet. Even '
+                   'level from the first to the last bar, no intro, no ending, made to loop.'),
+    'M_Station': (60000, .46, 'Instrumental music from the small radio of a police station at night. 88 bpm. Smoky detective jazz: walking double bass, brushed drums, muted '
+                  'trumpet far away, a little vibraphone. Dry and a bit ironic. Even level from the first to the last bar, no intro, no ending, made to loop.'),
     'M_Cafe': (60000, .5, 'Instrumental background music of a cosy coffee shop. 84 bpm. Small jazz trio: warm upright piano, double bass and brushed drums, '
                'a little vinyl warmth. Friendly and unhurried. Even level from the first to the last bar, no intro, no ending, made to loop.'),
     'M_Shop': (60000, .5, 'Instrumental background music of a bright fashion shop. 108 bpm. Light nu-disco: clean funky guitar, round bass, soft electric piano, '
@@ -220,6 +291,79 @@ SPEECH.update({name: (voice, PERSON, text) for name, voice, text in (
     ('E_Hat3', ERIC, '[uneasy] Sunglasses. You could not see the eyes.'),
     ('E_Extra1', ALICE, '[whispering] There was a backpack, and it was humming.'), ('E_Extra2', ALICE, '[thoughtful] It had a scarf around the neck, very neat.'),
     ('E_WrongW', LAURA, '[offended] Me? A machine? I have a dentist!'), ('E_WrongM', CHRIS, '[offended] Excuse me? I am as human as you are.'))})
+# Every kind of machine has a voice and a speaker of its own. The ones with pistols speak like the player (B_, BM_), the others learned to speak from
+# somebody else: with a shotgun (BS_) deep and slow, with a rifle (BR_) cool and exact, with a blade (BK_) quick and giddy, the vault guard (BG_) like a cellar.
+HEAVY = ('asetrate=44100*0.76,aresample=44100,atempo=1.2,highpass=f=80,lowpass=f=4300,tremolo=f=34:d=0.25,aecho=0.8:0.7:19|37:0.45|0.3,'
+         'acompressor=threshold=-20dB:ratio=4')
+SHARP = ('asetrate=44100*0.96,aresample=44100,atempo=1.06,highpass=f=320,lowpass=f=6400,flanger=delay=2:depth=1.5:regen=45:speed=0.4,'
+         'aecho=0.8:0.6:9|15:0.4|0.25,acompressor=threshold=-20dB:ratio=4')
+QUICK = ('asetrate=44100*1.16,aresample=44100,atempo=1.0,highpass=f=280,lowpass=f=6800,acrusher=bits=7:mix=0.35:mode=log:aa=1,'
+         'aecho=0.8:0.6:7|13:0.4|0.25,acompressor=threshold=-20dB:ratio=4')
+GIANT = ('asetrate=44100*0.66,aresample=44100,atempo=1.32,highpass=f=55,lowpass=f=3900,tremolo=f=21:d=0.3,aecho=0.8:0.75:31|53:0.5|0.35,'
+         'acompressor=threshold=-20dB:ratio=4')
+# Moment: seen the player, lost, switched off, hit, shooting, on patrol, another machine fell. The number of lines is that of TTCallLogic.h.
+BOTS = {
+    'B': (EMBER, MACHINE, '[flat, cold]', dict(
+        Hurt=('Armour damaged.', 'Impact registered.', 'Minor damage. Continuing.'), Fire=('Opening fire.', 'Do not run.', 'Aim corrected.'),
+        Idle=('Sector clear.', 'Patrol on schedule.', 'The coin is safe.'), Kin=('Unit lost. Adapting.', 'One of us is down.'))),
+    'BS': (BRIAN, HEAVY, '[deep, slow, menacing]', dict(
+        Seen=('There you are.', 'Wrong turn, thief.', 'Come closer.', 'Found something small.'), Lost=('Hiding. How cute.', 'I can wait.'),
+        Down=('Heavy unit... down.', 'So... slow...'), Hurt=('That tickles.', 'Is that all?', 'Dent detected.'), Fire=('Step back!', 'Hold still.', 'Boom.'),
+        Idle=('My turn to guard.', 'Nobody passes me.', 'These halls are mine.'), Kin=('You will pay for that one.', 'Broken. I will fix it later.'))),
+    'BR': (ALICE, SHARP, '[cool, precise, quiet]', dict(
+        Seen=('Contact. Distance measured.', 'I have a clear line.', 'Target marked.', 'Visual confirmed.'), Lost=('Line of sight broken.', 'Recalculating position.'),
+        Down=('Optics... failing.', 'Signal... lost.'), Hurt=('Calibration off.', 'I am hit.', 'Shifting position.'), Fire=('Taking the shot.', 'Wind, zero. Firing.', 'Correcting two degrees.'),
+        Idle=('Corridor empty.', 'I hear a clock.', 'Watching the long line.'), Kin=('We are one less.', 'Partner offline. I take over.'))),
+    'BK': (HARRY, QUICK, '[giddy, fast, excited]', dict(
+        Seen=('Run! Run, run, run!', 'I am faster than you!', 'Got you, got you!', 'Oh, a new one!'), Lost=('Where, where, where?', 'Come out and play!'),
+        Down=('No fair...', 'Too fast... too...'), Hurt=('Ow! Rude!', 'Missed the good part!', 'Again, again!'), Fire=('Slice!', 'Catch me!', 'Tick, tock, chop!'),
+        Idle=('Bored, bored, bored.', 'Left, right, left, right.', 'Anybody here?'), Kin=('He was slow anyway!', 'My turn now!'))),
+    'BG': (CALLUM, GIANT, '[very deep, slow, commanding]', dict(
+        Seen=('You stand in front of my vault.', 'No one leaves with the coin.', 'I am the last door.', 'Your time ends here.'), Lost=('I guard. You wait.', 'You will come back.'),
+        Down=('The vault... is open.', 'My watch... is over.'), Hurt=('I do not feel that.', 'Stronger ones have tried.', 'Scratches.'), Fire=('Kneel.', 'Burn.', 'Every second costs you.'),
+        Idle=('One coin. One guard.', 'I count the seconds.', 'Silence in my hall.'), Kin=('Then I do it alone.', 'They were only the first.'))),
+}
+SPEECH.update({f'{who}_{moment}{k}': (voice, sound, f'{how} {text}') for who, (voice, sound, how, moments) in BOTS.items() for moment, texts in moments.items() for k, text in enumerate(texts, 1)})
+# Zombies are people whose time has stopped. Some still talk in their sleep, everybody with another voice.
+def asleep(speed): return f'asetrate=44100*{speed},aresample=44100,highpass=f=70,lowpass=f=5600,aecho=0.8:0.5:43|71:0.22|0.14,acompressor=threshold=-22dB:ratio=3'
+SLEEP = '[groaning, half asleep, hoarse, very slow]'
+SPEECH.update({name: (voice, asleep(speed), text) for name, voice, speed, text in (
+    ('Z_Moan6', GEORGE, .84, '[long tired groan] Uuuhhhh...'), ('Z_Moan7', ROGER, .8, '[raspy moan, exhausted] Hhhaaaahh...'), ('Z_Moan8', SEAN, .86, '[low growling groan] Rrruuuhh...'),
+    ('ZW_Moan5', LILY, .84, '[long tired moan] Ooohhhh...'), ('ZW_Moan6', JESSICA, .8, '[whimpering, dazed] Mmmhhh... hhaah...'), ('ZW_Moan7', LAUREN, .86, '[raspy groan] Aaahhhh...'),
+    ('ZW_Moan8', MATILDA, .78, '[elderly woman, breathy moan] Uuhhh... hhhh...'),
+    ('Z_Say1', GEORGE, .86, SLEEP + ' What... time... is it?'), ('Z_Say2', ERIC, .84, SLEEP + ' Late... so late...'), ('Z_Say3', BRIAN, .9, SLEEP + ' Cold... so cold...'),
+    ('Z_Say4', LIAM, .82, SLEEP + ' The clock... it stopped.'), ('Z_Say5', CALLUM, .88, SLEEP + ' Give me... the light.'), ('Z_Say6', CHRIS, .84, SLEEP + ' Wait... for me...'),
+    ('Z_Say7', DANIEL, .86, SLEEP + ' I had... a meeting...'), ('Z_Say8', HARRY, .82, SLEEP + ' Stay... with us...'),
+    ('ZW_Say1', LILY, .86, SLEEP + ' Is it... morning?'), ('ZW_Say2', JESSICA, .84, SLEEP + ' So... tired...'), ('ZW_Say3', ALICE, .88, SLEEP + ' That light... so warm...'),
+    ('ZW_Say4', LAURA, .82, SLEEP + ' Where... is everyone?'), ('ZW_Say5', LAUREN, .86, SLEEP + " Don't... go..."), ('ZW_Say6', MATILDA, .82, SLEEP + ' One more... minute...'),
+    ('ZW_Say7', BELLA, .84, SLEEP + " I can't... wake up..."), ('ZW_Say8', RIVER, .86, SLEEP + ' Time... give me time...'))})
+# The player is hit, goes down, or is out of breath; the police lose somebody, make an arrest, or shoot.
+SPEECH.update({f'{who}_{moment}{k}': (voice, PERSON, text) for who, voice in (('H', EMBER), ('HM', MAN)) for moment, texts in dict(
+    Hurt=('[short pained grunt] Agh!', '[sharp gasp of pain] Ah!', '[grunts, hit] Ngh!', '[pained, through the teeth] Tss, ow!'),
+    Down=('[pained, falling, breathless] Oh no...', '[weak, fading] Not... yet...'),
+    Breath=('[panting, out of breath] Hah... hah... hah...', '[catching breath] Phew... okay...')).items() for k, text in enumerate(texts, 1)})
+SPEECH.update({name: (voice, PERSON, text) for name, voice, text in (
+    ('P_Lost1', ADAM, '[into the radio, out of breath] We lost them.'), ('P_Lost2', MATILDA, '[into the radio] No visual. Search the block.'),
+    ('P_Lost3', ADAM, '[annoyed] Where did they go?'), ('P_Lost4', MATILDA, '[calm, into the radio] Suspect is gone. Stand down.'),
+    ('P_Got1', ADAM, "[firm] That's it. You're coming with us."), ('P_Got2', MATILDA, '[firm] You have the right to remain silent.'), ('P_Got3', ADAM, '[into the radio, satisfied] Suspect in custody.'),
+    ('P_Fire1', MATILDA, '[shouting] Shots fired! Shots fired!'), ('P_Fire2', ADAM, '[shouting] Cover me!'), ('P_Fire3', MATILDA, '[shouting] Return fire!'))})
+# The people among the 1500 of a battle royale (TTRoyaleLogic.h, Characters): twelve characters, each with a voice of their own.
+PEOPLE = (
+    (LIAM, '[young, nervous]', ('Whoa, somebody is here!', 'Please be a bad shot.'), ('Ow! Not fair!', 'Okay, okay, that hurt!'), ('I almost had it...', 'Mom will laugh at me.'), 'Did I hit something?', 'Wait, I won that?'),
+    (JESSICA, '[sporty, cocky]', ('Try to keep up!', 'You look slow.'), ('Hey! I need that leg!', 'Lucky hit.'), ('Fine. Good race.', 'Next time I run faster.'), 'Too slow!', 'And another lap.'),
+    (LAUREN, '[dry, practical]', ('Found a loose screw.', 'Hold still, this will not take long.'), ('That goes on the bill.', 'Watch the tools!'), ('Shift is over.', 'Send me the invoice.'), 'Fixing a problem.', 'Done. Next job.'),
+    (SEAN, '[calm, gruff]', ('I saw you a minute ago.', 'Easy now. No sudden moves.'), ('Good shot, that.', 'Just a scratch.'), ('Well hunted.', 'Back to the cabin, then.'), 'Breathe out, and...', 'Clean.'),
+    (ROGER, '[cheerful, confused]', ('Excuse me, is this the tour?', 'Oh! Are you with the group?'), ('That was not in the brochure!', 'Ouch, my camera!'), ('Best holiday ever, honestly.', 'I want a refund.'), 'Say cheese!', 'What a souvenir!'),
+    (GEORGE, '[old, polite, dignified]', ('Ah, good afternoon. On guard.', 'Do forgive me, young friend.'), ('How very rude.', 'My good coat!'), ('Splendid game. Splendid.', 'Time for tea, I suppose.'), 'With all due respect!', 'Elementary.'),
+    (MATILDA, '[elderly woman, sweet, sly]', ('Hello, dear. Bad luck.', 'Come to grandma.'), ('Mind your manners!', 'I have knitted worse.'), ('My knees gave up first.', 'Well played, dear.'), 'This is for your own good!', 'Somebody should call your mother.'),
+    (RIVER, '[hurried, quick]', ('Special delivery!', 'You are on my route!'), ('Fragile! It says fragile!', 'No time for this!'), ('Return to sender...', 'Late again...'), 'Sign here!', 'Delivered.'),
+    (DANIEL, '[arrogant, smooth]', ('I will buy you out.', 'You are a bad investment.'), ('Do you know what this suit costs?', 'My lawyers will hear of this.'), ('The market... crashed.', 'I demand a recount.'), 'Hostile takeover!', 'Profit.'),
+    (LAURA, '[excited, like a live stream]', ('Chat, we have a visitor!', 'Oh, this is going to be a great clip!'), ('Did you see that, chat?', 'Clip that! Ow!'), ('Good game, everyone. Like and share.', 'And we are offline...'), 'Watch this one!', 'New high score!'),
+    (CHRIS, '[warm, loud, like a cook]', ('Order up!', 'Somebody is hungry for trouble!'), ('Hot, hot, hot!', 'Not the apron!'), ('Kitchen is closed.', 'I left the oven on...'), 'Extra spicy!', 'Well done. Very well done.'),
+    (LILY, '[caring, calm]', ('This will only sting a little.', 'You should lie down.'), ('I know how to treat that.', 'Bandage. I need a bandage.'), ('Doctor... I need a break.', 'See you at the ward.'), 'Take two of these!', 'Rest now.'),
+)
+SPEECH.update({f'R{who}_{moment}{k}': (voice, PERSON, f'{how} {text}') for who, (voice, how, seen, hurt, down, fire, won) in enumerate(PEOPLE)
+               for moment, texts in (('Seen', seen), ('Hurt', hurt), ('Down', down), ('Fire', (fire,)), ('Won', (won,))) for k, text in enumerate(texts, 1)})
 SPEECH['B_Found'] = (EMBER, MACHINE, '[flat, cold] Disguise rejected. Engage.')
 SPEECH.update({f'{group}{k}': (voice, PERSON, text) for group, (voice, *texts) in FOLK.items() for k, text in enumerate(texts, 1)})
 # The machines have the voice of the player: with a man as the player it is the voice of a man (BM_).
@@ -348,7 +492,7 @@ def cut(name):
     """Starts at the first sound, keeps the useful length, joins the ends of loops and sets the level."""
     music, speech = name in MUSIC, name in SPEECH
     rate, channels = (44100, 2) if music else (32000, 1)
-    _, keep, peak, loop, _ = (0, 0, MUSIC[name][1], True, '') if music else (0, 14 if name.startswith('E_') else 4, .8, False, '') if speech else EFFECTS[name]
+    _, keep, peak, loop, _ = (0, 0, MUSIC[name][1], True, '') if music else (0, 14 if name.startswith('E_') else 6 if '_Say' in name else 4, .8, False, '') if speech else EFFECTS[name]
     data = subprocess.run(['ffmpeg', '-v', 'error', '-i', raw(name), *(['-af', SPEECH[name][1]] if speech else []), '-f', 'f32le', '-ar', str(rate), '-ac', str(channels), '-'], check=True, capture_output=True).stdout
     x = array.array('f', data)
     top = max(map(abs, x))

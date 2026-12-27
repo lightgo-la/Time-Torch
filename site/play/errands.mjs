@@ -350,7 +350,7 @@ export class Errands {
       this.song = this.board.which === SCORE ? 4 : 0;
       if (this.song) { this.whole = true; this.songUntil = g.real + 25; }
     } else if (event === 'lost') {
-      if (!p.dead && g.respawn <= 0) { g.say(`${job.name}: TOO LATE`, 3, 'bad'); says('No'); }
+      if (!p.dead && g.respawn <= 0) { g.say(`${job.name}: TOO LATE`, 3, 'bad'); g.tell('errandLost', {froze: job.name === 'CLOCK BOMBS'}); says('No'); }
       this.song = 0;
     }
     if (this.fight) { this.fight = false; g.heist.stop(); }

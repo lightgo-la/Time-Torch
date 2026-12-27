@@ -47,7 +47,7 @@ const isExplorer = () => state.audience !== 'oldEnough' || state.explorer;
 const isZombies = () => state.game === 'zombies' && !isExplorer(), isRoyale = () => state.game === 'royale' && !isExplorer();
 /** Each game mode has its own best results, the battle royale also each number of rivals. */
 const bests = (zombies = isZombies(), royale = isRoyale() && state.rivals) => royale ? state.bestRoyale[royale] ||= {} : zombies ? state.bestZombies : state.best;
-const apply = () => { sound.setVolume(state.volume); sound.setMusic(state.music); document.documentElement.style.setProperty('--text', state.text); };
+const apply = () => { sound.setVolume(state.volume); sound.setMusic(state.music); if (mode === 'menu') sound.title(true); document.documentElement.style.setProperty('--text', state.text); };
 
 let renderer, game, mode = 'menu', dead = false, pausedAt = 0;
 
@@ -88,6 +88,7 @@ const below = i => { const b = $('below'); if (b) b.innerHTML = i && i.more ? i.
 function use(k, by) {
   sound.start();
   sound.click();
+  if (mode === 'menu') sound.title(true); // browsers allow it only after a click
   if (items[k]) items[k].act(by);
 }
 /** An item that changes something: the page is built again with the new value, and the item stays chosen, also when others came or went above it. */
@@ -319,6 +320,7 @@ function title(at = 0) {
   if (!state.chosen) { hero(() => title()); return; }
   mode = 'menu';
   hud.hidden = true;
+  sound.title(true);
   const run = state.run, best = bests()[state.level], again = k => title(typeof k === 'number' ? k : 0), city = run && run.place === 'gate' ? 'gate' : 'city';
   show('TIME TORCH', `<p class="sub">Burn a little time. Bring the coin home.</p>
     <p class="gold">The torch is carried by ${safe(state.name)}.</p>
@@ -541,6 +543,7 @@ function resume() {
   if (game.state === 'complete' && !game.royale && game.level !== state.level) { game.level = state.level; remember(); } // the next vault is the first of the new level
   mode = 'play';
   sound.stays = false;
+  sound.title(false);
   menu.hidden = true;
   hud.hidden = false;
   sound.start(true);
@@ -575,6 +578,8 @@ function start(run, place = 'city', part = -1) {
   radio.queue = [];
   radio.until = 0;
   sound.silence();
+  sound.title(false);
+  hunt = {piece: '', until: 0};
   // The clock of a new game begins at 0: nothing of the last one may wait for its time.
   messageUntil = resultUntil = hitUntil = hurtUntil = matchEnds = 0;
   $('result').classList.remove('show');
@@ -714,7 +719,7 @@ addEventListener('mousemove', e => {
 addEventListener('wheel', e => { if (mode === 'play') mouse.wheel = Math.sign(e.deltaY); }, {passive: true});
 addEventListener('contextmenu', e => { if (mode === 'play') e.preventDefault(); });
 addEventListener('blur', () => { clearInput(); if (mode === 'play' && !location.hash.includes('test')) pause(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && sound.stays) sound.pause(); else if (document.hidden) pause(); else if (sound.stays) sound.start(); });
+document.addEventListener('visibilitychange', () => { if (mode === 'menu') sound.title(!document.hidden); if (document.hidden && sound.stays) sound.pause(); else if (document.hidden) pause(); else if (sound.stays) sound.start(); });
 
 const fingers = new Map();
 canvas.addEventListener('touchstart', e => {
@@ -861,7 +866,7 @@ function readInput(dt) {
 const radio = {queue: [], until: 0};
 const VOICE_WAIT = 1.5; // seconds a line waits for its recording
 let messageUntil = 0, resultUntil = 0, hitUntil = 0, hurtUntil = 0, hurtFrom = 0;
-function say(lines, interrupt) { if (interrupt) { radio.queue = []; radio.until = game.real; sound.hush(); } lines = lines.map(l => personal(l, state.name, state.man)); for (const line of lines) sound.loadVoice(line[2]); radio.queue.push(...lines); }
+function say(lines, interrupt, wait = 0) { if (interrupt) { radio.queue = []; radio.until = game.real + wait; sound.hush(); } lines = lines.map(l => personal(l, state.name, state.man)); for (const line of lines) sound.loadVoice(line[2]); radio.queue.push(...lines); }
 const write = (id, text) => { const e = typeof id === 'string' ? $(id) : id; if (e.textContent !== text) e.textContent = text; };
 
 /** Taken from the ground: belongs to the player now and is worn at once. */
@@ -896,7 +901,7 @@ function handle(e) {
   sound.event(e, {x: game.cam.x, y: game.cam.y, yaw: look.yaw});
   switch (e.type) {
     case 'message': write('message', e.text); $('message').className = e.tone + (e.icon ? ' found' + (e.wide ? ' wide' : '') : ''); $('message').style = e.icon || ''; messageUntil = game.real + e.seconds; break;
-    case 'radio': say(e.lines, e.interrupt); break;
+    case 'radio': say(e.lines, e.interrupt, e.wait); break;
     case 'hit': hitUntil = game.real + (e.killed ? 0.3 : 0.12); $('hitMark').className = e.killed ? 'kill' : ''; break;
     case 'hurt': hurtUntil = game.real + 1; hurtFrom = e.from; if (navigator.vibrate && touch.used) navigator.vibrate(40); break;
     case 'turn': look.yaw = e.yaw; look.pitch = e.pitch; lookedAt = performance.now(); break;
@@ -1150,7 +1155,7 @@ function drawHud(dt) {
 
 // ---- the loop ----------------------------------------------------------------------------------
 
-let last = 0, heat = 0, manual = false;
+let last = 0, heat = 0, hunt = {piece: '', until: 0}, manual = false;
 const music = new Music();
 function tick(now) {
   if (dead) return;
@@ -1166,13 +1171,19 @@ function advance(passed) {
       game.talking = game.real < radio.until || radio.queue.length > 0;
       game.update(dt, readInput(dt));
       for (const e of game.events.splice(0)) handle(e);
-      const T = game.traffic, chased = game.everyMachine.some(m => m.hunting && !m.dead) || T.level > 0, few = game.royale && game.royale.alive <= 10, hunted = chased || game.state === 'escaping' || few, ear = {x: game.cam.x, y: game.cam.y, yaw: look.yaw};
+      const T = game.traffic, prey = game.everyMachine.some(m => m.hunting && !m.dead), chased = prey || T.level > 0, few = game.royale && game.royale.alive <= 10, hunted = chased || game.state === 'escaping' || few, ear = {x: game.cam.x, y: game.cam.y, yaw: look.yaw};
       let siren = null, least = 160;
       for (const c of T.cars) if (c.siren) { const d = Math.hypot(c.x - ear.x, c.y - ear.y); if (d < least) { least = d; siren = c; } }
       sound.streets(game.player.car, siren, game.zombies ? 0 : clamp((-game.player.x - 4) / 30, 0, 1), ear);
       heat += ((hunted ? 1 : game.inMaze() ? 0.12 : 0) - heat) * Math.min(1, dt * 1.5);
-      sound.update(heat, game.glow, game.gateLeft >= 0, music.update(dt, game.inMaze() || !!few, chased, game.state === 'escaping' || (few && game.royale.alive <= 3)), game.zombies,
-        game.royale ? 'M_Royale' : game.errands.song ? 'M_Song' + game.errands.song : game.folk.open && game.folk.inside ? FOLK.keepers[game.folk.inside.kind].music : '');
+      const inMaze = game.inMaze(), house = game.folk.open && game.folk.inside ? FOLK.keepers[game.folk.inside.kind] : null;
+      // A hunt in the city has a piece of its own; it goes on for some seconds after the last one gave up.
+      if (T.level > 0) hunt = {piece: 'M_Wanted', until: game.real + 3}; else if (game.zombies && chased) hunt = {piece: 'M_Horde', until: game.real + 6};
+      sound.update(heat, game.glow, game.gateLeft >= 0, music.update(dt, inMaze, !few && (inMaze || !game.zombies) && prey, game.state === 'escaping'), game.zombies,
+        few ? 'M_Final' : game.royale ? 'M_Royale' : game.errands.song ? 'M_Song' + game.errands.song : game.real < hunt.until ? hunt.piece : house ? house.music : '');
+      const p = game.player, city = game.zombies ? 0 : clamp((-p.x - 4) / 30, 0, 1), still = game.zombies ? clamp((-p.x - 4) / 30, 0, 1) : 0, room = house && house.air;
+      sound.air({A_City: city * (room ? 0.15 : 0.5), A_Still: still * 0.6, [['A_Hedge', 'A_Vault', 'A_Vault', 'A_Steel', 'A_Deep'][Math.floor(game.level / 5)]]: (1 - Math.max(city, still)) * 0.4, ...(room ? {[room]: 0.45} : {}),
+        S_RingBurn: game.royale && !p.dead && !game.royale.over && game.royale.outside() ? 0.5 : 0, S_Heart: !p.dead && p.health < 0.3 * p.maxHealth ? 0.6 : 0});
       const busker = game.folk.music;
       sound.busker(busker && !game.errands.song && Math.hypot(busker.x - ear.x, busker.y - ear.y) < 60 ? busker : null, ear, game.errands.whole ? 'M_Song4' : 'M_Busker');
       const bomb = game.errands.ticking;

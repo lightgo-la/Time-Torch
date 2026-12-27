@@ -243,9 +243,15 @@ namespace TTFolk
 		const Vec2 Out = Edge * (1.0 / Long);
 		return {Walk - Out * 60.0, Walk + Out * 60.0, std::fabs(Out.X) > std::fabs(Out.Y) ? (Out.X > 0.0 ? 0 : 2) : (Out.Y > 0.0 ? 1 : 3)};
 	}
+	/** The air of the rooms: voices of guests, machines of a ward, a radio far away. */
+	inline const char* AirOf(TTHouse::Kind K)
+	{
+		constexpr const char* All[TTHouse::Kinds] = {"", "A_Cafe", "A_Office", "", "A_Hospital", "A_Station"};
+		return All[static_cast<int>(K)];
+	}
 	inline const char* MusicOf(TTHouse::Kind K)
 	{
-		constexpr const char* All[TTHouse::Kinds] = {"M_Shop", "M_Cafe", "M_Lobby", "M_Store", "M_Lobby", "M_Lobby"};
+		constexpr const char* All[TTHouse::Kinds] = {"M_Shop", "M_Cafe", "M_Lobby", "M_Store", "M_Hospital", "M_Station"};
 		return All[static_cast<int>(K)];
 	}
 }
