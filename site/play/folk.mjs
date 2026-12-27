@@ -1,7 +1,7 @@
 // People with a task: keepers behind the counters, guests in the houses and characters in the streets; what the shops sell, and money.
 // The rules are a port of Source/TimeTorch/TTFolkLogic.h (metres here, centimetres there); the tables come from data.mjs.
 import {FOLK, ITEMS} from './data.mjs';
-import {BLOCKS, KERB, blockLoop, blockOf, isPark} from './city.mjs';
+import {BLOCKS, KERB, blockLoop, blockOf, isOpenGround, mapNow, mapNumber} from './city.mjs';
 import {keeperAt, lookOf} from './houses.mjs';
 import {floorAt, homeOf} from './indoors.mjs';
 import {COFFEE, GOODS, KIT, MEAL, OIL, PILLS, VITAMINS, fits, whatWith} from './bag.mjs';
@@ -101,7 +101,7 @@ export class Folk {
   constructor(game) {
     Object.assign(this, {game, money: 0, wait: 0, number: 0, greeted: null, said: {}, inside: null, heard: -9});
     this.places = [];
-    for (let i = 0; i < BLOCKS; ++i) for (let j = 0; j < BLOCKS; ++j) if (isPark(i, j)) this.places.push(buskerAt(i, j));
+    for (let i = 0; i < BLOCKS; ++i) for (let j = 0; j < BLOCKS; ++j) if (isOpenGround(i, j)) this.places.push(buskerAt(i, j));
   }
   /** The modes ZOMBIES and BATTLE ROYALE have neither shops nor keepers. */
   get open() { return !this.game.empty; }
@@ -198,6 +198,8 @@ export class Folk {
   talkTo(o) {
     const r = FOLK.roles[o.role ?? CITIZEN], n = this.turn(r.voice + o.woman, 3);
     if (o.role !== JOGGER && o.role !== COURIER) o.talk = 4;
+    // On another map everybody has something to say about it now and then.
+    if (mapNumber() && this.turn('map', 3) === 0) { this.speak(o, `N_Map${mapNumber()}${o.woman ? 'W' : 'M'}1`, r.title, mapNow().people[o.woman ? 0 : 1]); return; }
     this.speak(o, `${r.voice}${o.woman ? 'W' : 'M'}${n + 1}`, r.title, (o.woman ? r.woman : r.man)[n]);
   }
   /** What the use key does on foot: {shop: keeper} at a counter, {talk: person} next to somebody, or null. */

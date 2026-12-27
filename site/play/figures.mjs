@@ -54,10 +54,37 @@ function block(e = 0.08) {
   return {pos, nrm, idx};
 }
 
+/** Flat quads and triangles, seen from both sides. */
+function plates(faces) {
+  const pos = [], nrm = [], idx = [];
+  for (const [n, ...points] of faces) { const l = Math.hypot(...n), at = pos.length / 3; for (const p of points) { pos.push(...p); nrm.push(...n.map(v => v / l)); } for (let k = 2; k < points.length; ++k) idx.push(at, at + k - 1, at + k); }
+  return {pos, nrm, idx};
+}
+function slopes() {
+  const h = 0.5, t = [0, 0, 1];
+  return plates([[[2, 0, 1], [h, -h, 0], [h, h, 0], t], [[-2, 0, 1], [-h, -h, 0], [-h, h, 0], t], [[0, 2, 1], [-h, h, 0], [h, h, 0], t], [[0, -2, 1], [-h, -h, 0], [h, -h, 0], t], [[0, 0, -1], [-h, -h, 0], [h, -h, 0], [h, h, 0], [-h, h, 0]]]);
+}
+/** A container: folded walls, corner posts, doors at one end. */
+function ribs() {
+  const out = [], h = 0.5, n = 26, wave = [0.5, 0.5, 0.478, 0.478];
+  const face = (a, b, c, d) => { const u = b.map((v, k) => v - a[k]), v = d.map((w, k) => w - a[k]), q = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], m = [0, 1, 2].map(k => a[k] + b[k] + c[k] + d[k]), s = q[0] * m[0] + q[1] * m[1] + q[2] * m[2] < 0 ? -1 : 1; out.push([q.map(v => v * s), a, b, c, d]); };
+  for (let i = 0; i < n; ++i) for (const s of [-1, 1]) {
+    const x0 = -h + i / n, x1 = -h + (i + 1) / n, y0 = s * wave[i % 4], y1 = s * wave[(i + 1) % 4];
+    face([x0, y0, -0.46], [x1, y1, -0.46], [x1, y1, 0.46], [x0, y0, 0.46]);
+  }
+  for (const s of [-1, 1]) for (const z of [-1, 1]) face([-h, s * h, z * 0.5], [h, s * h, z * 0.5], [h, s * h, z * 0.455], [-h, s * h, z * 0.455]);
+  for (const s of [-1, 1]) { face([s * h, -h, -h], [s * h, h, -h], [s * h, h, h], [s * h, -h, h]); face([-h, -h, s * h], [h, -h, s * h], [h, h, s * h], [-h, h, s * h]); }
+  return plates(out);
+}
+
 export const MESHES = {
   box: block(),
   ball: ball(20, 14),
-  rod: lathe([[-0.5, 0], [-0.5, 0.46], [-0.47, 0.5], [0.47, 0.5], [0.5, 0.46], [0.5, 0]], 20)
+  rod: lathe([[-0.5, 0], [-0.5, 0.46], [-0.47, 0.5], [0.47, 0.5], [0.5, 0.46], [0.5, 0]], 20),
+  // Shapes of the landmarks (TTMap::Parts). The feet of cone and pyramid are at 0, the others have their middle there.
+  cone: lathe([[0, 0], [0, 0.5], [1, 0.004]], 24),
+  pyramid: slopes(),
+  container: ribs()
 };
 
 // ---- frames ------------------------------------------------------------------------------------

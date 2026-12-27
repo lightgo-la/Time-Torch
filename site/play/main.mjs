@@ -12,6 +12,7 @@ import {GOODS, KIT, MEAL, checkedBag, uselessGood} from './bag.mjs';
 import {BACK, CAP, GUNS, THINGS, checkFound, checkLook, isThing, slotToEmpty, dress, isOpen, opened, nextChoice, slots, tiles, toggled} from './wardrobe.mjs';
 import {crowdFor, crowdIndex, nextCrowd, outWord, royaleLines, whoFor} from './royale.mjs';
 import * as C from './city.mjs';
+import {MAPS, MAP_FAR, MAP_LATER} from './maps.mjs';
 import {Renderer} from './render.mjs';
 import {Sound} from './audio.mjs';
 
@@ -24,13 +25,14 @@ const safe = t => String(t).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 // ---- what is remembered, on this device only ---------------------------------------------------
 
 const KEY = 'time-torch';
-const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, game: 'heist', rivals: 50, money: FOLK.start, upgrades: 0, bag: 0, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, lessons: 0, best: {}, bestZombies: {}, bestRoyale: {}, look: [], ranks: {}, place: 0, found: [], cleared: 0, run: null};
+const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, game: 'heist', map: 0, rivals: 50, money: FOLK.start, upgrades: 0, bag: 0, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, lessons: 0, best: {}, bestZombies: {}, bestRoyale: {}, look: [], ranks: {}, place: 0, found: [], cleared: 0, run: null};
 try {
   // A damaged entry keeps its default, the others are taken over.
   const kept = JSON.parse(localStorage.getItem(KEY) || '{}') || {};
   for (const k of Object.keys(state)) if (k in kept && (k === 'run' ? kept.run && typeof kept.run === 'object' && kept.run.vault >= 1 && kept.run.seed > 0 : typeof kept[k] === typeof state[k] && kept[k] !== null)) state[k] = kept[k];
 } catch { /* private window: nothing is remembered */ }
 if (!['heist', 'zombies', 'royale'].includes(state.game)) state.game = 'heist';
+state.map = clamp(Math.trunc(Number(state.map) || 0), 0, MAPS.length - 1);
 state.name = cleanName(state.name);
 state.level = clamp(Math.trunc(Number(state.level) || 0), 0, LEVELS.length - 1);
 state.rivals = crowdFor(Number(state.rivals));
@@ -367,6 +369,49 @@ const levelItem = again => ({...value('DIFFICULTY', LEVELS[state.level].name, by
   const b = bests()[state.level];
   return `<p>${isExplorer() ? `Level ${state.level + 1} of 25: a maze of ${LEVELS[state.level].cells} x ${LEVELS[state.level].cells}, against the clock.` : isRoyale() ? `Level ${state.level + 1} of 25: you against ${whoFor(state.rivals)}. ${safe(ROYALE.about[Math.floor(state.level / 5)])} You have ${LEVELS[state.level].own} health; theirs is at ${Math.round(LEVELS[state.level].health * 100)}%.` : safe(LEVELS[state.level].text)}</p>${b ? `<p class="dim">Best result: ${b.place ? `place ${b.place} of ${state.rivals + 1}, ` : ''}rank ${RANKS[b.rank]}, ${b.score} points</p>` : ''}${mode === 'pause' && game.level !== state.level ? `<p class="gold">${game.royale ? 'It counts from the next match.' : 'It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu.'}</p>` : ''}`;
 }});
+/** The colours of a plan: blocks by their letters, and what is between them. */
+const PLAN = {P: '#39602f', L: '#39602f', W: '#24452a', S: '#a08c66', Y: '#67594a', B: '#57432f', H: '#e8e4da', C: '#3a78e0', '=': '#a89878', '.': '#39602f', '~': '#2f6f92', street: '#4b4d52', water: '#2f6f92', ground: ['#1d3320', '#1d3a48', '#59616b', '#4f3d24', '#1d3320', '#1d3320', '#2a2120', '#14281a', '#1d3340']};
+/** A map from above, drawn from its plan. North is up. */
+function planOf(k) {
+  const m = MAPS[k], out = [], box = (x, y, w, h, fill, more = '') => out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"${more}/>`);
+  box(0, 0, 100, 100, PLAN.ground[m.beyond]);
+  box(4, 4, 92, 92, PLAN.street);
+  // A crossing is 2.8 wide, a block 8.2.
+  const at = i => 4 + (i >> 1) * 11.15 + (i & 1 ? 2.8 : 0), long = i => i & 1 ? 8.35 : 2.8;
+  m.plan.forEach((line, r) => [...line].forEach((c, q) => {
+    if (r % 2 && q % 2) {
+      const tall = '123456'.indexOf(c), shade = c === '#' ? 46 : 40 + Math.max(0, tall) * 13;
+      box(at(q), at(r), long(q), long(r), PLAN[c] || `rgb(${shade},${shade + 3},${shade + 9})`, ' rx="0.8"');
+      if (c === 'L') out.push(`<circle cx="${at(q) + 4.2}" cy="${at(r) + 4.2}" r="2.4" fill="${PLAN.water}"/>`);
+      if (c === 'H') out.push(`<path d="M${at(q) + 4.2} ${at(r) + 1.6}v5.2M${at(q) + 1.6} ${at(r) + 4.2}h5.2" stroke="#d8301f" stroke-width="1.7"/>`);
+    } else if (PLAN[c]) box(at(q) - 0.1, at(r) - 0.1, long(q) + 0.2, long(r) + 0.2, PLAN[c]);
+    else if (c === '+' && r > 0 && q > 0 && r < 16 && q < 16) { const around = [m.plan[r - 1][q], m.plan[r + 1][q], line[q - 1], line[q + 1]]; if (around.every(v => PLAN[v])) box(at(q), at(r), 2.8, 2.8, PLAN[around[0]]); }
+  }));
+  return `<svg viewBox="0 0 100 100" aria-hidden="true">${out.join('')}</svg>`;
+}
+const WEATHER = ['Clear sky', 'Snow', 'Rain', 'Falling blossom', 'Falling leaves', 'Dust in the wind', 'Falling ash'];
+const aboutMap = k => `<div class="plan">${planOf(k)}<p><b>${MAPS[k].name}</b><br>${safe(MAPS[k].note)}<br><span class="dim">${WEATHER[MAPS[k].air]}${MAPS[k].night ? ', night' : ''}</span></p></div>`;
+let building = 0;
+/** The city behind the title follows at once, but not every step of somebody who leafs through the maps. */
+const chooseMap = k => { state.map = (k + MAPS.length) % MAPS.length; clearTimeout(building); building = setTimeout(() => { if (mode === 'menu' && !dead) setStage(); }, 220); };
+/** The map item, where a click opens all of them. In a game the map stays. */
+const mapItem = again => { const i = {...value('MAP', MAPS[state.map].name, by => chooseMap(state.map + by), again), more: () => aboutMap(state.map)}, act = i.act; return {...i, act: by => by ? act(by) : maps(() => again(0))}; };
+function maps(from) {
+  show('MAP', `<div class="maps" role="group" aria-label="Maps">${MAPS.map((m, k) => `<button data-map="${k}"${k === state.map ? ' data-first' : ''} aria-pressed="${k === state.map}">${planOf(k)}<small>${m.name}</small></button>`).join('')}</div>
+    <div id="mapText"></div>`, [{label: 'DONE', act: from}], {escape: from, wide: true});
+  const text = k => { $('mapText').innerHTML = `<p><b>${MAPS[k].name}</b><br>${safe(MAPS[k].note)} <span class="dim">${WEATHER[MAPS[k].air]}${MAPS[k].night ? ', night' : ''}.</span></p>`; };
+  for (const b of page.querySelectorAll('[data-map]')) {
+    b.onfocus = b.onpointerenter = () => text(Number(b.dataset.map));
+    b.onclick = () => {
+      chooseMap(Number(b.dataset.map));
+      save();
+      page.querySelectorAll('[data-map]').forEach(o => o.setAttribute('aria-pressed', o === b));
+      sound.start(); sound.click();
+      text(state.map);
+    };
+  }
+  text(state.map);
+}
 /** The level item, where a click opens all 25 levels. */
 const levelLink = again => { const i = levelItem(again), act = i.act; return {...i, act: by => by ? act(by) : levels(() => again(0))}; };
 
@@ -386,7 +431,7 @@ function title(at = 0) {
     {label: 'START AT THE VAULT GATE', act: () => start(null, 'gate'), more: () => `<p>Straight to the maze.${isExplorer() ? '' : isZombies() ? ' They stand in front of the gate.' : ' Guard machines stand in front of you.'} The city lies behind you.</p>`},
     {label: 'START IN THE CITY', act: () => start(null, 'city'), more: () => isZombies() ? '<p>Find a car, drive north and find the vault maze. Whoever walks in the streets is not awake.</p>' : `<p>Take a car, drive north and find the vault maze. The streets have traffic, people and police.${isExplorer() ? '' : ' The guard machines wait at the maze, 270 m away.'}</p>`}]),
     ...(isExplorer() && state.audience === 'oldEnough' ? [{label: 'SWITCH TO THE FULL GAME', act: () => { state.explorer = false; save(); setStage(); title(); }, more: () => '<p>With weapons, guard machines and police.</p>'}] : []),
-    ...modeItem(again), levelLink(again), {label: 'YOUR CHARACTER', act: () => hero(again)},
+    ...modeItem(again), mapItem(again), levelLink(again), {label: 'YOUR CHARACTER', act: () => hero(again)},
     {label: 'TUTORIAL', act: () => tutorial(again)}, {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)}], {big: true, at});
 }
 
@@ -622,6 +667,9 @@ function start(run, place = 'city', part = -1) {
   // Asked for at once: a browser gives the mouse only within some seconds of the click, and a slow computer builds the city for longer.
   if (!touch.used) lock();
   const explorer = isExplorer(), royale = isRoyale(), seed = run ? run.seed : (crypto.getRandomValues(new Uint32Array(1))[0] || 1);
+  clearTimeout(building);
+  C.useMap(part >= 0 ? 0 : run ? run.map || 0 : state.map); // the tutorial is at home in the first city
+  spoken = {since: 0, far: 12};
   game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, zombies: isZombies(), lesson: part === Lessons.HEIST ? 0 : part > 0 || state.taught || royale ? LESSONS.length : 0, place, rivals: royale ? state.rivals : 0, found: state.found, money: state.money, lessons: state.lessons, upgrades: state.upgrades, bag: state.bag});
   if (part > 0) game.learn.begin(part);
   game.place = place;
@@ -648,15 +696,27 @@ function start(run, place = 'city', part = -1) {
   if (part > 0) { game.say(`TUTORIAL: ${Lessons.PARTS[part].title}`, 3); return; }
   say(game.vault === 1 ? linesFor('intro', 1, explorer, 0, game.zombies) : linesFor('vaultOpen', game.vault, explorer, 0, game.zombies), true);
   if (game.vault === 1) say(linesFor('vaultOpen', 1, explorer, 0, game.zombies));
+  if (C.mapNumber()) say([C.mapNow().say[0]]);
   if (!explorer) game.say(game.zombies ? place === 'city' ? 'THE COIN IS IN THE VAULT MAZE - FOLLOW THE GOLD MARKER' : 'THEY COME TO NOISE AND TO LIGHT' : place === 'city' ? 'THE GUARD MACHINES ARE AT THE VAULT MAZE - FOLLOW THE GOLD MARKER' : touch.used ? 'GUARDS AHEAD - PRESS FIRE' : usingPad ? 'GUARD MACHINES AHEAD - [LT] AIMS, [RT] FIRES' : 'GUARD MACHINES AHEAD - RIGHT BUTTON AIMS, LEFT BUTTON FIRES', touch.used ? 3.5 : 5);
 }
-let matches = 0, matchEnds = 0;
+let matches = 0, matchEnds = 0, spoken = {since: 0, far: 12};
+const remarks = new Set();
+/** What belongs to the map: a sound from far away now and then, and after a while in the streets a second line of Wick. */
+function hearMap(dt, outside, busy) {
+  const k = C.mapNumber();
+  if (!k || !outside) return;
+  if ((spoken.far -= dt) < 0) { spoken.far = MAP_FAR[0] + (MAP_FAR[1] - MAP_FAR[0]) * Math.random(); sound.far('S_Map' + k); }
+  if (game.royale || busy || remarks.has(k) || (spoken.since += dt) < MAP_LATER || radio.queue.length || game.real < radio.until) return;
+  remarks.add(k);
+  say([C.mapNow().say[1]]);
+}
 /** What CONTINUE goes on with. A finished vault stays finished, also when the player leaves before the next one opens. */
-const remember = () => { if (game.royale) return; const done = game.state === 'complete'; state.run = {level: game.level, vault: game.vault + done, seed: done ? nextSeed(game.seed) : game.seed, explorer: game.explorer, zombies: game.zombies, total: game.total, place: game.place}; save(); };
+const remember = () => { if (game.royale) return; const done = game.state === 'complete'; state.run = {level: game.level, vault: game.vault + done, seed: done ? nextSeed(game.seed) : game.seed, explorer: game.explorer, zombies: game.zombies, total: game.total, place: game.place, map: C.mapNumber()}; save(); };
 
 /** The pictures behind the title: the gate with its guards, and the city from above the streets. */
 let stage = null;
 function setStage() {
+  C.useMap(state.map);
   const zombies = isZombies(), gate = new Game({level: 5, seed: 4, vault: 1, zombies, lesson: LESSONS.length}), city = new Game({level: 5, seed: 4, vault: 1, zombies, lesson: LESSONS.length, place: 'city', explorer: !zombies}), p = gate.player;
   city.player.health = Infinity;
   city.maze = gate.maze;
@@ -1011,7 +1071,7 @@ function drawMap(dt) {
   const g = mapContext, W = 440, p = game.player, m = game.maze, city = p.x < -2;
   span += ((city ? 65 : 45) - span) * (1 - Math.exp(-3.7 * dt));
   const half = span, k = W / 2 / half, X = y => W / 2 + (y - p.y) * k, Y = x => W / 2 - (x - p.x) * k, box = (x0, y0, x1, y1) => g.fillRect(X(y0), Y(x1), (y1 - y0) * k, (x1 - x0) * k);
-  g.fillStyle = '#1d3320';
+  g.fillStyle = PLAN.ground[C.mapNow().beyond];
   g.fillRect(0, 0, W, W);
   if (p.x - half < C.CX + C.EDGE) { // streets and blocks
     g.fillStyle = '#4b4d52';
@@ -1022,8 +1082,15 @@ function drawMap(dt) {
       if (x > p.x + half || x + w < p.x - half || y > p.y + half || y + w < p.y - half) continue;
       g.fillStyle = '#8c8a84';
       box(x, y, x + w, y + w);
-      g.fillStyle = C.isPark(i, j) ? '#39602f' : '#26282d';
+      const letter = C.blockAt(i, j);
+      g.fillStyle = 'PLWSY'.includes(letter) ? PLAN[letter] : '#26282d';
       box(x + C.WALK, y + C.WALK, x + w - C.WALK, y + w - C.WALK);
+      if (letter === 'L') { g.fillStyle = PLAN.water; g.beginPath(); g.arc(X(y + w / 2), Y(x + w / 2), C.POND * k, 0, 7); g.fill(); }
+    }
+    for (const w of C.cityPlan().ways) {
+      if (w.x0 > p.x + half || w.x1 < p.x - half || w.y0 > p.y + half || w.y1 < p.y - half) continue;
+      g.fillStyle = PLAN['+=.~'[w.kind]];
+      box(w.x0, w.y0, w.x1, w.y1);
     }
   }
   g.fillStyle = '#8c8a84';
@@ -1243,13 +1310,14 @@ function advance(passed) {
       for (const c of T.cars) if (c.siren) { const d = Math.hypot(c.x - ear.x, c.y - ear.y); if (d < least) { least = d; siren = c; } }
       sound.streets(game.player.car, siren, game.zombies ? 0 : clamp((-game.player.x - 4) / 30, 0, 1), ear);
       heat += ((hunted ? 1 : game.inMaze() ? 0.12 : 0) - heat) * Math.min(1, dt * 1.5);
-      const inMaze = game.inMaze(), house = game.folk.open && game.folk.inside ? FOLK.keepers[game.folk.inside.kind] : null;
+      const land = C.mapNumber(), inMaze = game.inMaze(), house = game.folk.open && game.folk.inside ? FOLK.keepers[game.folk.inside.kind] : null;
       // A hunt in the city has a piece of its own; it goes on for some seconds after the last one gave up.
       if (T.level > 0) hunt = {piece: 'M_Wanted', until: game.real + 3}; else if (game.zombies && chased) hunt = {piece: 'M_Horde', until: game.real + 6};
       sound.update(heat, game.glow, game.gateLeft >= 0, music.update(dt, inMaze, !few && (inMaze || !game.zombies) && prey, game.state === 'escaping'), game.zombies,
-        few ? 'M_Final' : game.royale ? 'M_Royale' : game.errands.song ? 'M_Song' + game.errands.song : game.real < hunt.until ? hunt.piece : house ? house.music : '');
+        few ? 'M_Final' : game.royale ? 'M_Royale' : game.errands.song ? 'M_Song' + game.errands.song : game.real < hunt.until ? hunt.piece : house ? house.music : land && !game.zombies ? 'M_Map' + land : '');
       const p = game.player, city = game.zombies ? 0 : clamp((-p.x - 4) / 30, 0, 1), still = game.zombies ? clamp((-p.x - 4) / 30, 0, 1) : 0, room = house && house.air;
-      sound.air({A_City: city * (room ? 0.15 : 0.5), A_Still: still * 0.6, [['A_Hedge', 'A_Vault', 'A_Vault', 'A_Steel', 'A_Deep'][Math.floor(game.level / 5)]]: (1 - Math.max(city, still)) * 0.4, ...(room ? {[room]: 0.45} : {}),
+      hearMap(dt, p.x < -4 && !room, chased);
+      sound.air({A_City: city * (room ? 0.15 : land ? 0.2 : 0.5), ...(land ? {['A_Map' + land]: Math.max(city, still * 0.7) * (room ? 0.12 : 0.6)} : {}), A_Still: still * 0.6, [['A_Hedge', 'A_Vault', 'A_Vault', 'A_Steel', 'A_Deep'][Math.floor(game.level / 5)]]: (1 - Math.max(city, still)) * 0.4, ...(room ? {[room]: 0.45} : {}),
         S_RingBurn: game.royale && !p.dead && !game.royale.over && game.royale.outside() ? 0.5 : 0, S_Heart: !p.dead && p.health < 0.3 * p.maxHealth ? 0.6 : 0});
       const busker = game.folk.music;
       sound.busker(busker && !game.errands.song && Math.hypot(busker.x - ear.x, busker.y - ear.y) < 60 ? busker : null, ear, game.errands.whole ? 'M_Song4' : 'M_Busker');

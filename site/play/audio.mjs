@@ -17,8 +17,11 @@ const SONG = ['M_Song1', 'M_Song2', 'M_Song3', 'M_Song4'];
 /** Pieces for one place or one moment: loudness. Each is loaded when it is needed for the first time. */
 const PLACES = {M_Shop: 0.36, M_Cafe: 0.36, M_Store: 0.36, M_Lobby: 0.36, M_Hospital: 0.36, M_Station: 0.36, M_Royale: 0.36, M_Final: 0.5, M_Wanted: 0.44, M_Horde: 0.46};
 for (const name of SONG) PLACES[name] = 0.5;
+/** The ten other maps: the music of their streets, and their air. */
+const LANDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+for (const k of LANDS) PLACES['M_Map' + k] = 0.36;
 /** What goes on beside the music: the air of a place, the edge of the ring, the own heart. */
-const AIRS = ['A_City', 'A_Vault', 'A_Hedge', 'A_Steel', 'A_Deep', 'A_Still', 'A_Cafe', 'A_Office', 'A_Hospital', 'A_Station', 'S_RingBurn', 'S_Heart'];
+const AIRS = ['A_City', 'A_Vault', 'A_Hedge', 'A_Steel', 'A_Deep', 'A_Still', 'A_Cafe', 'A_Office', 'A_Hospital', 'A_Station', ...LANDS.map(k => 'A_Map' + k), 'S_RingBurn', 'S_Heart'];
 const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle'];
 /** Event: recording, loudness, distance at which it has half of it (0: always at the ear). */
 const RECORDED = {down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
@@ -226,6 +229,19 @@ export class Sound {
       const l = loud ? this.loop(name, this.soft) : this.loops.get(name);
       if (l) l.gain.setTargetAtTime(loud, c.currentTime, name.startsWith('S_') ? 0.15 : 0.5);
     }
+  }
+  /** Something far away, from any side: thunder, a horn, a bell. */
+  far(name) {
+    const c = this.context;
+    if (!c || c.state !== 'running') return;
+    this.want(name).then(() => {
+      if (!this.files.has(name) || c.state !== 'running') return;
+      const g = c.createGain(), way = c.createStereoPanner ? c.createStereoPanner() : c.createGain();
+      g.gain.value = 0.22 + 0.16 * Math.random();
+      if (way.pan) way.pan.value = Math.random() * 1.4 - 0.7;
+      g.connect(way).connect(this.soft);
+      this.play(name, g);
+    });
   }
   /** The theme of the title. An element of its own: the world sounds only while somebody plays. */
   title(on) {

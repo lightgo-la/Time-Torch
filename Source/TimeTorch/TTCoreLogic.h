@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "TTMapLogic.h"
+
 namespace TTLogic
 {
 	struct Vec2
@@ -67,10 +69,21 @@ namespace TTLogic
 
 	inline int ClampLine(int V) { return std::max(0, std::min(GridLines - 1, V)); }
 
+	/** The nearest crossing with streets. */
 	inline Node NearestNode(const Vec2& P)
 	{
-		return Node(ClampLine((int)std::lround((P.X + HalfExtent) / Pitch)),
-		            ClampLine((int)std::lround((P.Y + HalfExtent) / Pitch)));
+		const Node Best(ClampLine((int)std::lround((P.X + HalfExtent) / Pitch)),
+		                ClampLine((int)std::lround((P.Y + HalfExtent) / Pitch)));
+		if (TTMap::Arms(Best.I, Best.J)) return Best;
+		Node Open = Best;
+		double Least = 1e18;
+		for (int I = 0; I < GridLines; ++I)
+			for (int J = 0; J < GridLines; ++J)
+			{
+				const Vec2 To = NodePos(Node(I, J)) - P;
+				if (const double Far = To.Dot(To); Far < Least && TTMap::Arms(I, J)) { Least = Far; Open = Node(I, J); }
+			}
+		return Open;
 	}
 
 	// Directions: 0 = +X, 1 = +Y, 2 = -X, 3 = -Y
@@ -95,6 +108,9 @@ namespace TTLogic
 		const Vec2 V = DirVec(D);
 		return Node(N.I + (int)V.X, N.J + (int)V.Y);
 	}
+
+	/** Cars can drive from N in direction D: there is a crossing, and the way to it is a street (TTMapLogic.h). */
+	inline bool HasStreet(const Node& N, int D) { return IsValid(N) && IsValid(Step(N, D)) && TTMap::WayFrom(N.I, N.J, D) == TTMap::Way::Street; }
 
 	/** Direction from A to an adjacent node B (-1 when not adjacent). */
 	inline int DirBetween(const Node& A, const Node& B)
@@ -139,7 +155,7 @@ namespace TTLogic
 		for (int D = 0; D < 4; ++D)
 		{
 			if (D == Opposite(IncomingDir)) continue;
-			if (IsValid(Step(At, D))) Out.push_back(D);
+			if (HasStreet(At, D)) Out.push_back(D);
 		}
 		if (Out.empty()) Out.push_back(Opposite(IncomingDir));
 		return Out;
@@ -164,7 +180,7 @@ namespace TTLogic
 			for (int D = 0; D < 4; ++D)
 			{
 				const Node Nx = Step(Cur, D);
-				if (!IsValid(Nx) || Prev[Index(Nx)] != -2) continue;
+				if (!HasStreet(Cur, D) || Prev[Index(Nx)] != -2) continue;
 				Prev[Index(Nx)] = Index(Cur);
 				Queue.push_back(Nx);
 			}
@@ -209,11 +225,11 @@ namespace TTLogic
 	enum class Light { Red, Yellow, Green };
 	constexpr double SignalCycle = 20.0;  // 7.5 s green, 2 s yellow, 0.5 s red for everybody, then the other street
 
-	/** The outer corners have only two arms and need no lights. */
+	/** Where only two streets meet nobody needs lights. */
 	inline bool HasSignal(const Node& N)
 	{
 		int Arms = 0;
-		for (int D = 0; D < 4; ++D) Arms += IsValid(Step(N, D)) ? 1 : 0;
+		for (int D = 0; D < 4; ++D) Arms += HasStreet(N, D) ? 1 : 0;
 		return Arms >= 3;
 	}
 
@@ -246,7 +262,7 @@ namespace TTLogic
 		OutBJ = std::max(0, std::min(Blocks - 1, (int)std::floor((P.Y + HalfExtent) / Pitch)));
 	}
 
-	/** True when P lies on asphalt (inside the road band of any grid line). */
+	/** True when P lies between the blocks at the height of the streets: on asphalt or in a canal. What is closed for cars and paved or green is as high as the pavement. */
 	inline bool IsOnRoad(const Vec2& P)
 	{
 		const double Limit = HalfExtent + RoadWidth * 0.5;
@@ -256,7 +272,7 @@ namespace TTLogic
 			const double R = Rel < 0 ? Rel + Pitch : Rel;
 			return R <= RoadWidth * 0.5 || R >= Pitch - RoadWidth * 0.5;
 		};
-		return NearLine(P.X) || NearLine(P.Y);
+		return (NearLine(P.X) || NearLine(P.Y)) && !TTMap::IsRaised(P.X, P.Y);
 	}
 
 	/** Deterministic 32-bit hash used for city layout. */

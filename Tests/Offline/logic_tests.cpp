@@ -1,5 +1,6 @@
 // Offline tests for Source/TimeTorch/TTCoreLogic.h (no Unreal needed).
 // Build & run: Tests\Offline\run_tests.bat
+#define TT_MAP_PER_THREAD
 #include "../../Source/TimeTorch/TTCoreLogic.h"
 #include "../../Source/TimeTorch/TTMazeLogic.h"
 #include "../../Source/TimeTorch/TTQuestLogic.h"
@@ -139,6 +140,119 @@ static void TestGrid()
 }
 
 // ---------------------------------------------------------------------------------------
+static void TestMapPlan(int K)
+{
+	TTMap::Use(K);
+	const TTMap::Map& M = TTMap::Now();
+	const std::string Name = std::string(M.Name) + ": ";
+	auto Must = [&](bool bCond, const std::string& What) { CHECK(bCond, (Name + What).c_str()); };
+	int Hospitals = 0, Stations = 0, Homes = 0, Open = 0;
+	for (int R = 0; R < 17; ++R)
+	{
+		const std::string Line = M.Plan[R];
+		Must(Line.size() == 17, "17 letters in line " + std::to_string(R));
+		for (int C = 0; C < 17 && Line.size() == 17; ++C)
+		{
+			const char* Fits = R % 2 == 0 ? (C % 2 == 0 ? "+" : "-=.~") : C % 2 == 0 ? "|=.~" : "#123456BPLWSYHC";
+			Must(std::string(Fits).find(Line[C]) != std::string::npos, "letter in line " + std::to_string(R) + ", " + std::to_string(C));
+			if (R == 0 || R == 16) Must(Line[C] == (C % 2 ? '-' : '+'), "the outer street is open");
+			if (R % 2 && (C == 0 || C == 16)) Must(Line[C] == '|', "the outer street is open");
+		}
+	}
+	for (int I = 0; I < Blocks; ++I)
+		for (int J = 0; J < Blocks; ++J)
+		{
+			const char B = TTMap::BlockAt(I, J);
+			Hospitals += B == 'H';
+			Stations += B == 'C';
+			Homes += TTMap::HasHouses(I, J) ? 4 : B == 'B' ? 1 : 0;
+			Open += TTMap::IsOpenGround(I, J);
+			for (const Vec2& P : BlockLoop(I, J)) Must(!IsOnRoad(P) && !TTMap::IsRaised(P.X, P.Y), "people walk on the pavement");
+			if (K == 0) Must(TTMap::IsPark(I, J) == (!(I == 1 && J == 1) && !(I == 6 && J == 6) && !(I >= 3 && I <= 4 && J >= 3 && J <= 4) && Hash(I, J, 77) % 6 == 0), "the first city has the parks it always had");
+		}
+	Must(Hospitals == 1 && Stations == 1, "one hospital and one police station");
+	Must(Homes >= 90 && Open >= 4, std::to_string(Homes) + " houses, " + std::to_string(Open) + " places for musicians");
+	// Traffic begins at the crossing in the middle.
+	Must(HasStreet(Node(4, 4), 2) && HasStreet(Node(4, 4), 3), "streets at the start");
+	int Crossings = 0, Reached = 0;
+	for (int I = 0; I < GridLines; ++I)
+		for (int J = 0; J < GridLines; ++J)
+		{
+			const Node N(I, J);
+			const int Arms = TTMap::Arms(I, J);
+			Must(Arms != 1, "no dead end at " + std::to_string(I) + ", " + std::to_string(J));
+			Must(HasSignal(N) == (Arms >= 3), "signals");
+			Must(IsOnRoad(NodePos(N)) == (Arms > 0 || TTMap::FillOf(I, J) == TTMap::Way::Canal), "the ground of a crossing");
+			Must(NearestNode(NodePos(N)) == N || !Arms, "the nearest crossing");
+			Must(TTMap::Arms(NearestNode(NodePos(N)).I, NearestNode(NodePos(N)).J) > 0, "the nearest crossing has streets");
+			for (int D = 0; D < 4; ++D)
+			{
+				const Node To = Step(N, D);
+				if (!IsValid(To)) { Must(!HasStreet(N, D), "no street leads out"); continue; }
+				Must(HasStreet(N, D) == HasStreet(To, Opposite(D)), "a street has two ends");
+				const TTMap::Way W = TTMap::WayFrom(I, J, D);
+				const Vec2 Mid = (NodePos(N) + NodePos(To)) * 0.5, Near = NodePos(N) + DirVec(D) * 900.0;
+				Must(IsOnRoad(Mid) == (W == TTMap::Way::Street || W == TTMap::Way::Canal), "the ground of a way");
+				if (Arms) Must(IsOnRoad(Near) == (W == TTMap::Way::Street), "a bridge at the end of a canal");
+				if (HasStreet(N, D)) for (const int Exit : ValidExits(To, D)) Must(HasStreet(To, Exit), "cars stay on streets");
+			}
+			if (!Arms) continue;
+			++Crossings;
+			const std::vector<Node> Path = ShortestPath(Node(4, 4), N);
+			Reached += !Path.empty();
+			for (size_t S = 0; S + 1 < Path.size(); ++S) Must(HasStreet(Path[S], DirBetween(Path[S], Path[S + 1])), "a route follows the streets");
+		}
+	Must(Reached == Crossings && Crossings >= 60, std::to_string(Reached) + " of " + std::to_string(Crossings) + " crossings can be reached");
+	// What stands there keeps the pavements and the streets free.
+	const std::vector<TTMap::Part> Parts = TTMap::Parts();
+	Must((K == 0) == Parts.empty() && Parts.size() < 900, std::to_string(Parts.size()) + " parts");
+	for (const TTMap::Part& P : Parts)
+	{
+		Must(P.SX > 0 && P.SY > 0 && P.SZ > 0 && P.Z >= -20 && P.Glow >= 0, "a part has a size");
+		if (!P.bSolid || P.Z > 250) continue;
+		int I = 0, J = 0;
+		BlockOf(Vec2(P.X, P.Y), I, J);
+		const double Reach = std::max(P.SX, P.SY) * 0.5, Off = std::max(std::fabs(P.X - TTMap::Middle(I)), std::fabs(P.Y - TTMap::Middle(J)));
+		const bool bOnWay = TTMap::IsRaised(P.X, P.Y) && Reach < 40, bOutside = std::fabs(P.X) > HalfExtent + 1500;
+		Must(Off + Reach < 1900 || bOnWay || bOutside, "a solid part stands in the way at " + std::to_string((int)P.X) + ", " + std::to_string((int)P.Y));
+	}
+	// Houses: low ones with shops everywhere, also between towers.
+	int Low = 0, Most = 0;
+	for (int I = 0; I < 2 * Blocks; ++I)
+		for (int J = 0; J < 2 * Blocks; ++J)
+		{
+			if (!TTMap::HasHouses(I / 2, J / 2)) continue;
+			const uint32_t Pick = Hash(I, J, 1337);
+			for (const double Share : {0.0, 0.37, 1.0})
+			{
+				const int Floors = TTMap::FloorsFor(TTMap::BlockAt(I / 2, J / 2), Pick, Share), Style = TTMap::StyleFor(Floors, Pick);
+				Must(Floors >= 2 && Floors <= 42 && Style >= 0 && Style <= 3, "floors and style");
+				if (Share == 0.37) { Low += Floors <= 16; Most = std::max(Most, Floors); }
+			}
+		}
+	Must(Low >= 24, std::to_string(Low) + " low houses, the highest has " + std::to_string(Most) + " floors");
+	const TTMap::Look& V = M.View;
+	Must(V.SunHeight >= 8 && V.SunHeight <= 60 && V.SunPower > 0.05 && V.Haze > 0.2 && V.LitTo >= V.LitFrom && V.Snow >= 0 && V.Snow <= 1 && V.Wet >= 0 && V.Wet <= 1, "light");
+	Must(std::string(M.Name).size() <= 18 && std::string(M.Note).size() <= 90 && (K == 0) == std::string(M.Voice).empty(), "texts");
+	for (const char* Text : {M.Name, M.Note, M.Voice}) for (const char* C = Text; *C; ++C) Must(*C >= 32 && *C < 127, "plain letters");
+	TTMap::Use(0);
+}
+static void TestMaps()
+{
+	std::set<std::string> Names, Plans;
+	for (int K = 0; K < TTMap::Count; ++K)
+	{
+		TestMapPlan(K);
+		std::string Plan;
+		for (const char* Line : TTMap::At(K).Plan) Plan += Line;
+		Names.insert(TTMap::At(K).Name);
+		Plans.insert(Plan);
+	}
+	CHECK(TTMap::Count == 11 && Names.size() == 11 && Plans.size() == 11, "ten more maps, all different");
+	TTMap::Use(99);
+	CHECK(TTMap::Chosen() == 0, "an unknown map is the first one");
+}
+
 static void TestWanted()
 {
 	CHECK(ApplyCrime(0, Crime::ShotsFired, false) == 0, "unwitnessed shots ignored");
@@ -1341,6 +1455,16 @@ static void TestHouses()
 	Station.SizeX = 3200; Station.SizeY = 3000; Station.SignX = -1; Station.SignY = 0; Station.Pick = 6; Station.bStation = true; Station.Floors = 4; Station.At = Vec2(0, 40000);
 	All.push_back(Hospital);
 	All.push_back(Station);
+	const size_t Halls = All.size(); // the halls of all maps: one house in the place of four
+	for (int K = 0; K < TTMap::Count; ++K)
+	{
+		TTMap::Use(K);
+		for (int I = 0; I < TTLogic::Blocks; ++I)
+			for (int J = 0; J < TTLogic::Blocks; ++J)
+				if (TTMap::BlockAt(I, J) == 'B') All.push_back(HallOf(I, J));
+	}
+	TTMap::Use(0);
+	CHECK((All.size() > Halls + 15), "halls");
 
 	std::set<int> SeenKinds, SeenThings;
 	int Places = 0, Full = 0, Pieces = 0, FloorCount = 0, UpperPieces = 0;
@@ -1357,7 +1481,7 @@ static void TestHouses()
 		const std::vector<Piece>& Inside = Floor.Inside;
 		const std::vector<Box>& Solids = Floor.Blocks;
 		const std::vector<Box> Around4 = Walls(H, 0.0, Wall, Storey);
-		CHECK((Inside.size() >= 6 && Inside.size() < 60), ("furniture " + std::to_string(Inside.size())).c_str());
+		CHECK((Inside.size() >= 6 && Inside.size() < (H.SizeX > 3000.0 ? 80u : 60u)), ("furniture " + std::to_string(Inside.size())).c_str());
 		for (size_t A = 0; A < Solids.size(); ++A)
 		{
 			const Box& B = Solids[A];
@@ -1901,10 +2025,11 @@ static void TestPicture()
 int main(int argc, char** argv)
 {
 	std::printf("Time Torch offline logic tests\n");
-	// None of them needs another one, so they share the processor. -Times: how long each of them takes.
+	// None of them needs another one, so they share the processor. -Times: how long each of them takes. Names of tests: only these.
 	const bool bTimes = argc > 1 && std::string(argv[1]) == "-Times";
 	std::vector<std::pair<const char*, std::function<void()>>> All = {
 		{"TestGrid", TestGrid},
+		{"TestMaps", TestMaps},
 		{"TestWanted", TestWanted},
 		{"TestSpread", TestSpread},
 		{"TestHeist", TestHeist},
@@ -1935,6 +2060,9 @@ int main(int argc, char** argv)
 		{"TestEnglishOnly", TestEnglishOnly},
 	};
 	for (double Dt : {1.0 / 30.0, 1.0 / 60.0, 1.0 / 144.0}) All.push_back({"TestVehicle", [Dt]() { TestVehicleAt(Dt); TestSuspension(Dt); }});
+	std::set<std::string> Only;
+	for (int K = 1; K < argc; ++K) if (*argv[K] != '-') Only.insert(argv[K]);
+	if (!Only.empty()) All.erase(std::remove_if(All.begin(), All.end(), [&](const auto& T) { return !Only.count(T.first); }), All.end());
 	InTurns(All.size(), [&](size_t N)
 	{
 		const auto Begin = std::chrono::steady_clock::now();

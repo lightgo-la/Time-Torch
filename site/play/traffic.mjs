@@ -156,7 +156,7 @@ export class Traffic {
   spawnLeft() {
     for (let k = 0, left = 0; k < 80 && left < LIMITS.parked; ++k) {
       const a = Math.floor(Math.random() * C.LINES * C.LINES), d = Math.floor(Math.random() * 4), b = C.step(a, d);
-      if (b < 0) continue;
+      if (!C.hasStreet(a, d)) continue;
       const [x, y] = C.lanePoint(a, b, rand(0.25, 0.75), C.PARK);
       if (!this.free(x, y, 6)) continue;
       this.cars.push(new Car(x, y, Math.atan2(C.DIR[d][1], C.DIR[d][0]), false));
@@ -167,7 +167,7 @@ export class Traffic {
     const p = this.game.player;
     for (let k = 0; k < 40; ++k) {
       const a = Math.floor(Math.random() * C.LINES * C.LINES), d = Math.floor(Math.random() * 4), b = C.step(a, d);
-      if (b < 0) continue;
+      if (!C.hasStreet(a, d)) continue;
       const [x, y] = C.lanePoint(a, b, rand(0.25, 0.75)), far = Math.hypot(x - p.x, y - p.y);
       if (far < least || far > most || !this.free(x, y, 3) || (quarter >= 0 && k < 30 && C.quarterOf(...C.blockOf(x, y)) !== quarter)) continue;
       const car = new Car(x, y, Math.atan2(C.DIR[d][1], C.DIR[d][0]), police);
@@ -247,14 +247,13 @@ export class Traffic {
   }
   advance(c) {
     const n = C.step(c.to, c.next);
-    if (n >= 0) { c.from = c.to; c.to = n; } else [c.from, c.to] = [c.to, c.from];
+    if (C.hasStreet(c.to, c.next)) { c.from = c.to; c.to = n; } else [c.from, c.to] = [c.to, c.from];
     this.lane(c);
   }
   resume(c) {
     const fx = Math.cos(c.yaw), fy = Math.sin(c.yaw), d = [0, 1, 2, 3].reduce((a, b) => C.DIR[b][0] * fx + C.DIR[b][1] * fy > C.DIR[a][0] * fx + C.DIR[a][1] * fy ? b : a);
     c.to = C.nearestNode(c.x + fx * C.PITCH / 2, c.y + fy * C.PITCH / 2);
-    c.from = C.step(c.to, C.opposite(d));
-    if (c.from < 0) c.from = [0, 1, 2, 3].map(k => C.step(c.to, k)).find(n => n >= 0);
+    c.from = C.step(c.to, C.hasStreet(c.to, C.opposite(d)) ? C.opposite(d) : [0, 1, 2, 3].find(k => C.hasStreet(c.to, k)));
     this.lane(c);
   }
   setMode(c, mode) {

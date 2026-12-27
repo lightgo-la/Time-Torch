@@ -45,6 +45,20 @@ namespace TTHouse
 		return P;
 	}
 
+	/** The big hall that fills a block 'B' of a map (TTMapLogic.h). */
+	inline House HallOf(int BI, int BJ)
+	{
+		House H;
+		H.At = Vec2(TTMap::Middle(BI), TTMap::Middle(BJ));
+		H.SizeX = 3300.0;
+		H.SizeY = 3100.0;
+		H.SignX = BI < TTLogic::Blocks / 2 ? 1 : -1; // the doors look to the middle of the city
+		H.SignY = BJ < TTLogic::Blocks / 2 ? 1 : -1;
+		H.Pick = TTLogic::Hash(BI * 2, BJ * 2, 1337);
+		H.Floors = 2 + (H.Pick >> 5) % 2;
+		return H;
+	}
+
 	// ---- doors ---------------------------------------------------------------------------------------------------------------
 
 	inline int BaysOf(double Width) { return std::max(1, (int)std::floor(Width / BayWidth + 0.5)); }

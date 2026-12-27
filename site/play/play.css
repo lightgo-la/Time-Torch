@@ -131,7 +131,7 @@ h2{font-size:1em;font-weight:700}
 
 #menu{position:fixed;inset:0;display:flex;overflow:auto;touch-action:pan-y pinch-zoom;background:#0000001f}
 #menu.deep{background:#0009}
-#page{--x:min(8.5vw,calc(163*var(--u)));flex:none;width:calc(var(--x) + 700*var(--u));max-width:100%;min-height:100%;height:max-content;padding:13vh calc(52*var(--u)) calc(90*var(--u)) max(var(--x),calc(env(safe-area-inset-left,0px) + 12px));background:#020305a6;border-right:calc(3*var(--u)) solid var(--gold);position:relative}
+#page{--x:min(8.5vw,calc(163*var(--u)));flex:none;width:calc(var(--x) + 700*var(--u));max-width:100%;min-height:100%;height:max-content;padding:10vh calc(52*var(--u)) calc(90*var(--u)) max(var(--x),calc(env(safe-area-inset-left,0px) + 12px));background:#020305a6;border-right:calc(3*var(--u)) solid var(--gold);position:relative}
 .deep #page{background:#020305d9;padding-top:8vh}
 .wide #page{width:calc(var(--x) + 1120*var(--u))}
 #page h1{font-size:min(calc(84*var(--u)),13vw);line-height:1.1;color:var(--gold);font-weight:700;margin-bottom:.12em;white-space:nowrap}
@@ -187,6 +187,10 @@ a:focus-visible,input:focus-visible,select:focus-visible,.levels button:focus-vi
 .levels span{color:var(--dim);padding-right:.6em;white-space:nowrap}
 .levels button{text-align:center;padding:.35em 0;line-height:1.15;background:#1f2430;border:1px solid #4a4f5c;cursor:pointer}
 .levels button small{display:block;color:var(--gold);font-size:.78em;min-height:1.15em}
+.maps{display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(158*var(--u)),1fr));gap:.5em;margin-bottom:.8em}
+.maps button{padding:.35em;background:#1f2430;border:2px solid #4a4f5c;cursor:pointer;text-align:center}.maps svg{display:block;width:100%}.maps small{display:block;margin-top:.35em;font-size:.72em;line-height:1.1;min-height:2.2em}
+.maps button[aria-pressed=true]{border-color:var(--gold)}.maps button[aria-pressed=true] small{color:var(--gold)}.maps button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.plan{display:flex;gap:1em;align-items:center}.plan svg{width:calc(190*var(--u));flex:none;border:2px solid #4a4f5c}
 .levels button[aria-pressed=true]{background:var(--gold);color:#1b1408}.levels button[aria-pressed=true] small{color:#1b1408}
 #levelText{min-height:4.4em;max-width:calc(630*var(--u))}
 .field{display:grid;grid-template-columns:minmax(9em,1fr) 1.3fr;gap:.5em 1em;align-items:center;max-width:calc(630*var(--u));margin-bottom:1em}
