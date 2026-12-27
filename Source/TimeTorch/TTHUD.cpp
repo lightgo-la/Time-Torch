@@ -1206,7 +1206,7 @@ void ATTHUD::DrawTile(FTTMenuItem& I, float X, float Y, float W, float H, bool b
 float ATTHUD::DrawBag(FTTMenu& Menu, float X, float Y, float W, float Bottom)
 {
 	static const TCHAR* Heads[] = {TEXT("FOR YOUR HEALTH"), TEXT("FOR THE WAY"), TEXT("WEAPONS")};
-	static constexpr float Heights[] = {126.f, 126.f, 92.f}, Head = 27.f, Under = 14.f;
+	static constexpr float Heights[] = {122.f, 122.f, 104.f}, Head = 27.f, Under = 14.f;
 	const float Gap = 8.f * UIScale;
 	int32 Count[3] = {};
 	float Needed = 0.f;
@@ -1227,8 +1227,8 @@ float ATTHUD::DrawBag(FTTMenu& Menu, float X, float Y, float W, float Bottom)
 		const bool bGuns = R == 2;
 		const int32 Columns = bGuns ? TTWeapons::PlayerWeaponCount : TTBag::Healing;
 		const float H = Heights[R] * Fit * UIScale, TW = (W + Gap) / Columns - Gap;
-		Label(Heads[R], X, Y, 17.f * FMath::Max(Fit, 0.8f), Dim, true);
-		Y += Head * Fit * UIScale;
+		Label(Heads[R], X, Y, 17.f * FMath::Max(Fit, 0.75f), Dim, true);
+		Y += FMath::Max(Head * Fit, 17.f) * UIScale;
 		float TX = X;
 		for (int32 K = 0; K < Menu.Items.Num(); ++K)
 		{
@@ -1239,7 +1239,7 @@ float ATTHUD::DrawBag(FTTMenu& Menu, float X, float Y, float W, float Bottom)
 			}
 			DrawTile(I, TX, Y, TW, H, K == Menu.Selected);
 			// Picture, name and number, all in the middle; the number of a good stands in the corner.
-			const float Q = H * (bGuns ? 0.42f : 0.60f), IW = bGuns ? Q * 2.f : Q, QY = Y + H * (bGuns ? 0.06f : 0.09f), NameSize = 17.f * FMath::Max(Fit, 0.75f);
+			const float Q = H * (bGuns ? 0.36f : 0.60f), IW = bGuns ? Q * 2.f : Q, QY = Y + H * (bGuns ? 0.07f : 0.09f), NameSize = 17.f * FMath::Max(Fit, bGuns ? 0.66f : 0.75f);
 			DrawIcon(bGuns ? TTStreet::WeaponIcon(I.Choice) : TTStreet::GoodIcon(I.Choice), TX + (TW - IW) * 0.5f, QY, IW, Q, bGuns && I.bWorn ? Gold : FLinearColor(1.f, 1.f, 1.f, I.bOwned ? 1.f : 0.4f));
 			Label(I.Label, TX + TW * 0.5f, QY + Q + H * 0.03f, NameSize, I.bWorn ? Gold : I.bOwned ? Pale : Dim, true, 0.5f);
 			if (bGuns)
@@ -1742,7 +1742,12 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		}
 		Y += RowH + 4.f * UIScale;
 	}
-	if (Menu.Items.IsValidIndex(Menu.Selected))
+	if (bBag && !Menu.Note.IsEmpty())
+	{
+		Y += 10.f * UIScale;
+		Text(Menu.Note, Gold, 20.f * Small); // what has just happened, in place of what could be done
+	}
+	else if (Menu.Items.IsValidIndex(Menu.Selected))
 	{
 		Y += 10.f * UIScale;
 		for (const FWords& T : About(Menu.Items[Menu.Selected].Label))
@@ -1750,7 +1755,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			Text(T.Words, T.Color, T.Size * Small);
 		}
 	}
-	if (!Menu.Note.IsEmpty())
+	if (!bBag && !Menu.Note.IsEmpty())
 	{
 		Label(Menu.Note, X, Y + 10.f * UIScale, 20.f, FLinearColor(1.f, 0.5f, 0.35f));
 	}
