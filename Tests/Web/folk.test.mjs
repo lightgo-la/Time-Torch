@@ -201,6 +201,10 @@ test('passers-by have roles, talk, and joggers run on', () => {
 
 test('a musician plays in front of every park', () => {
   const g = new Game({level: 3, lesson: 99, place: 'city'}), p = g.player, spot = g.folk.places[0];
+  // No traffic and no robbery: a car that comes too near is a second fright, and the way back takes twice as long.
+  g.traffic.cars = [];
+  g.traffic.maintain = g.traffic.police = () => {};
+  g.heist.update = () => {};
   assert.ok(g.folk.places.length >= 4, String(g.folk.places.length));
   for (const at of g.folk.places) { assert.ok(!C.onRoad(at.x, at.y), 'not in the road'); assert.ok(Math.abs(C.groundAt(at.x, at.y) - C.KERB) < 0.02); }
   Object.assign(p, {x: spot.front[0], y: spot.front[1], z: C.KERB, vx: 0, vy: 0});
