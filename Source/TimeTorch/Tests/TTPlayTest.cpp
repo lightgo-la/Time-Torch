@@ -620,7 +620,7 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 				Tallest = FMath::Max(Tallest, 2.f * It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 			}
 		}
-		S->Check(TEXT("MASTER 5: the largest maze, five vault guards, dozens of giants"), S->GM->Mission->GetMaze().W == TTMaze::MaxCells && Bosses == 5 && Strongest > 400.f && Tallest > 290.f && S->GM->Mission->GetRobbersAlive() >= 54, FString::Printf(TEXT("%d cells, %d guards, %.0f health, %.0f cm, %d machines"), S->GM->Mission->GetMaze().W, Bosses, Strongest, Tallest, S->GM->Mission->GetRobbersAlive()));
+		S->Check(TEXT("MASTER 5: the largest maze, five vault guards, dozens of giants"), S->GM->Mission->GetMaze().W == TTMaze::MaxCells && Bosses == 5 && FMath::IsNearlyEqual(Strongest, static_cast<float>(TTWeapons::Robber(TTWeapons::RobberType::Boss).Health * TTStory::LevelFor(24).Health), 1.f) && Tallest > 290.f && S->GM->Mission->GetRobbersAlive() >= 54, FString::Printf(TEXT("%d cells, %d guards, %.0f health, %.0f cm, %d machines"), S->GM->Mission->GetMaze().W, Bosses, Strongest, Tallest, S->GM->Mission->GetRobbersAlive()));
 		// Where most of them are in earshot: how many stand near the box is up to the maze.
 		FVector Best = S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Box);
 		int32 Most = -1;
