@@ -69,10 +69,10 @@ jobs:
           sudo apt-get install -yq xvfb x11-utils xdotool desktop-file-utils openbox
           sudo apt-get install -yq "$PWD"/package/*.deb
           desktop-file-validate /usr/share/applications/time-torch.desktop
-          ls -la /opt/time-torch/chrome-sandbox /usr/bin/time-torch
+          ls -la /usr/bin/time-torch /etc/apparmor.d/time-torch || true
           ldd /opt/time-torch/time-torch | grep "not found" && exit 1 || true
-          # As on a desktop: programs that Ubuntu does not know build no sandbox of their own.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1 || true
+          # As on a desktop since 24.04: programs that Ubuntu does not know build no sandbox of their own.
+          [ "${{ matrix.ubuntu }}" = 22.04 ] || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
       - name: Play
         working-directory: Linux
         env:
@@ -80,14 +80,15 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
             openbox & sleep 1
-            (for k in $(seq 40); do sleep 2; [ -n "$(xdotool search --name "Time Torch")" ] && break; done; sleep 2; for w in $(xdotool search --name "Time Torch"); do xprop -id "$w" WM_CLASS WM_NAME; done; ps -eo user,args | grep -E "time-torch.*type=|chrome-sandbox" | grep -v grep | cut -c1-150 | head -8) > out-window.txt 2>&1 &
+            (for k in $(seq 40); do sleep 2; [ -n "$(xdotool search --name "Time Torch")" ] && break; done; sleep 2; for w in $(xdotool search --name "Time Torch"); do xprop -id "$w" WM_CLASS WM_NAME; done; for p in $(pgrep -f "time-torch.*type=renderer"); do echo "renderer $(grep -E "^(Seccomp|NSpid):" /proc/$p/status | tr -s "\t\n" "  ")"; done) > out-window.txt 2>&1 &
             npm test'
-      - name: The window belongs to its icon
+      - name: The window belongs to its icon, and the game runs in a sandbox
         if: always()
         working-directory: Linux
         run: |
           cat out-window.txt
           grep -q '"time-torch"' out-window.txt
+          grep -qE 'renderer NSpid: [0-9]+ [0-9]+.* Seccomp: 2' out-window.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -96,7 +97,7 @@ jobs:
       - name: Remove
         run: |
           sudo apt-get remove -yq time-torch
-          test ! -e /opt/time-torch -a ! -e /usr/bin/time-torch
+          test ! -e /opt/time-torch -a ! -e /usr/bin/time-torch -a ! -e /etc/apparmor.d/time-torch
   attach:
     if: github.event_name == 'release' || inputs.release != ''
     needs: [build, play]

@@ -50,8 +50,33 @@ Electron and Chromium, which show the game, come with licences of their own:
 /opt/time-torch/LICENSE.electron.txt and /opt/time-torch/LICENSES.chromium.html
 `);
 
-// Folders and files as a package wants them. The helper of Chromium's sandbox belongs to root and runs as root: since 24.04 Ubuntu lets
-// programs build a sandbox without it only when it knows them, and the game never runs without a sandbox.
+// Since 24.04 Ubuntu lets only programs that it knows build a sandbox, and Chromium does not start without one. This profile makes the game known
+// and allows it nothing else. Ubuntu 22.04 needs none and does not understand it: the package installs it only where it can be read.
+writeFileSync(join(folder, 'apparmor-profile'), `abi <abi/4.0>,
+include <tunables/global>
+
+profile time-torch "/opt/time-torch/time-torch" flags=(unconfined) {
+  userns,
+  include if exists <local/time-torch>
+}
+`);
+writeFileSync(join(deb, 'DEBIAN/postinst'), `#!/bin/sh
+set -e
+profile=/opt/time-torch/apparmor-profile
+if [ "$1" = configure ] && command -v apparmor_parser > /dev/null && apparmor_parser --skip-kernel-load --skip-cache "$profile" > /dev/null 2>&1; then
+  cp "$profile" /etc/apparmor.d/time-torch
+  if aa-enabled --quiet 2> /dev/null; then apparmor_parser --replace --write-cache /etc/apparmor.d/time-torch || true; fi
+fi
+`);
+writeFileSync(join(deb, 'DEBIAN/prerm'), `#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -e /etc/apparmor.d/time-torch ]; then
+  if aa-enabled --quiet 2> /dev/null; then apparmor_parser --remove /etc/apparmor.d/time-torch || true; fi
+  rm -f /etc/apparmor.d/time-torch
+fi
+`);
+
+// Folders and files as a package wants them.
 let bytes = 0;
 const tidy = at => {
   for (const name of readdirSync(at)) {
@@ -59,7 +84,7 @@ const tidy = at => {
     if (s.isSymbolicLink()) continue;
     if (s.isDirectory()) { chmodSync(path, 0o755); tidy(path); continue; }
     bytes += s.size;
-    chmodSync(path, name === 'chrome-sandbox' ? 0o4755 : name === 'time-torch' || name === 'chrome_crashpad_handler' || /\.so(\.\d+)*$/.test(name) ? 0o755 : 0o644);
+    chmodSync(path, ['time-torch', 'chrome-sandbox', 'chrome_crashpad_handler', 'postinst', 'prerm'].includes(name) || /\.so(\.\d+)*$/.test(name) ? 0o755 : 0o644);
   }
 };
 chmodSync(deb, 0o755);
