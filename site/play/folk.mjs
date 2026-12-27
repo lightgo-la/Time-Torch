@@ -94,9 +94,9 @@ export class Folk {
   get open() { return !this.game.empty; }
   get here() { return this.game.traffic.people; }
 
-  earn(amount, quiet = false) {
+  earn(amount, quiet = false, always = false) {
     const g = this.game;
-    if (g.royale || !amount) return;
+    if ((g.royale && !always) || !amount) return;
     this.money = purse(this.money, amount);
     g.tell('money', {amount, money: this.money});
     if (!quiet) { g.say(`+$${amount}`, 1.4, 'good'); g.tell('cash'); }
@@ -203,6 +203,7 @@ export class Folk {
   use(car) {
     const n = this.near();
     if (!n || (car && !n.shop)) return false;
+    this.game.learn.note(n.talk ? 'talked' : 'shopped');
     if (n.talk) this.talkTo(n.talk); else this.game.tell('shop', {keeper: n.shop});
     return true;
   }

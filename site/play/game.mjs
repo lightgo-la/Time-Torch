@@ -10,6 +10,7 @@ import {Royale} from './royale.mjs';
 import {Clothes} from './clothes.mjs';
 import {Folk, forVault} from './folk.mjs';
 import {Indoors} from './indoors.mjs';
+import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
 import {FOLK, ROYALE} from './data.mjs';
 import {weaponIcon} from './street.mjs';
 import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt} from './city.mjs';
@@ -42,7 +43,7 @@ class Machine {
 }
 
 export class Game {
-  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0, found = [], money = FOLK.start} = {}) {
+  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0, found = [], money = FOLK.start, lessons} = {}) {
     const [x, y] = place === 'city' ? START : [-14, 0];
     Object.assign(this, {level, vault, explorer, zombies: zombies && !explorer && !rivals, rivals: explorer ? 0 : rivals, royale: null, lesson, seed: seed >>> 0 || 1});
     this.time = 0;      // of the world: slow in torch light
@@ -74,6 +75,8 @@ export class Game {
     this.folk = new Folk(this);
     this.folk.money = money;
     this.traffic = new Traffic(this);
+    this.learn = new Learning(this, lessons);
+    if (lesson >= LESSONS.length) this.taught();
     this.camera(1);
   }
   /** Nobody else is in the city: no traffic, no people, no police. */
@@ -167,6 +170,8 @@ export class Game {
     this.zombies = zombies && !explorer;
     this.streets.walkers = [];
     this.traffic = new Traffic(this);
+    if (this.learn.on && !fits(this.learn.part, modeOf(this))) this.learn.begin(-1);
+    if (this.lesson >= LESSONS.length && !this.learn.on) this.taught();
     // Between two vaults there is nothing to start again: the old crew goes home.
     if (this.state === 'complete') { this.machines = []; this.alive = this.crewSize = 0; }
     this.restart();
@@ -374,11 +379,13 @@ export class Game {
     const p = this.player, w = WEAPONS[p.weapon], a = p.ammo[p.weapon];
     if (a.mag >= w.mag || a.reserve === 0) return false;
     p.reloadEnd = p.own + w.reload;
+    this.learn.note('reloads');
     this.tell('reload');
     return true;
   }
   select(k) {
     const p = this.player;
+    if (p.weapon !== k) this.learn.note('changes');
     p.weapon = k;
     p.reloadEnd = 0;
     p.nextShot = Math.max(p.nextShot, p.own + 0.25); // a change does not shorten the pause after a shot
@@ -389,6 +396,7 @@ export class Game {
     // The rest of the frame counts, so that a slow device does not fire more slowly.
     p.nextShot = Math.max(p.nextShot, p.own - (p.ownStep || 0)) + w.interval;
     p.lastShot = p.own;
+    this.learn.note('fired');
     p.shotAt = this.real;
     p.face = p.yaw;
     const out = p.weapon ? 0.25 : 0.22, mx = p.x + c * 0.78 - s * out, my = p.y + s * 0.78 + c * out, mz = 1.36 + p.z + Math.sin(p.pitch) * 0.5;
@@ -435,7 +443,7 @@ export class Game {
     return best;
   }
   hurtMachine(m, damage, byPlayer = true) {
-    if (m.rival !== undefined) { m.hitAt = this.time; this.tell('hit', {killed: this.royale.hurt(m, damage)}); return; }
+    if (m.rival !== undefined) { m.hitAt = this.time; const killed = this.royale.hurt(m, damage); if (killed) this.learn.note('beaten'); this.tell('hit', {killed}); return; }
     m.health -= damage;
     m.hitAt = this.time;
     if (byPlayer) this.tell('hit', {killed: m.health <= 0});
@@ -450,7 +458,7 @@ export class Game {
     m.deadAt = this.time;
     m.aiming = false;
     if (!m.street) --this.alive;
-    if (byPlayer) this.folk.earn(FOLK.machine, true);
+    if (byPlayer) { this.folk.earn(FOLK.machine, true); this.learn.note('beaten'); }
     if (R.staysHome(this.level, this.rewinds) && !m.street) this.sentHome.add(m.number);
     this.tell('down', {x: m.x, y: m.y, size: m.size, zombie: m.zombie});
     const g = m.spec.gun, boss = m.type === 4, until = this.time + 120;
@@ -486,6 +494,7 @@ export class Game {
     m.visible = d <= m.spec.sight * m.skill.sight
       && (m.hunting || !m.post || d <= GUARD_SEES) && (m.hunting || d <= 4 || (dx * Math.cos(m.yaw) + dy * Math.sin(m.yaw)) / d >= Math.cos(75 * Math.PI / 180))
       && this.walls.sees(m.x, m.y, 1.5 * m.size, p.x, p.y, 1.2);
+    if (this.learn.practice && !m.street) m.visible = false;
     if (!m.visible) return;
     if (m.type === 4 && !m.zombie) this.guard(false);
     const first = !m.hunting;
@@ -503,7 +512,7 @@ export class Game {
   }
   calm(m) { m.hunting = false; m.path = []; m.aiming = false; }
   alert(m, x, y, tellOthers) {
-    if (m.dead) return;
+    if (m.dead || (this.learn.practice && !m.street)) return;
     const was = m.hunting;
     m.hunting = true;
     if (!was && tellOthers) this.tell('alert', {x: m.x, y: m.y, zombie: m.zombie});
@@ -556,6 +565,7 @@ export class Game {
     m.speed = Math.hypot(m.x - wasX, m.y - wasY) / dt;
   }
   patrol(m, dt) {
+    if (this.learn.practice && !m.street) return; // they sleep
     m.aiming = m.reach = false;
     if (m.post && Math.hypot(m.post[0] - m.x, m.post[1] - m.y) < 0.8) { m.yaw = turn(m.yaw, Math.PI, 5 * dt); m.path = []; return; }
     if (m.wait > 0) { m.wait -= dt; return; }
@@ -724,7 +734,7 @@ export class Game {
     for (const t of this.things) {
       if (t.gone || Math.hypot(t.x - p.x, t.y - p.y) > 1.15 || Math.abs((t.z || 0) - p.z) > 1.7) continue;
       if (t.kind === 'health') {
-        if (p.health >= p.maxHealth) continue;
+        if (p.health >= p.maxHealth) { this.learn.note('taken'); continue; } // walked over it, that is enough to learn it
         p.health = Math.min(p.maxHealth, p.health + t.amount);
         this.say(`+${t.amount} HEALTH`, 1.2, 'good');
         this.tell('pickup');
@@ -733,6 +743,7 @@ export class Game {
         this.tell('pickup');
       } else if (t.kind === 'cash') this.folk.earn(t.amount);
       else this.takeToken(t);
+      this.learn.note('taken');
       t.gone = true;
     }
     if (this.boxTaken || this.state === 'complete' || Math.hypot(maze.x(maze.box) - p.x, maze.y(maze.box) - p.y) > 1.3) return;
@@ -816,8 +827,10 @@ export class Game {
 
   // ---- tutorial --------------------------------------------------------------------------------
 
+  /** The first vault is behind the player: the next part, if there is one for this mode. */
+  taught() { this.learn.memory = finish(this.learn.memory, HEIST); this.learn.follow(); }
   teach(dt, moved) {
-    if (this.lesson >= LESSONS.length) return;
+    if (this.lesson >= LESSONS.length) { this.learn.update(dt, moved); return; }
     const p = this.player, d = this.deeds;
     d.walked = (d.walked || 0) + moved;
     d.ran = (d.ran || 0) + (p.sprinting ? moved : 0);
@@ -830,7 +843,7 @@ export class Game {
     this.tell('lesson');
     // Steps that are behind the player already are not shown.
     while (++this.lesson < LESSONS.length && LESSONS[this.lesson].car && this.nearMaze());
-    if (this.lesson >= LESSONS.length) this.tell('taught');
+    if (this.lesson >= LESSONS.length) { this.tell('taught'); this.taught(); }
   }
 }
 

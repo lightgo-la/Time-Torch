@@ -197,6 +197,10 @@ void ATTHUD::DrawHUD()
 		const float MapSize = 236.f * UIScale;
 		const float MapY = Canvas->ClipY - Margin - MapSize;
 		DrawMarker(GM, Pawn);
+		if (const FVector* Goal = Pawn && GM->Story->IsLearning() ? GM->Story->GetPartGoal() : nullptr)
+		{
+			DrawPointer(Pawn, *Goal, FString::Printf(TEXT("%d m"), FMath::RoundToInt32(FVector::Dist2D(Pawn->GetActorLocation(), *Goal) / 100.0)), FLinearColor(0.6f, 0.85f, 1.f));
+		}
 		if (Pawn && GM->Heist && (GM->Heist->IsOffered() || GM->Heist->IsActive()))
 		{
 			DrawPointer(Pawn, GM->Heist->GetSpot() + FVector(0.f, 0.f, 230.f), FString::Printf(TEXT("ROBBERY   %d m"), FMath::RoundToInt32(FVector::Dist2D(Pawn->GetActorLocation(), GM->Heist->GetSpot()) / 100.0)), Alarm);
@@ -881,6 +885,12 @@ void ATTHUD::DrawHeist(const ATTGameMode* GM, const APawn* Pawn)
 
 void ATTHUD::DrawLesson(const ATTGameMode* GM)
 {
+	if (GM->Story->IsLearning())
+	{
+		const TTLesson::StepText& Step = TTLesson::TextFor(GM->Story->GetStep());
+		DrawStep(UTF8_TO_TCHAR(Step.Title), bGamepad ? UTF8_TO_TCHAR(Step.Gamepad) : UTF8_TO_TCHAR(Step.Keyboard), GM->Story->GetPartStep(), TTLesson::SizeOf(GM->Story->GetPart()));
+		return;
+	}
 	if (!GM->Story->IsTeaching() || GM->IsPlayerRespawning())
 	{
 		return;
@@ -892,14 +902,19 @@ void ATTHUD::DrawLesson(const ATTGameMode* GM)
 	{
 		How = TEXT("Walk in through the gate - the clock starts inside");
 	}
+	DrawStep(UTF8_TO_TCHAR(Words.Title), How, static_cast<int32>(L), static_cast<int32>(TTStory::Lesson::Done));
+}
+
+void ATTHUD::DrawStep(const FString& Title, const FString& How, int32 Step, int32 Steps)
+{
 	const float T = TextScale;
-	const FString Head = FString::Printf(TEXT("%s   %d / %d"), UTF8_TO_TCHAR(Words.Title), static_cast<int32>(L) + 1, static_cast<int32>(TTStory::Lesson::Done));
+	const FString Head = FString::Printf(TEXT("%s   %d / %d"), *Title, Step + 1, Steps);
 	const float W = FMath::Max(Measure(Head, 18.f * T, true).X, Measure(How, 22.f * T, false).X) + 44.f * UIScale;
 	const float X = Canvas->ClipX * 0.5f - W * 0.5f;
 	// Large text and a narrow screen: below the objective, not over it.
 	const float Y = X < ObjectiveEnd.X ? FMath::Max(Canvas->ClipY * 0.135f, static_cast<float>(ObjectiveEnd.Y) + 10.f * UIScale) : Canvas->ClipY * 0.135f;
 	Panel(X, Y, W, 72.f * UIScale * T, 1.15f);
-	DrawRect(Gold, X, Y, W * (static_cast<float>(L) + 0.5f) / static_cast<float>(TTStory::Lesson::Done), 3.f * UIScale);
+	DrawRect(Gold, X, Y, W * (static_cast<float>(Step) + 0.5f) / static_cast<float>(Steps), 3.f * UIScale);
 	Label(Head, Canvas->ClipX * 0.5f, Y + 11.f * UIScale * T, 18.f * T, Gold, true, 0.5f);
 	Label(How, Canvas->ClipX * 0.5f, Y + 36.f * UIScale * T, 22.f * T, Pale, false, 0.5f);
 }
@@ -1198,7 +1213,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		DrawMode(*P, X + W);
 	}
 
-	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("CHARACTER"), TEXT("TAKE A PHOTO"), TEXT("YOUR PHOTO"), TEXT("SHOP")};
+	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("CHARACTER"), TEXT("TAKE A PHOTO"), TEXT("YOUR PHOTO"), TEXT("SHOP"), TEXT("TUTORIAL")};
 	const TTFolk::Keeper* Seller = Screen == ETTScreen::Shop && GM->Folk ? GM->Folk->GetSellerWords() : nullptr;
 	float Y = Canvas->ClipY * (bTitle ? 0.07f : 0.1f);
 	const float TW = W - 70.f * UIScale;
@@ -1291,6 +1306,9 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		{
 			Text(FString(UTF8_TO_TCHAR(Seller->Title)) + TEXT(":  ") + GM->Folk->GetKeeperSays(), Pale, 21.f);
 		}
+		break;
+	case ETTScreen::Tutorial:
+		Text(TEXT("One thing at a time, while you play. A step ends when you have really done it."), Pale, 22.f);
 		break;
 	case ETTScreen::Photo:
 		Text(TEXT("The game waits. Choose how the picture looks."), Dim, 19.f);
@@ -1411,6 +1429,24 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			if (I && !I->About.IsEmpty())
 			{
 				Out.Add({I->About, I->bOfUse ? Pale : Gold, 20.f});
+			}
+		}
+		else if (Screen == ETTScreen::Tutorial)
+		{
+			for (int32 K = 0; K < TTLesson::Chapters; ++K)
+			{
+				const TTLesson::Chapter C = static_cast<TTLesson::Chapter>(K);
+				if (Item != UTF8_TO_TCHAR(TTLesson::TextFor(C).Title))
+				{
+					continue;
+				}
+				const bool bPrize = K > 0 && !TTLesson::IsFinished(P->Lessons, C);
+				Out.Add({UTF8_TO_TCHAR(TTLesson::TextFor(C).About), Pale, 20.f});
+				Out.Add({FString::Printf(TEXT("%d steps"), TTLesson::SizeOf(C)) + (bPrize ? FString::Printf(TEXT(", and $%d for the shops"), TTLesson::Prize) : FString()), bPrize ? Gold : Dim, 19.f});
+				if (C == TTLesson::Chapter::Weapons && GM->Story->HasStarted())
+				{
+					Out.Add({TEXT("The vault starts again, at its gate."), Gold, 19.f});
+				}
 			}
 		}
 		else if (Screen == ETTScreen::Wardrobe)

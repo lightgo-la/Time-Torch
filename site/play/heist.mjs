@@ -91,7 +91,7 @@ export class Heist {
   /** Not hunted, no result on the screen, and the way of driving is known. */
   free() {
     const g = this.game, p = g.player;
-    return !g.explorer && !g.empty && !p.dead && g.respawn <= 0 && this.near && !(g.time - g.doneAt < 10) && !g.traffic.level && g.lesson >= 6 && !g.talking && ['goToMaze', 'complete'].includes(g.state);
+    return !g.explorer && !g.empty && !p.dead && g.respawn <= 0 && this.near && !(g.time - g.doneAt < 10) && !g.traffic.level && g.lesson >= 6 && !g.learn.practice && !g.talking && ['goToMaze', 'complete'].includes(g.state);
   }
   answer(yes) {
     if (!this.offered) return;

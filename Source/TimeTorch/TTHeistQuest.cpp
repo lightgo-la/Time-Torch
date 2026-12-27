@@ -63,7 +63,7 @@ bool ATTHeistQuest::IsFree() const
 	// Not on the ground in front of the maze, except between two vaults (the gate is where the player comes out), not over the result, and only after the player has learned to drive. A question that was asked may be talked about.
 	return (State == ETTMissionState::GoToMaze || State == ETTMissionState::Complete)
 		&& (Quest.bBetween || Pawn->GetActorLocation().X < TTLogic::HalfExtent + TTLogic::RoadWidth) && !GM->Story->GetResult()
-		&& GM->Story->GetLesson() >= TTStory::Lesson::LeaveCar && (IsOffered() || !GM->Story->GetLine());
+		&& GM->Story->GetLesson() >= TTStory::Lesson::LeaveCar && !GM->Story->IsPractice() && (IsOffered() || !GM->Story->GetLine());
 }
 
 void ATTHeistQuest::Answer(bool bYes)

@@ -287,7 +287,7 @@ void ATTRobber::UpdatePerception()
 		return;
 	}
 	float Dist = 0.f;
-	bTargetVisible = CanSeeTarget(Target, Dist);
+	bTargetVisible = !IsAsleep() && CanSeeTarget(Target, Dist);
 	TargetDistance = Dist;
 	if (bTargetVisible)
 	{
@@ -335,9 +335,15 @@ void ATTRobber::StopHunting()
 	UpdateLights();
 }
 
+bool ATTRobber::IsAsleep() const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	return Mission.IsValid() && GM && GM->Story && GM->Story->IsPractice();
+}
+
 void ATTRobber::Alert(const FVector& Where, bool bRadioOthers)
 {
-	if (bDead)
+	if (bDead || IsAsleep())
 	{
 		return;
 	}
@@ -432,6 +438,10 @@ void ATTRobber::FaceTowards(const FVector& Where, float DeltaSeconds)
 void ATTRobber::TickPatrol(float DeltaSeconds)
 {
 	bWantsAimPose = false;
+	if (IsAsleep())
+	{
+		return;
+	}
 	if (PatrolWait > 0.f)
 	{
 		PatrolWait -= DeltaSeconds;
@@ -637,6 +647,7 @@ void ATTRobber::Die(AController* Killer)
 	if (ATTFolk* Folk = Killer && Killer->IsPlayerController() ? ATTFolk::Get(this) : nullptr)
 	{
 		Folk->Earn(TTFolk::ForMachine, true);
+		ATTGameMode::Get(this)->Story->Note(&TTLesson::Deeds::Beaten);
 	}
 	// Nothing is left lying around: the torch sends the machine back to its own time.
 	GetWorldTimerManager().SetTimer(SendHomeTimer, FTimerDelegate::CreateWeakLambda(this, [this]()

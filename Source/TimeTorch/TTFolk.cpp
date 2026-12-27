@@ -277,10 +277,10 @@ int32 ATTFolk::GetMoney() const
 	return GM && GM->Story && GM->Story->GetProfile() ? GM->Story->GetProfile()->Money : 0;
 }
 
-void ATTFolk::Earn(int32 Amount, bool bQuiet)
+void ATTFolk::Earn(int32 Amount, bool bQuiet, bool bAlways)
 {
 	ATTGameMode* GM = ATTGameMode::Get(this);
-	if (!GM || !GM->Story || !GM->Story->GetProfile() || GM->Story->IsRoyale() || Amount == 0)
+	if (!GM || !GM->Story || !GM->Story->GetProfile() || (GM->Story->IsRoyale() && !bAlways) || Amount == 0)
 	{
 		return;
 	}
@@ -670,6 +670,7 @@ bool ATTFolk::OpenShop()
 	{
 		KeeperSays = UTF8_TO_TCHAR(GetSellerWords()->Hi[0]);
 	}
+	ATTGameMode::Get(this)->Story->Note(&TTLesson::Deeds::Shopped);
 	PC->Menu.Open(ETTScreen::Shop);
 	return true;
 }
@@ -689,6 +690,7 @@ bool ATTFolk::Use(bool bCar)
 		Who->TalkTo(4.f);
 	}
 	Speak(Who, FString::Printf(TEXT("%s%d"), *Group, N + 1), UTF8_TO_TCHAR(C.Title), UTF8_TO_TCHAR(Who->IsWoman() ? C.Woman[N] : C.Man[N]));
+	ATTGameMode::Get(this)->Story->Note(&TTLesson::Deeds::Talked);
 	return true;
 }
 

@@ -421,6 +421,7 @@ void ATTHouses::Tell(const FVector& Here)
 {
 	ATTGameMode* GM = ATTGameMode::Get(this);
 	const ATTPlayerCharacter* Player = GM->GetPlayerCharacter();
+	bTold |= GM->Story->IsLearning(); // the tutorial says it
 	if (bTold || !Player || Player->IsDead() || Player->IsInVehicle() || GM->GetPlayTime() < 12.f || GM->GetMessageAlpha() > 0.f || At(Here, 350.0) == INDEX_NONE)
 	{
 		return;

@@ -85,8 +85,8 @@ public:
 
 	// ---- money ----
 	int32 GetMoney() const;
-	/** bQuiet: another message tells about it. */
-	void Earn(int32 Amount, bool bQuiet = false);
+	/** bQuiet: another message tells about it. In a battle royale only what is paid always. */
+	void Earn(int32 Amount, bool bQuiet = false, bool bAlways = false);
 
 	// ---- the use key ----
 	/** The keeper whose counter the player stands at, or null. */

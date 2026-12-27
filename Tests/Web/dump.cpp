@@ -17,6 +17,7 @@
 #include "../../Source/TimeTorch/TTHouseLogic.h"
 #include "../../Source/TimeTorch/TTFolkLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
+#include "../../Source/TimeTorch/TTLessonLogic.h"
 
 #include <cmath>
 #include <cstdio>
@@ -195,6 +196,24 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "// What Wick says to the steps of the tutorial (TTStory::SpokenFor), and after how many seconds\nexport const TEACH = [");
 	for (int K = 0; K < (int)Lesson::Done; ++K) { const Line& L = SpokenFor((Lesson)K); std::fprintf(F, "%s[%s, %s, %s]", K ? ", " : "", Q(L.Speaker).c_str(), Q(L.Text).c_str(), Q(L.Id).c_str()); }
 	std::fprintf(F, "], TEACH_AFTER = %s;\n", N(SpokenAfter).c_str());
+	// The other parts of the tutorial
+	std::fprintf(F, "// The other parts of the tutorial (TTLessonLogic.h): seconds, metres and shots. first: the step a part begins with, keys, pad and touch: how it is done.\nexport const LEARN = {aim: %s, torch: %s, run: %s, least: %s, wake: %s, shots: %d, prize: %d, beat: %d,\n  parts: [",
+		N(TTLesson::AimSeconds).c_str(), N(TTLesson::TorchSeconds).c_str(), N(TTLesson::RunMeters).c_str(), N(TTLesson::Least).c_str(), N(TTLesson::WakeMeters).c_str(), TTLesson::Shots, TTLesson::Prize, (int)TTLesson::Step::Beat);
+	for (int K = 0; K < TTLesson::Chapters; ++K)
+	{
+		const TTLesson::Chapter C = (TTLesson::Chapter)K;
+		std::fprintf(F, "%s{title: %s, about: %s, first: %d, size: %d, modes: [", K ? ",\n    " : "", Q(TTLesson::TextFor(C).Title).c_str(), Q(TTLesson::TextFor(C).About).c_str(), C == TTLesson::Chapter::Heist ? 0 : (int)TTLesson::First(C), TTLesson::SizeOf(C));
+		bool bFirstMode = true;
+		for (int M = 0; M < 4; ++M) if (TTLesson::Fits(C, (TTLesson::Mode)M)) { std::fprintf(F, "%s%d", bFirstMode ? "" : ", ", M); bFirstMode = false; }
+		std::fprintf(F, "]}");
+	}
+	std::fprintf(F, "],\n  steps: [");
+	for (int K = 0; K < TTLesson::Steps; ++K)
+	{
+		const TTLesson::StepText& T = TTLesson::TextFor((TTLesson::Step)K);
+		std::fprintf(F, "%s{title: %s, keys: %s, pad: %s, touch: %s, say: [%s, %s, %s]}", K ? ",\n    " : "", Q(T.Title).c_str(), Q(T.Keyboard).c_str(), Q(T.Gamepad).c_str(), Q(T.Touch).c_str(), Q(T.Spoken.Speaker).c_str(), Q(T.Spoken.Text).c_str(), Q(T.Spoken.Id).c_str());
+	}
+	std::fprintf(F, "]};\n");
 	// The mode ZOMBIES
 	std::fprintf(F, "// The mode ZOMBIES (TTZombieLogic.h): metres and seconds. kinds has the same places as ROBBERS, loot goes by number, the last one is the giant's.\nexport const ZOMBIES = {light: %s, street: %d, near: %s, far: %s, leaves: %s, giveUp: %s, most: %d, silent: [",
 		N(TTZombie::LightCalls / 100).c_str(), TTZombie::InTheStreets, N(TTZombie::StreetNear / 100).c_str(), N(TTZombie::StreetFar / 100).c_str(), N(TTZombie::StreetLeaves / 100).c_str(), N(TTZombie::GiveUpSeconds).c_str(), TTZombie::MostInMaze);

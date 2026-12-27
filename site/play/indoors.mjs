@@ -141,6 +141,7 @@ export class Indoors {
         }
       } else if (far < NEAR) this.fill(h, s);
     }
+    if (g.learn && g.learn.on) this.told = true; // the tutorial says it
     if (!this.told && !p.car && !p.dead && this.at(p.x, p.y, 3.5)) { this.told = true; g.say(g.explorer ? 'THE HOUSES ARE OPEN: CLOTHES INSIDE' : 'THE HOUSES ARE OPEN: SUPPLIES INSIDE', 3); }
   }
 }

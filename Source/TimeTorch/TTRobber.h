@@ -60,6 +60,8 @@ protected:
 	/** Guard machines hold the gate and do not follow into the city. */
 	virtual bool HoldsGate() const { return true; }
 	/** The one that knows the player and speaks. */
+	/** In the part of the tutorial about the weapons the machines at the vault wait. */
+	bool IsAsleep() const;
 	virtual bool IsGuard() const { return Type == TTWeapons::RobberType::Boss; }
 	virtual float GetPatrolSpeed() const { return 170.f; }
 	/** What is heard and what is left behind. */

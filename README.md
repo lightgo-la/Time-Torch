@@ -81,7 +81,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 | Share the last result | T | D-pad right |
 | Menu | Esc or P | Start |
 
-The first vault is a tutorial that teaches one thing at a time. It can be skipped and replayed in the pause menu.
+The first vault is a tutorial that teaches one thing at a time. After it come four more parts: THE CITY (houses, stairs, things, people, shops, clothes, photos), WEAPONS, ZOMBIES and BATTLE ROYALE. A step ends when you have really done it, and a pale blue marker shows where. TUTORIAL in the title and pause menus begins any part again; every part pays $50 for the shops once. It can be skipped in the pause menu.
 
 ## Run it
 
@@ -114,7 +114,7 @@ There is no Content folder in this repository. The build generates it, see below
 | Tool | Model | What it did |
 |---|---|---|
 | Claude Code | Claude Opus 5.5 and 5.6 (Anthropic) | Wrote the C++ code, the shaders, the Python that models every mesh and synthesises sounds, the story, the texts, the tests and these documents, following the author's directions. It ran the game without a window, looked at the screenshots and fixed what it saw. |
-| ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill, Sarah and Will | Spoke the 93 lines of the story, the tutorial and the two other modes, once, before the build: Wick, the player and the vault guard, who is the player forty years older and has the same voice. 31 more takes are for a man as the player and for names other than Ember. The game plays the recordings and never calls ElevenLabs. |
+| ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill, Sarah and Will | Spoke the 113 lines of the story, the tutorial and the two other modes, once, before the build: Wick, the player and the vault guard, who is the player forty years older and has the same voice. 31 more takes are for a man as the player and for names other than Ember. The game plays the recordings and never calls ElevenLabs. |
 | ElevenLabs | Eleven v4, voices Sarah, Will, Adam, Jessica, Eric, Laura, Matilda, Liam and George | 34 short calls of the guard machines, the police and passers-by. The machines have the voice of the player, who built them: a woman's or a man's. |
 | ElevenLabs | Music v2 (`music_v2`) and the sound effects model | Five pieces of music: the city, the city with stopped clocks, and three for the vaults (calm, chase, escape) that play in step, so the music changes with what happens. 41 sound effects, from the clicks of the menu to car doors, horns and the air of the vault, and 9 sounds of the zombies; steps and shots have several takes. |
 

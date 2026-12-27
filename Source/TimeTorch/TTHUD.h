@@ -50,6 +50,7 @@ private:
 	void DrawPointer(const APawn* Pawn, const FVector& Where, const FString& Text, const FLinearColor& Color);
 	void DrawWeapon(const ATTPlayerCharacter* Player);
 	void DrawLesson(const ATTGameMode* GM);
+	void DrawStep(const FString& Title, const FString& How, int32 Step, int32 Steps);
 	void DrawRadio(const ATTGameMode* GM);
 	/** bInMenu: beside the menu instead of in the middle of the game. */
 	void DrawResult(const FTTResult& R, bool bInMenu = false);

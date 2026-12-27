@@ -1396,6 +1396,7 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 	Do(TEXT("done"), 1.f, nullptr, [=]()
 	{
 		S->Check(TEXT("bringing it out ends the tutorial"), S->GM->Story->GetLesson() == TTStory::Lesson::Done && S->GM->Story->GetProfile()->bTutorialDone, FString());
+		S->Check(TEXT("and the part about the city follows"), S->GM->Story->GetPart() == TTLesson::Chapter::City && S->GM->Story->GetStep() == TTLesson::Step::GoInside && TTLesson::IsFinished(S->GM->Story->GetProfile()->Lessons, TTLesson::Chapter::Heist), FString::FromInt(S->GM->Story->GetProfile()->Lessons));
 		S->Check(TEXT("progress is counted"), S->GM->Story->GetVault() == 2 && S->GM->Story->GetResult() && S->GM->Story->GetProfile()->BestScore > 0, FString::FromInt(S->GM->Story->GetProfile()->BestScore));
 	});
 	Shot(TEXT("n4_result"));
@@ -1469,6 +1470,208 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 			&& !PC->Menu.Items.ContainsByPredicate([](const FTTMenuItem& I) { return I.Label == FTTMenu::FullGameLabel(); }), FString::FromInt(PC->Menu.Items.Num()));
 	});
 
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The tutorial after the first vault: every part from its page, step by step with the keys of a player. With -SkipIntro; -Shots=<folder>: also pictures.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTLessonTest, "TimeTorch.Lessons.Parts",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTLessonTest::RunTest(const FString& Parameters)
+{
+	using Chapter = TTLesson::Chapter;
+	using Step = TTLesson::Step;
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	P->bRealTime = true; // the pages pause the world
+	FPlay* S = P.Get();
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = false;
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	ATTPlayerController* PC = Cast<ATTPlayerController>(P->World->GetFirstPlayerController());
+	ATTStoryDirector* Story = S->GM->Story;
+	UTTProfile* Who = Story->GetProfile();
+	const std::vector<TTHouse::House>& All = S->GM->City->GetHouses();
+	const FVector Street = S->Player()->GetActorLocation();
+	const float Ahead = static_cast<float>(S->Player()->GetActorRotation().Yaw);
+	struct FNotes { int32 House = INDEX_NONE; int32 Money = 0; };
+	TSharedPtr<FNotes> N = MakeShared<FNotes>();
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [S, Folder](const TCHAR* Name)
+	{
+		if (Folder.IsEmpty()) return;
+		S->Steps.Add({TEXT("picture"), [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name + TEXT(".png"), true, false); }, 0.5f, nullptr});
+	};
+	auto Tap = [S](const FKey& K) { S->Key(K, IE_Pressed); S->Key(K, IE_Released); };
+	auto Choose = [PC](const FString& Label) { PC->Menu.Selected = PC->Menu.Items.IndexOfByPredicate([&Label](const FTTMenuItem& I) { return I.Label == Label; }); return PC->Menu.Selected != INDEX_NONE; };
+	auto Has = [PC](const FString& Label) { return PC->Menu.Items.ContainsByPredicate([&Label](const FTTMenuItem& I) { return I.Label == Label; }); };
+	auto TitleOf = [](Chapter C) { return FString(UTF8_TO_TCHAR(TTLesson::TextFor(C).Title)); };
+	auto Now = [Story]() { return Story->GetPart() == Chapter::Count ? FString(TEXT("nothing")) : FString(UTF8_TO_TCHAR(TTLesson::TextFor(Story->GetStep()).Title)); };
+	auto Is = [=](const TCHAR* What, Step Which) { S->Check(What, Story->GetPart() != Chapter::Count && Story->GetStep() == Which, Now()); };
+	/** From the pause menu, with the keys. */
+	auto Begin = [=](Chapter C)
+	{
+		Do(TEXT("the page"), 0.3f, [=]() { Tap(EKeys::Escape); Choose(FTTMenu::TutorialLabel()); Tap(EKeys::Enter); }, [=]()
+		{
+			S->Check(TEXT("the tutorial has a page"), PC->Menu.GetScreen() == ETTScreen::Tutorial && PC->Menu.Items.Num() == TTLesson::Chapters + 1 && S->World->IsPaused(), FString::FromInt(PC->Menu.Items.Num()));
+		});
+		if (C == Chapter::City) Shot(TEXT("l_page"));
+		Do(TEXT("the part"), 1.f, [=]() { N->Money = Who->Money; if (Choose(TitleOf(C))) Tap(EKeys::Enter); }, [=]()
+		{
+			S->Check(*(TitleOf(C) + TEXT(" begins")), Story->GetPart() == C && Story->GetPartStep() == 0 && Story->IsLearning() && !S->World->IsPaused(), Now());
+		});
+	};
+	auto Finished = [=](Chapter C)
+	{
+		S->Check(*(TitleOf(C) + TEXT(" is finished and paid")), Story->GetPart() == Chapter::Count && TTLesson::IsFinished(Who->Lessons, C) && Who->Money >= N->Money + TTLesson::Prize, FString::Printf(TEXT("%s, $%d, before $%d"), *Now(), Who->Money, N->Money));
+	};
+	auto Enter = [=]()
+	{
+		const TTHouse::Post Post = TTHouse::KeeperAt(All[N->House]);
+		S->Teleport(TT::ToVector(Post.Front, 115.0), static_cast<float>(TT::ToVector(Post.At - Post.Front).Rotation().Yaw));
+	};
+	/** Somebody who is switched off by the player. */
+	auto Beat = [=](TFunction<bool(ATTRobber*)> Fits)
+	{
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It)
+		{
+			if (!It->IsDead() && Fits(*It))
+			{
+				FDamageEvent Event;
+				It->TakeDamage(1e5f, Event, PC, S->Player());
+				return;
+			}
+		}
+	};
+
+	double Least = 1e12;
+	for (int32 K = 0; K < static_cast<int32>(All.size()); ++K)
+	{
+		const double Away = FVector::Dist2D(TT::ToVector(All[K].At), Street);
+		if (static_cast<int32>(TTHouse::KindOf(All[K])) == 0 && Away < Least) { Least = Away; N->House = K; }
+	}
+	Do(TEXT("nothing by itself"), 1.f, nullptr, [=]()
+	{
+		S->Check(TEXT("whoever knows everything is left alone"), Story->GetPart() == Chapter::Count && !Story->IsTeaching(), Now());
+		Who->Lessons = TTLesson::Finish(0, Chapter::Heist);
+	});
+
+	// ---- the city
+	Begin(Chapter::City);
+	Do(TEXT("the marker"), 0.6f, nullptr, [=]()
+	{
+		const FVector* Goal = Story->GetPartGoal();
+		S->Check(TEXT("a marker shows the next door"), Goal && FVector::Dist2D(*Goal, S->Player()->GetActorLocation()) < 12000.0, Goal ? Goal->ToCompactString() : TEXT("none"));
+	});
+	Shot(TEXT("l_city"));
+	Do(TEXT("inside"), 2.f, Enter, [=]()
+	{
+		Is(TEXT("a house is entered"), Step::Climb);
+		const FVector* Goal = Story->GetPartGoal();
+		S->Check(TEXT("the marker shows the stairs"), Goal && S->GM->Houses->At(*Goal) == N->House, Goal ? Goal->ToCompactString() : TEXT("none"));
+	});
+	Shot(TEXT("l_stairs"));
+	Do(TEXT("upstairs"), 2.f, [=]() { S->Teleport(TT::ToVector(TTHouse::StairsOf(All[N->House]).Top(), 115.0 + TTHouse::Storey)); }, [=]() { Is(TEXT("the next floor"), Step::Take); });
+	Do(TEXT("a thing"), 2.f, [=]()
+	{
+		const FVector* Goal = Story->GetPartGoal();
+		S->Check(TEXT("the marker shows a thing on this floor"), Goal && S->GM->Houses->At(*Goal) == N->House && S->GM->Houses->LevelAt(N->House, *Goal) == 1, Goal ? Goal->ToCompactString() : TEXT("none"));
+		if (Goal) S->Teleport(FVector(Goal->X, Goal->Y, 115.0 + TTHouse::Storey));
+	}, [=]() { Is(TEXT("a thing is taken"), Step::Talk); });
+	Do(TEXT("next to somebody"), 1.4f, [=]()
+	{
+		for (const TWeakObjectPtr<ATTGuest>& G : S->GM->Folk->GetPeople())
+		{
+			if (G.IsValid() && G->GetTask() == ETTTask::Guest && G->GetHouse() == N->House && G->GetLevel() == 1)
+			{
+				S->Teleport(G->GetActorLocation() + FVector(110.0, 0.0, 0.0), 180.f);
+				break;
+			}
+		}
+	}, nullptr);
+	Do(TEXT("a talk"), 0.4f, [=]() { Tap(EKeys::F); }, [=]() { Is(TEXT("F talks"), Step::Shop); });
+	Do(TEXT("the counter"), 1.4f, Enter, [=]()
+	{
+		const FVector* Goal = Story->GetPartGoal();
+		S->Check(TEXT("the marker shows the counter"), Goal && FVector::Dist2D(*Goal, S->Player()->GetActorLocation()) < 200.0, Goal ? Goal->ToCompactString() : TEXT("none"));
+		Tap(EKeys::F);
+	});
+	Do(TEXT("the shop"), 0.4f, nullptr, [=]() { S->Check(TEXT("the shop opens"), PC->Menu.GetScreen() == ETTScreen::Shop, FString()); Tap(EKeys::Escape); });
+	Do(TEXT("character"), 1.4f, nullptr, [=]() { Is(TEXT("a shop is visited"), Step::Dress); Tap(EKeys::C); });
+	Do(TEXT("things"), 0.4f, nullptr, [=]() { S->Check(TEXT("the character window opens"), PC->Menu.GetScreen() == ETTScreen::Things, FString()); Tap(EKeys::Escape); });
+	Do(TEXT("photo"), 1.4f, nullptr, [=]() { Is(TEXT("the character window was open"), Step::Photo); Tap(EKeys::V); });
+	Do(TEXT("click"), 1.2f, [=]() { if (Choose(TEXT("TAKE THE PHOTO"))) Tap(EKeys::Enter); }, [=]() { Tap(EKeys::Escape); Tap(EKeys::Escape); });
+	Do(TEXT("the city is known"), 1.6f, nullptr, [=]() { Finished(Chapter::City); S->Check(TEXT("the weapons do not begin by themselves"), Story->GetPart() == Chapter::Count, Now()); });
+	Shot(TEXT("l_done"));
+
+	// ---- the weapons
+	Begin(Chapter::Weapons);
+	auto Awake = [S]() { int32 Hunting = 0; for (TActorIterator<ATTRobber> It(S->World); It; ++It) Hunting += !It->IsDead() && It->IsHunting(); return Hunting; };
+	Do(TEXT("asleep"), 2.5f, [=]() { S->Teleport(S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Entrance), 0.f); }, [=]()
+	{
+		S->Check(TEXT("nobody at the gate moves"), Story->IsPractice() && Awake() == 0, FString::Printf(TEXT("%d awake"), Awake()));
+		S->Teleport(S->GM->Mission->GetEntranceLocation(), 0.f);
+		S->Key(EKeys::RightMouseButton, IE_Pressed);
+	});
+	Do(TEXT("aim"), 1.4f, nullptr, [=]() { Is(TEXT("the right mouse button aims"), Step::Fire); });
+	Shot(TEXT("l_weapons"));
+	for (int32 K = 0; K < 3; ++K) Do(TEXT("fire"), 0.5f, [=]() { Tap(EKeys::LeftMouseButton); }, nullptr);
+	Do(TEXT("reload"), 0.4f, nullptr, [=]() { Is(TEXT("three shots"), Step::Reload); S->Check(TEXT("they sleep through the shots"), Awake() == 0, FString::Printf(TEXT("%d awake"), Awake())); Tap(EKeys::R); });
+	Do(TEXT("change"), 1.4f, nullptr, [=]() { Is(TEXT("R reloads"), Step::Change); Tap(EKeys::Two); });
+	Do(TEXT("awake"), 1.6f, nullptr, [=]()
+	{
+		S->Key(EKeys::RightMouseButton, IE_Released);
+		Is(TEXT("another weapon"), Step::Beat);
+		S->Check(TEXT("now they are awake"), Awake() > 0, FString::Printf(TEXT("%d awake"), Awake()));
+	});
+	Do(TEXT("one off"), 1.4f, [=]() { Beat([](ATTRobber*) { return true; }); }, [=]() { Finished(Chapter::Weapons); });
+
+	// ---- the zombies
+	Begin(Chapter::Zombies);
+	Do(TEXT("light"), 2.2f, [=]() { S->Check(TEXT("with their mode"), Story->IsZombies(), FString()); S->Teleport(Street, Ahead); S->Key(EKeys::Q, IE_Pressed); }, [=]() { S->Key(EKeys::Q, IE_Released); Is(TEXT("the light burns"), Step::Away); });
+	Shot(TEXT("l_zombies"));
+	Do(TEXT("run"), 5.5f, [=]() { S->Key(EKeys::W, IE_Pressed); S->Key(EKeys::LeftShift, IE_Pressed); }, [=]() { S->Key(EKeys::W, IE_Released); S->Key(EKeys::LeftShift, IE_Released); Is(TEXT("away from them"), Step::Noise); });
+	Do(TEXT("noise"), 1.4f, [=]() { Tap(EKeys::LeftMouseButton); }, [=]() { Is(TEXT("one shot"), Step::Rest); });
+	Do(TEXT("rest"), 1.4f, [=]() { Beat([](ATTRobber* R) { return R->IsA<ATTZombie>(); }); }, [=]() { Finished(Chapter::Zombies); });
+
+	// ---- the battle royale
+	Begin(Chapter::Royale);
+	Do(TEXT("a weapon"), 1.6f, [=]()
+	{
+		const FVector* Goal = Story->GetPartGoal();
+		S->Check(TEXT("a match, and the marker shows a weapon"), S->GM->Royale->IsOn() && Goal, Goal ? Goal->ToCompactString() : TEXT("none"));
+		if (Goal) S->Teleport(FVector(Goal->X, Goal->Y, S->Player()->GetActorLocation().Z));
+	}, [=]() { Is(TEXT("a better weapon"), Step::Cover); });
+	Shot(TEXT("l_royale"));
+	Do(TEXT("cover"), 1.6f, Enter, [=]() { Is(TEXT("a house is cover"), Step::Ring); });
+	Do(TEXT("the ring"), 1.6f, [=]() { S->Teleport(TT::ToVector(S->GM->Royale->GetMatch().Circle.NextMiddle, 115.0)); }, [=]() { Is(TEXT("inside the ring"), Step::Win); });
+	Do(TEXT("next to one"), 1.f, [=]()
+	{
+		for (const TTRoyale::Rival& R : S->GM->Royale->GetMatch().Rivals)
+		{
+			if (R.Health > 0.0) { S->Teleport(TT::ToVector(R.At, 115.0) + FVector(500.0, 0.0, 0.0), 180.f); break; }
+		}
+	}, nullptr);
+	Do(TEXT("one of them"), 1.4f, [=]() { Beat([](ATTRobber* R) { return R->IsA<ATTRival>(); }); }, [=]() { Finished(Chapter::Royale); });
+
+	// ---- skipping, and younger players
+	Do(TEXT("back to the heist"), 0.6f, [=]() { Who->bZombies = Who->bRoyale = false; Who->Lessons = TTLesson::Finish(0, Chapter::Heist); Story->ApplyModeIfChanged(); }, [=]() { Is(TEXT("what is new begins by itself"), Step::GoInside); });
+	Do(TEXT("skip"), 0.6f, [=]() { Tap(EKeys::Escape); S->Check(TEXT("it can be skipped"), Has(TEXT("SKIP THE TUTORIAL")) && !Has(FTTMenu::TutorialLabel()), FString()); Choose(TEXT("SKIP THE TUTORIAL")); Tap(EKeys::Enter); }, [=]()
+	{
+		S->Check(TEXT("for good, and only in this mode"), Story->GetPart() == Chapter::Count && TTLesson::IsSettled(Who->Lessons, Chapter::City) && !TTLesson::IsFinished(Who->Lessons, Chapter::City) && !TTLesson::IsSettled(Who->Lessons, Chapter::Zombies), FString::FromInt(Who->Lessons));
+	});
+	Do(TEXT("explorer"), 0.4f, [=]() { Who->bExplorer = true; Story->ApplyModeIfChanged(); Tap(EKeys::Escape); Choose(FTTMenu::TutorialLabel()); Tap(EKeys::Enter); }, [=]()
+	{
+		S->Check(TEXT("explorers learn about the vault and the city"), PC->Menu.GetScreen() == ETTScreen::Tutorial && PC->Menu.Items.Num() == 3 && Has(TitleOf(Chapter::City)) && !Has(TitleOf(Chapter::Weapons)), FString::FromInt(PC->Menu.Items.Num()));
+		Who->bExplorer = false;
+		PC->Menu.Close();
+	});
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;
 }

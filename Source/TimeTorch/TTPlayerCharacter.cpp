@@ -291,6 +291,10 @@ void ATTPlayerCharacter::StartReload()
 	ReloadDuration = static_cast<float>(TTWeapons::Spec(CurrentWeapon).ReloadSeconds);
 	ReloadEndTime = OwnTime() + ReloadDuration;
 	PlayAction(ETTAction::Reload, ReloadDuration);
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
+	{
+		GM->Story->Note(&TTLesson::Deeds::Reloads);
+	}
 }
 
 float ATTPlayerCharacter::GetReloadFraction() const
@@ -321,6 +325,10 @@ void ATTPlayerCharacter::SelectWeapon(TTWeapons::Weapon W)
 	PlayAction(ETTAction::None);
 	NextShotTime = FMath::Max(NextShotTime, OwnTime() + 0.25f); // a change does not shorten the pause after a shot
 	UpdateGunVisual();
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
+	{
+		GM->Story->Note(&TTLesson::Deeds::Changes);
+	}
 }
 
 void ATTPlayerCharacter::CycleWeapon(int32 Step)
@@ -555,6 +563,10 @@ void ATTPlayerCharacter::FireOnce()
 		if (GM->Mission)
 		{
 			GM->Mission->OnPlayerShot(GetActorLocation());
+		}
+		if (GM->Story)
+		{
+			GM->Story->Note(&TTLesson::Deeds::Fired);
 		}
 		if (GM->Wanted)
 		{

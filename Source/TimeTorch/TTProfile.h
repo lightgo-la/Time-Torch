@@ -5,6 +5,7 @@
 #include "TTCoreLogic.h"
 #include "TTFolkLogic.h"
 #include "TTHeroLogic.h"
+#include "TTLessonLogic.h"
 #include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
 #include "TTWardrobeLogic.h"
@@ -86,6 +87,8 @@ public:
 	UPROPERTY() bool bCalmEffects = false;
 
 	UPROPERTY() bool bTutorialDone = false;
+	/** The parts of the tutorial that are finished or skipped (TTLesson::IsFinished, IsSettled). */
+	UPROPERTY() int32 Lessons = 0;
 	UPROPERTY() int32 VaultsCleared = 0;
 	UPROPERTY() int32 TotalScore = 0;
 	UPROPERTY() int32 BestScore = 0;

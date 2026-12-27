@@ -54,6 +54,7 @@ export class Clothes {
       if (c.gone || c.held || !walks || far > 1.15 || Math.abs(c.z - p.z) > 1.7) continue;
       c.gone = true;
       this.found.add(c.id);
+      g.learn.note('taken');
       g.tell('clothes', {id: c.id});
       g.tell('pickup');
     }

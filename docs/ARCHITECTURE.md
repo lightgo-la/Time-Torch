@@ -22,12 +22,13 @@
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
                   ranks, lessons,      TTHUD
                   age regions
+ TTLessonLogic.h  tutorial parts  ──►  TTStoryDirector, TTMenu, TTHUD
  TTZombieLogic.h  zombie mode     ──►  TTZombie, TTTrafficManager
       │                                     │
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of thirteen headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of fourteen headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
 **No maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
@@ -56,6 +57,10 @@ Weapons, reloads and recovery of the player use their own clock (`OwnTime()`), t
 
 **People.** One skeletal body, one code-driven animation instance, one shader that dresses it (shirt, open jacket, suit), and a
 static head on the head bone. The mannequin's own head is cut off in the shader. Hiding the bone instead breaks the motion vectors and smears the face.
+
+**The tutorial.** The first vault has its own eleven steps (`TTStory::Lesson`), because it is a story. The other parts are lists of steps in `TTLesson`: words for keys, gamepad and touch, the line Wick says, and one
+function `IsDone` that looks at what the player did since the step began (`Deeds`). Whoever does something for the player only counts it (`ATTStoryDirector::Note`), so no lesson is known outside the director. The profile keeps
+one bit for every finished and one for every skipped part. While somebody practises with the weapons, the machines at the vault sleep (`IsPractice`). `lessons.mjs` reads the same steps from `data.mjs`.
 
 **The guard machines** (`TTRobber`) patrol, see in a cone of 150 degrees blocked by walls, hear shots, call others by radio and follow
 the shortest way through the maze. From Hard on they share every sighting, and every second one walks to a crossing ahead of the player

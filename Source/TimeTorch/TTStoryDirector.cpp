@@ -20,6 +20,8 @@
 #include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
+#include "TTHouses.h"
+#include "TTPedestrian.h"
 #include "TTMazeMission.h"
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
@@ -240,6 +242,7 @@ void ATTStoryDirector::StartGame()
 		}
 	}
 	StartLesson(Profile->bTutorialDone ? TTStory::Lesson::Done : TTStory::Lesson::Look);
+	FollowLesson();
 }
 
 int32 ATTStoryDirector::ChosenMode() const
@@ -252,12 +255,18 @@ void ATTStoryDirector::ApplyModeIfChanged()
 	if (bStarted && ChosenMode() != AppliedMode)
 	{
 		ApplyMode();
+		Part = TTLesson::Chapter::Count;
+		FollowLesson();
 	}
 }
 
 void ATTStoryDirector::ApplyMode()
 {
 	AppliedMode = ChosenMode();
+	if (Part != TTLesson::Chapter::Count && !TTLesson::Fits(Part, static_cast<TTLesson::Mode>(AppliedMode)))
+	{
+		Part = TTLesson::Chapter::Count;
+	}
 	ATTGameMode* GM = GameMode();
 	if (!GM)
 	{
@@ -336,8 +345,7 @@ void ATTStoryDirector::Speak(const std::vector<TTStory::Line>& Lines, bool bInte
 {
 	if (bInterrupt)
 	{
-		Queue.Reset();
-		LineLeft = FMath::Min(LineLeft, 0.1f);
+		HushRadio();
 	}
 	for (const TTStory::Line& L : Lines)
 	{
@@ -436,13 +444,245 @@ void ATTStoryDirector::StartLesson(TTStory::Lesson Next)
 	LessonAge = 0.f;
 }
 
-void ATTStoryDirector::RestartTutorial() { StartLesson(TTStory::Lesson::Look); }
+void ATTStoryDirector::RestartTutorial() { BeginPart(TTLesson::Chapter::Heist); }
+
+void ATTStoryDirector::HushRadio()
+{
+	Queue.Reset();
+	LineLeft = FMath::Min(LineLeft, 0.1f);
+}
+
+void ATTStoryDirector::BeginPart(TTLesson::Chapter Which, bool bChosen)
+{
+	if (bChosen)
+	{
+		HushRadio();
+	}
+	const bool bFirst = Which == TTLesson::Chapter::Heist;
+	StartLesson(bFirst ? TTStory::Lesson::Look : TTStory::Lesson::Done);
+	Part = bFirst ? TTLesson::Chapter::Count : Which;
+	bToGate = Which == TTLesson::Chapter::Weapons;
+	SetStep(0);
+}
+
+void ATTStoryDirector::FollowLesson()
+{
+	if (!bStarted || (Lesson != TTStory::Lesson::Done && !IsRoyale()))
+	{
+		return;
+	}
+	if (Profile->bTutorialDone)
+	{
+		Profile->Lessons = TTLesson::Finish(Profile->Lessons, TTLesson::Chapter::Heist);
+	}
+	const TTLesson::Chapter Next = TTLesson::Next(Profile->Lessons, static_cast<TTLesson::Mode>(ChosenMode()));
+	if (Next != TTLesson::Chapter::Heist && Next != TTLesson::Chapter::Count)
+	{
+		BeginPart(Next);
+	}
+}
+
+void ATTStoryDirector::SetStep(int32 Step)
+{
+	PartStep = Step;
+	PartDeeds = TTLesson::Deeds();
+	PartAge = PartLook = 0.f;
+	bPartGoal = false;
+	bPartUnsaid = true;
+}
 
 void ATTStoryDirector::SkipTutorial()
 {
-	StartLesson(TTStory::Lesson::Done);
-	Profile->bTutorialDone = true;
+	// Nothing begins by itself any more in this mode.
+	const TTLesson::Mode Mode = static_cast<TTLesson::Mode>(ChosenMode());
+	for (int32 K = 0; K < TTLesson::Chapters; ++K)
+	{
+		const TTLesson::Chapter C = static_cast<TTLesson::Chapter>(K);
+		if (C == Part || (C != TTLesson::Chapter::Weapons && TTLesson::Fits(C, Mode)))
+		{
+			Profile->Lessons = TTLesson::Skip(Profile->Lessons, C);
+		}
+	}
+	Part = TTLesson::Chapter::Count;
+	if (!IsRoyale())
+	{
+		StartLesson(TTStory::Lesson::Done);
+		Profile->bTutorialDone = true;
+	}
 	Profile->Save();
+}
+
+bool ATTStoryDirector::IsLearning() const
+{
+	const ATTGameMode* GM = GameMode();
+	const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	return bStarted && Part != TTLesson::Chapter::Count && !IsTeaching() && !bToGate && Player && !Player->IsDead() && !GM->IsPlayerRespawning()
+		&& !(Part == TTLesson::Chapter::City && GM->Mission && GM->Mission->IsInMaze(Player->GetActorLocation())) && !(GM->Royale && GM->Royale->IsOn() && GM->Royale->IsOver());
+}
+
+void ATTStoryDirector::UpdatePart(float RealSeconds, double Ran)
+{
+	ATTGameMode* GM = GameMode();
+	const ATTPlayerCharacter* Player = GM->GetPlayerCharacter();
+	if (bToGate && Part == TTLesson::Chapter::Weapons && !Player->IsDead() && !GM->IsPlayerRespawning() && !(GM->Royale && GM->Royale->IsOn()) && GM->Mission->GetState() != ETTMissionState::Complete)
+	{
+		bToGate = false;
+		GM->RestartVault();
+		HushRadio();
+	}
+	if (!IsLearning())
+	{
+		return;
+	}
+	PartAge += RealSeconds;
+	if (bPartUnsaid && Queue.IsEmpty() && LineLeft < -0.6f && PartAge > TTStory::SpokenAfter)
+	{
+		bPartUnsaid = false;
+		const TTStory::Line& L = TTLesson::TextFor(GetStep()).Spoken;
+		Queue.Add({UTF8_TO_TCHAR(L.Id), UTF8_TO_TCHAR(L.Speaker), UTF8_TO_TCHAR(L.Text)});
+	}
+	const FVector Where = Player->GetActorLocation();
+	const int32 House = Player->IsInVehicle() || !GM->Houses ? INDEX_NONE : GM->Houses->At(Where);
+	const bool bMatch = GM->Royale && GM->Royale->IsOn();
+	FVector Unused;
+	PartDeeds.Torch += Torch.bLit ? RealSeconds : 0.f;
+	PartDeeds.Aimed += Player->IsAiming() ? RealSeconds : 0.f;
+	PartDeeds.Ran += Ran / 100.0;
+	PartDeeds.bInside = House != INDEX_NONE;
+	PartDeeds.Level = PartDeeds.bInside ? GM->Houses->LevelAt(House, Where) : 0;
+	PartDeeds.bArmed = Player->OwnsWeapon(TTWeapons::Weapon::Shotgun) || Player->OwnsWeapon(TTWeapons::Weapon::Rifle) || (bMatch && Player->OwnsWeapon(TTWeapons::Weapon::SMG));
+	PartDeeds.bInRing = bMatch && GM->Royale->GetWay(Where, Unused) <= 0.f;
+	if ((PartLook -= RealSeconds) <= 0.f)
+	{
+		PartLook = 0.4f;
+		bPartGoal = FindPartGoal(House, PartDeeds.Level, PartGoal);
+	}
+	if (PartAge < TTLesson::Least || !TTLesson::IsDone(GetStep(), PartDeeds))
+	{
+		return;
+	}
+	const bool bSlept = IsPractice();
+	if (GM->Effects)
+	{
+		GM->Effects->Play2D(TEXT("S_Lesson"), 0.7f);
+	}
+	SetStep(PartStep + 1);
+	if (PartStep < TTLesson::SizeOf(Part))
+	{
+		if (bSlept && !IsPractice())
+		{
+			GM->Mission->AlertRobbers(Where, static_cast<float>(TTLesson::WakeMeters * 100.0), nullptr, true);
+		}
+		return;
+	}
+	const TTLesson::Chapter Was = Part;
+	const bool bFirst = !TTLesson::IsFinished(Profile->Lessons, Was);
+	Part = TTLesson::Chapter::Count;
+	PartStep = 0;
+	Profile->Lessons = TTLesson::Finish(Profile->Lessons, Was);
+	if (bFirst && GM->Folk)
+	{
+		GM->Folk->Earn(TTLesson::Prize, true, true);
+	}
+	Profile->Save();
+	GM->ShowMessage(FString(UTF8_TO_TCHAR(TTLesson::TextFor(Was).Title)) + TEXT(": DONE") + (bFirst ? FString::Printf(TEXT("   +$%d"), TTLesson::Prize) : FString()), 3.f, FLinearColor(0.5f, 1.f, 0.5f));
+	FollowLesson();
+}
+
+bool ATTStoryDirector::FindPartGoal(int32 House, int32 Level, FVector& Out) const
+{
+	const ATTGameMode* GM = GameMode();
+	const FVector Here = GM->GetPlayerCharacter()->GetActorLocation();
+	double Nearest = 1e12;
+	const auto Try = [&](const FVector& At, double Most = 1e11)
+	{
+		if (const double Far = FVector::Dist2D(At, Here); Far < FMath::Min(Nearest, Most))
+		{
+			Nearest = Far;
+			Out = At;
+		}
+	};
+	const auto Doors = [&](bool bShops)
+	{
+		for (int32 K = 0; K < (GM->Houses ? GM->Houses->Num() : 0); ++K)
+		{
+			const TTHouse::House& H = GM->Houses->GetHouse(K);
+			// Making out the doors of all houses takes a moment; those far away need none.
+			if (FVector::Dist2D(TT::ToVector(H.At), Here) > Nearest + 6000.0 || (bShops && static_cast<int32>(TTHouse::KindOf(H)) >= 2))
+			{
+				continue;
+			}
+			for (const TTHouse::Door& D : TTHouse::Doors(H))
+			{
+				Try(TT::ToVector(D.Outside(), 220.0));
+			}
+		}
+	};
+	const bool bInside = House != INDEX_NONE;
+	switch (GetStep())
+	{
+	case TTLesson::Step::GoInside: case TTLesson::Step::Cover:
+		if (!bInside)
+		{
+			Doors(false);
+		}
+		break;
+	case TTLesson::Step::Climb:
+		if (!bInside)
+		{
+			Doors(false);
+		}
+		else if (Level == 0)
+		{
+			Try(TT::ToVector(TTHouse::StairsOf(GM->Houses->GetHouse(House)).Foot(), Here.Z + 30.0));
+		}
+		break;
+	case TTLesson::Step::Take: case TTLesson::Step::Arm:
+	{
+		const bool bArm = GetStep() == TTLesson::Step::Arm;
+		if (!bArm && !bInside)
+		{
+			Doors(false);
+			break;
+		}
+		for (TActorIterator<ATTPickup> It(GetWorld()); It; ++It)
+		{
+			if (It->IsActorBeingDestroyed() || It->IsToken() || FMath::Abs(It->GetActorLocation().Z - Here.Z) > 170.0
+				|| (bArm && (It->GetKind() != ETTPickupKind::Ammo || GM->GetPlayerCharacter()->OwnsWeapon(It->GetWeapon()))))
+			{
+				continue;
+			}
+			Try(It->GetActorLocation() + FVector(0.0, 0.0, 50.0), bArm ? 16000.0 : 4000.0);
+		}
+		break;
+	}
+	case TTLesson::Step::Talk:
+		for (TActorIterator<ATTPedestrian> It(GetWorld()); It; ++It)
+		{
+			const ATTGuest* Guest = Cast<ATTGuest>(*It);
+			if (!It->IsDead() && !It->IsDown() && It->GetState() != ETTPedState::Flee && !(Guest && Guest->GetTask() == ETTTask::Keeper) && FMath::Abs(It->GetActorLocation().Z - Here.Z) < 170.0)
+			{
+				Try(It->GetActorLocation() + FVector(0.0, 0.0, 120.0), 8000.0);
+			}
+		}
+		break;
+	case TTLesson::Step::Shop:
+		for (const TWeakObjectPtr<ATTGuest>& G : GM->Folk ? GM->Folk->GetPeople() : TArray<TWeakObjectPtr<ATTGuest>>())
+		{
+			if (bInside && Level == 0 && G.IsValid() && G->GetTask() == ETTTask::Keeper && G->GetHouse() == House)
+			{
+				Try(FVector(G->GetFront().X, G->GetFront().Y, Here.Z + 60.0));
+			}
+		}
+		if (Nearest > 1e11)
+		{
+			Doors(true);
+		}
+		break;
+	default:
+		break;
+	}
+	return Nearest < 1e11;
 }
 
 void ATTStoryDirector::UpdateLesson(float RealSeconds)
@@ -457,6 +697,7 @@ void ATTStoryDirector::UpdateLesson(float RealSeconds)
 	}
 	const FVector Where = Pawn->GetActorLocation();
 	const FRotator View = PC->GetControlRotation();
+	const double RanBefore = Deeds.Sprinted;
 	if (LastPawn == Pawn)
 	{
 		// Teleports and camera resets are not the player's doing.
@@ -472,6 +713,7 @@ void ATTStoryDirector::UpdateLesson(float RealSeconds)
 	LastPawn = Pawn;
 	LastLocation = Where;
 	LastView = View;
+	UpdatePart(RealSeconds, Deeds.Sprinted - RanBefore);
 	if (!IsTeaching() || GM->IsPlayerRespawning())
 	{
 		return;
@@ -499,6 +741,7 @@ void ATTStoryDirector::UpdateLesson(float RealSeconds)
 		if (Lesson == TTStory::Lesson::Done)
 		{
 			Profile->bTutorialDone = true;
+			FollowLesson();
 			Profile->Save();
 		}
 	}

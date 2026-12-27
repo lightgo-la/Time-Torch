@@ -13,6 +13,7 @@
 #include "../../Source/TimeTorch/TTHouseLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
+#include "../../Source/TimeTorch/TTLessonLogic.h"
 
 #include <atomic>
 #include <chrono>
@@ -899,6 +900,55 @@ static void TestHeist()
 	CHECK(Soon > 1850 && Soon < 2150, "two times out of three");
 }
 
+/** The city, the weapons, the zombies and the battle royale. */
+static void TestTutorialParts()
+{
+	using namespace TTLesson;
+	using Part = TTLesson::Step; // there is another Step in the maze
+	int Total = 0;
+	std::set<std::string> Ids;
+	for (int K = 1; K < Chapters; ++K)
+	{
+		const Chapter C = (Chapter)K;
+		CHECK((int)First(C) == Total && SizeOf(C) >= 4, "the parts follow each other");
+		Total += SizeOf(C);
+	}
+	CHECK(Total == Steps && SizeOf(Chapter::Heist) == (int)TTStory::Lesson::Done, "no step is left out");
+	for (int K = 0; K < Chapters; ++K)
+	{
+		const Chapter C = (Chapter)K;
+		CHECK(*TextFor(C).Title && *TextFor(C).About, "every part says what it is about");
+		for (int M = 0; M < 4; ++M)
+		{
+			CHECK(Fits(C, ModeFor(C, (Mode)M)), "chosen from the title, a part begins in a mode it fits");
+			CHECK(!Fits(C, (Mode)M) || ModeFor(C, (Mode)M) == (Mode)M, "and the mode stays when it fits");
+			CHECK(!IsOffered(C, true) || Fits(C, Mode::Explorer), "nothing with weapons in explorer mode");
+		}
+		CHECK(IsFinished(Finish(0, C), C) && IsSettled(Finish(0, C), C) && !IsFinished(Skip(0, C), C) && IsSettled(Skip(0, C), C) && Skip(Finish(0, C), C) == Finish(0, C), "finished and skipped are kept apart");
+	}
+	for (int K = 0; K < Steps; ++K)
+	{
+		const StepText& T = TextFor((Part)K);
+		CHECK(!IsDone((Part)K, Deeds()), "no step ends by itself");
+		CHECK(std::string(T.Title).size() > 2 && std::string(T.Keyboard).size() > 3 && std::string(T.Gamepad).size() > 3 && std::string(T.Touch).size() > 3, "every way to play is explained");
+		CHECK(std::string(T.Keyboard).size() < 56 && std::string(T.Gamepad).size() < 66 && std::string(T.Touch).size() < 56, "short enough for the screen");
+		CHECK(Ids.insert(T.Spoken.Id).second && std::string(T.Spoken.Speaker) == "WICK" && std::string(T.Spoken.Text).size() > 10, "Wick says something else to every step");
+	}
+	Deeds All;
+	All.Aimed = All.Torch = 1.0; All.Ran = 21.0; All.Taken = All.Talked = All.Shopped = All.Dressed = All.Photos = All.Reloads = All.Changes = All.Beaten = All.Level = 1; All.Fired = Shots;
+	All.bInside = All.bArmed = All.bInRing = true;
+	for (int K = 0; K < Steps; ++K) CHECK(IsDone((Part)K, All), "every step can be done");
+	Deeds Two; Two.Fired = Shots - 1;
+	CHECK(!IsDone(Part::Fire, Two) && IsDone(Part::Noise, Two), "three shots to learn it, one to call them");
+	// What begins by itself, for a new player and for one who skips
+	CHECK(Next(0, Mode::Heist) == Chapter::Heist && Next(0, Mode::Zombies) == Chapter::Heist && Next(0, Mode::Royale) == Chapter::Royale, "the first vault comes first");
+	const int One = Finish(0, Chapter::Heist);
+	CHECK(Next(One, Mode::Heist) == Chapter::City && Next(One, Mode::Explorer) == Chapter::City && Next(One, Mode::Zombies) == Chapter::Zombies, "then the city, or the zombies");
+	CHECK(Next(Skip(One, Chapter::City), Mode::Heist) == Chapter::Count && Next(Everything, Mode::Royale) == Chapter::Count, "what is settled does not come back, and the weapons wait until they are chosen");
+	CHECK(IsPractice(Chapter::Weapons, Part::Aim) && IsPractice(Chapter::Weapons, Part::Change) && !IsPractice(Chapter::Weapons, Part::Beat) && !IsPractice(Chapter::City, Part::GoInside), "the machines sleep only while the player learns to shoot");
+	CHECK(Checked(-1) == (Everything | Everything << Skipped) && Checked(1 << 20) == 0, "a damaged file does no harm");
+}
+
 static void TestSpokenLessons()
 {
 	using namespace TTStory;
@@ -1670,6 +1720,7 @@ int main(int argc, char** argv)
 		{"TestSpread", TestSpread},
 		{"TestHeist", TestHeist},
 		{"TestSpokenLessons", TestSpokenLessons},
+		{"TestTutorialParts", TestTutorialParts},
 		{"TestHero", TestHero},
 		{"TestWardrobe", TestWardrobe},
 		{"TestStreet", TestStreet},
