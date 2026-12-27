@@ -41,10 +41,10 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 - **A map that remembers**: it shows your character from above, where you look and the corridors you have walked. The rest of the maze stays dark.
 - **A living city around it**: traffic that stops at red lights, pedestrians, cars to take and to dent, suburbs, and police with
   three wanted levels. People and patrols are spread evenly over the map.
-- **Every house is open**: all 202 houses of the city, also the hospital and the police station, have two floors to walk into: doors that open by themselves, and stairs. Shops, cafes, lobbies and
-  storerooms are furnished, and ammo, medkits, clothes and cash lie inside, the better things upstairs. What you take stays away for some minutes. On harder levels there is less to find, in the battle royale more. Who is after you comes in as well.
+- **Every house is open**: all 202 houses of the city, also the hospital and the police station, can be climbed to the last floor: more than 2,000 floors, up to 34 in one tower, with
+  doors that open by themselves and stairs from floor to floor. Shops, cafes, lobbies, offices, homes and storerooms are furnished, and ammo, medkits, clothes and cash lie inside, more of them upstairs and always some on the last floor. What you take stays away for some minutes. On harder levels there is less to find, in the battle royale more. Who is after you comes in as well.
 - **Shops, and people with something to say**: somebody stands behind every counter and sells: clothes that you try on first, coffee that makes you faster, first aid, rounds, oil for the torch, a lawyer who
-  calls the police off. The money comes from vaults, stopped robberies and switched off machines; it is part of the game and cannot be bought. Guests walk about on both floors, and joggers, tourists,
+  calls the police off. The money comes from vaults, stopped robberies and switched off machines; it is part of the game and cannot be bought. Guests walk about on every floor, and joggers, tourists,
   couriers, workers and musicians in the streets. They answer when you talk to them, with 81 recorded lines and 19 voices made with ElevenLabs, and every kind of house has its own music.
 - **A side quest that chance decides**: machines rob a shop, at any time, anywhere in the city, often on the way from one vault to the next, and each time with other machines.
   You are asked whether to help; say yes and you have two minutes to stop them together with the police. It refills health, torch and ammo, and they leave something to wear behind.

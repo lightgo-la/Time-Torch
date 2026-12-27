@@ -22,5 +22,5 @@ exit /b 2
 :build
 cl /nologo /std:c++17 /utf-8 /EHsc /W4 /WX /O2 /Fe"%OUT%\logic_tests.exe" /Fo"%OUT%\\" "%HERE%logic_tests.cpp"
 if errorlevel 1 exit /b 1
-"%OUT%\logic_tests.exe"
+"%OUT%\logic_tests.exe" %*
 exit /b %errorlevel%

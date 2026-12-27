@@ -33,8 +33,16 @@ public:
 	/** Where the player starts. */
 	FTransform GetPlayerStart() const;
 
-	/** All houses with a ground floor that can be entered. */
+	/** All houses that can be entered. */
 	const std::vector<TTHouse::House>& GetHouses() const { return Homes; }
+	/**
+	 * The first two floors of every house are always there. Those above are built for so many houses at a time (ATTHouses decides for which):
+	 * two thousand furnished floors would be too much, and from outside nobody sees them.
+	 */
+	static constexpr int32 OpenHouses = 2;
+	static constexpr int32 AlwaysBuilt = 2;
+	void BuildFloor(int32 Slot, int32 House, int32 Level);
+	void ClearFloors(int32 Slot);
 	/** Height of the floors in the houses. */
 	static constexpr double RoomFloor = TTLogic::SidewalkHeight + 6.0;
 	/** The light in the houses: less of it at night. */
@@ -49,6 +57,15 @@ public:
 	static bool IsParkBlock(int32 BI, int32 BJ);
 
 private:
+	/** What floors are made of. */
+	struct FRoomLayers
+	{
+		UInstancedStaticMeshComponent* Rooms = nullptr;
+		UInstancedStaticMeshComponent* Stops = nullptr;
+		UInstancedStaticMeshComponent* Lamps = nullptr;
+		UInstancedStaticMeshComponent* Furniture[TTHouse::Things] = {};
+	};
+
 	/** One instanced component per mesh / material pair. They are kept alive as components of this actor. */
 	struct FLayers
 	{
@@ -65,12 +82,10 @@ private:
 		UInstancedStaticMeshComponent* Skyline = nullptr;
 		UInstancedStaticMeshComponent* Parapet = nullptr;
 		UInstancedStaticMeshComponent* Blocker = nullptr;
-		UInstancedStaticMeshComponent* Rooms = nullptr;
-		UInstancedStaticMeshComponent* Stops = nullptr;
+		FRoomLayers Low;               // the first two floors of all houses
+		FRoomLayers High[OpenHouses]; // the others of the houses that are open now
 		UInstancedStaticMeshComponent* CarStops = nullptr;
 		UInstancedStaticMeshComponent* DoorFrames = nullptr;
-		UInstancedStaticMeshComponent* RoomLamps = nullptr;
-		UInstancedStaticMeshComponent* Furniture[TTHouse::Things] = {};
 		UInstancedStaticMeshComponent* Cross = nullptr;
 		UInstancedStaticMeshComponent* Blue = nullptr;
 		UInstancedStaticMeshComponent* Trees[3] = {};
@@ -104,11 +119,15 @@ private:
 	void BuildPark(const FVector& Centre, double Inner, double Z, FRandomStream& Rng);
 	void ScatterGrass(const FVector2D& Min, const FVector2D& Max, float Z, int32 Count, FRandomStream& Rng);
 
-	/** Building whose windows are drawn by M_Facade from per-instance data. Base is the centre of its footprint. Hollow: only the walls of its ground floor, with holes for the doors. */
-	void AddBuilding(const FVector& Base, const FVector& Size, int32 Style, const FLinearColor& Color, float LitShare, bool bCollision, const TTHouse::House* Hollow = nullptr);
-	/** The ground floor of a house: inner walls, floor, ceiling, furniture, door frames. */
-	void AddRoom(const FVector& Base, const TTHouse::House& H);
-	void AddRoof(const FVector& Top, double SizeX, double SizeY, int32 Style, FRandomStream& Rng);
+	/** Building whose windows are drawn by M_Facade from per-instance data. Base is the centre of its footprint. Shell: the walls and roofs of a house that is hollow, heights above the pavement; it looks as if it were one box. */
+	void AddBuilding(const FVector& Base, const FVector& Size, int32 Style, const FLinearColor& Color, float LitShare, bool bCollision, const std::vector<TTHouse::Box>* Shell = nullptr);
+	void MakeRoomLayers(FRoomLayers& To, const TCHAR* Name, bool bHigh);
+	/** Takes a house into the list and builds its first floors and the frames of its doors. */
+	void AddRoom(const TTHouse::House& H);
+	/** One floor of a house: inner walls, floor, ceiling, furniture, lamps and the stairs that lead on from it. */
+	void AddFloor(const FRoomLayers& To, int32 House, int32 Level);
+	/** bUnits: with machinery; not where a tower goes on. */
+	void AddRoof(const FVector& Top, double SizeX, double SizeY, int32 Style, FRandomStream& Rng, bool bUnits = true);
 	void AddTree(const FVector& Where, float Scale, FRandomStream& Rng);
 	void AddSign(const FVector& Where, float Yaw, const TCHAR* Text, float Size, const FColor& Color, float VisibleTo = 0.f);
 	/** A drawing on a flat board that looks to Yaw. Glow: how much light of its own it has. */

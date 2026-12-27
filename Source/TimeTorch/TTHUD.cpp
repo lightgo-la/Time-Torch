@@ -16,6 +16,7 @@
 #include "TTCityGenerator.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
+#include "TTHouses.h"
 #include "TTHeistQuest.h"
 #include "TTRobber.h"
 #include "TTMazeMission.h"
@@ -695,6 +696,15 @@ void ATTHUD::DrawPrompt(const ATTPlayerCharacter* Player, const APawn* Pawn)
 	{
 		Label(Key + TEXT("Get out"), Canvas->ClipX - 40.f * UIScale, Canvas->ClipY - 148.f * UIScale, 18.f, Dim, false, 1.f);
 		return;
+	}
+	// Up in a house: on which floor.
+	if (const ATTHouses* Houses = ATTHouses::Get(this))
+	{
+		const int32 House = Houses->At(Player->GetActorLocation()), Level = House == INDEX_NONE ? 0 : Houses->LevelAt(House, Player->GetActorLocation());
+		if (Level > 0)
+		{
+			Label(FString::Printf(TEXT("FLOOR %d OF %d"), Level + 1, Houses->GetHouse(House).Floors), Canvas->ClipX * 0.5f, Canvas->ClipY * 0.72f + 48.f * UIScale, 18.f, Dim, true, 0.5f);
+		}
 	}
 	const ATTVehicle* Near = Player->GetNearbyVehicle();
 	const ATTFolk* Folk = ATTFolk::Get(this);

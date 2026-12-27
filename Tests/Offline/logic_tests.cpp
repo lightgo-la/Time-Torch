@@ -14,17 +14,31 @@
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 
 using namespace TTLogic;
 
-static int GFailures = 0;
-static int GChecks = 0;
+static std::atomic<int> GFailures{0};
+static std::atomic<int> GChecks{0};
+
+/** Does a number of jobs that do not need each other, several at the same time. */
+static void InTurns(size_t Count, const std::function<void(size_t)>& Job)
+{
+	std::atomic<size_t> Next{0};
+	std::vector<std::thread> Hands;
+	for (unsigned K = 0; K < std::max(1u, std::min(6u, std::thread::hardware_concurrency() / 2)); ++K) Hands.emplace_back([&]() { for (size_t N; (N = Next++) < Count;) Job(N); });
+	for (std::thread& Hand : Hands) Hand.join();
+}
 
 /** Keeps /W4 quiet about checks of compile-time constants. */
 static bool Truth(bool B) { return B; }
@@ -1090,33 +1104,34 @@ static void TestHouses()
 			H.SignX = I % 2 ? 1 : -1;
 			H.SignY = J % 2 ? 1 : -1;
 			H.Pick = TTLogic::Hash(I, J, 1337);
-			H.Floors = 2 + Rng.Range(30);
+			H.Floors = 2 + Rng.Range(41);
 			All.push_back(H);
 		}
 	House Hospital, Station;
-	Hospital.SizeX = 3000; Hospital.SizeY = 2600; Hospital.SignX = 1; Hospital.SignY = 0; Hospital.Pick = 5; Hospital.bHospital = true; Hospital.At = Vec2(0, -9000);
-	Station.SizeX = 3200; Station.SizeY = 3000; Station.SignX = -1; Station.SignY = 0; Station.Pick = 6; Station.bStation = true; Station.At = Vec2(0, 40000);
+	Hospital.SizeX = 3000; Hospital.SizeY = 2600; Hospital.SignX = 1; Hospital.SignY = 0; Hospital.Pick = 5; Hospital.bHospital = true; Hospital.Floors = 7; Hospital.At = Vec2(0, -9000);
+	Station.SizeX = 3200; Station.SizeY = 3000; Station.SignX = -1; Station.SignY = 0; Station.Pick = 6; Station.bStation = true; Station.Floors = 4; Station.At = Vec2(0, 40000);
 	All.push_back(Hospital);
 	All.push_back(Station);
 
 	std::set<int> SeenKinds, SeenThings;
-	int Places = 0, Full = 0, Pieces = 0;
-	double Longest = 0.0;
-	for (const House& H : All)
+	int Places = 0, Full = 0, Pieces = 0, FloorCount = 0, UpperPieces = 0;
+	double Longest = 0.0, TopWay = 0.0;
+	std::mutex Notes; // the numbers of all houses together
+	auto Test = [&](const House& H)
 	{
-		SeenKinds.insert(static_cast<int>(KindOf(H)));
+		{ const std::lock_guard<std::mutex> Lock(Notes); SeenKinds.insert(static_cast<int>(KindOf(H))); }
+		int Places1 = 0, Full1 = 0, FloorCount1 = 0, UpperPieces1 = 0;
+		double Longest1 = 0.0, TopWay1 = 0.0;
 		const std::vector<Door> Open = Doors(H);
 		CHECK((Open.size() == (H.SignY ? 2u : 1u)), "doors");
 		Room Floor(H);
 		const std::vector<Piece>& Inside = Floor.Inside;
 		const std::vector<Box>& Solids = Floor.Blocks;
 		const std::vector<Box> Around4 = Walls(H, 0.0, Wall, Storey);
-		Pieces += (int)Inside.size();
 		CHECK((Inside.size() >= 6 && Inside.size() < 60), ("furniture " + std::to_string(Inside.size())).c_str());
 		for (size_t A = 0; A < Solids.size(); ++A)
 		{
 			const Box& B = Solids[A];
-			SeenThings.insert(static_cast<int>(Inside[A].What));
 			CHECK((B.X0 >= H.At.X - H.SizeX * 0.5 + Wall && B.X1 <= H.At.X + H.SizeX * 0.5 - Wall && B.Y0 >= H.At.Y - H.SizeY * 0.5 + Wall && B.Y1 <= H.At.Y + H.SizeY * 0.5 - Wall), "furniture stands in the room");
 			for (size_t C = A + 1; C < Solids.size(); ++C) CHECK((B.X0 >= Solids[C].X1 || B.X1 <= Solids[C].X0 || B.Y0 >= Solids[C].Y1 || B.Y1 <= Solids[C].Y0), "furniture overlaps");
 		}
@@ -1142,63 +1157,123 @@ static void TestHouses()
 			CHECK((!Between(D, In + Beside, Eye + Beside) && !Between(D, D.At + D.Out * 200.0, D.At + D.Out * 580.0)), "a door beside the player and the camera");
 		}
 		for (const Door& D : Open) CHECK((Floor.Steps(D.Inside(), Open[0].Inside()) >= 0), "one door leads to the other");
-		// Upstairs: everything stands in the room and beside the opening, and somebody gets up to every place there and down again.
-		Home Both(H);
-		const Flight& Up = Both.Up;
-		CHECK((Inside[0].What == Thing::Stairs && Floor.Steps(Open[0].Inside(), Up.Foot()) > 0 && Floor.Steps(Open[0].Inside(), KeeperAt(H).Front) > 0), "the stairs and the counter can be reached");
-		CHECK((Near(Up.Rise(Up.Foot()), 0, 1e-9) && Near(Up.Rise(Up.Top()), Storey, 1e-9) && Near(Up.Rise(Up.At), Storey * 0.5, 1e-9) && Up.On(Up.At) && !Up.On(Up.Foot()) && !Up.On(Up.Top())), "the flight of stairs");
-		const std::vector<Box> Rails = Up.Rails(), Slab = Slabs(H), Closed = Walls(H, 0.0, Wall, Storey, false);
-		CHECK((Closed.size() == 4 && (int)Both.High.Lie.size() == SpotsUp), "the floor upstairs");
-		double Area = 0.0;
-		for (const Box& B : Slab) Area += (B.X1 - B.X0) * (B.Y1 - B.Y0);
-		CHECK((Near(Area, (H.SizeX - 2 * Wall) * (H.SizeY - 2 * Wall) - 160.0 * 560.0, 1.0)), "one opening in the floor upstairs");
-		for (size_t A = 0; A < Both.High.Blocks.size(); ++A)
+		// The floors above: everything stands in the room and beside the openings, and somebody gets up to every place there and down again.
+		Home Whole(H);
+		const std::string Name = "house " + std::to_string(&H - &All[0]) + ", " + std::to_string(H.Floors) + " floors";
+		const int Low = LowFloors(H.Floors);
+		CHECK((Whole.Floors() == H.Floors && (int)Whole.Flights.size() == H.Floors - 1 && Low <= H.Floors && (Low == H.Floors) == (H.Floors <= 18) && (Low == H.Floors || Low % 2 == 0)), Name.c_str());
+		CHECK((Inside[0].What == Thing::Stairs && Floor.Steps(Open[0].Inside(), Whole.Flights[0].Foot()) > 0 && Floor.Steps(Open[0].Inside(), KeeperAt(H).Front) > 0), "the stairs and the counter can be reached");
+		// Everything solid of a floor: its walls, what is below it, the furniture and the sides of the flight that leads on.
+		std::vector<std::vector<Box>> Built(H.Floors);
+		for (int L = 0; L < H.Floors; ++L)
 		{
-			const Box& B = Both.High.Blocks[A];
-			CHECK((B.X0 >= H.At.X - H.SizeX * 0.5 + Wall && B.X1 <= H.At.X + H.SizeX * 0.5 - Wall && B.Y0 >= H.At.Y - H.SizeY * 0.5 + Wall && B.Y1 <= H.At.Y + H.SizeY * 0.5 - Wall), "furniture upstairs stands in the room");
-			for (size_t C = A + 1; C < Both.High.Blocks.size(); ++C) { const Box& O = Both.High.Blocks[C]; CHECK((B.X0 >= O.X1 || B.X1 <= O.X0 || B.Y0 >= O.Y1 || B.Y1 <= O.Y0), "furniture upstairs overlaps"); }
+			const House Part = PartOf(H, L);
+			const double X0 = Part.At.X - Part.SizeX * 0.5 + Wall, X1 = Part.At.X + Part.SizeX * 0.5 - Wall, Y0 = Part.At.Y - Part.SizeY * 0.5 + Wall, Y1 = Part.At.Y + Part.SizeY * 0.5 - Wall;
+			auto Build = [&](const Box& B, double Lift) { Box Q = B; Q.Z0 += Lift; Q.Z1 += Lift; Built[L].push_back(Q); };
+			const std::vector<Box> Closed = Walls(Part, 0.0, Wall, Storey, L == 0);
+			CHECK((L == 0 || Closed.size() == 4), "no doors upstairs");
+			for (const Box& B : Closed) Build(B, L * Storey);
+			Room& R = Whole.On(L);
+			FloorCount1 += 1;
+			UpperPieces1 += L > 1 ? (int)R.Inside.size() : 0;
+			CHECK(((int)R.Lie.size() == (L ? SpotsUp : Spots)), ("places on floor " + std::to_string(L) + " of " + Name).c_str());
+			CHECK((R.Inside.size() >= (L ? 8u : 6u)), ("floor " + std::to_string(L) + " is furnished, " + Name + ": " + std::to_string(R.Inside.size())).c_str());
+			if (L)
+			{
+				const std::vector<Box> Slab = Slabs(H, L), Under = Slabs(H, L, Wall, true);
+				double Area = 0.0;
+				for (const Box& B : Slab) { Area += (B.X1 - B.X0) * (B.Y1 - B.Y0); Build(B, (L - 1) * Storey); }
+				CHECK((Near(Area, (X1 - X0) * (Y1 - Y0) - 160.0 * 560.0, 1.0)), "one opening in every floor");
+				Area = 0.0;
+				for (const Box& B : Under) Area += (B.X1 - B.X0) * (B.Y1 - B.Y0);
+				const House Below = PartOf(H, L - 1);
+				CHECK((Near(Area, (Below.SizeX - 2 * Wall) * (Below.SizeY - 2 * Wall) - 160.0 * 560.0, 1.0)), "and in every ceiling");
+			}
+			for (size_t A = 0; A < R.Blocks.size(); ++A)
+			{
+				const Box& B = R.Blocks[A];
+				CHECK((B.X0 >= X0 && B.X1 <= X1 && B.Y0 >= Y0 && B.Y1 <= Y1), ("furniture stands in the room, floor " + std::to_string(L) + " of " + Name).c_str());
+				CHECK(((R.Inside[A].What == Thing::Stairs) == (A < (L ? L + 1 < H.Floors ? 2u : 1u : 1u))), "the stairs come first");
+				for (size_t C = A + 1; C < R.Blocks.size(); ++C) { const Box& O = R.Blocks[C]; CHECK((B.X0 > O.X1 - 1e-6 || B.X1 < O.X0 + 1e-6 || B.Y0 > O.Y1 - 1e-6 || B.Y1 < O.Y0 + 1e-6), "furniture overlaps"); }
+				if (R.Inside[A].What != Thing::Stairs) Build(B, L * Storey);
+			}
+			if (L + 1 < H.Floors)
+			{
+				const Flight& F = Whole.Flights[L];
+				CHECK((F.From == L && Near(F.Rise(F.Foot()), 0, 1e-9) && Near(F.Rise(F.Top()), Storey, 1e-9) && Near(F.Rise(F.At), Storey * 0.5, 1e-9) && F.On(F.At) && !F.On(F.Foot()) && !F.On(F.Top())), "a flight of stairs");
+				CHECK((Near(Whole.Floor(F.At, (L + 0.5) * Storey), (L + 0.5) * Storey, 1e-9) && Near(Whole.Floor(F.Foot(), L * Storey), L * Storey, 1e-9) && Near(Whole.Floor(F.Top(), (L + 1) * Storey), (L + 1) * Storey, 1e-9)), "heights on the stairs");
+				for (const Box& B : F.Rails()) Build(B, L * Storey);
+				// Who comes up stands beside the foot of the next flight.
+				if (L) CHECK(((F.Foot() - Whole.Flights[L - 1].Top()).Length() < 480.0 && R.Steps(Whole.Flights[L - 1].Top(), F.Foot()) >= 0), "from one flight to the next");
+			}
+			for (const Vec2& P : R.Lie) CHECK((R.Steps(L ? Whole.Flights[L - 1].Top() : Whole.Flights[0].Foot(), P) >= 0), "a thing upstairs can be reached");
+		}
+		// The front hides all of it: closed walls up to the roof, and a roof without a hole but for the part that goes on.
+		{
+			const std::vector<Box> Front = Shell(H, 18.0), Tip = Low < H.Floors ? Shell(H, 18.0, true) : std::vector<Box>();
+			double Area = 0.0;
+			for (const std::vector<Box>* Part : {&Front, &Tip})
+				for (size_t K = 0; K < Part->size(); ++K)
+				{
+					const Box& B = (*Part)[K];
+					CHECK((B.X1 > B.X0 && B.Y1 > B.Y0 && B.Z1 > B.Z0 && B.Z1 <= H.Floors * Storey + 1e-6 && B.Z0 >= Storey - 1e-6), "the front");
+					if (K >= 4) Area += (B.X1 - B.X0) * (B.Y1 - B.Y0);
+				}
+			const double Over = Low < H.Floors ? 0.0 : (H.SizeX - 36.0) * (H.SizeY - 36.0), InTip = (H.SizeX * Narrow - 36.0) * (H.SizeY * Narrow - 36.0);
+			CHECK((Near(Area, Low < H.Floors ? (H.SizeX - 36.0) * (H.SizeY - 36.0) - InTip + InTip : Over, 1.0) && Near(Front[0].Z1, Low * Storey, 1e-6)), "the roofs");
 		}
 		// Heights as for a body: what ends below the knee or begins over the head does not stop anybody.
 		auto Hits = [&](const Vec2& P, double Z)
 		{
 			const double R = Body - 8.0;
-			auto Touch = [&](const Box& B, double Z0, double Z1) { return Z1 > Z + 45.0 && Z0 < Z + 170.0 && P.X > B.X0 - R && P.X < B.X1 + R && P.Y > B.Y0 - R && P.Y < B.Y1 + R; };
-			for (const Box& B : Around4) if (Touch(B, B.Z0, B.Z1)) return true;
-			for (const Box& B : Closed) if (Touch(B, B.Z0 + Storey, B.Z1 + Storey)) return true;
-			for (const Box& B : Rails) if (Touch(B, B.Z0, B.Z1)) return true;
-			for (const Box& B : Slab) if (Touch(B, B.Z0, B.Z1)) return true;
-			for (size_t K = 1; K < Solids.size(); ++K) if (Touch(Solids[K], 0, Solids[K].Z1)) return true;
-			for (size_t K = 1; K < Both.High.Blocks.size(); ++K) if (Touch(Both.High.Blocks[K], Storey, Storey + Both.High.Blocks[K].Z1)) return true;
+			const int At = Whole.LevelAt(Z);
+			for (int L = std::max(0, At - 1); L <= std::min(H.Floors - 1, At + 1); ++L)
+				for (const Box& B : Built[L]) if (B.Z1 > Z + 45.0 && B.Z0 < Z + 170.0 && P.X > B.X0 - R && P.X < B.X1 + R && P.Y > B.Y0 - R && P.Y < B.Y1 + R) return true;
 			return false;
 		};
 		auto Climb = [&](Vec2 P, double Z, const Vec2& Goal, double GoalZ)
 		{
-			for (int Step = 0; Step < 2200; ++Step)
+			const int Most = 1500 + static_cast<int>(std::fabs(GoalZ - Z) / Storey * 500.0);
+			for (int Step = 0; Step < Most; ++Step)
 			{
 				if ((P - Goal).Length() < 45.0 && std::fabs(Z - GoalZ) < 60.0) return true;
-				const Vec2 Q = P + (Both.Next(P, Z, Goal, GoalZ) - P).Normal() * 6.0, QX(Q.X, P.Y), QY(P.X, Q.Y);
-				P = !Hits(Q, Z) ? Q : !Hits(QX, Z) ? QX : !Hits(QY, Z) ? QY : P;
-				Z = Contains(H, P) ? Both.Floor(P, Z) : 0.0;
+				const Vec2 Q = P + (Whole.Next(P, Z, Goal, GoalZ) - P).Normal() * 6.0, QX(Q.X, P.Y), QY(P.X, Q.Y);
+				const Vec2 N = !Hits(Q, Z) ? Q : !Hits(QX, Z) ? QX : !Hits(QY, Z) ? QY : P;
+				TopWay1 = std::max(TopWay1, (double)Step * 6.0);
+				P = N;
+				Z = Contains(H, P) ? Whole.Floor(P, Z) : 0.0;
 			}
 			return false;
 		};
 		const Vec2 Street = H.At + Vec2(H.SignX * (H.SizeX * 0.5 + 300.0), -H.SizeY * 0.3);
-		for (const Vec2& P : Both.High.Lie)
+		const Vec2 Highest = Whole.On(H.Floors - 1).Lie[0];
+		CHECK((Climb(Street, 0, Highest, (H.Floors - 1) * Storey)), ("from the street to the last floor, " + Name).c_str());
+		CHECK((Climb(Highest, (H.Floors - 1) * Storey, Street, 0)), ("from the last floor to the street, " + Name).c_str());
+		for (int L = 1; L < H.Floors; ++L)
 		{
-			const std::string Name = "house " + std::to_string(&H - &All[0]);
-			CHECK((!Hits(P, Storey) && Both.High.Steps(Up.Top(), P) >= 0), "a thing upstairs can be reached");
-			CHECK((Climb(Street, 0, P, Storey)), ("up the stairs, " + Name).c_str());
-			CHECK((Climb(P, Storey, Street, 0)), ("down the stairs, " + Name).c_str());
-			CHECK((Climb(P, Storey, Floor.Lie[0], 0) && Climb(Floor.Lie[1], 0, P, Storey) && Climb(Floor.Lie[2], 0, Up.At, Storey * 0.5) && Climb(P, Storey, Up.At, Storey * 0.5)), ("between the floors, " + Name).c_str());
+			const Flight& F = Whole.Flights[L - 1];
+			const Room &Up = Whole.On(L), &Down = Whole.On(L - 1);
+			for (size_t K = 0; K < Up.Lie.size(); ++K)
+			{
+				const Vec2 A = Up.Lie[K], B = Down.Lie[K];
+				CHECK((!Hits(A, L * Storey)), ("nothing stands where things lie, floor " + std::to_string(L) + " of " + Name).c_str());
+				CHECK((Climb(B, (L - 1) * Storey, A, L * Storey)), ("up to floor " + std::to_string(L) + " of " + Name).c_str());
+				CHECK((Climb(A, L * Storey, B, (L - 1) * Storey)), ("down from floor " + std::to_string(L) + " of " + Name).c_str());
+			}
+			CHECK((Climb(Up.Lie[0], L * Storey, F.At, (L - 0.5) * Storey) && Climb(Down.Lie[0], (L - 1) * Storey, F.At, (L - 0.5) * Storey)), ("to somebody on the stairs to floor " + std::to_string(L) + " of " + Name).c_str());
 		}
+		// Every place has its number, and something lies on the last floor.
+		CHECK((SpotsIn(H) == Spots + SpotsUp * (H.Floors - 1) && LevelOfSpot(SpotsIn(H) - 1) == H.Floors - 1 && LevelOfSpot(FirstSpot(H.Floors - 1)) == H.Floors - 1 && LevelOfSpot(FirstSpot(1) - 1) == 0), "the numbers of the places");
+		if (H.Floors > 2) for (int K = FirstSpot(H.Floors - 1); K < SpotsIn(H); ++K)
+			CHECK((LootAt(H, K, 3, true, false, 39).What != Find::Nothing && LootAt(H, K, 4, false, false, 0).What != Find::Nothing && LootAt(H, K, 5, true, true, 20).What != Find::Nothing), "something lies on the last floor");
 		const std::vector<Vec2>& Lie = Floor.Lie;
 		CHECK(((int)Lie.size() == Spots), ("places for things " + std::to_string(Lie.size())).c_str());
 		for (const Vec2& P : Lie) CHECK((!Solid(P, 40.0) && Floor.Steps(Open[0].Inside(), P) > 0), "a thing can be reached");
 		for (int S = 0; S < Spots; ++S)
 			for (int Round = 0; Round < 3; ++Round)
 			{
-				++Places;
-				Full += LootAt(H, S, Round, true, false, TTStory::NormalLevel).What != Find::Nothing;
+				++Places1;
+				Full1 += LootAt(H, S, Round, true, false, TTStory::NormalLevel).What != Find::Nothing;
 				CHECK((LootAt(H, S, Round, false, false, 0).What == Find::Nothing || LootAt(H, S, Round, false, false, 0).What == Find::Clothes || LootAt(H, S, Round, false, false, 0).What == Find::Cash), "explorer mode: only clothes and money");
 				CHECK((LootAt(H, S, Round, true, true, 0).What != Find::Cash), "no money in a battle royale");
 			}
@@ -1225,9 +1300,15 @@ static void TestHouses()
 			const double In = Walk(From, Lie[K]), Back = Walk(Lie[K], From);
 			CHECK((In > 0), ("the way in, house " + std::to_string(&H - &All[0]) + " place " + std::to_string(K)).c_str());
 			CHECK((Back > 0), ("the way out, house " + std::to_string(&H - &All[0]) + " place " + std::to_string(K)).c_str());
-			Longest = std::max(Longest, std::max(In, Back));
+			Longest1 = std::max(Longest1, std::max(In, Back));
 		}
-	}
+		const std::lock_guard<std::mutex> Lock(Notes);
+		for (const Piece& P : Inside) SeenThings.insert(static_cast<int>(P.What));
+		Pieces += (int)Inside.size();
+		Places += Places1; Full += Full1; FloorCount += FloorCount1; UpperPieces += UpperPieces1;
+		Longest = std::max(Longest, Longest1); TopWay = std::max(TopWay, TopWay1);
+	};
+	InTurns(All.size(), [&](size_t N) { Test(All[N]); });
 	// Whoever goes round the four houses of a block arrives, also in the gap between two of them and at somebody who leans on a wall.
 	int Walks = 0, Lost = 0;
 	std::string Where;
@@ -1268,6 +1349,7 @@ static void TestHouses()
 	CHECK((Walks > 2500 && Lost == 0), ("round the houses of a block: " + std::to_string(Lost) + " of " + std::to_string(Walks) + " never arrive" + Where).c_str());
 	CHECK((SeenKinds.size() == Kinds && SeenThings.size() == Things), ("every kind of house and of furniture is used " + std::to_string(SeenKinds.size()) + " " + std::to_string(SeenThings.size())).c_str());
 	std::printf("Houses: %d, %.1f pieces of furniture, %.0f%% of the places hold something on NORMAL, longest way %.0f m\n", (int)All.size(), double(Pieces) / All.size(), 100.0 * Full / Places, Longest / 100.0);
+	std::printf("Floors: %d, %.1f pieces of furniture on each above the second, longest way from the street to the last one %.0f m\n", FloorCount, double(UpperPieces) / (FloorCount - 2 * (int)All.size()), TopWay / 100.0);
 	int Before = 101;
 	for (int Level : {0, 20, 39})
 	{
@@ -1469,28 +1551,35 @@ static void TestRoyale()
 			for (int K = 0; K < Crowd; ++K) { Kings += TypeFor(K, Crowd, L) == RobberType::Boss; Rifles += TypeFor(K, Crowd, L) == RobberType::Rifleman; }
 			CHECK(Kings == TTStory::LevelFor(L).Elites * Crowd / 50 && Rifles * 2 < Crowd, "a mixed crowd");
 			CHECK(ScoreFor(1, Crowd, 5, L) > ScoreFor(2, Crowd, 5, L) && ScoreFor(2, Crowd, 5, L) > ScoreFor(Crowd, Crowd, 5, L), "a better place gives more points");
-			Match M;
-			const Vec2 Start = StartFor(L * 31 + Crowd);
-			M.Begin(L * 31 + Crowd, Crowd, L, Start);
-			CHECK((int)M.Rivals.size() == Crowd && M.Alive == Crowd, "everybody is there");
-			for (const Rival& R : M.Rivals) CHECK((R.At - Start).Length() > 6500.0, "nobody next to the player");
-			// The player does nothing and is not there: the others find an end by themselves.
-			M.PlayerFalls();
-			int Alive = Crowd, Wrong = 0;
-			double T = 0.0;
-			for (; T < 900.0 && M.Alive > 1; T += 0.5)
-			{
-				M.Update(0.5);
-				Wrong += M.Alive > Alive;
-				Alive = M.Alive;
-				M.Events.clear();
-				for (const Rival& R : M.Rivals) Wrong += !std::isfinite(R.At.X + R.At.Y) || std::fabs(R.At.X) > TTLogic::HalfExtent + 100.0 || std::fabs(R.At.Y) > TTLogic::HalfExtent + 100.0;
-			}
-			CHECK(Wrong == 0, "nobody leaves the city or comes back");
-			CHECK(M.Alive <= 1 && T > 100.0 && T < RingSeconds(Crowd) + 120.0, "no match is over at once, none takes forever");
-			CHECK(M.Place == Crowd + 1, "the place of the player stays");
 		}
 	}
+	// A whole match on every level with every crowd, the largest ones first.
+	auto Play = [](int L, int Crowd)
+	{
+		Match M;
+		const Vec2 Start = StartFor(L * 31 + Crowd);
+		M.Begin(L * 31 + Crowd, Crowd, L, Start);
+		CHECK((int)M.Rivals.size() == Crowd && M.Alive == Crowd, "everybody is there");
+		for (const Rival& R : M.Rivals) CHECK((R.At - Start).Length() > 6500.0, "nobody next to the player");
+		// The player does nothing and is not there: the others find an end by themselves.
+		M.PlayerFalls();
+		int Alive = Crowd, Wrong = 0;
+		double T = 0.0;
+		for (; T < 900.0 && M.Alive > 1; T += 0.5)
+		{
+			M.Update(0.5);
+			Wrong += M.Alive > Alive;
+			Alive = M.Alive;
+			M.Events.clear();
+			for (const Rival& R : M.Rivals) Wrong += !std::isfinite(R.At.X + R.At.Y) || std::fabs(R.At.X) > TTLogic::HalfExtent + 100.0 || std::fabs(R.At.Y) > TTLogic::HalfExtent + 100.0;
+		}
+		CHECK(Wrong == 0, "nobody leaves the city or comes back");
+		CHECK(M.Alive <= 1 && T > 100.0 && T < RingSeconds(Crowd) + 120.0, "no match is over at once, none takes forever");
+		CHECK(M.Place == Crowd + 1, "the place of the player stays");
+	};
+	std::vector<std::pair<int, int>> Matches;
+	for (int Crowd : {500, 300, 200, 150, 100, 50}) for (int L = 0; L < TTStory::LevelCount; ++L) Matches.push_back({L, Crowd});
+	InTurns(Matches.size(), [&](size_t N) { Play(Matches[N].first, Matches[N].second); });
 	CHECK(RankFor(1, 50) == TTStory::Rank::S && RankFor(5, 50) == TTStory::Rank::A && RankFor(16, 50) == TTStory::Rank::B && RankFor(17, 50) == TTStory::Rank::C, "ranks");
 	std::set<std::string> Ids;
 	for (int M = 0; M < (int)Moment::Count; ++M)
@@ -1570,40 +1659,46 @@ static void TestPicture()
 	}
 }
 
-int main()
+int main(int argc, char** argv)
 {
 	std::printf("Time Torch offline logic tests\n");
-	TestGrid();
-	TestWanted();
-	TestSpread();
-	TestHeist();
-	TestSpokenLessons();
-	TestHero();
-	TestWardrobe();
-	TestStreet();
-	TestHouses();
-	TestFolk();
-	TestShare();
-	TestPhoto();
-	TestZombies();
-	TestRoyale();
-	TestPicture();
-	TestSecondChance();
-	TestSteering();
-	TestMaze();
-	TestLevelMazes();
-	TestJobs();
-	TestWeapons();
-	TestTorch();
-	TestProgress();
-	TestStory();
-	TestAge();
-	TestEnglishOnly();
-	for (double Dt : {1.0 / 30.0, 1.0 / 60.0, 1.0 / 144.0})
+	// None of them needs another one, so they share the processor. -Times: how long each of them takes.
+	const bool bTimes = argc > 1 && std::string(argv[1]) == "-Times";
+	std::vector<std::pair<const char*, std::function<void()>>> All = {
+		{"TestGrid", TestGrid},
+		{"TestWanted", TestWanted},
+		{"TestSpread", TestSpread},
+		{"TestHeist", TestHeist},
+		{"TestSpokenLessons", TestSpokenLessons},
+		{"TestHero", TestHero},
+		{"TestWardrobe", TestWardrobe},
+		{"TestStreet", TestStreet},
+		{"TestHouses", TestHouses},
+		{"TestFolk", TestFolk},
+		{"TestShare", TestShare},
+		{"TestPhoto", TestPhoto},
+		{"TestZombies", TestZombies},
+		{"TestRoyale", TestRoyale},
+		{"TestPicture", TestPicture},
+		{"TestSecondChance", TestSecondChance},
+		{"TestSteering", TestSteering},
+		{"TestMaze", TestMaze},
+		{"TestLevelMazes", TestLevelMazes},
+		{"TestJobs", TestJobs},
+		{"TestWeapons", TestWeapons},
+		{"TestTorch", TestTorch},
+		{"TestProgress", TestProgress},
+		{"TestStory", TestStory},
+		{"TestAge", TestAge},
+		{"TestEnglishOnly", TestEnglishOnly},
+	};
+	for (double Dt : {1.0 / 30.0, 1.0 / 60.0, 1.0 / 144.0}) All.push_back({"TestVehicle", [Dt]() { TestVehicleAt(Dt); TestSuspension(Dt); }});
+	InTurns(All.size(), [&](size_t N)
 	{
-		TestVehicleAt(Dt);
-		TestSuspension(Dt);
-	}
-	std::printf("%d checks, %d failures\n", GChecks, GFailures);
+		const auto Begin = std::chrono::steady_clock::now();
+		All[N].second();
+		if (bTimes) std::printf("%s: %.1f s\n", All[N].first, std::chrono::duration<double>(std::chrono::steady_clock::now() - Begin).count());
+	});
+	std::printf("%d checks, %d failures\n", GChecks.load(), GFailures.load());
 	return GFailures == 0 ? 0 : 1;
 }

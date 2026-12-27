@@ -1,10 +1,14 @@
 // The houses while somebody plays: who is in which one, the way through the doors, doors that open, and things to find inside.
 // As in TTHouses.cpp; the rules are in houses.mjs. Metres.
-import {CX, HALF, PITCH, BLOCKS, KERB, blockOf, cityPlan, groundAt} from './city.mjs';
-import {REFILL, SPOTS, STOREY, Home, Yard, between, eyeShare, lootAt, onStairs, rise} from './houses.mjs';
+import {CX, HALF, BLOCKS, KERB, blockOf, cityPlan, groundAt, storey} from './city.mjs';
+import {REFILL, STOREY, Home, Yard, between, eyeShare, firstSpot, lootAt, partOf} from './houses.mjs';
 
 const NEAR = 45, FAR = 62; // things lie in the houses around the player
-export const UPSTAIRS = KERB + STOREY / 100; // height of the upper floor
+export const ALWAYS = 2;   // so many floors of every house are always there; those above only around the player
+const AROUND = 2, REACH = 1; // so many floors above and below the player are there, and so many have things to find
+/** Height of a floor, 0 = the ground floor. */
+export const floorAt = level => KERB + level * STOREY / 100;
+export const UPSTAIRS = floorAt(1);
 let byBlock = null;
 function lists() {
   if (byBlock) return byBlock;
@@ -27,6 +31,7 @@ export class Indoors {
     this.state = this.houses.map(h => ({round: Math.floor(Math.random() * 1000), taken: [], things: null, left: -1e9, doors: h.doors.map(() => 0)}));
     this.wait = 0;
     this.told = false;
+    this.built = null; // the upper floors that are there now: {house, from, to, walls, solids}
   }
   /** The house somebody is in, or closer to than more. */
   at(x, y, more = 0) {
@@ -34,12 +39,24 @@ export class Indoors {
     const [i, j] = blockOf(x, y);
     return lists()[i * BLOCKS + j].find(h => Math.abs(x - h.x) < h.sx / 2 + more && Math.abs(y - h.y) < h.sy / 2 + more) || null;
   }
+  /** The floor of a house that somebody is on whose feet are at z. */
+  level(h, z) { return homeOf(h).levelAt((z - KERB) * 100); }
   /** The height of the floor below somebody whose feet are at z. */
   floor(x, y, z) {
     const h = this.at(x, y);
-    if (!h) return groundAt(x, y);
-    const p = [x * 100, y * 100];
-    return onStairs(h.stairs, p) ? KERB + rise(h.stairs, p) / 100 : z > KERB + STOREY / 200 ? UPSTAIRS : KERB;
+    return h ? KERB + homeOf(h).floor([x * 100, y * 100], (z - KERB) * 100) / 100 : groundAt(x, y);
+  }
+  /** Makes the floors around one of a house solid, from the third on; those of the house before go. */
+  build(h, level) {
+    const g = this.game, from = h ? Math.max(ALWAYS, level - AROUND) : 0, to = h ? Math.min(h.plan.floors - 1, level + AROUND) : -1, b = this.built;
+    if (h && to >= from ? b && b.house === h && b.from === from && b.to === to && b.walls === g.walls : !b) return;
+    if (b) b.walls.remove(b.solids);
+    this.built = null;
+    if (!h || to < from) return;
+    const solids = [];
+    for (let k = from; k <= to; ++k) solids.push(...storey(h.plan, k, homeOf(h).on(k).inside));
+    for (const s of solids) g.walls.add(s);
+    this.built = {house: h, from, to, walls: g.walls, solids};
   }
   /** Puts the feet of somebody on the floor: at once on the stairs, softly at a kerb. */
   stand(o, dt, quick = 12) {
@@ -55,8 +72,8 @@ export class Indoors {
     if (here && !this.at(x0, y0) && !(house && yardAt(house.x, house.y) === here)) aim = here.way(p, aim).next;
     return [aim[0] / 100, aim[1] / 100];
   }
-  /** How much of the way to the eye behind somebody is on their side of the walls. */
-  eyeShare(x, y, ex, ey) { const h = this.at(x, y) || this.at(ex, ey, 0.2); return h ? eyeShare(h.plan, [x * 100, y * 100], [ex * 100, ey * 100]) : 1; }
+  /** How much of the way to the eye behind somebody whose feet are at z is on their side of the walls. */
+  eyeShare(x, y, ex, ey, z = KERB) { const h = this.at(x, y) || this.at(ex, ey, 0.2); return h ? eyeShare(partOf(h.plan, this.level(h, z)), [x * 100, y * 100], [ex * 100, ey * 100]) : 1; }
   /** In front of the door that is closest to a place. */
   door(h, x, y) {
     const far = d => Math.hypot(d.outside[0] / 100 - x, d.outside[1] / 100 - y);
@@ -65,7 +82,7 @@ export class Indoors {
   note(s) { s.things.forEach((t, k) => { if (t && t.gone) { s.taken[k] = true; s.things[k] = null; } }); }
   /** The list of things begins anew: what was not taken is put down again. */
   refresh() {
-    for (const s of this.state) if (s.things) { this.note(s); for (const t of s.things) if (t) t.gone = true; s.things = null; s.left = this.game.time; }
+    for (const s of this.state) if (s.things) { this.note(s); for (const t of s.things) if (t) t.gone = true; s.things = s.floors = null; s.left = this.game.time; }
     this.wait = 0;
   }
   /** All houses are full again, for a new match. */
@@ -73,22 +90,34 @@ export class Indoors {
   fill(h, s) {
     const g = this.game;
     if (s.taken.some(Boolean) && g.time - s.left > REFILL) { s.taken = []; ++s.round; }
-    const home = homeOf(h);
-    s.things = [...home.low.lie, ...home.high.lie].map(([x, y], k) => {
-      const l = s.taken[k] ? null : lootAt(h.plan, k, s.round, !g.explorer, !!g.royale, g.level);
-      if (!l) return null;
-      const z = k < SPOTS ? KERB : UPSTAIRS;
-      if (l.what === 'clothes') { g.clothes.put(x / 100, y / 100, undefined, {indoors: true, z}); return g.clothes.list[g.clothes.list.length - 1]; }
-      const t = {kind: l.what, weapon: l.gun, amount: l.amount, x: x / 100, y: y / 100, z, indoors: true};
-      g.things.push(t);
-      return t;
+    s.things = [];
+    s.floors = new Set();
+    for (let level = 0; level < Math.min(ALWAYS, h.plan.floors); ++level) this.lay(h, s, level);
+  }
+  /** Puts the things of one floor down. */
+  lay(h, s, level) {
+    const g = this.game, first = firstSpot(level), z = floorAt(level);
+    s.floors.add(level);
+    homeOf(h).on(level).lie.forEach(([x, y], n) => {
+      const k = first + n, l = s.taken[k] ? null : lootAt(h.plan, k, s.round, !g.explorer, !!g.royale, g.level);
+      s.things[k] = null;
+      if (!l) return;
+      if (l.what === 'clothes') { g.clothes.put(x / 100, y / 100, undefined, {indoors: true, z}); s.things[k] = g.clothes.list[g.clothes.list.length - 1]; return; }
+      g.things.push(s.things[k] = {kind: l.what, weapon: l.gun, amount: l.amount, x: x / 100, y: y / 100, z, indoors: true});
     });
+  }
+  /** Takes them away again; what was collected stays away until the house is filled again. */
+  lift(s, level) {
+    for (let k = firstSpot(level); k < firstSpot(level + 1); ++k) if (s.things[k]) { s.things[k].gone = true; s.things[k] = null; }
+    s.floors.delete(level);
   }
   update(dt) {
     const g = this.game, p = g.player;
     // Doors open for everybody on foot and close again.
     const walkers = [];
     const add = o => { if (!o.dead && !o.down && (o.z || 0) < 1.7 && Math.abs(o.x - p.x) < 60 && Math.abs(o.y - p.y) < 60) walkers.push(o); };
+    const home = p.car ? null : this.at(p.x, p.y), mine = home ? this.level(home, p.foot ?? p.z) : 0;
+    this.build(home, mine);
     if (!p.car) add(p);
     g.everyMachine.forEach(add);
     g.traffic.people.forEach(add);
@@ -104,7 +133,12 @@ export class Indoors {
       const s = this.state[h.n], far = Math.hypot(h.x - p.x, h.y - p.y);
       if (s.things) {
         this.note(s);
-        if (far > FAR) { for (const t of s.things) if (t) t.gone = true; s.things = null; s.left = g.time; }
+        if (far > FAR) { for (const t of s.things) if (t) t.gone = true; s.things = s.floors = null; s.left = g.time; continue; }
+        // Higher up things lie only around the player.
+        for (let level = ALWAYS; level < h.plan.floors; ++level) {
+          const off = h === home ? Math.abs(level - mine) : Infinity;
+          if (off <= REACH && !s.floors.has(level)) this.lay(h, s, level); else if (off > REACH + 1 && s.floors.has(level)) this.lift(s, level);
+        }
       } else if (far < NEAR) this.fill(h, s);
     }
     if (!this.told && !p.car && !p.dead && this.at(p.x, p.y, 3.5)) { this.told = true; g.say(g.explorer ? 'THE HOUSES ARE OPEN: CLOTHES INSIDE' : 'THE HOUSES ARE OPEN: SUPPLIES INSIDE', 3); }

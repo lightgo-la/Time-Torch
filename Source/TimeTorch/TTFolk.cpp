@@ -26,6 +26,8 @@ namespace
 	constexpr int32 MostPeople = 16;
 	/** The middle of a standing person above the floor. */
 	constexpr double Standing = 92.0;
+	/** More than any house has. */
+	constexpr int32 MostFloors = 64;
 
 	double FloorOf(int32 Level) { return ATTCityGenerator::RoomFloor + Standing + Level * TTHouse::Storey; }
 	const FLinearColor MoneyColor(0.5f, 1.f, 0.5f);
@@ -130,8 +132,7 @@ void ATTGuest::Flee(float DeltaSeconds)
 	{
 		// To the place that is the farthest from the noise.
 		double Most = -1.0;
-		const TTHouse::Home& Home = ATTHouses::Get(this)->HomeOf(House);
-		for (const TTLogic::Vec2& P : (Level ? Home.High : Home.Low).Lie)
+		for (const TTLogic::Vec2& P : ATTHouses::Get(this)->HomeOf(House).On(Level).Lie)
 		{
 			if (const double Far = (P - TT::ToVec2(FleeFrom)).Length(); Far > Most)
 			{
@@ -198,9 +199,8 @@ void ATTGuest::Live(float DeltaSeconds)
 		return;
 	}
 	// The next place where something lies, now and then the counter; not where somebody else goes.
-	const ATTHouses* Houses = ATTHouses::Get(this);
-	const TTHouse::Home& Home = ATTHouses::Get(this)->HomeOf(House);
-	const std::vector<TTLogic::Vec2>& Lie = (Level ? Home.High : Home.Low).Lie;
+	ATTHouses* Houses = ATTHouses::Get(this);
+	const std::vector<TTLogic::Vec2>& Lie = Houses->HomeOf(House).On(Level).Lie;
 	const TTLogic::Vec2 To = Level == 0 && FMath::FRand() < 0.3f ? TTHouse::KeeperAt(Houses->GetHouse(House)).Front : Lie.empty() ? TT::ToVec2(Post) : Lie[FMath::RandRange(0, static_cast<int32>(Lie.size()) - 1)];
 	Goal = TT::ToVector(To, FloorOf(Level));
 	for (const TWeakObjectPtr<ATTGuest>& G : GM->Folk->GetPeople())
@@ -308,7 +308,9 @@ void ATTFolk::Fill()
 	const FVector Here = Pawn->GetActorLocation();
 	const bool bOpen = IsOpen();
 	const auto Far = [&](int32 House) { return FVector::Dist2D(TT::ToVector(Houses->GetHouse(House).At), Here); };
-	const auto Stays = [&](int32 House, int32 Level) { return bOpen && (House == Inside || (Level == 0 && Far(House) < LeaveBeyond)); };
+	const int32 Mine = Inside == INDEX_NONE ? 0 : Houses->LevelAt(Inside, Here);
+	// On the ground floor of all houses near the player, and on the floors around the one the player is on.
+	const auto Stays = [&](int32 House, int32 Level) { return bOpen && (Level == 0 ? House == Inside || Far(House) < LeaveBeyond : House == Inside && FMath::Abs(Level - Mine) <= 2); };
 	for (int32 K = People.Num() - 1; K >= 0; --K)
 	{
 		ATTGuest* G = People[K].Get();
@@ -323,7 +325,7 @@ void ATTFolk::Fill()
 	}
 	for (auto It = Came.CreateIterator(); It; ++It)
 	{
-		if (!Stays(It.Key() / 2, It.Key() % 2))
+		if (!Stays(It.Key() / MostFloors, It.Key() % MostFloors))
 		{
 			It.RemoveCurrent();
 		}
@@ -345,8 +347,8 @@ void ATTFolk::Fill()
 	// Everybody comes once: who was hurt is not replaced before the player has gone away.
 	const auto Invite = [&](int32 House, int32 Level)
 	{
-		const TTHouse::Kind Kind = TTHouse::KindOf(Houses->GetHouse(House));
-		int32& Count = Came.FindOrAdd(House * 2 + Level);
+		const TTHouse::Kind Kind = TTHouse::LookOf(Houses->GetHouse(House), Level);
+		int32& Count = Came.FindOrAdd(House * MostFloors + Level);
 		const int32 Keepers = Level ? 0 : 1;
 		for (; Count < TTFolk::Guests(Kind, Level) + Keepers && Budget > 0; ++Count)
 		{
@@ -357,8 +359,7 @@ void ATTFolk::Fill()
 				continue;
 			}
 			const int32 K = Count - Keepers;
-			const TTHouse::Home& Home = Houses->HomeOf(House);
-			const std::vector<TTLogic::Vec2>& Lie = (Level ? Home.High : Home.Low).Lie;
+			const std::vector<TTLogic::Vec2>& Lie = Houses->HomeOf(House).On(Level).Lie;
 			if (!Lie.empty())
 			{
 				const TTLogic::Vec2 At = Lie[K % Lie.size()] + TTLogic::Vec2(K % 2 ? 50.0 : 0.0, 40.0);
@@ -369,7 +370,10 @@ void ATTFolk::Fill()
 	if (Inside != INDEX_NONE)
 	{
 		Invite(Inside, 0);
-		Invite(Inside, 1);
+		for (int32 Level = FMath::Max(1, Mine - 1); Level <= FMath::Min(Mine + 1, Houses->GetFloorsBuilt(Inside) - 1); ++Level)
+		{
+			Invite(Inside, Level);
+		}
 	}
 	TArray<int32> Next;
 	for (int32 K = 0; K < Houses->Num(); ++K)

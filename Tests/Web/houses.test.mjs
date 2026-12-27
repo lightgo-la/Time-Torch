@@ -43,8 +43,8 @@ test('everybody gets from the street to every place in every house and out again
   let longest = 0;
   for (const h of houses) {
     h.home = h.home || new House.Home(h.plan);
-    assert.equal(h.home.low.lie.length, House.SPOTS);
-    h.home.low.lie.forEach(([a, b], k) => {
+    assert.equal(h.home.on(0).lie.length, House.SPOTS);
+    h.home.on(0).lie.forEach(([a, b], k) => {
       const d = h.doors[k % h.doors.length], x = cm(d.outside[0]) + d.ox * 1.5, y = cm(d.outside[1]) + d.oy * 1.5, into = go(g, x, y, cm(a), cm(b)), out = go(g, cm(a), cm(b), x, y);
       assert.ok(into > 0 && out > 0, `house ${h.n}, place ${k}: ${into} ${out}`);
       longest = Math.max(longest, into, out);
@@ -58,8 +58,8 @@ test('everybody gets up the stairs of every house, to everything that lies there
   let longest = 0;
   for (const h of houses) {
     h.home = h.home || new House.Home(h.plan);
-    assert.equal(h.home.high.lie.length, House.SPOTS_UP);
-    h.home.high.lie.forEach(([a, b], k) => {
+    assert.equal(h.home.on(1).lie.length, House.SPOTS_UP);
+    h.home.on(1).lie.forEach(([a, b], k) => {
       const d = h.doors[k % h.doors.length], x = cm(d.outside[0]) + d.ox * 1.5, y = cm(d.outside[1]) + d.oy * 1.5, into = go(g, x, y, cm(a), cm(b), C.KERB, UPSTAIRS), out = go(g, cm(a), cm(b), x, y, UPSTAIRS);
       // The biggest machines get up as well.
       const big = go(g, x, y, cm(a), cm(b), C.KERB, UPSTAIRS, 0.55);
@@ -74,6 +74,7 @@ test('everybody gets up the stairs of every house, to everything that lies there
 test('the floor upstairs carries, hides and stops bullets; the opening above the stairs does not', () => {
   const g = game();
   for (const h of houses) {
+    g.indoors.build(h, 1);
     const s = h.stairs, [tx, ty] = House.top(s).map(cm), [fx, fy] = House.foot(s).map(cm), k = C.KERB;
     assert.equal(g.indoors.floor(tx, ty, UPSTAIRS), UPSTAIRS);
     assert.equal(g.indoors.floor(fx, fy, k), k);
@@ -101,7 +102,7 @@ test('the player walks up, takes what lies there, and is on that floor; who hunt
       return false;
     };
     Object.assign(p, {x: cm(d.outside[0]), y: cm(d.outside[1]), z: C.KERB});
-    const [a, b] = h.home.high.lie[0].map(cm);
+    const [a, b] = h.home.on(1).lie[0].map(cm);
     g.things.push({kind: 'ammo', weapon: 1, amount: 30, x: a, y: b, z: UPSTAIRS});
     assert.ok(walkTo(a, b, UPSTAIRS, 25), `${mode}: up the stairs`);
     g.things.push({kind: 'ammo', weapon: 2, amount: 8, x: a, y: b, z: C.KERB}); // below the feet, on the other floor
@@ -253,7 +254,7 @@ test('the player walks through the door, and it opens', () => {
 test('the police follow into a house, and cars stay outside', () => {
   const g = game(), p = g.player, h = houses.find(q => q.doors.length === 2 && q.kind === 0);
   h.home = h.home || new House.Home(h.plan);
-  const [a, b] = h.home.low.lie[0].map(cm), d = h.doors[0];
+  const [a, b] = h.home.on(0).lie[0].map(cm), d = h.doors[0];
   Object.assign(p, {x: a, y: b});
   const cop = new Person(cm(d.outside[0]) + d.ox * 3 + d.oy * 9, cm(d.outside[1]) + d.oy * 3 + d.ox * 9, true);
   Object.assign(cop, {engaged: true, block: C.blockOf(h.x, h.y)});

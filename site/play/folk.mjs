@@ -2,8 +2,8 @@
 // The rules are a port of Source/TimeTorch/TTFolkLogic.h (metres here, centimetres there); the tables come from data.mjs.
 import {FOLK, ITEMS} from './data.mjs';
 import {BLOCKS, KERB, blockLoop, blockOf, isPark} from './city.mjs';
-import {STOREY, keeperAt} from './houses.mjs';
-import {homeOf} from './indoors.mjs';
+import {keeperAt, lookOf} from './houses.mjs';
+import {floorAt, homeOf} from './indoors.mjs';
 import {Person} from './traffic.mjs';
 
 export const QUARTER = Math.PI / 2;
@@ -58,7 +58,8 @@ const [CITIZEN, JOGGER, TOURIST, WORKER, ELDER, COURIER, OFFICE, BUSKER] = [0, 1
 const TURN = [CITIZEN, OFFICE, JOGGER, CITIZEN, TOURIST, COURIER, CITIZEN, ELDER, OFFICE, CITIZEN, WORKER, TOURIST, CITIZEN, JOGGER, OFFICE, CITIZEN, COURIER, ELDER, CITIZEN, TOURIST];
 /** The role of a passer-by, for a number that goes up with every new one. */
 export const roleOf = number => TURN[(number % 20 + 20) % 20];
-export const guests = (kind, level) => (level ? [1, 2, 2, 1, 1, 1] : [2, 3, 1, 1, 2, 1])[kind];
+/** So many are on a floor. Higher up there is nobody on every fourth one. */
+export const guests = (kind, level) => level > 1 ? [0, 2, 1, 1][(level + kind) % 4] : (level ? [1, 2, 2, 1, 1, 1] : [2, 3, 1, 1, 2, 1])[kind];
 export const guestOf = (kind, number) => [[CITIZEN, TOURIST, CITIZEN], [OFFICE, CITIZEN, TOURIST], [OFFICE, CITIZEN, OFFICE], [WORKER, CITIZEN, WORKER], [ELDER, CITIZEN, ELDER], [TOURIST, CITIZEN, OFFICE]][kind][(number % 3 + 3) % 3];
 /** Where a street musician stands: on the pavement in front of a park, with the back to the trees. {x, y, turn, front} */
 export function buskerAt(i, j) {
@@ -104,32 +105,32 @@ export class Folk {
   // ---- who is where ------------------------------------------------------------------------------
 
   add(o, more) { Object.assign(o, {folk: true, state: 'post', talk: 0, phone: false, turnTo: o.yaw, ...more}); this.here.push(o); return o; }
-  /** Keepers and guests of the houses near the player; upstairs only in the house the player is in. */
+  /** Keepers and guests of the houses near the player; upstairs only in the house the player is in, on the floors around the player. */
   fill() {
-    const g = this.game, p = g.player, home = g.indoors.at(p.x, p.y);
-    const drop = o => !o.folk || (o.busker ? Math.hypot(o.x - p.x, o.y - p.y) < 95 : o.up ? o.house === home : Math.hypot(o.house.x - p.x, o.house.y - p.y) < FAR);
+    const g = this.game, p = g.player, home = g.indoors.at(p.x, p.y), mine = home ? g.indoors.level(home, p.foot ?? p.z) : 0;
+    const drop = o => !o.folk || (o.busker ? Math.hypot(o.x - p.x, o.y - p.y) < 95 : o.level ? o.house === home && Math.abs(o.level - mine) < 3 : Math.hypot(o.house.x - p.x, o.house.y - p.y) < FAR);
     g.traffic.people = this.here.filter(drop);
-    const has = (h, up) => this.here.some(o => o.folk && o.house === h && !!o.up === up), near = h => h === home || Math.hypot(h.x - p.x, h.y - p.y) < NEAR;
+    const has = (h, level) => this.here.some(o => o.folk && o.house === h && o.level === level), near = h => h === home || Math.hypot(h.x - p.x, h.y - p.y) < NEAR;
     const [bi, bj] = blockOf(p.x, p.y);
     for (const h of g.indoors.houses) {
       const [i, j] = h.block ||= blockOf(h.x, h.y);
       if (Math.abs(i - bi) > 1 || Math.abs(j - bj) > 1 || !near(h)) continue;
-      if (!has(h, false) && this.here.filter(o => o.folk).length < MOST) {
+      if (!has(h, 0) && this.here.filter(o => o.folk).length < MOST) {
         const post = keeperAt(h.plan), o = clothe(new Person(post.x / 100, post.y / 100), FOLK.keepers[h.kind].look);
-        this.add(o, {house: h, keeper: true, yaw: post.turn * QUARTER, post: post.turn * QUARTER, turnTo: post.turn * QUARTER, front: post.front.map(v => v / 100), z: KERB});
+        this.add(o, {house: h, level: 0, keeper: true, yaw: post.turn * QUARTER, post: post.turn * QUARTER, turnTo: post.turn * QUARTER, front: post.front.map(v => v / 100), z: KERB});
         this.invite(h, 0);
       }
-      if (h === home && !has(h, true)) this.invite(h, 1);
+      if (h === home) for (let level = Math.max(1, mine - 1); level <= Math.min(mine + 1, h.plan.floors - 1); ++level) if (!has(h, level)) this.invite(h, level);
     }
     for (const at of this.places) if (Math.hypot(at.x - p.x, at.y - p.y) < 80 && !this.here.some(o => o.busker && Math.hypot(o.x - at.x, o.y - at.y) < 25)) {
       this.add(clothe(new Person(at.x, at.y), FOLK.roles[BUSKER].look), {busker: true, role: BUSKER, post: at.turn * QUARTER, yaw: at.turn * QUARTER, turnTo: at.turn * QUARTER, z: KERB, tall: 1});
     }
   }
   invite(h, level) {
-    const g = this.game, places = homeOf(h)[level ? 'high' : 'low'].lie;
-    for (let k = 0; k < guests(h.kind, level); ++k) {
-      const role = guestOf(h.kind, k + this.number++), [x, y] = places[k % places.length], o = clothe(new Person(x / 100 + (k % 2) * 0.5, y / 100 + 0.4), FOLK.roles[role].look);
-      this.add(o, {house: h, up: !!level, role, state: 'look', wait: 2 + Math.random() * 8, goal: null, pace: Math.min(1.5, FOLK.roles[role].pace || 1.4), z: g.indoors.floor(o.x, o.y, KERB + level * STOREY / 100)});
+    const g = this.game, places = homeOf(h).on(level).lie, kind = lookOf(h.plan, level);
+    for (let k = 0; k < guests(kind, level); ++k) {
+      const role = guestOf(kind, k + this.number++), [x, y] = places[k % places.length], o = clothe(new Person(x / 100 + (k % 2) * 0.5, y / 100 + 0.4), FOLK.roles[role].look);
+      this.add(o, {house: h, level, role, state: 'look', wait: 2 + Math.random() * 8, goal: null, pace: Math.min(1.5, FOLK.roles[role].pace || 1.4), z: floorAt(level)});
     }
   }
   /** What a guest does: goes from shelf to shelf, stands before the counter and looks at things. A fright sends it to the farthest corner. */
@@ -143,7 +144,7 @@ export class Folk {
       if ((o.clock += dt) > 8) { o.state = o.keeper || o.busker ? 'back' : 'look'; o.wait = 1; o.goal = null; return; }
       if (o.keeper) return; // ducks behind the counter
       if (o.busker) { const dx = o.x - o.fromX, dy = o.y - o.fromY, l = Math.hypot(dx, dy) || 1; t.step(o, o.x + dx / l * 5, o.y + dy / l * 5, dt, o.run, o.z); return; }
-      const lie = homeOf(o.house)[o.up ? 'high' : 'low'].lie.map(q => [q[0] / 100, q[1] / 100]);
+      const lie = homeOf(o.house).on(o.level).lie.map(q => [q[0] / 100, q[1] / 100]);
       o.goal ||= lie.reduce((a, b) => Math.hypot(b[0] - o.fromX, b[1] - o.fromY) > Math.hypot(a[0] - o.fromX, a[1] - o.fromY) ? b : a);
       if (Math.hypot(o.goal[0] - o.x, o.goal[1] - o.y) > 0.7) t.step(o, ...o.goal, dt, o.run, o.z);
       return;
@@ -164,7 +165,7 @@ export class Folk {
       o.held = o.speed < 0.2 ? (o.held || 0) + dt : 0;
       if (left < 0.6 || o.held > 1.5) { o.goal = null; o.held = 0; o.wait = 4 + Math.random() * 9; o.turnTo = Math.random() * 6; }
     } else if ((o.wait -= dt) <= 0) {
-      const lie = homeOf(o.house)[o.up ? 'high' : 'low'].lie, keeper = !o.up && this.here.find(k => k.keeper && k.house === o.house), taken = q => this.here.some(k => k !== o && k.goal && Math.hypot(k.goal[0] - q[0], k.goal[1] - q[1]) < 1);
+      const lie = homeOf(o.house).on(o.level).lie, keeper = !o.level && this.here.find(k => k.keeper && k.house === o.house), taken = q => this.here.some(k => k !== o && k.goal && Math.hypot(k.goal[0] - q[0], k.goal[1] - q[1]) < 1);
       const to = keeper && Math.random() < 0.3 ? keeper.front : pick(lie).map(v => v / 100);
       if (taken(to)) o.wait = 1; else o.goal = [...to];
     } else face(o.turnTo);

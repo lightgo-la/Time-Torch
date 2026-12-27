@@ -1038,6 +1038,9 @@ function drawHud(dt) {
   if (p.car) { write('speed', String(Math.round(p.car.fast * 3.6))); write('out', usingPad ? '[Y]  Get out' : '[F]  Get out'); }
   const c = !p.car && !game.inMaze(p, 2) && game.respawn <= 0 ? T.nearest() : null;
   const near = game.folk.near(), talk = near && (near.shop ? `${[0, 1, 3].includes(near.shop.house.kind) ? 'Buy something' : 'Ask for help'}: ${FOLK.keepers[near.shop.house.kind].place}` : c ? '' : 'Talk');
+  const inside = p.car ? null : game.indoors.at(p.x, p.y), level = inside ? game.indoors.level(inside, p.foot ?? p.z) : 0;
+  $('floor').hidden = !level;
+  if (level) write('floor', `FLOOR ${level + 1} OF ${inside.plan.floors}`);
   $('prompt').hidden = !c && !talk;
   if (c || talk) { const t = `<b>[${usingPad ? 'Y' : 'F'}]</b>  ${talk ? talk : c.police ? 'Take the police car' : c.driver ? 'Take this car' : 'Get in'}`; if ($('prompt').dataset.t !== t) $('prompt').innerHTML = $('prompt').dataset.t = t; }
   $('tCar').hidden = !c && !p.car && !talk;

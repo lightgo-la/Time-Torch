@@ -87,15 +87,22 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
       const from = [h.x + h.signX * (h.sx * 0.5 + 300), h.y + (s - 1) * h.sy * 0.6];
       houses.cm(r.next(from, p)); houses.cm(r.next(p, from)); houses.cm(r.next(r.open[s % r.open.length].inside, p));
     });
-    const home = new H.Home(h); // upstairs, and the ways between the floors
-    for (const p of home.high.inside) { houses.add(p.what, p.turn); houses.cm([p.x, p.y]); }
-    for (const list of [H.rails(home.stairs), H.slabs(h)]) for (const b of list) { houses.cm([b.x0, b.y0]); houses.cm([b.x1, b.y1]); houses.add(b.z0, b.z1); }
-    home.high.lie.forEach((p, s) => { houses.cm(p); const l = H.lootAt(h, H.SPOTS + s, i, j % 4 > 0, j % 4 > 2, j * 5); houses.add(l ? {ammo: 1, health: 2, clothes: 3, cash: 4}[l.what] : 0, l ? l.amount : 0); });
+    const home = new H.Home(h), boxes = all => { for (const b of all) { houses.cm([b.x0, b.y0]); houses.cm([b.x1, b.y1]); houses.add(b.z0, b.z1); } }, low = H.lowFloors(h.floors);
+    for (let level = 1; level < h.floors; ++level) { // every floor above
+      const inside = H.furniture(h, level);
+      for (const p of inside) { houses.add(p.what, p.turn); houses.cm([p.x, p.y]); }
+      houses.add(H.lookOf(h, level));
+      boxes(H.rails(H.stairs(h, level - 1)));
+      boxes(H.slabs(h, level, 18));
+      H.spotsOf(h, inside, level).forEach((p, s) => { houses.cm(p); const l = H.lootAt(h, H.firstSpot(level) + s, i, j % 4 > 0, j % 4 > 2, j * 5); houses.add(l ? {ammo: 1, health: 2, clothes: 3, cash: 4}[l.what] : 0, l ? l.amount : 0); });
+    }
+    boxes(H.slabs(h, low, 18, true)); boxes(H.slabs(h, h.floors, 18)); boxes(H.shell(h, 18));
+    if (low < h.floors) boxes(H.shell(h, 18, true));
     const post = H.keeperAt(h);
     houses.cm([post.x, post.y]); houses.cm(post.front);
     const place = k => [h.x + (k % 5 - 2) * h.sx * 0.23, h.y + (Math.floor(k / 5) - 2) * h.sy * 0.23];
-    for (let a = 0; a < 25; ++a) {
-      const from = place(a), to = place((a * 7 + i) % 25), z = a % 2 ? 340 : 0, toZ = Math.floor(a / 2) % 2 ? 340 : 0;
+    for (let a = 0; a < 32; ++a) { // the ways between the first two floors, and between any two
+      const from = place(a % 25), to = place((a * 7 + i) % 25), here = a < 25 ? a % 2 : (a * 5 + j) % h.floors, there = a < 25 ? Math.floor(a / 2) % 2 : (a * 11 + i) % h.floors, z = here * 340, toZ = there * 340 + (a % 3 === 2 ? 150 : 0);
       houses.cm(home.next(from, z, to, toZ)); houses.add(Math.floor(home.floor(from, z) + 0.5));
     }
   }
