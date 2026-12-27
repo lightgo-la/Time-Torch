@@ -39,7 +39,12 @@ Write-Host 'Generating meshes, materials and sounds (some minutes)...'
 # The generator starts by deleting the old files: from now on nothing is up to date until it is done.
 Remove-Item -LiteralPath $StampFile -ErrorAction SilentlyContinue
 $Cmd = Join-Path $EngineDir 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
-& $Cmd (Join-Path $Root 'TimeTorch.uproject') -run=pythonscript "-script=$(Join-Path $Art 'make_assets.py')" -unattended -nosplash -nopause -AllowCommandletRendering "-abslog=$Log" | Out-Null
+# The engine starts a shader compiler for nearly every core, and each takes about 0.35 GB: only as many as fit into the free memory beside the editor.
+$Cores = [Environment]::ProcessorCount
+$FreeGB = (Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1MB
+$Workers = [Math]::Max(2, [Math]::Min($Cores - 3, [Math]::Floor(($FreeGB - 5) / 0.35)))
+Write-Host ("{0:N1} GB of memory free: {1} shader compilers" -f $FreeGB, $Workers)
+& $Cmd (Join-Path $Root 'TimeTorch.uproject') -run=pythonscript "-script=$(Join-Path $Art 'make_assets.py')" -unattended -nosplash -nopause -AllowCommandletRendering "-ini:Engine:[DevOptions.Shaders]:NumUnusedShaderCompilingThreads=$($Cores - $Workers)" "-abslog=$Log" | Out-Null
 if ($LASTEXITCODE -ne 0 -or -not (Select-String -Path $Log -Pattern 'TTART done' -Quiet)) { throw "Asset generation failed. See $Log" }
 Set-Content $StampFile $Stamp
 $Count = @(Get-ChildItem (Join-Path $Content 'TT') -Recurse -Filter *.uasset).Count

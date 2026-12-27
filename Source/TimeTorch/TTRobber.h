@@ -53,6 +53,8 @@ public:
 	void Cry(const TCHAR* What, float Share = 1.f) const;
 	/** The beginning of the names of its recordings: every kind of machine has a voice of its own. */
 	virtual FString GetVoice() const;
+	/** Hand to body: from skin to skin on the ground, so that a giant reaches as far as the others. */
+	float ReachTo(const APawn* Target) const;
 	bool IsHunting() const { return State == ETTRobberState::Hunt; }
 	TTWeapons::RobberType GetType() const { return Type; }
 
@@ -84,8 +86,6 @@ protected:
 	/** Who the machine in the city fights: the nearest one it sees, the player or an officer. */
 	APawn* FindPrey(float& OutDistance) const;
 	void UpdatePerception();
-	/** Hand to body: from skin to skin on the ground, so that a giant reaches as far as the others. */
-	float ReachTo(const APawn* Target) const;
 	bool CanSeeTarget(const APawn* Target, float& OutDistance) const;
 	void SetPathTo(const FVector& Goal);
 	/** Walks the current path; returns true when it is finished. */

@@ -138,7 +138,7 @@ void ATTRival::AttackPlayer(APawn* Target)
 	}
 	LastShot = Now();
 	RoundsInMag = 99; // the rules count
-	Attack(Target, static_cast<float>(FVector::Dist(GetActorLocation(), Target->GetActorLocation())));
+	Attack(Target, GetSpec().Gun == TTWeapons::Weapon::Knife ? ReachTo(Target) : static_cast<float>(FVector::Dist(GetActorLocation(), Target->GetActorLocation())));
 	if (const ATTHumanBase* Body = Cast<ATTHumanBase>(Target); Body && Body->IsDead())
 	{
 		Cry(TEXT("Won")); // only people have something to say to that

@@ -261,8 +261,8 @@ float ATTRobber::ReachTo(const APawn* Target) const
 {
 	const FVector To = Target->GetActorLocation() - GetActorLocation();
 	const float Bigger = GetCapsuleComponent()->GetScaledCapsuleRadius() - GetCapsuleComponent()->GetUnscaledCapsuleRadius();
-	// Somebody on a roof or a wall stays out of reach.
-	const float Above = FMath::Max(0.f, static_cast<float>(FMath::Abs(To.Z)) - GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	// Arms reach up to somebody on a car, as in the browser edition, but not to a roof, a wall or the next floor.
+	const float Above = FMath::Max(0.f, static_cast<float>(FMath::Abs(To.Z)) - GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 80.f);
 	return FMath::Max(0.f, static_cast<float>(To.Size2D()) - Bigger) + Above;
 }
 
