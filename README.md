@@ -9,7 +9,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 ![JetBrains Rider](https://img.shields.io/badge/JetBrains_Rider-000000.svg?style=for-the-badge&logo=rider&logoColor=white)
 ![JetBrains Air](https://img.shields.io/badge/JetBrains_Air-000000.svg?style=for-the-badge&logo=jetbrains&logoColor=white)
 
-**[Play in the browser](https://lightgo-la.github.io/Time-Torch/play/)** | **[Website](https://lightgo-la.github.io/Time-Torch/)** | **[Download for Windows or Mac](https://github.com/lightgo-la/Time-Torch/releases/latest)**
+**[Play in the browser](https://lightgo-la.github.io/Time-Torch/play/)** | **[Website](https://lightgo-la.github.io/Time-Torch/)** | **[Download for Windows, Mac or Ubuntu](https://github.com/lightgo-la/Time-Torch/releases/latest)**
 
 ![Gameplay](docs/img/gameplay.jpg)
 
@@ -100,6 +100,10 @@ The program is not signed, so Windows may show "Windows protected your PC" at th
 
 **On a Mac:** `TimeTorch-...-Mac.zip` on the same page is the browser edition in an app of its own, for Apple and Intel processors with macOS 13 or newer. It plays without a network. It is not the Unreal version, whose build needs
 a Mac with Xcode. The app is not registered with Apple: open it once, then choose *Open Anyway* under *System Settings > Privacy & Security*. GitHub builds it for every release and plays both halves of it, the one for Intel processors through Rosetta (`Mac/`, `.github/workflows/mac.yml`).
+
+**On Ubuntu:** `TimeTorch-...-Ubuntu.deb` on the same page is the same app for Ubuntu 22.04, 24.04 and 26.04 on a 64-bit PC. Install it with `sudo apt install ./TimeTorch-...-Ubuntu.deb` and start *Time Torch* from the list of apps;
+`sudo apt remove time-torch` removes it. It brings an AppArmor profile that lets it build its sandbox. GitHub builds it for every release, installs it on all three versions and plays it there without a graphics card
+(`Linux/`, `.github/workflows/linux.yml`). It has not been tried on a real Ubuntu desktop yet.
 
 **Build it yourself:** you need Windows, Unreal Engine 5.9 from the Epic Games Launcher (with the option *Templates and
 Feature Packs*) and Visual Studio with the workload *Game development with C++*.
