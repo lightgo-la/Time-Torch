@@ -1676,7 +1676,8 @@ bool FTTLessonTest::RunTest(const FString& Parameters)
 		if (Goal) S->Teleport(FVector(Goal->X, Goal->Y, S->Player()->GetActorLocation().Z));
 	}, [=]() { Is(TEXT("a better weapon"), Step::Cover); });
 	Shot(TEXT("l_royale"));
-	Do(TEXT("cover"), 1.6f, Enter, [=]() { Is(TEXT("a house is cover"), Step::Ring); });
+	// When the house stands in the ring the next step may be over as well.
+	Do(TEXT("cover"), 1.6f, Enter, [=]() { S->Check(TEXT("a house is cover"), Story->GetPart() == Chapter::Royale && (Story->GetStep() == Step::Ring || Story->GetStep() == Step::Win), Now()); });
 	Do(TEXT("the ring"), 1.6f, [=]() { S->Teleport(TT::ToVector(S->GM->Royale->GetMatch().Circle.NextMiddle, 115.0)); }, [=]() { Is(TEXT("inside the ring"), Step::Win); });
 	Do(TEXT("next to one"), 1.f, [=]()
 	{
@@ -3487,6 +3488,10 @@ bool FTTRepairTest::RunTest(const FString& Parameters)
 		// The level of the match counts, also when the vault still has another one.
 		Who->Level = 0;
 		Royale->Restart();
+	});
+	Do(TEXT("recovery"), 0.3f, nullptr, [=]()
+	{
+		S->Check(TEXT("a match begins with the full health of its level"), S->Player()->GetMaxHealth() == static_cast<float>(TTStory::LevelFor(0).Own) && S->Player()->GetHealth() == S->Player()->GetMaxHealth(), FString::Printf(TEXT("%.0f of %.0f"), S->Player()->GetHealth(), S->Player()->GetMaxHealth()));
 		Hurt(120.f);
 		UGameplayStatics::SetGlobalTimeDilation(S->World, 8.f);
 	});
@@ -3661,6 +3666,45 @@ bool FTTMotionTest::RunTest(const FString& Parameters)
 		Who->bZombies = false;
 		S->GM->Story->ApplyMode();
 	});
+
+	// The twelve characters of the largest battle royale, six at a time in front of the camera.
+	TSharedPtr<TArray<TWeakObjectPtr<ATTPersonRival>>> Cast6 = MakeShared<TArray<TWeakObjectPtr<ATTPersonRival>>>();
+	for (int32 Row = 0; Row < 2; ++Row)
+	{
+		Do(TEXT("characters"), 1.2f, [=]()
+		{
+			S->Teleport(FVector(Strip, -22000.0, 120.0), 90.f);
+		}, [=]()
+		{
+			const FTransform Me = S->Player()->GetActorTransform();
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			for (int32 K = 0; K < 6; ++K)
+			{
+				ATTPersonRival* One = S->World->SpawnActor<ATTPersonRival>(ATTPersonRival::StaticClass(), Me.TransformPosition(FVector(560.0, (K - 2.5) * 78.0, 0.0)), Me.Rotator() + FRotator(0.f, 180.f, 0.f), Params);
+				One->SetActorTickEnabled(false);
+				One->Become(Row * 6 + K);
+				Cast6->Add(One);
+			}
+			Look(FVector(60.f, 0.f, 40.f), FVector(560.f, 0.f, 5.f));
+		});
+		Do(TEXT("characters"), 1.5f, nullptr, [=]() { Shot(Row ? TEXT("m_cast2.png") : TEXT("m_cast1.png")); });
+		Do(TEXT("characters"), 0.4f, nullptr, [=]()
+		{
+			int32 Dressed = 0;
+			TSet<FString> Voices;
+			for (const TWeakObjectPtr<ATTPersonRival>& One : *Cast6)
+			{
+				if (!One.IsValid()) continue;
+				Dressed += !One->IsMachine() && One->GetWho() / 6 == Row && One->GetMesh()->GetSkeletalMeshAsset() ? 1 : 0;
+				Voices.Add(One->GetVoice());
+				One->Destroy();
+			}
+			S->Check(TEXT("six characters stand there, each with a voice of its own"), Dressed == 6 && Voices.Num() == 6, FString::Printf(TEXT("%d dressed, %d voices"), Dressed, Voices.Num()));
+			Cast6->Reset();
+			Back();
+		});
+	}
 
 	// On a kerb: one foot 15 cm lower than the other.
 	Do(TEXT("kerb"), 1.6f, [=]()
