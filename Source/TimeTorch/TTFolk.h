@@ -132,6 +132,8 @@ public:
 	int32 GetInside() const { return Inside; }
 	/** The music of the house the player is in, or the song of the musicians; empty = none. */
 	FString GetMusic() const;
+	/** The air of the house the player is in; empty: that of the city. */
+	FString GetAir() const;
 
 	void PanicAround(const FVector& Location, float Radius);
 	int32 CountWitnesses(const FVector& Location, float Radius) const;

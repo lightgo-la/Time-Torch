@@ -534,6 +534,12 @@ FString ATTFolk::GetMusic() const
 	return Inside == INDEX_NONE || !IsOpen() ? FString() : FString(UTF8_TO_TCHAR(TTFolk::MusicOf(TTHouse::KindOf(GM->Houses->GetHouse(Inside)))));
 }
 
+FString ATTFolk::GetAir() const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	return Inside == INDEX_NONE || !IsOpen() ? FString() : FString(UTF8_TO_TCHAR(TTFolk::AirOf(TTHouse::KindOf(GM->Houses->GetHouse(Inside)))));
+}
+
 void ATTFolk::ForEachPerson(TFunctionRef<void(ATTGuest*)> Do) const
 {
 	for (const TWeakObjectPtr<ATTGuest>& G : People)

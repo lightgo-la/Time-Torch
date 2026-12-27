@@ -382,6 +382,10 @@ void ATTStoryDirector::UpdateRadio(float RealSeconds)
 	}
 	// Short pause between two lines.
 	LineLeft -= RealSeconds;
+	if ((RadioRests -= RealSeconds) > 0.f)
+	{
+		return;
+	}
 	ATTGameMode* GM = GameMode();
 	if (Queue.IsEmpty() || LineLeft > -0.35f || (GM && GM->Folk && GM->Folk->ComesFirst()))
 	{
@@ -893,7 +897,7 @@ void ATTStoryDirector::PutOn(int32 Item)
 	ATTGameMode* GM = GameMode();
 	if (GM && GM->Effects)
 	{
-		GM->Effects->Play2D(TEXT("S_Pickup"), 0.7f);
+		GM->Effects->Play2D(TEXT("S_Cloth"), 0.7f);
 	}
 	if (GM)
 	{
@@ -1116,7 +1120,7 @@ void ATTStoryDirector::OnMatchOver(int32 Place, int32 Crowd, int32 Out, int32 Le
 	ATTGameMode* GM = GameMode();
 	if (GM && GM->Effects)
 	{
-		GM->Effects->Play2D(Place == 1 ? TEXT("S_Win") : TEXT("S_Rewind"), 0.9f);
+		GM->Effects->Play2D(Place == 1 ? TEXT("S_Champion") : TEXT("S_Lose"), 0.9f);
 	}
 }
 
@@ -1132,7 +1136,11 @@ void ATTStoryDirector::OnRewind(bool bGateShut)
 	}
 }
 
-void ATTStoryDirector::OnArrested() { Say(TTStory::Moment::Arrested, true); }
+void ATTStoryDirector::OnArrested()
+{
+	Say(TTStory::Moment::Arrested, true);
+	RadioRests = 1.8f; // first the officer
+}
 
 void ATTStoryDirector::OnWanted()
 {
@@ -1172,10 +1180,15 @@ const FTTResult* ATTStoryDirector::GetShareable() const
 	return (Result.Vault > 0 || Result.bRoyale) && !Profile->bAskAge ? &Result : nullptr;
 }
 
-bool ATTStoryDirector::IsHunted() const
+bool ATTStoryDirector::IsWanted() const
 {
 	const ATTGameMode* GM = GameMode();
-	if (GM && GM->Wanted && GM->Wanted->GetWantedLevel() > 0)
+	return GM && GM->Wanted && GM->Wanted->GetWantedLevel() > 0;
+}
+
+bool ATTStoryDirector::IsHunted() const
+{
+	if (IsWanted())
 	{
 		return true;
 	}
@@ -1195,9 +1208,15 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 	const APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
 	const bool bVault = bStarted && Pawn && GM->Mission && GM->Mission->IsInMaze(Pawn->GetActorLocation(), 400.f);
 	VaultMix = FMath::FInterpConstantTo(VaultMix, bVault ? 1.f : 0.f, RealSeconds, 0.6f);
-	// The fewer rivals are left in a battle royale, the closer it gets.
+	// The last ten of a battle royale have a piece of their own, and so has a hunt in the city.
 	const int32 Left = bStarted && GM && GM->Royale && GM->Royale->IsRunning() ? GM->Royale->GetMatch().Alive : 1000;
-	const TTStory::Track Now = Music.Update(RealSeconds, bVault || Left <= 10, bStarted && IsHunted(), (bVault && GM->Mission->IsCarryingBox()) || Left <= 3);
+	const TTStory::Track Now = Music.Update(RealSeconds, bVault, bStarted && Left > 10 && IsHunted() && (bVault || (!IsZombies() && !IsWanted())), bVault && GM->Mission->IsCarryingBox());
+	HuntLeft -= RealSeconds;
+	if (bStarted && !bVault && (IsWanted() || (IsZombies() && IsHunted())))
+	{
+		HuntPiece = IsWanted() ? TEXT("M_Wanted") : TEXT("M_Horde");
+		HuntLeft = IsWanted() ? 3.f : 6.f;
+	}
 	// The radio comes first.
 	const float Duck = GetLine() ? 0.55f : 1.f;
 	auto Set = [this](UAudioComponent* C, float Volume)
@@ -1214,9 +1233,25 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 		}
 	};
 	// The shops and the battle royale have their own music, in place of that of the city.
-	const FString Place = !bStarted || !GM ? FString() : IsRoyale() ? FString(TEXT("M_Royale")) : GM->Folk ? GM->Folk->GetMusic() : FString();
-	const FString Air = Place == TEXT("M_Cafe") ? FString(TEXT("A_Cafe")) : FString();
-	TArray<FString> Needed = {Place, Air};
+	const FString Shop = GM && GM->Folk ? GM->Folk->GetMusic() : FString();
+	const FString Place = !GM ? FString() : !bStarted ? FString(TEXT("M_Title")) : IsRoyale() ? FString(Left <= 10 ? TEXT("M_Final") : TEXT("M_Royale")) : HuntLeft > 0.f && !Shop.StartsWith(TEXT("M_Song")) ? HuntPiece : Shop;
+	// What is heard beside the music: the air of a room, of the stopped city or between the walls of some levels; the edge of the ring and the own heart.
+	const ATTPlayerCharacter* Hero = GM ? GM->GetPlayerCharacter() : nullptr;
+	const int32 Tier = Hero ? Hero->GetLevel() / TTStory::StepsPerTier : 1;
+	const FString Walls = Tier == 0 ? TEXT("A_Hedge") : Tier == 3 ? TEXT("A_Steel") : Tier == 4 ? TEXT("A_Deep") : TEXT("");
+	TArray<FString> Airs;
+	if (bStarted && Hero)
+	{
+		Airs = {GM->Folk ? GM->Folk->GetAir() : FString(), bVault ? Walls : IsZombies() ? FString(TEXT("A_Still")) : FString()};
+		if (!Hero->IsDead())
+		{
+			Airs.Add(GM->Royale && GM->Royale->IsRunning() && GM->Royale->IsPlayerOutside() ? TEXT("S_RingBurn") : TEXT(""));
+			Airs.Add(Hero->GetHealth() < 0.3f * Hero->GetMaxHealth() ? TEXT("S_Heart") : TEXT(""));
+		}
+		Airs.RemoveAll([](const FString& Name) { return Name.IsEmpty(); });
+	}
+	TArray<FString> Needed = Airs;
+	Needed.Add(Place);
 	if (Place.StartsWith(TEXT("M_Song")))
 	{
 		// The four recordings of the lost song begin together: with every page another one of them is heard.
@@ -1234,9 +1269,9 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 	for (const TPair<FString, TObjectPtr<UAudioComponent>>& P : Places)
 	{
 		float& Share = PlaceMix[P.Key];
-		Share = FMath::FInterpConstantTo(Share, P.Key == Place || P.Key == Air ? 1.f : 0.f, RealSeconds, 0.9f);
+		Share = FMath::FInterpConstantTo(Share, P.Key == Place || Airs.Contains(P.Key) ? 1.f : 0.f, RealSeconds, P.Key.StartsWith(TEXT("S_")) ? 4.f : 0.9f);
 		const bool bMusic = P.Key.StartsWith(TEXT("M_"));
-		Set(P.Value, bMusic ? Profile->MusicVolume * Mix[static_cast<int32>(TTStory::Track::City)] * Share * Duck * (P.Key.StartsWith(TEXT("M_Song")) ? 1.25f : 0.9f) : 0.5f * Share);
+		Set(P.Value, bMusic ? Profile->MusicVolume * Mix[static_cast<int32>(TTStory::Track::City)] * Share * Duck * (P.Key.StartsWith(TEXT("M_Song")) || P.Key == TEXT("M_Final") || P.Key == HuntPiece ? 1.25f : 0.9f) : 0.5f * Share);
 		if (bMusic && P.Value)
 		{
 			Elsewhere = FMath::Min(Elsewhere, 1.f - Share);
@@ -1257,7 +1292,7 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 		}
 	}
 	Set(Ambience, IsZombies() ? 0.f : 0.45f * (1.f - VaultMix * 0.8f) * (GM && GM->Folk && GM->Folk->GetInside() != INDEX_NONE ? 0.4f : 1.f));
-	Set(VaultAir, 0.5f * VaultMix);
+	Set(VaultAir, Walls.IsEmpty() ? 0.5f * VaultMix : 0.f);
 }
 
 // ------------------------------------------------------------------------------------------------

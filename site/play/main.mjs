@@ -9,7 +9,7 @@ import * as Lessons from './lessons.mjs';
 import {placeOf} from './clothes.mjs';
 import {thingIcon, weaponIcon} from './street.mjs';
 import {BACK, CAP, GUNS, THINGS, checkFound, checkLook, isThing, slotToEmpty, dress, isOpen, opened, nextChoice, slots, tiles, toggled} from './wardrobe.mjs';
-import {crowdFor, crowdIndex, nextCrowd, royaleLines, whoFor} from './royale.mjs';
+import {crowdFor, crowdIndex, nextCrowd, outWord, royaleLines, whoFor} from './royale.mjs';
 import * as C from './city.mjs';
 import {Renderer} from './render.mjs';
 import {Sound} from './audio.mjs';
@@ -299,14 +299,14 @@ let armed = false, behind = false;
 /** Younger players always play in explorer mode, so there is nothing to choose. */
 const MODES = {heist: ['HEIST', 'Armed guard machines in the maze, a living city with traffic, people and police.'],
   zombies: ['ZOMBIES', 'The clock has stopped, and everybody in the streets with it. Hordes instead of guard machines: they carry no weapons, but they come to noise and to the light of your torch. No traffic, no police.'],
-  royale: ['BATTLE ROYALE', 'You against 50 to 1000 armed machines, spread over the whole city. They also fight each other, and nobody has a Time Torch. Among a thousand every second one is a zombie. Find weapons, stay inside the closing ring, and be the last one standing. The level decides how well they aim, how much they take and how much they care about you.']};
+  royale: ['BATTLE ROYALE', 'You against 50 to 1500 rivals, spread over the whole city: machines, from a thousand on 500 zombies as well, and in the largest match 500 people. They also fight each other, and nobody has a Time Torch. Find weapons, stay inside the closing ring, and be the last one standing. The level decides how well they aim, how much they take and how much they care about you.']};
 /** During a game only the two modes with vaults can be changed; a match is started from the title. */
 const openModes = () => mode === 'pause' ? ['heist', 'zombies'] : Object.keys(MODES);
 const modeItem = again => isExplorer() || (mode === 'pause' && game.royale) ? [] : [{...value('GAME MODE', MODES[state.game][0], by => {
   state.game = openModes()[(openModes().indexOf(state.game) + by + openModes().length) % openModes().length];
   if (mode === 'pause') { game.setMode(isExplorer(), isZombies()); remember(); } else setStage();
 }, again), more: () => `<figure class="mode"><img src="pic/${state.game}.jpg" width="960" height="540" alt=""><figcaption>${MODES[state.game][0]}<span>${openModes().map(k => `<i${k === state.game ? ' class="on"' : ''}></i>`).join('')}</span></figcaption></figure><p>${MODES[state.game][1]}</p>${mode === 'pause' ? '<p class="gold">A change starts the vault again. BATTLE ROYALE starts from the title.</p>' : ''}`},
-  ...(isRoyale() ? [{...value('RIVALS', String(state.rivals), by => { state.rivals = nextCrowd(state.rivals, by); }, again), more: () => `<p>${['A match of about 4 minutes.', 'A crowded city, a match of about 6 minutes, and half as many points again.', 'Somebody at every second corner, a match of about 7 minutes, and twice the points.', 'The whole city is full of them. A match of about 8 minutes, and two and a half times the points.', 'Three hundred. A match of about 9 minutes, and three times the points.', 'Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points.', 'A thousand: 500 machines and 500 zombies. A match of about 12 minutes, and four times the points.'][crowdIndex(state.rivals)]}</p>`}] : [])];
+  ...(isRoyale() ? [{...value('RIVALS', String(state.rivals), by => { state.rivals = nextCrowd(state.rivals, by); }, again), more: () => `<p>${['A match of about 4 minutes.', 'A crowded city, a match of about 6 minutes, and half as many points again.', 'Somebody at every second corner, a match of about 7 minutes, and twice the points.', 'The whole city is full of them. A match of about 8 minutes, and two and a half times the points.', 'Three hundred. A match of about 9 minutes, and three times the points.', 'Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points.', 'A thousand: 500 machines and 500 zombies. A match of about 12 minutes, and four times the points.', 'Fifteen hundred: 500 machines, 500 zombies and 500 people. A match of about 12 minutes, and four and a half times the points.'][crowdIndex(state.rivals)]}</p>`}] : [])];
 const levelItem = again => ({...value('DIFFICULTY', LEVELS[state.level].name, by => { state.level = (state.level + by + LEVELS.length) % LEVELS.length; }, again), more: () => {
   const b = bests()[state.level];
   return `<p>${isExplorer() ? `Level ${state.level + 1} of 25: a maze of ${LEVELS[state.level].cells} x ${LEVELS[state.level].cells}, against the clock.` : isRoyale() ? `Level ${state.level + 1} of 25: you against ${whoFor(state.rivals)}. ${safe(ROYALE.about[Math.floor(state.level / 5)])} You have ${LEVELS[state.level].own} health; theirs is at ${Math.round(LEVELS[state.level].health * 100)}%.` : safe(LEVELS[state.level].text)}</p>${b ? `<p class="dim">Best result: ${b.place ? `place ${b.place} of ${state.rivals + 1}, ` : ''}rank ${RANKS[b.rank]}, ${b.score} points</p>` : ''}${mode === 'pause' && game.level !== state.level ? `<p class="gold">${game.royale ? 'It counts from the next match.' : 'It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu.'}</p>` : ''}`;
@@ -519,7 +519,7 @@ function matchPage(at = 0) {
   hud.hidden = true;
   show(r.place === 1 ? 'THE LAST ONE STANDING' : `PLACE ${r.place} OF ${r.crowd + 1}`, `<p>${r.crowd} rivals, ${LEVELS[r.level].name}</p>
     <p class="gold">Rank ${RANKS[r.rank]}, ${r.score} points${r.isBest ? ' - new best' : ''}</p>
-    <p class="dim">${r.out} switched off, ${time(r.seconds)}</p>${r.fresh && r.fresh.length ? `<p class="gold">New in your wardrobe: ${r.fresh.join(', ')}</p>` : ''}`, [
+    <p class="dim">${r.out} ${outWord(r.crowd)}, ${time(r.seconds)}</p>${r.fresh && r.fresh.length ? `<p class="gold">New in your wardrobe: ${r.fresh.join(', ')}</p>` : ''}`, [
     {label: 'PLAY AGAIN', act: () => start(null)}, {label: 'SHARE YOUR RESULT', act: () => sharePage(again)},
     ...(r.place === 1 && canChange() ? [{label: 'TAKE A PHOTO', act: () => photoPage(again)}] : []), levelItem(matchPage), {label: 'SETTINGS', act: () => settings(again)}, {label: 'BACK TO THE TITLE', act: () => { setStage(); title(); }}], {at});
 }
@@ -571,7 +571,7 @@ function start(run, place = 'city', part = -1) {
   game.place = place;
   game.man = state.man;
   game.outfit = dress(state.look);
-  taught = {step: -1, since: 0, said: false};
+  taught = {step: null, since: 0, said: true}; // no step at all, not even "none": the first look sets it
   if (run) game.total = run.total || 0;
   remember();
   look.yaw = game.player.yaw; look.pitch = -0.08;
@@ -1059,7 +1059,7 @@ function drawHud(dt) {
   const M = game.royale;
   write('jobName', M ? `BATTLE ROYALE  -  ${LEVELS[game.level].name}` : `VAULT ${game.vault}${game.vault <= CHAPTERS ? ` OF ${CHAPTERS}` : ''}  -  ${game.job.name}`);
   write('objective', game.objective());
-  const text = M ? `<span class="now">${M.alive} of ${game.rivals} left</span><span>${M.match.playerOut} switched off</span><span class="${game.glow > 0.5 ? 'lit' : ''}">time ${time(M.match.time)}</span>` : `<span class="${game.glow > 0.5 ? 'lit' : game.runSeconds > game.par ? 'late' : 'now'}">time ${time(game.runSeconds)}</span><span>good time ${time(game.par)}</span>${game.explorer ? '' : `<span>${game.zombies ? 'zombies' : 'machines'} ${game.alive}${p.x < -40 ? ' at the maze' : ''}</span>`}${far >= 0 ? `<span>signal ${far} m</span>` : ''}`;
+  const text = M ? `<span class="now">${M.alive} of ${game.rivals} left</span><span>${M.match.playerOut} ${outWord(game.rivals)}</span><span class="${game.glow > 0.5 ? 'lit' : ''}">time ${time(M.match.time)}</span>` : `<span class="${game.glow > 0.5 ? 'lit' : game.runSeconds > game.par ? 'late' : 'now'}">time ${time(game.runSeconds)}</span><span>good time ${time(game.par)}</span>${game.explorer ? '' : `<span>${game.zombies ? 'zombies' : 'machines'} ${game.alive}${p.x < -40 ? ' at the maze' : ''}</span>`}${far >= 0 ? `<span>signal ${far} m</span>` : ''}`;
   if (text !== numbers) $('numbers').innerHTML = numbers = text;
   $('health').firstElementChild.style.transform = `scaleX(${p.health / p.maxHealth})`;
   $('torch').hidden = $('tTorch').hidden = !!M && !ROYALE.torch;
@@ -1144,7 +1144,7 @@ function drawHud(dt) {
     taught = {step: nth, since: game.real, said: !words || !words[2] || (game.zombies && ZOMBIES.silent.includes(nth))};
     if (!taught.said) sound.loadVoice(words[2]);
   }
-  if (!taught.said && !radio.queue.length && game.real > radio.until + 0.6 && game.real > taught.since + TEACH_AFTER) { taught.said = true; radio.queue.push(words); }
+  if (words && !taught.said && !radio.queue.length && game.real > radio.until + 0.6 && game.real > taught.since + TEACH_AFTER) { taught.said = true; radio.queue.push(words); }
   if (game.real > radio.until && (!radio.queue.length || sound.voiceReady(radio.queue[0][2]) || game.real > radio.until + VOICE_WAIT)) {
     const next = radio.now = radio.queue.shift();
     $('radio').classList.toggle('show', !!next && state.subtitles);

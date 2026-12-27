@@ -7,6 +7,7 @@
 class UMaterialInstanceDynamic;
 class UStaticMeshComponent;
 class ATTVehicle;
+namespace TTFolk { struct Dress; }
 enum class ETTAction : uint8;
 
 /** What the hand holds (only the look; the rules are in TTWeapons). */
@@ -48,6 +49,7 @@ public:
 
 	void SetBodyColors(const FLinearColor& Shirt, const FLinearColor& Pants, const FLinearColor& Skin);
 
+	bool IsMachine() const { return bAndroid; }
 	void SetOpenJacket(bool bOpen) { bOpenJacket = bOpen; }
 
 	/** Knocked down for a few seconds (civilians) - not dead. */
@@ -93,6 +95,8 @@ protected:
 	void PaintGun();
 	/** Puts a clothing item (SM_Wear_<Shape>) on, or takes off what is there when Shape is empty. Follows the head or the chest. */
 	void SetWorn(int32 Slot, const FString& Shape, bool bOnHead, const FLinearColor& Color);
+	/** Clothes, hair, cap and up to two things of a character of the city or of a battle royale. */
+	void Dress(const TTFolk::Dress& Look);
 	/** Cap in the given colour; a negative alpha hides it. */
 	void SetCap(const FLinearColor& Color);
 	/** A blow or a bullet from there, not more often than the eye can follow. */

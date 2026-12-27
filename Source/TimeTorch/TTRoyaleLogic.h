@@ -216,7 +216,7 @@ namespace TTRoyale
 		static const Character All[Characters] = {
 			{"THE ROOKIE", RobberType::Thug, {2, 0, {.10f, .22f, .42f}, {.05f, .07f, .13f}, {.16f, .08f, .03f}, {}, {{"Headphones", {.75f, .12f, .05f}}, {"Backpack", {.12f, .13f, .15f}}}}},
 			{"THE SPRINTER", RobberType::Rusher, {1, 2, {.70f, .10f, .30f}, {.02f, .02f, .025f}, {.33f, .21f, .09f}, {}, {{"Shades", {.02f, .02f, .022f}}, {}}}},
-			{"THE MECHANIC", RobberType::Shotgunner, {1, 0, {.09f, .14f, .24f}, {.07f, .10f, .17f}, {.16f, .045f, .015f}, {}, {{"HardHat", {.75f, .50f, .03f}}, {"Gloves", {.07f, .035f, .018f}}}}},
+			{"THE MECHANIC", RobberType::Shotgunner, {1, 0, {.09f, .14f, .24f}, {.07f, .10f, .17f}, {.16f, .045f, .015f}, {}, {{"HardHat", {.75f, .50f, .03f}}, {"Apron", {.07f, .035f, .018f}}}}},
 			{"THE HUNTER", RobberType::Rifleman, {2, 1, {.10f, .13f, .05f}, {.09f, .07f, .04f}, {.22f, .21f, .20f}, {.09f, .11f, .05f}, {{"Scarf", {.16f, .09f, .04f}}, {}}}},
 			{"THE TOURIST", RobberType::Thug, {2, 2, {.62f, .36f, .04f}, {.37f, .27f, .15f}, {.11f, .055f, .025f}, {.62f, .60f, .56f}, {{"Shades", {.02f, .02f, .022f}}, {"Backpack", {.40f, .06f, .03f}}}}},
 			{"THE PROFESSOR", RobberType::Rifleman, {2, 3, {.18f, .12f, .07f}, {.12f, .09f, .06f}, {.55f, .53f, .50f}, {}, {{"RoundGlasses", {.35f, .28f, .15f}}, {}}}},
@@ -225,7 +225,7 @@ namespace TTRoyale
 			{"THE BANKER", RobberType::Thug, {2, 3, {.03f, .035f, .05f}, {.03f, .035f, .05f}, {.035f, .018f, .010f}, {}, {{"Chain", {.85f, .55f, .12f}}, {}}}},
 			{"THE STREAMER", RobberType::Thug, {1, 0, {.16f, .055f, .27f}, {.02f, .02f, .025f}, {.02f, .07f, .22f}, {}, {{"Headphones", {.02f, .45f, .50f}}, {}}}},
 			{"THE COOK", RobberType::Rusher, {2, 2, {.62f, .61f, .58f}, {.05f, .05f, .055f}, {.012f, .009f, .008f}, {.62f, .61f, .58f}, {{"Apron", {.62f, .61f, .58f}}, {}}}},
-			{"THE NURSE", RobberType::Thug, {1, 2, {.16f, .42f, .44f}, {.16f, .42f, .44f}, {.05f, .025f, .012f}, {}, {{"Gloves", {.68f, .67f, .64f}}, {}}}}};
+			{"THE NURSE", RobberType::Thug, {1, 2, {.16f, .42f, .44f}, {.16f, .42f, .44f}, {.05f, .025f, .012f}, {}, {{"RoundGlasses", {.10f, .11f, .12f}}, {"Backpack", {.62f, .60f, .56f}}}}}};
 		return All[(Who % Characters + Characters) % Characters];
 	}
 	/** Each with the own weapon; the higher the level, the more of those with pistols have brought a rifle. */
@@ -751,9 +751,11 @@ namespace TTRoyale
 		const int Base = 2000 * (Crowd + 1 - std::max(1, Place)) / Crowd + 100 * Out + (Place == 1 ? 1000 : 0);
 		return (int)(TTStory::LevelFor(LevelIndex).Score * (1.0 + 0.5 * CrowdIndex(Crowd)) * Base);
 	}
+	/** What became of the others: machines are switched off, but not everybody in a large match is a machine. */
+	inline const char* OutWord(int Crowd) { return ZombiesFor(Crowd) + PeopleFor(Crowd) > 0 ? "out" : "switched off"; }
 	inline std::string ShareText(int Place, int Crowd, int LevelIndex, int Out, const std::string& Clock, int Points)
 	{
-		const std::string All = std::to_string(Crowd + 1), Rest = std::string(" on ") + TTStory::LevelFor(LevelIndex).Name + ": " + std::to_string(Out) + " switched off, " + Clock + ", " + std::to_string(Points) + " points. Can you beat that? #TimeTorch";
+		const std::string All = std::to_string(Crowd + 1), Rest = std::string(" on ") + TTStory::LevelFor(LevelIndex).Name + ": " + std::to_string(Out) + " " + OutWord(Crowd) + ", " + Clock + ", " + std::to_string(Points) + " points. Can you beat that? #TimeTorch";
 		return (Place == 1 ? "I was the last one standing out of " + All : "I took place " + std::to_string(Place) + " out of " + All) + " in the battle royale" + Rest;
 	}
 

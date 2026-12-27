@@ -841,7 +841,7 @@ void ATTHUD::DrawObjective(const ATTGameMode* GM, const APawn* Pawn)
 	if (Royale)
 	{
 		const TTRoyale::Match& M = Royale->GetMatch();
-		Facts = FString::Printf(TEXT("%d of %d left   %d switched off   %s"), M.Alive, M.Crowd, M.PlayerOut, *ClockText(static_cast<float>(M.Time)));
+		Facts = FString::Printf(TEXT("%d of %d left   %d %s   %s"), M.Alive, M.Crowd, M.PlayerOut, UTF8_TO_TCHAR(TTRoyale::OutWord(M.Crowd)), *ClockText(static_cast<float>(M.Time)));
 	}
 	else if (Mission->GetState() == ETTMissionState::Searching || Mission->GetState() == ETTMissionState::Escaping)
 	{
@@ -1011,7 +1011,7 @@ void ATTHUD::DrawCard(const FTTResult& R)
 	const float X = Canvas->ClipX * 0.07f;
 	Label(TEXT("TIME TORCH"), X, 48.f * UIScale, 64.f, Gold, true);
 	Label(R.Title(), X, Y + 30.f * UIScale, 80.f, Gold, true);
-	Label(FString::Printf(TEXT("%s     time %s     %s%d points"), UTF8_TO_TCHAR(TTStory::LevelFor(R.Level).Name), *ClockText(R.Seconds), R.bRoyale ? *FString::Printf(TEXT("%d switched off     "), R.Out) : TEXT(""), R.Score), X, Y + 150.f * UIScale, 44.f, Pale);
+	Label(FString::Printf(TEXT("%s     time %s     %s%d points"), UTF8_TO_TCHAR(TTStory::LevelFor(R.Level).Name), *ClockText(R.Seconds), R.bRoyale ? *FString::Printf(TEXT("%d %s     "), R.Out, UTF8_TO_TCHAR(TTRoyale::OutWord(R.Crowd))) : TEXT(""), R.Score), X, Y + 150.f * UIScale, 44.f, Pale);
 	Label(FString::Printf(TEXT("Can you beat that?   %s"), UTF8_TO_TCHAR(TTShare::Page)), X, Y + 280.f * UIScale, 32.f, Pale, true);
 	Label(TEXT("RANK"), Canvas->ClipX * 0.93f, Y + 30.f * UIScale, 32.f, Pale, true, 1.f);
 	Label(UTF8_TO_TCHAR(TTStory::RankName(R.Rank)), Canvas->ClipX * 0.93f, Y + 50.f * UIScale, 260.f, Gold, true, 1.f);
@@ -1343,7 +1343,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		{
 			Text(R->Place == 1 ? FString(TEXT("The last one standing!")) : FString::Printf(TEXT("Place %d of %d"), R->Place, R->Crowd + 1), Gold, 32.f);
 			Text(FString::Printf(TEXT("%s, rank %s, %d points%s"), UTF8_TO_TCHAR(TTStory::LevelFor(R->Level).Name), UTF8_TO_TCHAR(TTStory::RankName(R->Rank)), R->Score, R->bBestScore ? TEXT(" - new best") : TEXT("")), Pale, 23.f);
-			Text(FString::Printf(TEXT("%d switched off, %s"), R->Out, *ClockText(R->Seconds)), Dim);
+			Text(FString::Printf(TEXT("%d %s, %s"), R->Out, UTF8_TO_TCHAR(TTRoyale::OutWord(R->Crowd)), *ClockText(R->Seconds)), Dim);
 			if (!R->NewClothes.IsEmpty())
 			{
 				Text(TEXT("New in your wardrobe: ") + R->NewClothes, Gold, 23.f);
@@ -1535,12 +1535,13 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			static const TCHAR* Crowds[TTRoyale::CrowdCount] = {TEXT("A match of about 4 minutes."), TEXT("A crowded city, a match of about 6 minutes, and half as many points again."),
 				TEXT("Somebody at every second corner, a match of about 7 minutes, and twice the points."), TEXT("The whole city is full of them. A match of about 8 minutes, and two and a half times the points."),
 				TEXT("Three hundred. A match of about 9 minutes, and three times the points."), TEXT("Five hundred: two at every corner. A match of about 11 minutes, and three and a half times the points."),
-				TEXT("A thousand: 500 machines and 500 zombies. A match of about 12 minutes, and four times the points.")};
+				TEXT("A thousand: 500 machines and 500 zombies. A match of about 12 minutes, and four times the points."),
+				TEXT("Fifteen hundred: 500 machines, 500 zombies and 500 people. A match of about 12 minutes, and four and a half times the points.")};
 			Out.Add({Crowds[TTRoyale::CrowdIndex(P->RoyaleCrowd)], Pale, 20.f});
 		}
 		else if (Item == FTTMenu::ModeLabel())
 		{
-			Out.Add({P->bRoyale ? TEXT("You against 50 to 1000 armed machines in the whole city. They also fight each other, and among a thousand every second one is a zombie. Find weapons, stay inside the closing ring, and be the last one standing.")
+			Out.Add({P->bRoyale ? TEXT("You against 50 to 1500 rivals in the whole city, who also fight each other: machines, from a thousand on 500 zombies as well, and in the largest match 500 people. Find weapons, stay inside the closing ring, and be the last one standing.")
 				: P->bZombies ? TEXT("The city has fallen asleep on its feet. Weapons, cars, nobody to help.")
 				: TEXT("Bring the coin out of the vaults, past armed guard machines, through a living city."), Pale, 20.f});
 		}

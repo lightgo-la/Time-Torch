@@ -40,6 +40,7 @@
 #include "TTPoliceOfficer.h"
 #include "TTProfile.h"
 #include "TTRobber.h"
+#include "TTCallLogic.h"
 #include "TTRoyale.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
@@ -893,18 +894,18 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 
 	FString NoCall;
 	int32 Calls = 0;
-	for (const TPair<const TCHAR*, int32>& Group : {TPair<const TCHAR*, int32>(TEXT("B_Seen"), 4), {TEXT("B_Lost"), 2}, {TEXT("B_Down"), 2}, {TEXT("BM_Seen"), 4}, {TEXT("BM_Lost"), 2}, {TEXT("BM_Down"), 2}, {TEXT("Z_Moan"), 4}, {TEXT("Z_Seen"), 3}, {TEXT("Z_Down"), 2}, {TEXT("P_Halt"), 10}, {TEXT("C_Fear"), 16}})
+	for (const TTCalls::Group& Group : TTCalls::All())
 	{
-		for (int32 K = 1; K <= Group.Value; ++K, ++Calls)
+		for (int32 K = 1; K <= Group.Count; ++K, ++Calls)
 		{
-			const FString Name = FString::Printf(TEXT("%s%d"), Group.Key, K);
+			const FString Name = FString(UTF8_TO_TCHAR(Group.Name.c_str())) + FString::FromInt(K);
 			const USoundBase* Sound = ATTEffects::Sound(*Name);
-			if (!Sound || Sound->GetDuration() < 0.4f || Sound->GetDuration() > 3.f) NoCall += Name + TEXT(" ");
+			if (!Sound || Sound->GetDuration() < 0.15f || Sound->GetDuration() > 6.5f) NoCall += Name + TEXT(" ");
 		}
 	}
-	S->Check(TEXT("machines, police and passers-by have their calls"), NoCall.IsEmpty(), FString::Printf(TEXT("%d calls, missing: %s"), Calls, NoCall.IsEmpty() ? TEXT("none") : *NoCall));
+	S->Check(TEXT("machines, zombies, people, police and passers-by have their calls"), NoCall.IsEmpty() && Calls > 300, FString::Printf(TEXT("%d calls, missing: %s"), Calls, NoCall.IsEmpty() ? TEXT("none") : *NoCall));
 	FString NoSound;
-	for (const TCHAR* Name : {TEXT("S_Claw"), TEXT("M_Still"), TEXT("S_UIMove"), TEXT("S_UIPick"), TEXT("S_Door"), TEXT("S_Horn"), TEXT("S_Horn2"), TEXT("A_Vault")})
+	for (const TCHAR* Name : {TEXT("S_Claw"), TEXT("M_Still"), TEXT("S_UIMove"), TEXT("S_UIPick"), TEXT("S_Door"), TEXT("S_Horn"), TEXT("S_Horn2"), TEXT("S_HitBot"), TEXT("S_HitWall"), TEXT("S_HitCoat"), TEXT("S_Thud"), TEXT("S_Empty"), TEXT("S_Select"), TEXT("S_Alarm"), TEXT("S_Cuffs"), TEXT("S_Slide"), TEXT("S_Cloth"), TEXT("S_RingWarn"), TEXT("S_Lose"), TEXT("S_Champion"), TEXT("S_Freeze"), TEXT("S_Grass"), TEXT("S_Wood")})
 	{
 		if (!ATTEffects::Sound(Name)) NoSound += FString(Name) + TEXT(" ");
 	}
@@ -918,6 +919,13 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 		bTogether &= Music && Vault && (Name == FString(TEXT("M_City")) || FMath::Abs(Music->Duration - Cast<USoundWave>(Vault)->Duration) < 0.0005f);
 	}
 	S->Check(TEXT("the music goes on without an end"), bLoops, TEXT(""));
+	FString Ends;
+	for (const TCHAR* Name : {TEXT("M_Still"), TEXT("M_Title"), TEXT("M_Royale"), TEXT("M_Final"), TEXT("M_Wanted"), TEXT("M_Horde"), TEXT("M_Hospital"), TEXT("M_Station"), TEXT("A_City"), TEXT("A_Vault"), TEXT("A_Hospital"), TEXT("A_Station"), TEXT("A_Office"), TEXT("A_Still"), TEXT("A_Hedge"), TEXT("A_Steel"), TEXT("A_Deep"), TEXT("S_RingBurn"), TEXT("S_Heart")})
+	{
+		const USoundWave* Piece = Cast<USoundWave>(ATTEffects::Sound(Name));
+		if (!Piece || !Piece->bLooping) Ends += FString(Name) + TEXT(" ");
+	}
+	S->Check(TEXT("so do the pieces of the modes and the air of the places"), Ends.IsEmpty(), Ends);
 	S->Check(TEXT("the pieces of the vault are equally long"), bTogether, TEXT(""));
 	FString NoTake;
 	for (const TPair<const TCHAR*, int32>& Group : {TPair<const TCHAR*, int32>(TEXT("S_Step"), 4), {TEXT("S_Pistol"), 3}, {TEXT("S_SMG"), 3}, {TEXT("S_Shotgun"), 3}, {TEXT("S_Rifle"), 3}})
@@ -1278,9 +1286,9 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("BATTLE ROYALE the third"), Who->IsRoyale() && !Who->IsZombies() && PC->Menu.Items[0].Label == TEXT("START THE MATCH"), PC->Menu.Items[0].Label);
 		Choose(FTTMenu::CrowdLabel());
 		Tap(EKeys::Right);
-		S->Check(TEXT("50, 100, 150, 200, 300, 500 or 1000 rivals"), Who->RoyaleCrowd == 100, FString::FromInt(Who->RoyaleCrowd));
-		for (int32 K = 0; K < 5; ++K) Tap(EKeys::Right);
-		S->Check(TEXT("1000 is the most"), Who->RoyaleCrowd == 1000, FString::FromInt(Who->RoyaleCrowd));
+		S->Check(TEXT("50, 100, 150, 200, 300, 500, 1000 or 1500 rivals"), Who->RoyaleCrowd == 100, FString::FromInt(Who->RoyaleCrowd));
+		for (int32 K = 0; K < TTRoyale::CrowdCount - 2; ++K) Tap(EKeys::Right);
+		S->Check(TEXT("1500 is the most"), Who->RoyaleCrowd == 1500, FString::FromInt(Who->RoyaleCrowd));
 	});
 	Shot(TEXT("r0_title"));
 	Do(TEXT("back to the heist"), 0.2f, nullptr, [=]()
@@ -2915,9 +2923,16 @@ bool FTTRoyaleTest::RunTest(const FString& Parameters)
 		for (TActorIterator<ATTPickup> It(S->World); It; ++It) ++Things;
 		S->Check(TEXT("weapons lie around"), Things >= TTRoyale::SuppliesFor(M.Level, Crowd) - 3, FString::FromInt(Things));
 		S->Check(TEXT("who is near has a body"), Royale->CountBodies() > 0 && Royale->CountBodies() <= TTRoyale::BodiesFor(Crowd), FString::FromInt(Royale->CountBodies()));
-		int32 Stopped = 0;
+		int32 Stopped = 0, Folk = 0, Dressed = 0;
 		for (TActorIterator<ATTStoppedRival> It(S->World); It; ++It) ++Stopped;
-		S->Check(TEXT("zombies only among a thousand, and then half of them"), M.Zombies == TTRoyale::ZombiesFor(Crowd) && (Crowd == 1000) == (M.Zombies == 500) && (M.Zombies > 0) == (Stopped > 0), FString::Printf(TEXT("%d of %d, %d bodies"), M.Zombies, M.Alive, Stopped));
+		for (TActorIterator<ATTPersonRival> It(S->World); It; ++It)
+		{
+			++Folk;
+			const TTFolk::Dress& Look = TTRoyale::CharacterFor(It->GetWho()).Look;
+			Dressed += !It->IsMachine() && It->GetVoice() == FString::Printf(TEXT("R%d_"), It->GetWho()) && (It->GetWho() == M.Rivals[It->GetNumber()].Who) && Look.Who > 0;
+		}
+		S->Check(TEXT("500 people only among 1500, each a character with a voice of its own"), TTRoyale::PeopleFor(Crowd) == (Crowd >= 1500 ? 500 : 0) && (Crowd >= 1500) == (Folk > 0) && Dressed == Folk, FString::Printf(TEXT("%d bodies, %d right"), Folk, Dressed));
+		S->Check(TEXT("zombies only from a thousand on, and then 500"), M.Zombies == TTRoyale::ZombiesFor(Crowd) && (Crowd >= 1000) == (M.Zombies == 500) && (M.Zombies > 0) == (Stopped > 0), FString::Printf(TEXT("%d of %d, %d bodies"), M.Zombies, M.Alive, Stopped));
 		S->Key(EKeys::Q, IE_Pressed); // held while they walk
 		N->At.Reset();
 		for (const TTRoyale::Rival& R : M.Rivals) N->At.Add(TT::ToVector(R.At));

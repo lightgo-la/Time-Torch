@@ -394,7 +394,12 @@ SOUNDS = {
     'S_BotAlert': bot_alert, 'S_BotDown': bot_down, 'V_Wick': lambda: murmur(104, 1.0, 301, 8.2), 'V_Ember': lambda: murmur(186, 1.14, 302, 8.8),
     'A_City': city_air, 'M_City': city_music, 'M_Vault': vault_music,
 }
-LOOPS = {'S_Engine', 'S_Siren', 'A_City', 'A_Vault', 'A_Cafe', 'M_City', 'M_Vault', 'M_Chase', 'M_Escape', 'M_Royale', 'M_Shop', 'M_Cafe', 'M_Store', 'M_Lobby', 'M_Busker', 'M_Song1', 'M_Song2', 'M_Song3', 'M_Song4', 'S_Ticking'}   # without recordings M_Vault stands for the last two
+LOOPS = {'S_Engine', 'S_Siren', 'S_Ticking', 'S_RingBurn', 'S_Heart'}
+
+
+def loops(name):
+    """All music and all air goes on without an end. Without recordings M_Vault stands for M_Chase and M_Escape."""
+    return name.startswith(('M_', 'A_')) or name in LOOPS
 
 
 def write(folder, only=None):
@@ -427,7 +432,7 @@ def import_waves(paths):
         asset = unreal.load_asset(f'/Game/TT/Audio/{name}')
         if not asset:
             raise RuntimeError(f'could not import {name}')
-        asset.set_editor_property('looping', name in LOOPS)
+        asset.set_editor_property('looping', loops(name))
         unreal.EditorAssetLibrary.save_loaded_asset(asset)
         unreal.log(f'TTART sound {name}')
 

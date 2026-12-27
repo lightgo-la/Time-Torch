@@ -152,6 +152,10 @@ protected:
 	float RunView = 0.f;
 	float SparkTimer = 0.f;
 	float StepTravel = 0.f;
+	/** Seconds of the run that is going on. */
+	float RanFor = 0.f;
+	/** Stone, grass or wood. */
+	const TCHAR* StepSound() const;
 	bool bAiming = false;
 	bool bSprinting = false;
 	float NextShotTime = 0.f;

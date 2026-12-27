@@ -287,7 +287,9 @@ export class Match {
 
 export const rankFor = (place, crowd) => place <= 0 ? 0 : place === 1 ? 4 : place * 10 <= crowd ? 3 : place * 3 <= crowd ? 2 : 1;
 export const scoreFor = (place, crowd, out, level) => Math.trunc(LEVELS[level].score * (1 + 0.5 * crowdIndex(crowd)) * (Math.trunc(2000 * (crowd + 1 - Math.max(1, place)) / crowd) + 100 * out + (place === 1 ? 1000 : 0)));
-export const royaleText = r => `${r.place === 1 ? `I was the last one standing out of ${r.crowd + 1}` : `I took place ${r.place} out of ${r.crowd + 1}`} in the battle royale on ${LEVELS[r.level].name}: ${r.out} switched off, ${clock(r.seconds)}, ${r.score} points. Can you beat that? #TimeTorch`;
+/** Machines are switched off, but not everybody in a large match is a machine. */
+export const outWord = crowd => zombiesFor(crowd) + peopleFor(crowd) > 0 ? 'out' : 'switched off';
+export const royaleText = r => `${r.place === 1 ? `I was the last one standing out of ${r.crowd + 1}` : `I took place ${r.place} out of ${r.crowd + 1}`} in the battle royale on ${LEVELS[r.level].name}: ${r.out} ${outWord(r.crowd)}, ${clock(r.seconds)}, ${r.score} points. Can you beat that? #TimeTorch`;
 /** moment: open, ring, ten, last, won or out. */
 export const royaleLines = (moment, turn) => { const all = ROYALE_LINES[moment]; return all[turn % all.length]; };
 
@@ -419,7 +421,7 @@ export class Royale {
         const loot = m.zombie ? zombieLoot(m.number, m.type) : LOOT[m.type];
         if (loot.amount) g.things.push({...loot, x: m.x, y: m.y, z: m.z, until: g.time + 90});
         g.clothes.maybe(m.x, m.y, m.z);
-        if (e.whom === PLAYER) g.say(`${this.match.playerOut} ${this.match.crowd > 500 ? 'OUT' : 'SWITCHED OFF'} - ${this.alive} LEFT`, 1.6, 'good');
+        if (e.whom === PLAYER) g.say(`${this.match.playerOut} ${outWord(this.match.crowd).toUpperCase()} - ${this.alive} LEFT`, 1.6, 'good');
         break;
       }
       // Who is out hears nothing more about the match.

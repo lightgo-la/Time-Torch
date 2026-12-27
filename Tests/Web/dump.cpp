@@ -756,7 +756,7 @@ int main(int Argc, char** Argv)
 	std::atomic<size_t> Next{Games.size()}; // the longest first: the largest crowds stand at the end
 	std::vector<std::thread> Hands;
 	for (unsigned K = 0; K < std::max(1u, std::min(6u, std::thread::hardware_concurrency() / 2)); ++K) Hands.emplace_back([&]() { for (size_t Number; (Number = Next--) > 0 && Number <= Games.size();) Play(Number - 1); });
-	for (std::thread& Hand : Hands) Hand.join();
+	for (std::thread& One : Hands) One.join();
 	for (size_t K = 0; K < Texts.size(); ++K) std::fprintf(F, "%s%s", K ? ",\n" : "", Texts[K].c_str());
 	std::fprintf(F, "\n]\n");
 	std::fclose(F);

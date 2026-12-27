@@ -14,6 +14,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "TimeTorch.h"
+#include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
@@ -269,6 +270,10 @@ void ATTPlayerCharacter::TryShoot()
 			if (ATTGameMode* GM = ATTGameMode::Get(this))
 			{
 				GM->ShowMessage(TEXT("OUT OF AMMO"), 1.2f, FLinearColor(1.f, 0.4f, 0.3f));
+				if (GM->Effects)
+				{
+					GM->Effects->Play2D(TEXT("S_Empty"), 0.6f);
+				}
 			}
 		}
 		return;
@@ -327,6 +332,10 @@ void ATTPlayerCharacter::SelectWeapon(TTWeapons::Weapon W)
 	UpdateGunVisual();
 	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
 	{
+		if (GM->Effects)
+		{
+			GM->Effects->Play2D(TEXT("S_Select"), 0.45f);
+		}
 		GM->Story->Note(&TTLesson::Deeds::Changes);
 	}
 }
@@ -557,7 +566,7 @@ void ATTPlayerCharacter::FireOnce()
 			FX->Tracer(GetMuzzleLocation(), Impact, FLinearColor(3.f, 2.2f, 0.9f));
 			if (bHit)
 			{
-				FX->Impact(Impact, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>());
+				FX->Impact(Impact, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>(), ATTEffects::HitSound(Hit.GetActor()));
 			}
 		}
 		if (bHit && Hit.GetActor())
@@ -643,6 +652,19 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 	}
 	NearbyVehicle = FindNearbyVehicle();
 	UpdateMovementMode();
+	// After a long run: out of breath.
+	if (bSprinting && GetVelocity().Size2D() > WalkSpeed)
+	{
+		RanFor += DeltaSeconds;
+	}
+	else
+	{
+		if (RanFor > 7.f && FX)
+		{
+			FX->CallOwn(TEXT("Breath"));
+		}
+		RanFor = 0.f;
+	}
 	if (GetCharacterMovement()->IsMovingOnGround())
 	{
 		StepTravel += static_cast<float>(GetVelocity().Size2D()) * DeltaSeconds;
@@ -651,7 +673,7 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 			StepTravel = 0.f;
 			if (FX)
 			{
-				FX->Play(TEXT("S_Step"), GetActorLocation() - FVector(0.f, 0.f, 80.f), bSprinting ? 0.5f : 0.3f);
+				FX->Play(StepSound(), GetActorLocation() - FVector(0.f, 0.f, 80.f), bSprinting ? 0.5f : 0.3f);
 			}
 		}
 	}
@@ -731,8 +753,28 @@ float ATTPlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Dam
 void ATTPlayerCharacter::OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled)
 {
 	HealthRegenDelay = 6.f;
+	if (ATTEffects* FX = ATTEffects::Get(this); FX && (DamageCauser || bKilled)) // the edge of the ring has a sound that goes on
+	{
+		FX->Play2D(TEXT("S_HitCoat"), 0.6f);
+		FX->CallOwn(bKilled ? TEXT("Down") : TEXT("Hurt"));
+	}
 	const FVector From = DamageCauser ? GetActorTransform().InverseTransformVectorNoScale(DamageCauser->GetActorLocation() - GetActorLocation()) : FVector::ZeroVector;
 	Jolt((From.Y >= 0.0 ? -1.f : 1.f) * FMath::Clamp(Amount * 0.07f, 0.4f, 2.2f), 1.f);
+}
+
+const TCHAR* ATTPlayerCharacter::StepSound() const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const FVector Here = GetActorLocation();
+	if (GM && GM->Mission && GM->Mission->IsInMaze(Here))
+	{
+		return GetLevel() < TTStory::StepsPerTier ? TEXT("S_Grass") : TEXT("S_Step");
+	}
+	if (GM && GM->Houses && GM->Houses->At(Here) != INDEX_NONE)
+	{
+		return TEXT("S_Wood");
+	}
+	return ATTCityGenerator::IsOnGrass(TT::ToVec2(Here)) ? TEXT("S_Grass") : TEXT("S_Step");
 }
 
 void ATTPlayerCharacter::EnterVehicle(ATTVehicle* Vehicle)

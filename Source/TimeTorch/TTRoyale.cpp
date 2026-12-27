@@ -8,6 +8,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "TimeTorch.h"
 #include "TTArt.h"
+#include "TTCallLogic.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
@@ -121,6 +122,10 @@ float ATTRival::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, 
 		return 0.f;
 	}
 	Match->Hurt(Number, DamageAmount);
+	if (!bDead)
+	{
+		Cry(TEXT("Hurt"), static_cast<float>(TTCalls::HurtShare));
+	}
 	Flinch(DamageCauser ? DamageCauser->GetActorLocation() : GetActorLocation() + GetActorForwardVector());
 	return DamageAmount;
 }
@@ -134,6 +139,10 @@ void ATTRival::AttackPlayer(APawn* Target)
 	LastShot = Now();
 	RoundsInMag = 99; // the rules count
 	Attack(Target, static_cast<float>(FVector::Dist(GetActorLocation(), Target->GetActorLocation())));
+	if (const ATTHumanBase* Body = Cast<ATTHumanBase>(Target); Body && Body->IsDead())
+	{
+		Cry(TEXT("Won")); // only people have something to say to that
+	}
 }
 
 void ATTRival::ShootAt(const FVector& Where, bool bHit)
@@ -154,6 +163,7 @@ void ATTRival::ShootAt(const FVector& Where, bool bHit)
 	ShowShot();
 	const FVector From = GetMuzzleLocation(), Aim = bHit ? Where : Where + FMath::VRand() * 130.f;
 	FX->Play(ShotOf(Held), From, 0.7f, 0.92f);
+	Cry(TEXT("Fire"), static_cast<float>(0.5 * TTCalls::FireShare));
 	FX->Tracer(From, Aim, FLinearColor(3.f, 0.4f, 0.2f));
 	if (bHit)
 	{
@@ -161,7 +171,41 @@ void ATTRival::ShootAt(const FVector& Where, bool bHit)
 	}
 }
 
-// ---- a zombie among a thousand --------------------------------------------------------------------
+// ---- one of the people ---------------------------------------------------------------------------
+
+ATTPersonRival::ATTPersonRival()
+{
+	bAndroid = false;
+	BodyType = -1;
+	ShortSleeves = -1.f;
+}
+
+void ATTPersonRival::Become(int32 InWho)
+{
+	Who = InWho;
+	const TTFolk::Dress& Look = TTRoyale::CharacterFor(Who).Look;
+	BodyType = Look.Who == 1 ? 1 : 0;
+	HeadName.Reset();
+	SkinColor = FMath::Lerp(FLinearColor(0.68f, 0.46f, 0.34f), FLinearColor(0.17f, 0.09f, 0.05f), FMath::FRand());
+	DressBody();
+	Dress(Look);
+	// The clothes tell who it is, but no two are quite the same.
+	const FLinearColor Top = ShirtColor * (0.75f + 0.5f * (Number * 7 % 11) / 10.f);
+	SetBodyColors(FLinearColor(Top.R, Top.G, Top.B), PantsColor, SkinColor);
+}
+
+FString ATTPersonRival::GetVoice() const { return UTF8_TO_TCHAR(TTCalls::PersonVoice(Who).c_str()); }
+void ATTPersonRival::OnSeen() { Cry(TEXT("Seen")); }
+void ATTPersonRival::OnSwitchedOff()
+{
+	Cry(TEXT("Down"));
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(TEXT("S_Thud"), GetActorLocation(), 0.6f);
+	}
+}
+
+// ---- one of the zombies ---------------------------------------------------------------------------
 
 ATTStoppedRival::ATTStoppedRival()
 {
@@ -199,9 +243,10 @@ void ATTStoppedRival::Tick(float DeltaSeconds)
 }
 
 void ATTStoppedRival::UpdateLights() { FTTStopped::LightEyes(Eyes, State == ETTRobberState::Hunt, State == ETTRobberState::Dead); }
-void ATTStoppedRival::OnSeen() { FTTStopped::Cry(this); }
+FString ATTStoppedRival::GetVoice() const { return UTF8_TO_TCHAR(TTCalls::ZombieVoice(BodyType == 1)); }
+void ATTStoppedRival::OnSeen() { Cry(TEXT("Seen")); }
 void ATTStoppedRival::OnStrike() { Recoil = 1.f; FTTStopped::Claw(this); }
-void ATTStoppedRival::OnSwitchedOff() { FTTStopped::Fall(this); }
+void ATTStoppedRival::OnSwitchedOff() { Cry(TEXT("Down")); }
 
 // ---- the match -----------------------------------------------------------------------------------
 
@@ -405,9 +450,13 @@ void ATTRoyale::ChooseBodies()
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
 			const FRotator Look(0.f, FMath::RadiansToDegrees(FMath::Atan2(R.Face.Y, R.Face.X)), 0.f);
 			// Something stands there: the rules go on moving it, and the next time it works.
-			if (ATTRival* Body = GetWorld()->SpawnActor<ATTRival>(R.bZombie ? ATTStoppedRival::StaticClass() : ATTRival::StaticClass(), TT::ToVector(R.At, StandingHeight), Look, Params))
+			if (ATTRival* Body = GetWorld()->SpawnActor<ATTRival>(R.bZombie ? ATTStoppedRival::StaticClass() : R.Who >= 0 ? ATTPersonRival::StaticClass() : ATTRival::StaticClass(), TT::ToVector(R.At, StandingHeight), Look, Params))
 			{
 				Body->SetupRival(this, R, Skill);
+				if (ATTPersonRival* Person = Cast<ATTPersonRival>(Body))
+				{
+					Person->Become(R.Who);
+				}
 				Bodies[N.Who] = Body;
 			}
 		}
@@ -462,6 +511,10 @@ void ATTRoyale::Happened(const TTRoyale::Happening& E)
 		if (ATTRival* Body = GetBody(E.Who))
 		{
 			const ATTRival* Other = GetBody(E.Whom);
+			if (Other && E.bHit)
+			{
+				Other->Cry(TEXT("Hurt"), static_cast<float>(0.5 * TTCalls::HurtShare));
+			}
 			Body->ShootAt(Other ? Other->GetActorLocation() + FVector(0.f, 0.f, 25.f) : TT::ToVector(Match.Rivals[E.Whom].At, StandingHeight + 25.0), E.bHit);
 		}
 		else
@@ -470,6 +523,10 @@ void ATTRoyale::Happened(const TTRoyale::Happening& E)
 		}
 		break;
 	case Event::Down:
+		if (const ATTRival* By = E.Whom >= 0 ? GetBody(E.Whom) : nullptr)
+		{
+			By->Cry(TEXT("Won"), 0.4f);
+		}
 		if (ATTRival* Body = GetBody(E.Who))
 		{
 			Body->Die(E.Whom == TTRoyale::Player ? GetWorld()->GetFirstPlayerController() : nullptr);
@@ -477,7 +534,7 @@ void ATTRoyale::Happened(const TTRoyale::Happening& E)
 		LeaveBehind(Match.Rivals[E.Who]);
 		if (E.Whom == TTRoyale::Player && !bOver)
 		{
-			GM->ShowMessage(FString::Printf(TEXT("%d SWITCHED OFF - %d LEFT"), Match.PlayerOut, Match.Alive), 1.6f, Good);
+			GM->ShowMessage(FString::Printf(TEXT("%d %s - %d LEFT"), Match.PlayerOut, *FString(TTRoyale::OutWord(Match.Crowd)).ToUpper(), Match.Alive), 1.6f, Good);
 		}
 		break;
 	case Event::Closes:
@@ -486,7 +543,7 @@ void ATTRoyale::Happened(const TTRoyale::Happening& E)
 			GM->ShowMessage(TEXT("THE RING IS CLOSING"), 3.f, News);
 			if (GM->Effects)
 			{
-				GM->Effects->Play2D(TEXT("S_Unlock"), 0.8f);
+				GM->Effects->Play2D(TEXT("S_RingWarn"), 0.8f);
 			}
 			if (E.Who < 3)
 			{

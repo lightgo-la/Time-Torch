@@ -5,10 +5,12 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DamageType.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
+#include "TTCallLogic.h"
 #include "TTEffects.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
@@ -49,6 +51,19 @@ ATTRobber::ATTRobber()
 	BodyType = 0;
 	ShortSleeves = 0.f;
 	bAndroid = true;
+	IdleIn = FMath::FRandRange(static_cast<float>(TTCalls::IdleLeast), static_cast<float>(TTCalls::IdleMost));
+}
+
+FString ATTRobber::GetVoice() const { return UTF8_TO_TCHAR(TTCalls::BotVoice(static_cast<int>(Type))); }
+
+void ATTRobber::Cry(const TCHAR* What, float Share) const
+{
+	ATTEffects* FX = Share >= 1.f || FMath::FRand() < Share ? ATTEffects::Get(this) : nullptr;
+	if (FX)
+	{
+		// Two with the same voice do not sound the same.
+		FX->Call(GetVoice() + What, GetActorLocation(), 0.93f + (Number * 7 % 15) / 100.f);
+	}
 }
 
 void ATTRobber::UpdateLights()
@@ -111,6 +126,14 @@ void ATTRobber::Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, 
 void ATTRobber::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (!bDead && bAndroid && (IdleIn -= DeltaSeconds) <= 0.f)
+	{
+		IdleIn = 2.f * FMath::FRandRange(static_cast<float>(TTCalls::IdleLeast), static_cast<float>(TTCalls::IdleMost));
+		if (State == ETTRobberState::Patrol && !bWantsAimPose && !IsAsleep())
+		{
+			Cry(TEXT("Idle"));
+		}
+	}
 	if (!bDead && Heist.IsValid())
 	{
 		TickCity(DeltaSeconds);
@@ -577,6 +600,7 @@ void ATTRobber::Attack(APawn* Target, float Distance)
 		static const TCHAR* Shots[] = {TEXT("S_Pistol"), TEXT("S_SMG"), TEXT("S_Shotgun"), TEXT("S_Rifle")};
 		FX->Play(Shots[FMath::Clamp(static_cast<int32>(RSpec.Gun), 0, 3)], Muzzle, 0.75f, 0.92f);
 	}
+	Cry(TEXT("Fire"), static_cast<float>(TTCalls::FireShare));
 	const double Chance = FMath::Min(0.95, TTWeapons::HitChance(Type, Distance) * Skill.Accuracy * TTStory::EvadeScale(Target->GetVelocity().Size2D()));
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTRobberShot), false, this);
 	for (int32 P = 0; P < WSpec.Pellets; ++P)
@@ -591,7 +615,7 @@ void ATTRobber::Attack(APawn* Target, float Distance)
 			FX->Tracer(GetMuzzleLocation(), bHit ? FVector(Hit.ImpactPoint) : End, FLinearColor(3.f, 0.4f, 0.2f));
 			if (bHit)
 			{
-				FX->Impact(Hit.ImpactPoint, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>());
+				FX->Impact(Hit.ImpactPoint, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>(), Hit.GetActor() && Hit.GetActor()->IsA<ATTPlayerCharacter>() ? nullptr : ATTEffects::HitSound(Hit.GetActor()));
 			}
 		}
 		if (bHit && Hit.GetActor() && !Hit.GetActor()->IsA<ATTRobber>())
@@ -619,6 +643,7 @@ void ATTRobber::OnDamaged(float Amount, AController* EventInstigator, AActor* Da
 	{
 		return;
 	}
+	Cry(TEXT("Hurt"), static_cast<float>(TTCalls::HurtShare));
 	if (ATTMazeMission* M = Mission.Get())
 	{
 		M->OnRobberHurt(this);
@@ -682,16 +707,13 @@ void ATTRobber::OnSeen()
 	if (ATTEffects* FX = ATTEffects::Get(this))
 	{
 		FX->Play(TEXT("S_BotAlert"), GetActorLocation(), 0.6f, FMath::FRandRange(0.9f, 1.1f));
-		FX->Call(TEXT("B_Seen"), 4, GetActorLocation(), 6.f);
 	}
+	Cry(TEXT("Seen"));
 }
 
 void ATTRobber::OnLost()
 {
-	if (ATTEffects* FX = ATTEffects::Get(this))
-	{
-		FX->Call(TEXT("B_Lost"), 2, GetActorLocation(), 12.f);
-	}
+	Cry(TEXT("Lost"));
 }
 
 void ATTRobber::OnSwitchedOff()
@@ -699,7 +721,19 @@ void ATTRobber::OnSwitchedOff()
 	if (ATTEffects* FX = ATTEffects::Get(this))
 	{
 		FX->Play(TEXT("S_BotDown"), GetActorLocation(), 0.8f, FMath::FRandRange(0.9f, 1.1f));
-		FX->Call(TEXT("B_Down"), 2, GetActorLocation(), 15.f);
+		// Its own last words, or those of another machine that saw it.
+		if (HasKin() && FMath::FRand() < TTCalls::KinShare)
+		{
+			for (TActorIterator<ATTRobber> It(GetWorld()); It; ++It)
+			{
+				if (*It != this && !It->IsDead() && It->HasKin() && FVector::Dist(It->GetActorLocation(), GetActorLocation()) < TTCalls::KinRange)
+				{
+					It->Cry(TEXT("Kin"));
+					break;
+				}
+			}
+		}
+		Cry(TEXT("Down"));
 		FX->Impact(GetActorLocation() + FVector(0.f, 0.f, 30.f), GetActorForwardVector(), false);
 	}
 }

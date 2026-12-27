@@ -103,6 +103,8 @@ public:
 	TTStory::Track GetTrack() const { return Music.Now; }
 	/** Machines or the police are after the player. */
 	bool IsHunted() const;
+	/** By the police. */
+	bool IsWanted() const;
 
 	// ---- torch ----
 	const TTStory::Torch& GetTorch() const { return Torch; }
@@ -245,6 +247,9 @@ private:
 	/** Music and sounds that only some places have (shops, battle royale), from the first visit on, and how much of each is heard. */
 	UPROPERTY() TMap<FString, TObjectPtr<UAudioComponent>> Places;
 	TMap<FString, float> PlaceMix;
+	/** A hunt in the city has a piece of its own, and it goes on for some seconds. */
+	FString HuntPiece;
+	float HuntLeft = 0.f;
 	UAudioComponent* Loop(const TCHAR* Name);
 
 	UPROPERTY(Transient)
@@ -261,6 +266,8 @@ private:
 	void FindTitleHeights();
 
 	TArray<FTTRadioLine> Queue;
+	/** The radio waits so long before its next line. */
+	float RadioRests = 0.f;
 	FTTRadioLine Line;
 	float LineLeft = 0.f;
 	float WantedLineAfter = 0.f;

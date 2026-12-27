@@ -8,8 +8,8 @@ the author's recommendation, and does not name the boards. The table below compa
 
 | Subject | Full game | Explorer mode |
 |---|---|---|
-| Violence | Guns against human-shaped guard machines that shoot and stab back; police shoot at the player. A mode with zombies, and a battle royale among machines and zombies | None |
-| Blood, injuries | None. Machines and zombies go out in sparks | None |
+| Violence | Guns against human-shaped guard machines that shoot and stab back; police shoot at the player. A mode with zombies, and a battle royale among machines and zombies; its largest match has 500 armed people as well, who shoot at everybody and are shot at | None |
+| Blood, injuries | None. Machines and zombies go out in sparks; people who are out of a battle royale disappear in golden light, with a short remark. Whoever is hit groans | None |
 | Harm to passers-by and police | They are knocked over and get up again, they cannot be killed | Cars push people aside |
 | Crime | Taking cars, police chases, arrest | Parked cars can be borrowed |
 | Language, sex, drugs | None | None |
@@ -33,6 +33,7 @@ the author's recommendation, and does not name the boards. The table below compa
 | IARC generic | 16+ |
 
 The guards are machines, which some boards judge more mildly. The estimates stay as they are because the machines have human shape.
+The same holds for the people of the largest battle royale: they are armed, take part and shoot back, so nobody defenceless is attacked.
 
 PEGI 16 is used for violence that looks the same as in real life, PEGI 18 for gross violence, apparently motiveless
 killing, or violence towards defenceless characters. That is why passers-by and police cannot be killed here.

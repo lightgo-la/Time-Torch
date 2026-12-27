@@ -296,7 +296,7 @@ void ATTHouses::SlideDoors(float DeltaSeconds)
 			bMoved = true;
 			if (Was == 0.f && GM && GM->Effects)
 			{
-				GM->Effects->Play(TEXT("S_Door"), TT::ToVector(S.Doors[D].At, 150.0), 0.28f, 1.35f);
+				GM->Effects->Play(TEXT("S_Slide"), TT::ToVector(S.Doors[D].At, 150.0), 0.5f);
 			}
 		}
 	}

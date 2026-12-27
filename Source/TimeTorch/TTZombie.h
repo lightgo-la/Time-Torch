@@ -11,10 +11,9 @@ struct FTTStopped
 	static void Colour(FLinearColor& Shirt, FLinearColor& Pants, FLinearColor& Skin);
 	static void AddEyes(AActor* Body, UStaticMeshComponent* Head, TArray<TObjectPtr<UStaticMeshComponent>>& Eyes);
 	static void LightEyes(const TArray<TObjectPtr<UStaticMeshComponent>>& Eyes, bool bHunts, bool bOff);
-	static void Moan(const AActor* Body);
-	static void Cry(const AActor* Body);
-	static void Claw(const AActor* Body);
-	static void Fall(const AActor* Body);
+	/** Moans, or talks in its sleep while it does not hunt. */
+	static void Moan(const ATTRobber* Body);
+	static void Claw(const ATTRobber* Body);
 };
 
 /** Somebody whose time has stopped (mode ZOMBIES): walks the maze or the empty streets, without a weapon, towards noise and torch light. */
@@ -34,6 +33,7 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual const TTWeapons::RobberSpec& GetSpec() const override;
+	virtual FString GetVoice() const override;
 	virtual bool IsGuard() const override { return false; }
 	virtual bool HoldsGate() const override { return false; }
 	virtual float GetPatrolSpeed() const override { return 95.f; }

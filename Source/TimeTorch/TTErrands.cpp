@@ -494,6 +494,7 @@ void ATTErrands::Finish(TTErrand::Event What)
 		if (Player && !Player->IsDead() && !GM->IsPlayerRespawning())
 		{
 			Message(FString::Printf(TEXT("%s: TOO LATE"), UTF8_TO_TCHAR(Job.Name)), 3.f, false);
+			GM->Effects->Play2D(Board.Which == Kind::Bombs ? TEXT("S_Freeze") : TEXT("S_Lose"), Board.Which == Kind::Bombs ? 0.9f : 0.5f);
 			Says(TEXT("No"), Job.No);
 		}
 		Song = 0;

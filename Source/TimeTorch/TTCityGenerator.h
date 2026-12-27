@@ -55,6 +55,8 @@ public:
 
 	/** Blocks that are parks instead of buildings. */
 	static bool IsParkBlock(int32 BI, int32 BJ);
+	/** In the grass of a park, not on the pavement around it. */
+	static bool IsOnGrass(const TTLogic::Vec2& Where);
 
 private:
 	/** What floors are made of. */

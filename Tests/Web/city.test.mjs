@@ -7,7 +7,7 @@ import * as Houses from '../../site/play/houses.mjs';
 import * as Street from '../../site/play/street.mjs';
 import {Game, LESSONS} from '../../site/play/game.mjs';
 import {Quest, crewFor, findSpot} from '../../site/play/heist.mjs';
-import {HEIST, LINES, ROYALE_LINES, SHARE, TEACH} from '../../site/play/data.mjs';
+import {CALLS, HEIST, LINES, ROYALE_LINES, SHARE, TEACH} from '../../site/play/data.mjs';
 import {shareLink, shareText} from '../../site/play/share.mjs';
 import {CHAPTERS, cleanName, linesFor, personal} from '../../site/play/rules.mjs';
 import {Car, steerTowards, throttleFor} from '../../site/play/traffic.mjs';
@@ -138,7 +138,7 @@ test('every line of the battle royale was recorded', () => {
 test('the steps of the tutorial and all calls have their sounds', () => {
   assert.equal(TEACH.length, LESSONS.length);
   for (const [, text, id] of TEACH) if (id) assert.ok(text && fs.existsSync(new URL(`../../site/play/voice/${id}.mp3`, import.meta.url)), id);
-  for (const [group, count] of [['B_Seen', 4], ['B_Lost', 2], ['B_Down', 2], ['BM_Seen', 4], ['BM_Lost', 2], ['BM_Down', 2], ['P_Halt', 10], ['C_Fear', 16], ['Z_Moan', 4], ['Z_Seen', 3], ['Z_Down', 2], ['S_Claw', ''], ['M_Still', '']]) for (let k = 1; k <= (count || 1); ++k) assert.ok(fs.existsSync(new URL(`../../site/play/sound/${group}${count && k}.mp3`, import.meta.url)), group + k);
+  for (const [group, count] of [...Object.entries(CALLS).map(([group, [count]]) => [group, count]), ...['S_Claw', 'M_Still', 'M_Title', 'M_Final', 'M_Wanted', 'M_Horde', 'M_Hospital', 'M_Station', 'A_Hospital', 'A_Station', 'A_Office', 'A_Still', 'A_Hedge', 'A_Steel', 'A_Deep'].map(name => [name, ''])]) for (let k = 1; k <= (count || 1); ++k) assert.ok(fs.existsSync(new URL(`../../site/play/sound/${group}${count && k}.mp3`, import.meta.url)), group + k);
 });
 
 test('the city is built: houses, parks, trees, signals, and nothing solid stands on a lane', () => {

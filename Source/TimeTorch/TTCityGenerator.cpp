@@ -48,6 +48,15 @@ ATTCityGenerator::ATTCityGenerator()
 	SignMaterial = Letters.Object;
 }
 
+bool ATTCityGenerator::IsOnGrass(const TTLogic::Vec2& Where)
+{
+	int BI = 0, BJ = 0;
+	TTLogic::BlockOf(Where, BI, BJ);
+	const TTLogic::Vec2 A = TTLogic::NodePos(TTLogic::Node(BI, BJ)), In = Where - A;
+	constexpr double Edge = TTLogic::RoadWidth * 0.5 + TTLogic::SidewalkWidth;
+	return IsParkBlock(BI, BJ) && In.X > Edge && In.X < TTLogic::Pitch - Edge && In.Y > Edge && In.Y < TTLogic::Pitch - Edge;
+}
+
 bool ATTCityGenerator::IsParkBlock(int32 BI, int32 BJ)
 {
 	if ((BI == HospitalBlockI && BJ == HospitalBlockJ) || (BI == StationBlockI && BJ == StationBlockJ))

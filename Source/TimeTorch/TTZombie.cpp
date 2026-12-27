@@ -6,6 +6,7 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "TTArt.h"
+#include "TTCallLogic.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
 #include "TTPickup.h"
@@ -59,10 +60,17 @@ void FTTStopped::LightEyes(const TArray<TObjectPtr<UStaticMeshComponent>>& Eyes,
 	}
 }
 
-void FTTStopped::Moan(const AActor* Body) { if (ATTEffects* FX = ATTEffects::Get(Body)) FX->Call(TEXT("Z_Moan"), 4, Body->GetActorLocation(), 3.f); }
-void FTTStopped::Cry(const AActor* Body) { if (ATTEffects* FX = ATTEffects::Get(Body)) FX->Call(TEXT("Z_Seen"), 3, Body->GetActorLocation(), 4.f); }
-void FTTStopped::Claw(const AActor* Body) { if (ATTEffects* FX = ATTEffects::Get(Body)) FX->Play(TEXT("S_Claw"), Body->GetActorLocation(), 0.8f, FMath::FRandRange(0.9f, 1.1f)); }
-void FTTStopped::Fall(const AActor* Body) { if (ATTEffects* FX = ATTEffects::Get(Body)) FX->Call(TEXT("Z_Down"), 2, Body->GetActorLocation(), 2.f); }
+void FTTStopped::Moan(const ATTRobber* Body) { Body->Cry(!Body->IsHunting() && FMath::FRand() < TTCalls::SayShare ? TEXT("Say") : TEXT("Moan")); }
+void FTTStopped::Claw(const ATTRobber* Body)
+{
+	if (ATTEffects* FX = ATTEffects::Get(Body))
+	{
+		FX->Play(TEXT("S_Claw"), Body->GetActorLocation(), 0.8f, FMath::FRandRange(0.9f, 1.1f));
+	}
+	Body->Cry(TEXT("Grab"));
+}
+
+FString ATTZombie::GetVoice() const { return UTF8_TO_TCHAR(TTCalls::ZombieVoice(BodyType == 1)); }
 
 ATTZombie::ATTZombie()
 {
@@ -184,7 +192,7 @@ void ATTZombie::TickStreet(float DeltaSeconds)
 
 void ATTZombie::OnSeen()
 {
-	FTTStopped::Cry(this);
+	Cry(TEXT("Seen"));
 }
 
 void ATTZombie::OnStrike()
@@ -195,7 +203,7 @@ void ATTZombie::OnStrike()
 
 void ATTZombie::OnSwitchedOff()
 {
-	FTTStopped::Fall(this);
+	Cry(TEXT("Down"));
 }
 
 void ATTZombie::DropLoot()

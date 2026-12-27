@@ -44,38 +44,13 @@ void ATTPedestrian::InitWalk(int32 InBlockI, int32 InBlockJ, int32 StartCorner, 
 
 void ATTPedestrian::Become(TTFolk::Role InJob, const TTFolk::Dress& Look)
 {
-	const auto Paint = [](const TTFolk::Paint& P) { return FLinearColor(P.R, P.G, P.B); };
 	Job = InJob;
 	if (const double Pace = TTFolk::CharacterOf(Job).Pace; Pace > 0.0)
 	{
 		WalkSpeed = static_cast<float>(Pace);
 		GetCharacterMovement()->MaxWalkSpeed = WalkSpeed * FMath::FRandRange(0.85f, 1.15f);
 	}
-	if (Look.Hair.IsSet())
-	{
-		HairColor = Paint(Look.Hair);
-	}
-	if (Look.Top.IsSet())
-	{
-		bOpenJacket = Look.Cut == 1;
-		ShortSleeves = Look.Cut == 2 ? 1.f : 0.f;
-		bSuit = Look.Cut == 3;
-	}
-	SetBodyColors(Look.Top.IsSet() ? Paint(Look.Top) : ShirtColor, Look.Legs.IsSet() ? Paint(Look.Legs) : PantsColor, SkinColor);
-	if (Look.Cap.IsSet())
-	{
-		SetCap(Paint(Look.Cap));
-	}
-	static const TCHAR* OnHead[] = {TEXT("Beanie"), TEXT("HardHat"), TEXT("TopHat"), TEXT("Headphones"), TEXT("Shades"), TEXT("RoundGlasses"), TEXT("Goggles")};
-	for (int32 K = 0; K < 2; ++K)
-	{
-		const FString Shape = UTF8_TO_TCHAR(Look.Things[K].Shape);
-		if (!Shape.IsEmpty())
-		{
-			const bool bHead = Algo::AnyOf(OnHead, [&Shape](const TCHAR* Name) { return Shape == Name; });
-			SetWorn(K, Shape, bHead, Paint(Look.Things[K].Color));
-		}
-	}
+	Dress(Look);
 }
 
 void ATTPedestrian::Speaks(float Seconds)
@@ -168,7 +143,7 @@ void ATTPedestrian::Panic(const FVector& Source, float Seconds)
 	}
 	if (ATTEffects* FX = State != ETTPedState::Flee ? ATTEffects::Get(this) : nullptr)
 	{
-		FX->Call(TEXT("C_Fear"), 16, GetActorLocation(), 7.f);
+		FX->Call(TEXT("C_Fear"), GetActorLocation());
 	}
 	FleeFrom = Source;
 	TalkLeft = 0.f;
