@@ -92,6 +92,8 @@ public:
 	// ---- radio ----
 	void Say(TTStory::Moment Moment, bool bInterrupt = false);
 	void Speak(const std::vector<TTStory::Line>& Lines, bool bInterrupt);
+	/** Somebody next to the player speaks first: the line on the radio is said again afterwards. */
+	void HoldRadio();
 	/** Everything has been said. */
 	bool IsSilent() const { return Queue.IsEmpty() && LineLeft < -0.4f; }
 	/** Line on the radio right now; null when silent. */
@@ -106,7 +108,7 @@ public:
 	const TTStory::Torch& GetTorch() const { return Torch; }
 	/** 0 = normal time, 1 = the torch burns. */
 	float GetTorchGlow() const { return Glow; }
-	void RefillTorch() { Torch.Refill(1.0); }
+	void RefillTorch(double Share = 1.0) { Torch.Refill(Share); }
 
 	// ---- tutorial ----
 	TTStory::Lesson GetLesson() const { return Lesson; }

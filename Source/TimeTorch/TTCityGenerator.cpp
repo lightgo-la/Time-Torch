@@ -133,7 +133,7 @@ void ATTCityGenerator::AddFloor(const FRoomLayers& To, int32 House, int32 Level)
 	};
 	auto Slab = [&](const TTHouse::Box& B, double Z0, double Z1, ESurface Surface)
 	{
-		Note(To.Rooms, FTransform(FRotator::ZeroRotator, FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, (Z0 + Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, Z1 - Z0) / 100.0), Surface);
+		Note(Surface == Wall && Level ? To.Walls : To.Rooms, FTransform(FRotator::ZeroRotator, FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, (Z0 + Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, Z1 - Z0) / 100.0), Surface);
 	};
 	const double In = OuterWall + 1.0, Between = 14.0; // the lower part of what is between two floors is a ceiling
 	for (const TTHouse::Box& B : TTHouse::Walls(Part, OuterWall, TTHouse::Wall, TTHouse::Ceiling, !Level))
@@ -190,6 +190,7 @@ void ATTCityGenerator::BuildFloor(int32 Slot, int32 House, int32 Level)
 	AddFloor(L.High[Slot], House, Level);
 	const FRoomLayers& To = L.High[Slot];
 	To.Rooms->MarkRenderStateDirty();
+	To.Walls->MarkRenderStateDirty();
 	To.Lamps->MarkRenderStateDirty();
 	for (UInstancedStaticMeshComponent* Piece : To.Furniture)
 	{
@@ -201,6 +202,7 @@ void ATTCityGenerator::ClearFloors(int32 Slot)
 {
 	const FRoomLayers& To = L.High[Slot];
 	To.Rooms->ClearInstances();
+	To.Walls->ClearInstances();
 	To.Stops->ClearInstances();
 	To.Lamps->ClearInstances();
 	for (UInstancedStaticMeshComponent* Piece : To.Furniture)
@@ -214,6 +216,7 @@ void ATTCityGenerator::SetRoomLight(float Share)
 	if (RoomMaterial)
 	{
 		RoomMaterial->SetScalarParameterValue(TEXT("Light"), RoomLight * Share);
+		WindowMaterial->SetScalarParameterValue(TEXT("Light"), RoomLight * Share);
 	}
 }
 
@@ -311,6 +314,10 @@ void ATTCityGenerator::MakeRoomLayers(FRoomLayers& To, const TCHAR* Name, bool b
 	const auto Named = [Name](const TCHAR* What) { return FString(Name) + What; };
 	To.Rooms = TTArt::Layer(this, *Named(TEXT("Rooms")), Cube, RoomMaterial, true);
 	To.Rooms->SetNumCustomDataFloats(9);
+	To.Walls = TTArt::Layer(this, *Named(TEXT("Walls")), Cube, WindowMaterial, true);
+	To.Walls->SetNumCustomDataFloats(9);
+	To.Walls->SetCastShadow(false);
+	To.Walls->SetCullDistances(0, bHigh ? 4000 : 9000);
 	To.Stops = TTArt::Layer(this, *Named(TEXT("Stops")), Cube, nullptr, true);
 	To.Stops->SetVisibility(false);
 	To.Lamps = TTArt::Layer(this, *Named(TEXT("Lamps")), TTArt::Mesh(TEXT("SM_InLamp")), nullptr, false);
@@ -348,10 +355,14 @@ void ATTCityGenerator::CreateLayers()
 	L.Yellow = TTArt::Layer(this, TEXT("LineYellow"), Cube, TTArt::Make(this, TEXT("M_Marking"), FLinearColor(0.78f, 0.5f, 0.06f)), false);
 	L.White = TTArt::Layer(this, TEXT("LineWhite"), Cube, TTArt::Make(this, TEXT("M_Marking"), FLinearColor(0.72f, 0.72f, 0.7f)), false);
 	L.Facade = TTArt::Layer(this, TEXT("Facade"), Cube, TTArt::Material(TEXT("M_Facade")), true);
+	// The material hides the inner side of the fronts, so that the city is seen through the windows. Nothing moves there: the shadows may stay as they are.
+	L.Facade->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
+	L.Facade->MarkRenderStateDirty();
 	L.Skyline = TTArt::Layer(this, TEXT("Skyline"), Cube, TTArt::Material(TEXT("M_Facade")), false);
 	L.Parapet = TTArt::Layer(this, TEXT("Parapet"), Cube, Solid(FLinearColor(0.33f, 0.32f, 0.30f), 0.85f), true);
 	L.Blocker = TTArt::Layer(this, TEXT("Blocker"), Cube, nullptr, true);
 	RoomMaterial = TTArt::Make(this, TEXT("M_Interior"), FLinearColor::White);
+	WindowMaterial = TTArt::Make(this, TEXT("M_InteriorWall"), FLinearColor::White);
 	MakeRoomLayers(L.Low, TEXT("Low"), false);
 	for (int32 K = 0; K < OpenHouses; ++K)
 	{

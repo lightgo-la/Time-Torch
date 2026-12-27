@@ -6,8 +6,10 @@
 #include "Misc/DateTime.h"
 #include "Misc/Paths.h"
 #include "TTEffects.h"
+#include "TTErrands.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
+#include "TTHouses.h"
 #include "TTHUD.h"
 #include "TTMazeMission.h"
 #include "TTPlayerCharacter.h"
@@ -855,6 +857,13 @@ void FTTMenu::TakePhoto()
 		Shared = Folder() / FString::Printf(TEXT("TimeTorch_Photo_%s.png"), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
 		HUD->SavePhoto(Shared, Photo.bStamp);
 		Story()->Note(&TTLesson::Deeds::Photos);
+		// For a side job: what is behind the player, and how high up it is.
+		if (const ATTGameMode* GM = ATTGameMode::Get(Owner); GM && GM->Errands && GM->Houses && GM->GetPlayerPawn() && Owner->PlayerCameraManager)
+		{
+			const FVector At = GM->GetPlayerPawn()->GetActorLocation();
+			const int32 House = GM->Houses->At(At);
+			GM->Errands->TakePicture(static_cast<float>(Owner->PlayerCameraManager->GetCameraRotation().Yaw), House == INDEX_NONE ? 0 : GM->Houses->LevelAt(House, At));
+		}
 		Open(ETTScreen::Shot);
 	}
 }

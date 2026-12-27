@@ -15,6 +15,7 @@ enum class ETTTask : uint8
 	Keeper, // behind a counter
 	Guest,  // goes from shelf to shelf in a house
 	Busker, // plays in front of a park
+	Errand, // belongs to a side job (TTErrands.h): waits at a place
 };
 
 /** Somebody with a place of their own. The rules and all words are in TTFolkLogic.h. */
@@ -24,8 +25,8 @@ class TIMETORCH_API ATTGuest : public ATTPedestrian
 	GENERATED_BODY()
 
 public:
-	/** House: INDEX_NONE for a musician. Post: where a keeper or a musician stands; a guest begins there. */
-	static ATTGuest* SpawnGuest(UWorld* World, ETTTask Task, int32 House, int32 Level, TTFolk::Role Job, const FVector& Post, float Yaw);
+	/** House: INDEX_NONE in the street. Post: where a keeper or a musician stands; a guest begins there. Dress: other clothes than those of the job. */
+	static ATTGuest* SpawnGuest(UWorld* World, ETTTask Task, int32 House, int32 Level, TTFolk::Role Job, const FVector& Post, float Yaw, const TTFolk::Dress* Dress = nullptr);
 
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void Panic(const FVector& Source, float Seconds = 8.f) override;
@@ -40,6 +41,13 @@ public:
 	bool IsCalm() const { return !IsDead() && !IsDown() && State != ETTPedState::Flee; }
 	/** At the guitar. */
 	bool IsPlaying() const { return Task == ETTTask::Busker && IsCalm() && !bAway; }
+
+	// ---- for a side job ----
+	/** Looks at a player who comes near. */
+	bool bLooksAtPlayer = false;
+	void MovePost(const FVector& By) { Post += By; }
+	/** The job is over: in the street they walk on like everybody else. */
+	void Release();
 
 private:
 	void Live(float DeltaSeconds);
@@ -62,6 +70,7 @@ private:
 	float Duck = 0.f;
 	bool bGoes = false;
 	bool bAway = false;
+	bool bReleased = false;
 	TTPhoto::Arm Hands[2] = {};
 };
 
@@ -121,7 +130,7 @@ public:
 	const FTTRadioLine* GetLine() const { return Clock < LineUntil ? &Line : nullptr; }
 	/** The house the player is in; INDEX_NONE = in none, or no shops in this mode. */
 	int32 GetInside() const { return Inside; }
-	/** The music of the house the player is in; empty = none. */
+	/** The music of the house the player is in, or the song of the musicians; empty = none. */
 	FString GetMusic() const;
 
 	void PanicAround(const FVector& Location, float Radius);
@@ -129,6 +138,13 @@ public:
 	/** For tests. */
 	int32 Num() const { return People.Num(); }
 	const TArray<TWeakObjectPtr<ATTGuest>>& GetPeople() const { return People; }
+	/** Where the musicians play. */
+	const std::vector<TTHouse::Post>& GetStands() const { return Stands; }
+
+	/** Who: null = over the radio. bFirst: about a side job; then the radio waits and says its line again afterwards. */
+	void Speak(ATTPedestrian* Who, const FString& Recording, const FString& Title, const FString& Text, bool bFirst = false);
+	/** Something about a side job is being said. */
+	bool ComesFirst() const { return Clock < FirstUntil; }
 
 private:
 	void Fill();
@@ -137,8 +153,9 @@ private:
 	/** Lines of one kind never come twice in a row. */
 	int32 NextLine(const FString& Key, int32 Count);
 	void KeeperSpeaks(ATTGuest* Keeper, const TCHAR* Part);
-	void Speak(ATTPedestrian* Who, const FString& Recording, const FString& Title, const FString& Text);
 	bool CanUse() const;
+	/** Those with a place of their own and those of a side job. */
+	void ForEachPerson(TFunctionRef<void(ATTGuest*)> Do) const;
 
 	TArray<TWeakObjectPtr<ATTGuest>> People;
 	/** How many have already come to a house: its number times two, plus the floor. */
@@ -149,7 +166,7 @@ private:
 	TMap<FString, int32> Said;
 	/** Runs with the time of the player, not in the pause. */
 	double Clock = 0.0;
-	double LineUntil = 0.0, QuickUntil = 0.0, ToughUntil = 0.0, EnteredAt = 0.0;
+	double LineUntil = 0.0, FirstUntil = 0.0, QuickUntil = 0.0, ToughUntil = 0.0, EnteredAt = 0.0;
 	float FillTimer = 0.f;
 	int32 Inside = INDEX_NONE;
 	int32 Greeted = INDEX_NONE;
@@ -161,4 +178,5 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> Guitar;
+	FString GuitarPlays;
 };

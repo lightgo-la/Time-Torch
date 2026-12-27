@@ -33,7 +33,7 @@
 
 ATTPlayerCharacter::ATTPlayerCharacter()
 {
-	MaxHealth = 150.f;
+	MaxHealth = OwnHealth;
 	Health = MaxHealth;
 	ShirtColor = FLinearColor(0.50f, 0.15f, 0.035f);
 	PantsColor = FLinearColor(0.10f, 0.16f, 0.32f);
@@ -449,6 +449,15 @@ void ATTPlayerCharacter::Resupply()
 		{
 			TTWeapons::AddReserve(AmmoState[K], TTWeapons::Spec(static_cast<TTWeapons::Weapon>(K)).MagSize);
 		}
+	}
+}
+
+void ATTPlayerCharacter::SetVest(float More)
+{
+	if (const float Most = OwnHealth + More; Most != MaxHealth)
+	{
+		Health = Health >= MaxHealth ? Most : FMath::Min(Health, Most);
+		MaxHealth = Most;
 	}
 }
 

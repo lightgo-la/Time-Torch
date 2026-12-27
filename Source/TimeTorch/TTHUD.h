@@ -45,7 +45,11 @@ private:
 	void DrawMessage(const ATTGameMode* GM);
 	void DrawObjective(const ATTGameMode* GM, const APawn* Pawn);
 	/** Side quest: the question, or what is left to do. */
-	void DrawHeist(const ATTGameMode* GM, const APawn* Pawn);
+	/** The robbery and the side jobs: the question on the screen, and the panel of the one that runs. */
+	void DrawQuests(const ATTGameMode* GM, const APawn* Pawn);
+	void DrawQuestPanel(const FString& Head, const FString& Text, const FLinearColor& Color, int32 Bars = -1);
+	/** Share: of the time to answer that is left. */
+	void DrawQuestion(const FString& Head, const FString& Text, const FLinearColor& Color, float Share);
 	/** Diamond with a text at a place in the world, at the edge of the screen when it is not in view. */
 	void DrawPointer(const APawn* Pawn, const FVector& Where, const FString& Text, const FLinearColor& Color);
 	void DrawWeapon(const ATTPlayerCharacter* Player);

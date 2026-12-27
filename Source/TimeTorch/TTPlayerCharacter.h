@@ -71,6 +71,10 @@ public:
 	bool Heal(float Amount);
 	/** Reward of the side quest: full health and one magazine for every weapon found. */
 	void Resupply();
+	/** Health of the player without a better vest. */
+	static constexpr float OwnHealth = 150.f;
+	/** So much more health with the vest from the shop. */
+	void SetVest(float More);
 	/** What the player begins with; the battle royale leaves only the pistol. */
 	void ResetWeapons(bool bOnlyPistol);
 

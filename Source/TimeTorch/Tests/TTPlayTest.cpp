@@ -26,6 +26,7 @@
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTEnvironment.h"
+#include "TTErrands.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
@@ -186,7 +187,7 @@ bool FTTPlayTest::RunTest(const FString& Parameters)
 	FPlay* S = P.Get();
 	// Nothing may interrupt the scripted part; the combat step turns damage on.
 	S->Player()->SetCanBeDamaged(false);
-	S->GM->Heist->bEnabled = false;
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
 
 	// ---- taking control ----------------------------------------------------------------------
 	S->Steps.Add({TEXT("first click"), [S]() { S->Key(EKeys::LeftMouseButton, IE_Pressed); }, 0.5f, [S]()
@@ -815,7 +816,7 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
 	P->GM = ATTGameMode::Get(P->World);
 	FPlay* S = P.Get();
-	S->GM->Heist->bEnabled = false;
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
 
 	TSet<FString> Ids;
 	FString Missing;
@@ -1013,7 +1014,7 @@ bool FTTMenuTest::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
 	P->GM = ATTGameMode::Get(P->World);
 	FPlay* S = P.Get();
-	S->GM->Heist->bEnabled = false;
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
 	ATTPlayerController* PC = Cast<ATTPlayerController>(P->World->GetFirstPlayerController());
 	if (!TestNotNull(TEXT("player controller"), PC)) return false;
 	S->Player()->SetCanBeDamaged(false);
@@ -1491,7 +1492,7 @@ bool FTTLessonTest::RunTest(const FString& Parameters)
 	P->bRealTime = true; // the pages pause the world
 	FPlay* S = P.Get();
 	S->Player()->SetCanBeDamaged(false);
-	S->GM->Heist->bEnabled = false;
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
 	FString Folder;
 	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
 	ATTPlayerController* PC = Cast<ATTPlayerController>(P->World->GetFirstPlayerController());
@@ -1869,7 +1870,7 @@ bool FTTStreetTest::RunTest(const FString& Parameters)
 	P->GM = ATTGameMode::Get(P->World);
 	FPlay* S = P.Get();
 	S->Player()->SetCanBeDamaged(false);
-	S->GM->Heist->bEnabled = false;
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
 	FString Folder;
 	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
 
@@ -1985,7 +1986,7 @@ bool FTTHouseTest::RunTest(const FString& Parameters)
 	P->GM = ATTGameMode::Get(P->World);
 	FPlay* S = P.Get();
 	S->Player()->SetCanBeDamaged(false);
-	S->GM->Heist->bEnabled = false;
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
 	FString Folder;
 	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
 	ATTHouses* H = S->GM->Houses;
@@ -2386,7 +2387,7 @@ bool FTTFolkTest::RunTest(const FString& Parameters)
 	P->bRealTime = true; // the shop pauses the world
 	FPlay* S = P.Get();
 	S->Player()->SetCanBeDamaged(false);
-	S->GM->Heist->bEnabled = false;
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
 	FString Folder;
 	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
 	ATTPlayerController* PC = Cast<ATTPlayerController>(P->World->GetFirstPlayerController());
@@ -2493,6 +2494,8 @@ bool FTTFolkTest::RunTest(const FString& Parameters)
 			break;
 		case TTHouse::Kind::Store:
 			Buy(TTFolk::Ware::Rounds, TEXT("rounds are bought"), []() { return true; });
+			Do(TEXT("rich"), 0.1f, [=]() { Who->Money = 900; }, nullptr);
+			Buy(TTFolk::Ware::Upgrade, TEXT("a longer wick is bought"), [=]() { return TTFolk::StepOf(Who->Upgrades, TTFolk::Wick) == 1; });
 			break;
 		case TTHouse::Kind::Hospital:
 			Do(TEXT("hurt"), 0.1f, [=]() { FDamageEvent Hurt; S->Player()->SetCanBeDamaged(true); S->Player()->TakeDamage(50.f, Hurt, nullptr, nullptr); }, nullptr);
@@ -2512,6 +2515,8 @@ bool FTTFolkTest::RunTest(const FString& Parameters)
 			{
 				S->Check(TEXT("the police forget for money"), S->GM->Wanted->GetWantedLevel() == 0, PC->Menu.Note);
 			});
+			Do(TEXT("rich"), 0.1f, [=]() { Who->Money = 900; }, nullptr);
+			Buy(TTFolk::Ware::Upgrade, TEXT("a better vest is bought"), [=]() { return TTFolk::StepOf(Who->Upgrades, TTFolk::Vest) == 1; });
 			break;
 		default:
 			break;
@@ -2521,6 +2526,12 @@ bool FTTFolkTest::RunTest(const FString& Parameters)
 			S->Check(TEXT("the shop closes, the game goes on"), !PC->Menu.IsOpen() && !S->World->IsPaused(), FString());
 		});
 	}
+
+	Do(TEXT("bought for good"), 0.5f, nullptr, [=]()
+	{
+		S->Check(TEXT("the torch burns longer, and there is more health"), S->GM->Story->GetTorch().BurnScale < 0.95 && FMath::IsNearlyEqual(S->Player()->GetMaxHealth(), ATTPlayerCharacter::OwnHealth + 10.f),
+			FString::Printf(TEXT("%.2f, %.0f"), S->GM->Story->GetTorch().BurnScale, S->Player()->GetMaxHealth()));
+	});
 
 	// A noise: the keeper hides, the guests run, and everything calms down again.
 	Do(TEXT("a noise"), 1.f, [=]() { Enter(1); }, nullptr);
@@ -2602,6 +2613,222 @@ bool FTTFolkTest::RunTest(const FString& Parameters)
 		for (const TWeakObjectPtr<ATTGuest>& G : Folk->GetPeople()) Far += G.IsValid() && FVector::Dist2D(G->GetActorLocation(), S->Player()->GetActorLocation()) > 10000.0;
 		S->Check(TEXT("nobody waits in the houses far away"), Far == 0 && Folk->Num() <= 20, FString::Printf(TEXT("%d people, %d far away"), Folk->Num(), Far));
 	});
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The six side jobs: somebody waits, the player asks, says yes and does it; and the city behind the windows of upper floors.
+// -Shots=<folder>: also pictures.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTErrandTest, "TimeTorch.Errands.Jobs",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTErrandTest::RunTest(const FString& Parameters)
+{
+	using namespace TTErrand;
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	P->bRealTime = true; // a photo pauses the world
+	FPlay* S = P.Get();
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = false;
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	ATTPlayerController* PC = Cast<ATTPlayerController>(P->World->GetFirstPlayerController());
+	ATTErrands* E = S->GM->Errands;
+	ATTFolk* Folk = S->GM->Folk;
+	UTTProfile* Who = S->GM->Story->GetProfile();
+	const std::vector<TTHouse::House>& All = S->GM->City->GetHouses();
+	auto Do = [S](const FString& Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [S, Folder](const FString& Name)
+	{
+		if (Folder.IsEmpty()) return;
+		S->Steps.Add({TEXT("picture"), [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); }, 0.5f, nullptr});
+	};
+	auto Tap = [S](const FKey& K) { S->Key(K, IE_Pressed); S->Key(K, IE_Released); };
+	struct FNotes { int32 Money = 0; double Left = 0.0; };
+	TSharedPtr<FNotes> N = MakeShared<FNotes>();
+	/** In front of somebody, face to face. */
+	const auto Meet = [=](const FVector& Person, const FVector& Ahead, double Far = 130.0) { S->Teleport(Person + Ahead.GetSafeNormal2D() * Far + FVector(0, 0, 6), static_cast<float>((-Ahead).Rotation().Yaw)); };
+	/** Beside a place, on its floor, a step towards the middle of the house. */
+	const auto Go = [=](const Place& To, double Beside)
+	{
+		if (To.House >= 0) S->GM->Houses->Open(To.House);
+		const FVector At = ATTErrands::Spot(To), In = To.House >= 0 ? (TT::ToVector(All[To.House].At, At.Z) - At).GetSafeNormal2D() : FVector(1, 0, 0);
+		S->Teleport(At + In * Beside + FVector(0, 0, 100), static_cast<float>((-In).Rotation().Yaw));
+	};
+	const auto Seen = [](const UObject* Thing, const TCHAR* Name) { return Thing && Thing->GetName() == Name; };
+
+	Do(TEXT("assets"), 0.2f, [=]() { Who->Money = 100; }, [=]()
+	{
+		S->Check(TEXT("the shapes and the material with windows are there"), Seen(TTArt::Mesh(TEXT("SM_Page")), TEXT("SM_Page")) && Seen(TTArt::Mesh(TEXT("SM_Beacon")), TEXT("SM_Beacon")) && Seen(TTArt::Mesh(TEXT("SM_Bomb")), TEXT("SM_Bomb"))
+			&& Seen(TTArt::Material(TEXT("M_InteriorWall")), TEXT("M_InteriorWall")), FString());
+		int32 Silent = 0;
+		for (int32 K = 0; K < Kinds; ++K) for (const TCHAR* Part : {TEXT("Ask"), TEXT("Ty"), TEXT("No")}) Silent += !ATTEffects::Sound(*(FString(UTF8_TO_TCHAR(WordsOf(static_cast<Kind>(K)).Voice)) + Part));
+		for (const TCHAR* Name : {TEXT("E_Top1"), TEXT("E_Top2"), TEXT("E_Top3"), TEXT("E_Top4"), TEXT("E_Hat1"), TEXT("E_Hat2"), TEXT("E_Hat3"), TEXT("E_Extra1"), TEXT("E_Extra2"), TEXT("E_Handed"), TEXT("E_WrongW"), TEXT("E_WrongM"), TEXT("B_Found"),
+			TEXT("S_Beep"), TEXT("S_Paper"), TEXT("S_Ticking"), TEXT("M_Song1"), TEXT("M_Song2"), TEXT("M_Song3"), TEXT("M_Song4")}) Silent += !ATTEffects::Sound(Name);
+		S->Check(TEXT("every voice and sound is there"), Silent == 0, FString::FromInt(Silent));
+	});
+
+	// Somebody waits, the player asks and says no; the same job is still there, and then yes.
+	const auto Ask = [=](Kind K, bool bFirst)
+	{
+		const FString Name = UTF8_TO_TCHAR(WordsOf(K).Name);
+		Do(Name, 1.f, [=]() { N->Money = Who->Money; E->StartNow(K); }, [=]()
+		{
+			const double Far = FVector::Dist2D(TT::ToVector(E->GetPost().At), S->Player()->GetActorLocation());
+			S->Check(*(Name + TEXT(": somebody waits and is on the map")), E->IsPosted() && E->GetBoard().Which == K && E->GetMarks().Num() == 1, FString::Printf(TEXT("%.0f m away, %d marks"), Far / 100.0, E->GetMarks().Num()));
+		});
+		Do(Name, 2.5f, [=]() { const TTHouse::Post& At = E->GetPost(); Meet(TT::ToVector(At.At, 110.0), TT::ToVector(At.Front - At.At)); }, [=]()
+		{
+			S->Check(*(Name + TEXT(": the use key asks")), Folk->GetPrompt(false) == FString(TEXT("Ask: ")) + Name, Folk->GetPrompt(false));
+		});
+		Shot(FString::Printf(TEXT("e_%d_giver.png"), static_cast<int32>(K)));
+		if (bFirst)
+		{
+			Do(Name, 0.4f, [=]() { Tap(EKeys::F); }, nullptr);
+			Do(Name, 0.5f, [=]() { Tap(EKeys::N); }, [=]() { S->Check(TEXT("who says no may come back"), E->IsPosted() && Who->Money == N->Money, FString()); });
+			Do(Name, 7.f, nullptr, nullptr); // until they have finished talking
+		}
+		Do(Name, 1.f, [=]() { Tap(EKeys::F); }, [=]()
+		{
+			const FTTRadioLine* Line = Folk->GetLine();
+			S->Check(*(Name + TEXT(": the question, and the words of who needs help")), E->IsAsked() && Line && Line->Text == UTF8_TO_TCHAR(WordsOf(K).Ask) && !S->GM->Story->GetLine(), Line ? Line->Text : FString(TEXT("silence")));
+		});
+		Shot(FString::Printf(TEXT("e_%d_ask.png"), static_cast<int32>(K)));
+		Do(Name, 0.4f, [=]() { Tap(EKeys::Y); }, [=]()
+		{
+			int32 Bars = -1;
+			S->Check(*(Name + TEXT(": the clock runs")), E->IsActive() && E->GetSecondsLeft() > 8.f, FString::Printf(TEXT("%.0f s: %s"), E->GetSecondsLeft(), *E->GetStatus(Bars)));
+		});
+		Shot(FString::Printf(TEXT("e_%d_start.png"), static_cast<int32>(K)));
+	};
+	const auto Won = [=](Kind K)
+	{
+		const FString Name = UTF8_TO_TCHAR(WordsOf(K).Name);
+		Do(Name, 0.5f, nullptr, [=]()
+		{
+			S->Check(*(Name + TEXT(": done, and paid")), !E->IsActive() && E->GetBoard().Done[static_cast<int32>(K)] == 1 && Who->Money >= N->Money + WordsOf(K).Pay && E->GetPlaces().IsEmpty(), FString::Printf(TEXT("$%d, before $%d"), Who->Money, N->Money));
+		});
+		Shot(FString::Printf(TEXT("e_%d_done.png"), static_cast<int32>(K)));
+		Do(Name, 6.f, nullptr, nullptr);
+	};
+
+	Ask(Kind::Parcel, true);
+	Do(TEXT("parcel"), 2.f, [=]() { Go(E->GetGoal(), 120.0); }, nullptr);
+	Won(Kind::Parcel);
+	// The city behind a window: the middle of a wall that is not next to the stairs.
+	for (int32 K = 0; K < 4 && !Folder.IsEmpty(); ++K)
+	{
+		Do(TEXT("window"), 1.5f, [=]()
+		{
+			const TTHouse::House& H = All[E->GetGoal().House];
+			const TTHouse::House Part = TTHouse::PartOf(H, E->GetGoal().Level);
+			const TTLogic::Vec2 Out(K == 0 ? 1.0 : K == 1 ? -1.0 : 0.0, K == 2 ? 1.0 : K == 3 ? -1.0 : 0.0);
+			const FVector Wall = ATTErrands::Spot({E->GetGoal().House, E->GetGoal().Level, H.At + TTLogic::Vec2(Out.X * Part.SizeX, Out.Y * Part.SizeY) * 0.5});
+			S->Teleport(Wall - TT::ToVector(Out) * 260.0 + FVector(0, 0, 100), static_cast<float>(TT::ToVector(Out).Rotation().Yaw));
+		}, nullptr);
+		Shot(FString::Printf(TEXT("e_window%d.png"), K));
+	}
+
+	Ask(Kind::Photo, false);
+	Do(TEXT("photo"), 1.f, [=]() { Tap(EKeys::V); }, [=]() { S->Check(TEXT("V opens the camera"), PC->Menu.GetScreen() == ETTScreen::Photo, FString()); });
+	Do(TEXT("photo"), 1.5f, [=]() { Tap(EKeys::Enter); }, nullptr);
+	Do(TEXT("photo"), 1.f, [=]() { PC->Menu.Close(); }, [=]()
+	{
+		S->Check(TEXT("a real photo without the sight says what is missing"), E->IsActive() && S->GM->GetMessage().Contains(UTF8_TO_TCHAR(E->GetSight().Name)), S->GM->GetMessage());
+	});
+	Do(TEXT("photo"), 0.6f, [=]()
+	{
+		const Sight& What = E->GetSight();
+		const std::vector<TTHouse::Post> Near = PostsAround(What.At, What.Half + 1200.0, What.Reach * 0.8);
+		const TTHouse::Post& At = Near[NearestOf(Near, What.At)];
+		const float Yaw = static_cast<float>(TT::ToVector(What.At - At.Front).Rotation().Yaw);
+		S->Teleport(TT::ToVector(At.Front, 110.0), Yaw);
+		E->TakePicture(Yaw + 180.f, 0);
+	}, [=]() { S->Check(TEXT("a picture to the other side does not count"), E->IsActive() && S->GM->GetMessage().StartsWith(TEXT("TURN")), S->GM->GetMessage()); });
+	Do(TEXT("photo"), 0.6f, [=]() { E->TakePicture(static_cast<float>((TT::ToVector(E->GetSight().At) - S->Player()->GetActorLocation()).Rotation().Yaw), 0); }, [=]()
+	{
+		int32 Bars = 0;
+		S->Check(TEXT("the first picture counts"), E->IsActive() && S->GM->GetMessage().StartsWith(TEXT("ONE")) && E->GetMarks().IsEmpty(), E->GetStatus(Bars));
+	});
+	Do(TEXT("photo"), 0.6f, [=]() { E->TakePicture(0.f, HighFloor - 1); }, [=]() { S->Check(TEXT("the second one has to be from high up"), E->IsActive() && S->GM->GetMessage().StartsWith(TEXT("HIGHER")), S->GM->GetMessage()); });
+	Do(TEXT("photo"), 0.6f, [=]() { E->TakePicture(0.f, HighFloor); }, nullptr);
+	Won(Kind::Photo);
+
+	Ask(Kind::Signal, false);
+	Do(TEXT("signal"), 1.f, nullptr, [=]() { int32 Bars = -1; E->GetStatus(Bars); N->Left = Bars; S->Check(TEXT("a transmitter is heard, not seen on the map"), Bars >= 0 && Bars < SignalBars && E->GetMarks().IsEmpty(), FString::FromInt(Bars)); });
+	Do(TEXT("signal"), 1.f, [=]() { S->GM->Heist->bEnabled = true; S->GM->Heist->StartNow(); }, [=]()
+	{
+		S->Check(TEXT("no robbery comes in between"), S->GM->Heist->IsQuiet() && E->IsActive(), FString());
+		S->GM->Heist->bEnabled = false;
+	});
+	Do(TEXT("signal"), 1.f, [=]() { Go(E->GetPlaces()[0], 330.0); }, [=]() { int32 Bars = -1; E->GetStatus(Bars); S->Check(TEXT("beside it all bars are lit"), !E->IsActive() || Bars == SignalBars, FString::FromInt(Bars)); });
+	Shot(TEXT("e_2_beacon.png"));
+	Do(TEXT("signal"), 1.f, [=]() { if (E->IsActive()) Go(E->GetPlaces()[0], 100.0); }, nullptr);
+	Won(Kind::Signal);
+
+	Ask(Kind::Disguise, false);
+	for (int32 K = 0; K < Witnesses; ++K)
+	{
+		Do(TEXT("witness"), 0.8f, [=]() { if (const ATTGuest* G = E->GetHelper(Suspects + K)) Meet(G->GetActorLocation(), G->GetActorForwardVector()); }, [=]()
+		{
+			S->Check(TEXT("a witness can be asked"), Folk->GetPrompt(false) == TEXT("Ask: who was it?"), Folk->GetPrompt(false));
+		});
+		Do(TEXT("witness"), 0.6f, [=]() { Tap(EKeys::F); }, [=]()
+		{
+			int32 Bars = 0;
+			const FString Text = E->GetStatus(Bars), Clue = UTF8_TO_TCHAR(ClueOf(E->GetParty().Looks[E->GetParty().Machine], E->GetParty().Clues[K]).Short);
+			S->Check(TEXT("and tells what they saw"), Text.Contains(Clue) && E->GetMarks().Num() == Witnesses - 1 - K, Text);
+		});
+		if (K == 0) Shot(TEXT("e_3_witness.png"));
+	}
+	Do(TEXT("suspect"), 0.8f, [=]() { if (const ATTGuest* G = E->GetHelper((E->GetParty().Machine + 1) % Suspects)) Meet(G->GetActorLocation(), G->GetActorForwardVector()); }, nullptr);
+	Shot(TEXT("e_3_suspect.png"));
+	Do(TEXT("suspect"), 0.6f, [=]() { N->Left = E->GetSecondsLeft(); Tap(EKeys::F); }, [=]() { S->Check(TEXT("the wrong one costs time"), E->IsActive() && !E->IsFighting() && E->GetSecondsLeft() < N->Left - 28.0, FString::Printf(TEXT("%.0f s, before %.0f"), E->GetSecondsLeft(), N->Left)); });
+	Do(TEXT("suspect"), 0.8f, [=]() { if (const ATTGuest* G = E->GetHelper(E->GetParty().Machine)) Meet(G->GetActorLocation(), G->GetActorForwardVector()); }, nullptr);
+	Shot(TEXT("e_3_machine.png"));
+	Do(TEXT("suspect"), 0.8f, [=]() { Tap(EKeys::F); }, [=]()
+	{
+		S->Check(TEXT("the right one is a machine and fights"), E->IsFighting() && S->GM->Heist->GetMachinesLeft() == 1 && !S->GM->Heist->IsActive() && S->GM->Heist->IsFiring() && E->GetSecondsLeft() > 60.f, FString::Printf(TEXT("%.0f s"), E->GetSecondsLeft()));
+	});
+	Shot(TEXT("e_3_fight.png"));
+	Do(TEXT("suspect"), 1.f, [=]()
+	{
+		FDamageEvent Hit;
+		for (const TWeakObjectPtr<ATTRobber>& M : S->GM->Heist->GetMachines()) if (M.IsValid()) M->TakeDamage(9999.f, Hit, PC, S->Player());
+	}, [=]() { S->Check(TEXT("then there is no robbery left"), S->GM->Heist->IsQuiet() && S->GM->Wanted->GetWantedLevel() == 0, FString::FromInt(S->GM->Wanted->GetWantedLevel())); });
+	Won(Kind::Disguise);
+
+	Ask(Kind::Bombs, false);
+	for (int32 K = 0; K < TTErrand::Bombs; ++K)
+	{
+		Do(TEXT("bomb"), 0.7f, [=]() { if (E->IsActive()) Go(E->GetPlaces()[0], 130.0); }, [=]() { int32 Bars = 0; S->Check(TEXT("beside a bomb the player has to stand still"), E->IsActive() && E->GetStatus(Bars) == TEXT("Stand still..."), E->GetStatus(Bars)); });
+		if (K < 2) Shot(FString::Printf(TEXT("e_4_bomb%d.png"), K));
+		Do(TEXT("bomb"), 1.8f, nullptr, [=]() { S->Check(TEXT("then it is stopped"), K + 1 == TTErrand::Bombs ? !E->IsActive() : S->GM->GetMessage().StartsWith(FString::Printf(TEXT("%d OF"), K + 1)), S->GM->GetMessage()); });
+	}
+	Won(Kind::Bombs);
+
+	Ask(Kind::Score, false);
+	Do(TEXT("song"), 0.6f, nullptr, [=]() { S->Check(TEXT("only the guitar plays"), Folk->GetMusic() == TEXT("M_Song1") && E->GetPlaces().Num() == Pages && E->GetMarks().Num() == Pages, Folk->GetMusic()); });
+	for (int32 K = 0; K < Pages; ++K)
+	{
+		Do(TEXT("page"), 0.5f, [=]() { if (E->IsActive()) Go(E->GetPlaces()[0], 300.0); }, nullptr);
+		if (K == 0) Shot(TEXT("e_5_page.png"));
+		Do(TEXT("page"), 1.f, [=]() { if (E->IsActive() && E->GetPlaces().Num() == Pages - K) Go(E->GetPlaces()[0], 80.0); }, [=]()
+		{
+			S->Check(TEXT("with every page an instrument joins in"), Folk->GetMusic() == FString::Printf(TEXT("M_Song%d"), K + 2), Folk->GetMusic());
+		});
+	}
+	Won(Kind::Score);
+	Do(TEXT("song"), 1.f, nullptr, [=]() { S->Check(TEXT("from now on the musicians know the song"), E->KnowsSong(), FString()); });
+
+	// Nobody waits where there are no people, and the job ends when the player leaves the city.
+	Do(TEXT("leave"), 1.f, [=]() { E->StartNow(Kind::Parcel); }, [=]() { S->Check(TEXT("the next one waits"), E->IsPosted(), FString()); });
+	Do(TEXT("leave"), 0.6f, [=]() { S->Teleport(S->GM->Mission->GetEntranceLocation() + FVector(1200.0, 0.0, 120.0)); }, [=]() { S->Check(TEXT("in the vault there are no side jobs"), !E->IsPosted() && E->GetMarks().IsEmpty(), FString()); });
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;
 }
@@ -2900,7 +3127,7 @@ bool FTTRepairTest::RunTest(const FString& Parameters)
 	FString Folder;
 	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
 	S->Player()->SetCanBeDamaged(false);
-	S->GM->Heist->bEnabled = false;
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
 	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
 	ATTRoyale* Royale = S->GM->Royale;
 	ATTMazeMission* Mission = S->GM->Mission;
@@ -3283,7 +3510,7 @@ bool FTTMotionTest::RunTest(const FString& Parameters)
 	FString Folder;
 	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
 	S->Player()->SetCanBeDamaged(false);
-	S->GM->Heist->bEnabled = false;
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
 	UTTProfile* Who = S->GM->Story->GetProfile();
 	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
 	auto Shot = [Folder](const TCHAR* Name) { if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); };
@@ -3506,7 +3733,7 @@ bool FTTCharacterTest::RunTest(const FString& Parameters)
 	FString Folder;
 	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
 	S->Player()->SetCanBeDamaged(false);
-	S->GM->Heist->bEnabled = false;
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
 	UTTProfile* Who = S->GM->Story->GetProfile();
 	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
 	auto Shot = [Folder](const TCHAR* Name) { if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); };
@@ -3614,7 +3841,7 @@ bool FTTPhotoTest::RunTest(const FString& Parameters)
 	FString Folder;
 	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
 	S->Player()->SetCanBeDamaged(false);
-	S->GM->Heist->bEnabled = false;
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
 	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
 	auto Shot = [Folder](const FString& Name) { if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); };
 	auto Tap = [S](const FKey& Key) { S->Key(Key, IE_Pressed); S->Key(Key, IE_Released); };

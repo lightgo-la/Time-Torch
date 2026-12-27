@@ -354,6 +354,20 @@ void ATTStoryDirector::Speak(const std::vector<TTStory::Line>& Lines, bool bInte
 	}
 }
 
+void ATTStoryDirector::HoldRadio()
+{
+	if (LineLeft > 0.f)
+	{
+		Queue.Insert(Line, 0);
+		LineLeft = 0.f;
+		if (Voice)
+		{
+			Voice->Stop();
+			Voice = nullptr;
+		}
+	}
+}
+
 void ATTStoryDirector::UpdateRadio(float RealSeconds)
 {
 	if (LineLeft > 0.f)
@@ -368,14 +382,14 @@ void ATTStoryDirector::UpdateRadio(float RealSeconds)
 	}
 	// Short pause between two lines.
 	LineLeft -= RealSeconds;
-	if (Queue.IsEmpty() || LineLeft > -0.35f)
+	ATTGameMode* GM = GameMode();
+	if (Queue.IsEmpty() || LineLeft > -0.35f || (GM && GM->Folk && GM->Folk->ComesFirst()))
 	{
 		return;
 	}
 	Line = Queue[0];
 	Queue.RemoveAt(0);
 	LineLeft = FMath::Max(2.8f, 1.4f + 0.056f * Line.Text.Len());
-	ATTGameMode* GM = GameMode();
 	if (GM && GM->Effects)
 	{
 		GM->Effects->Play2D(TEXT("S_Radio"), 0.5f);
@@ -407,6 +421,12 @@ void ATTStoryDirector::UpdateTorch(float RealSeconds)
 		GM->ShowMessage(TEXT("NO TIME TORCH IN BATTLE ROYALE"), 1.5f);
 	}
 	const bool bWanted = bCan && bBurns && (PC->IsInputKeyDown(EKeys::Q) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Right));
+	// What was bought for good. In a battle royale everybody is equal.
+	Torch.BurnScale = TTFolk::BurnScale(Profile->Upgrades, TTStory::BurnSeconds);
+	if (Player)
+	{
+		Player->SetVest(IsRoyale() ? 0.f : static_cast<float>(TTFolk::VestHealth * TTFolk::StepOf(Profile->Upgrades, TTFolk::Vest)));
+	}
 	Torch.RefillScale = GM && GM->Mission ? TTStory::LevelFor(GM->Mission->GetLevel()).Refill : 1.0;
 	if (Torch.Update(RealSeconds, bWanted) && GM && GM->Effects)
 	{
@@ -1196,7 +1216,13 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 	// The shops and the battle royale have their own music, in place of that of the city.
 	const FString Place = !bStarted || !GM ? FString() : IsRoyale() ? FString(TEXT("M_Royale")) : GM->Folk ? GM->Folk->GetMusic() : FString();
 	const FString Air = Place == TEXT("M_Cafe") ? FString(TEXT("A_Cafe")) : FString();
-	for (const FString& Name : {Place, Air})
+	TArray<FString> Needed = {Place, Air};
+	if (Place.StartsWith(TEXT("M_Song")))
+	{
+		// The four recordings of the lost song begin together: with every page another one of them is heard.
+		Needed.Append({TEXT("M_Song1"), TEXT("M_Song2"), TEXT("M_Song3"), TEXT("M_Song4")});
+	}
+	for (const FString& Name : Needed)
 	{
 		if (!Name.IsEmpty() && !Places.Contains(Name))
 		{
@@ -1210,7 +1236,7 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 		float& Share = PlaceMix[P.Key];
 		Share = FMath::FInterpConstantTo(Share, P.Key == Place || P.Key == Air ? 1.f : 0.f, RealSeconds, 0.9f);
 		const bool bMusic = P.Key.StartsWith(TEXT("M_"));
-		Set(P.Value, bMusic ? Profile->MusicVolume * Mix[static_cast<int32>(TTStory::Track::City)] * Share * Duck * 0.9f : 0.5f * Share);
+		Set(P.Value, bMusic ? Profile->MusicVolume * Mix[static_cast<int32>(TTStory::Track::City)] * Share * Duck * (P.Key.StartsWith(TEXT("M_Song")) ? 1.25f : 0.9f) : 0.5f * Share);
 		if (bMusic && P.Value)
 		{
 			Elsewhere = FMath::Min(Elsewhere, 1.f - Share);

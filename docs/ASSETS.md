@@ -36,6 +36,9 @@
 | 2026-12 | ElevenLabs music | music_v2 | Creator | 6 instrumental pieces for shops, musicians and the battle royale | ElevenLabs music terms of the paid plan |
 | 2026-12 | ElevenLabs speech to text | scribe_v1 | Creator | Checked that the 81 recordings say what the game shows; nothing of it is in the game | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 20 lines for the parts of the tutorial after the first vault, 1,240 characters | ElevenLabs terms of the paid plan |
+| 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 31 lines of the side jobs in 32 recordings | ElevenLabs terms of the paid plan |
+| 2026-12 | ElevenLabs sound effects | default model | Creator | 3 sounds of the side jobs | ElevenLabs terms of the paid plan |
+| 2026-12 | ElevenLabs music and stem separation | music_v2 | Creator | 1 instrumental piece, taken apart into its instruments and mixed four times | ElevenLabs music terms of the paid plan |
 | 2026-12 | Microsoft neural voice en-US-BrianNeural (through edge-tts 7.3.1) | | none | Narration of the demo video only. Not in the game, not in this repository | Microsoft service terms |
 
 Nothing was taken from GTA or any other game.

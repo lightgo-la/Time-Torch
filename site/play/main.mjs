@@ -456,7 +456,7 @@ function voice(e) {
     $('radio').classList.toggle('show', state.subtitles);
     radio.until = game.real + 1.2 + e.text.length * 0.055;
   }
-  sound.says(e.name, e, {x: game.cam.x, y: game.cam.y, yaw: look.yaw});
+  sound.says(sound.man && e.name === 'B_Found' ? 'BM_Found' : e.name, e, {x: game.cam.x, y: game.cam.y, yaw: look.yaw});
 }
 /** The character window in the middle of the game. */
 function openThings() {

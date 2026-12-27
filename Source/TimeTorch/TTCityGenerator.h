@@ -61,6 +61,7 @@ private:
 	struct FRoomLayers
 	{
 		UInstancedStaticMeshComponent* Rooms = nullptr;
+		UInstancedStaticMeshComponent* Walls = nullptr; // with windows: from the second floor on
 		UInstancedStaticMeshComponent* Stops = nullptr;
 		UInstancedStaticMeshComponent* Lamps = nullptr;
 		UInstancedStaticMeshComponent* Furniture[TTHouse::Things] = {};
@@ -148,6 +149,10 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> RoomMaterial;
+
+	/** The same with holes where the windows are. */
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> WindowMaterial;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> SignMaterial;

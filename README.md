@@ -48,6 +48,9 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
   couriers, workers and musicians in the streets. They answer when you talk to them, with 81 recorded lines and 19 voices made with ElevenLabs, and every kind of house has its own music.
 - **A side quest that chance decides**: machines rob a shop, at any time, anywhere in the city, often on the way from one vault to the next, and each time with other machines.
   You are asked whether to help; say yes and you have two minutes to stop them together with the police. It refills health, torch and ammo, and they leave something to wear behind.
+- **Six kinds of side jobs**: somebody in the street needs help, and a green mark shows where. Bring a parcel to an upper floor, take two pictures for a tourist, find a hidden transmitter by its beeping,
+  ask witnesses which passer-by is a machine in disguise, stop four clock bombs, or bring a musician the lost pages of a song: with every page one more instrument joins in, and from then on the
+  musicians of the city play it. Every job pays money for the shops, and those sell two things that last: a longer wick for the torch and a better vest.
 - **You choose who carries the torch**: a woman or a man, with a name of your own (Latin or Korean letters). Your friend in the clock tower
   uses it in the subtitles, and the voices fit.
 - **A wardrobe**: face, hair, skin, eight outfits, colours for clothes and weapons. Four outfits and three weapon colours are earned: vaults, ranks and the battle royale open them.
@@ -74,7 +77,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 | Drive | W S A D, Space: handbrake | RT, LT, left stick, A |
 | Aim, fire | Right, left mouse button | LT, RT |
 | Reload, weapon | R, 1-4 or mouse wheel | X, LB / RB |
-| Robbery: help, walk on | Y, N | D-pad up, down |
+| Side quest: yes, no | Y, N | D-pad up, down |
 | Character: clothes and bags | C | View |
 | Put down a clothing item | G | D-pad left |
 | Take a photo | V | Click right stick |
@@ -86,8 +89,8 @@ The first vault is a tutorial that teaches one thing at a time. After it come fo
 ## Run it
 
 **In the browser:** <https://lightgo-la.github.io/Time-Torch/play/>. The browser edition (`site/play`) has the same game: the open city with cars, people and police,
-all 25 levels, the three game modes, the five kinds of jobs, armed guard machines and the torch. It is a separate program in plain JavaScript and WebGL 2 with no library
-and nothing from Unreal Engine; its only picture files are the five wall surfaces. Its picture is simpler than the one of the Windows version. It needs a current browser with a graphics card; keyboard and mouse, gamepad and touch work.
+all 25 levels, the three game modes, the five kinds of vaults, the side jobs, armed guard machines and the torch. It is a separate program in plain JavaScript and WebGL 2 with no library
+and nothing from Unreal Engine; its only picture files are the five wall surfaces and what is drawn (signs, posters, icons). Its picture is simpler than the one of the Windows version. It needs a current browser with a graphics card; keyboard and mouse, gamepad and touch work.
 
 **Download:** unpack the Windows build from the [Releases page](https://github.com/lightgo-la/Time-Torch/releases/latest) and start `TimeTorch.exe`. It needs Windows 10/11 and a
 graphics card with DirectX 12. The full lighting needs Shader Model 6;

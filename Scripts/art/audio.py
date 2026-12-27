@@ -394,7 +394,7 @@ SOUNDS = {
     'S_BotAlert': bot_alert, 'S_BotDown': bot_down, 'V_Wick': lambda: murmur(104, 1.0, 301, 8.2), 'V_Ember': lambda: murmur(186, 1.14, 302, 8.8),
     'A_City': city_air, 'M_City': city_music, 'M_Vault': vault_music,
 }
-LOOPS = {'S_Engine', 'S_Siren', 'A_City', 'A_Vault', 'A_Cafe', 'M_City', 'M_Vault', 'M_Chase', 'M_Escape', 'M_Royale', 'M_Shop', 'M_Cafe', 'M_Store', 'M_Lobby', 'M_Busker'}   # without recordings M_Vault stands for the last two
+LOOPS = {'S_Engine', 'S_Siren', 'A_City', 'A_Vault', 'A_Cafe', 'M_City', 'M_Vault', 'M_Chase', 'M_Escape', 'M_Royale', 'M_Shop', 'M_Cafe', 'M_Store', 'M_Lobby', 'M_Busker', 'M_Song1', 'M_Song2', 'M_Song3', 'M_Song4', 'S_Ticking'}   # without recordings M_Vault stands for the last two
 
 
 def write(folder, only=None):

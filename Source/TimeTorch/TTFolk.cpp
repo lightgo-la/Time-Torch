@@ -8,6 +8,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
+#include "TTErrands.h"
 #include "TTGameMode.h"
 #include "TTHouses.h"
 #include "TTHumanAnim.h"
@@ -35,7 +36,7 @@ namespace
 
 // ---- somebody with a place of their own --------------------------------------------------------
 
-ATTGuest* ATTGuest::SpawnGuest(UWorld* World, ETTTask Task, int32 House, int32 Level, TTFolk::Role Job, const FVector& Post, float Yaw)
+ATTGuest* ATTGuest::SpawnGuest(UWorld* World, ETTTask Task, int32 House, int32 Level, TTFolk::Role Job, const FVector& Post, float Yaw, const TTFolk::Dress* Dress)
 {
 	ATTGuest* G = World->SpawnActorDeferred<ATTGuest>(ATTGuest::StaticClass(), FTransform(FRotator(0.f, Yaw, 0.f), Post), nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (!G)
@@ -45,7 +46,7 @@ ATTGuest* ATTGuest::SpawnGuest(UWorld* World, ETTTask Task, int32 House, int32 L
 	const ATTHouses* Houses = ATTHouses::Get(World);
 	const bool bKeeper = Task == ETTTask::Keeper;
 	const TTHouse::House* H = Houses && House != INDEX_NONE ? &Houses->GetHouse(House) : nullptr;
-	const TTFolk::Dress& Look = bKeeper && H ? TTFolk::KeeperOf(TTHouse::KindOf(*H)).Look : TTFolk::CharacterOf(Job).Look;
+	const TTFolk::Dress& Look = Dress ? *Dress : bKeeper && H ? TTFolk::KeeperOf(TTHouse::KindOf(*H)).Look : TTFolk::CharacterOf(Job).Look;
 	G->Task = Task;
 	G->House = House;
 	G->Level = Level;
@@ -79,6 +80,11 @@ void ATTGuest::Face(float Yaw, float DeltaSeconds)
 
 void ATTGuest::Tick(float DeltaSeconds)
 {
+	if (bReleased && House == INDEX_NONE)
+	{
+		ATTPedestrian::Tick(DeltaSeconds);
+		return;
+	}
 	ATTHumanBase::Tick(DeltaSeconds);
 	const bool bHides = Task == ETTTask::Keeper && State == ETTPedState::Flee && !IsDead() && !IsDown();
 	if (const float Now = FMath::FInterpConstantTo(Duck, bHides ? 72.f : 0.f, DeltaSeconds, bHides ? 260.f : 120.f); Now != Duck)
@@ -118,11 +124,11 @@ void ATTGuest::Flee(float DeltaSeconds)
 		Wait = 1.f;
 		return;
 	}
-	if (Task == ETTTask::Keeper)
+	if (Task == ETTTask::Keeper || (Task == ETTTask::Errand && House != INDEX_NONE))
 	{
-		return; // behind the counter
+		return; // behind the counter, or in the corner of a room
 	}
-	if (Task == ETTTask::Busker)
+	if (Task == ETTTask::Busker || Task == ETTTask::Errand)
 	{
 		bAway = true;
 		TickFlee(DeltaSeconds);
@@ -166,7 +172,7 @@ void ATTGuest::Live(float DeltaSeconds)
 		Face(Yaw, DeltaSeconds);
 		return;
 	}
-	if (Task == ETTTask::Busker)
+	if (Task == ETTTask::Busker || Task == ETTTask::Errand)
 	{
 		if (FVector::Dist2D(Post, GetActorLocation()) > (bAway ? 45.0 : 90.0))
 		{
@@ -176,7 +182,8 @@ void ATTGuest::Live(float DeltaSeconds)
 		else
 		{
 			bAway = false;
-			Face(PostYaw, DeltaSeconds);
+			const FVector To = Player ? Player->GetActorLocation() - GetActorLocation() : FVector::ZeroVector;
+			Face(bLooksAtPlayer && Player && To.Size2D() < 1400.0 && FMath::Abs(To.Z) < 170.0 ? static_cast<float>(To.Rotation().Yaw) : PostYaw, DeltaSeconds);
 		}
 		return;
 	}
@@ -212,6 +219,20 @@ void ATTGuest::Live(float DeltaSeconds)
 		}
 	}
 	bGoes = true;
+}
+
+void ATTGuest::Release()
+{
+	bReleased = true;
+	bLooksAtPlayer = false;
+	if (House == INDEX_NONE)
+	{
+		GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+		if (IsCalm())
+		{
+			ResumeWalkingNearby();
+		}
+	}
 }
 
 void ATTGuest::Panic(const FVector& Source, float Seconds)
@@ -464,17 +485,26 @@ void ATTFolk::PlayGuitar()
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	const FVector Here = GM->GetPlayerPawn()->GetActorLocation();
 	const ATTGuest* Best = nullptr;
+	// While the player looks for the pages of the lost song, that is what is heard; afterwards the musicians play it.
+	const bool bSong = GM->Errands && GM->Errands->GetSong() > 0;
+	const FString Plays = GM->Errands && GM->Errands->KnowsSong() ? TEXT("M_Song4") : TEXT("M_Busker");
+	if (Guitar && GuitarPlays != Plays)
+	{
+		Guitar->Stop();
+		Guitar = nullptr;
+	}
 	for (const TWeakObjectPtr<ATTGuest>& G : People)
 	{
-		if (G.IsValid() && G->IsPlaying() && FVector::Dist2D(G->GetActorLocation(), Here) < 6000.0 && (!Best || FVector::DistSquared(G->GetActorLocation(), Here) < FVector::DistSquared(Best->GetActorLocation(), Here)))
+		if (!bSong && G.IsValid() && G->IsPlaying() && FVector::Dist2D(G->GetActorLocation(), Here) < 6000.0 && (!Best || FVector::DistSquared(G->GetActorLocation(), Here) < FVector::DistSquared(Best->GetActorLocation(), Here)))
 		{
 			Best = G.Get();
 		}
 	}
 	if (!Guitar && Best && GM->Effects)
 	{
-		if (USoundBase* Sound = ATTEffects::Sound(TEXT("M_Busker")))
+		if (USoundBase* Sound = ATTEffects::Sound(*Plays))
 		{
+			GuitarPlays = Plays;
 			Guitar = UGameplayStatics::SpawnSoundAtLocation(this, Sound, Best->GetActorLocation(), FRotator::ZeroRotator, 0.001f, 1.f, 0.f, GM->Effects->GetAttenuation(), nullptr, false);
 		}
 	}
@@ -497,27 +527,43 @@ void ATTFolk::PlayGuitar()
 FString ATTFolk::GetMusic() const
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
+	if (const int32 Song = GM->Errands ? GM->Errands->GetSong() : 0; Song > 0)
+	{
+		return FString::Printf(TEXT("M_Song%d"), Song);
+	}
 	return Inside == INDEX_NONE || !IsOpen() ? FString() : FString(UTF8_TO_TCHAR(TTFolk::MusicOf(TTHouse::KindOf(GM->Houses->GetHouse(Inside)))));
+}
+
+void ATTFolk::ForEachPerson(TFunctionRef<void(ATTGuest*)> Do) const
+{
+	for (const TWeakObjectPtr<ATTGuest>& G : People)
+	{
+		if (G.IsValid())
+		{
+			Do(G.Get());
+		}
+	}
+	if (const ATTErrands* Errands = ATTErrands::Get(this))
+	{
+		Errands->ForEachHelper(Do);
+	}
 }
 
 void ATTFolk::PanicAround(const FVector& Location, float Radius)
 {
-	for (const TWeakObjectPtr<ATTGuest>& G : People)
+	ForEachPerson([&](ATTGuest* G)
 	{
-		if (G.IsValid() && !G->IsDead() && FVector::Dist2D(G->GetActorLocation(), Location) < Radius)
+		if (!G->IsDead() && FVector::Dist2D(G->GetActorLocation(), Location) < Radius)
 		{
 			G->Panic(Location, 8.f);
 		}
-	}
+	});
 }
 
 int32 ATTFolk::CountWitnesses(const FVector& Location, float Radius) const
 {
 	int32 N = 0;
-	for (const TWeakObjectPtr<ATTGuest>& G : People)
-	{
-		N += G.IsValid() && !G->IsDead() && FVector::Dist2D(G->GetActorLocation(), Location) < Radius;
-	}
+	ForEachPerson([&](const ATTGuest* G) { N += !G->IsDead() && FVector::Dist2D(G->GetActorLocation(), Location) < Radius; });
 	return N;
 }
 
@@ -544,11 +590,15 @@ void ATTFolk::KeeperSpeaks(ATTGuest* Keeper, const TCHAR* Part)
 	Speak(Keeper, FString::Printf(TEXT("%s%d"), *Group, N + 1), UTF8_TO_TCHAR(K.Title), KeeperSays);
 }
 
-void ATTFolk::Speak(ATTPedestrian* Who, const FString& Recording, const FString& Title, const FString& Text)
+void ATTFolk::Speak(ATTPedestrian* Who, const FString& Recording, const FString& Title, const FString& Text, bool bFirst)
 {
 	ATTGameMode* GM = ATTGameMode::Get(this);
 	const bool bPaused = GetWorld()->IsPaused();
-	if (GM->Story->GetLine() && !bPaused)
+	if (bFirst)
+	{
+		GM->Story->HoldRadio();
+	}
+	else if ((GM->Story->GetLine() || ComesFirst()) && !bPaused)
 	{
 		GM->ShowMessage(Title + TEXT(": ") + Text, 2.6f, FLinearColor(1.f, 0.95f, 0.85f)); // the radio comes first: only to read
 		return;
@@ -562,7 +612,7 @@ void ATTFolk::Speak(ATTPedestrian* Who, const FString& Recording, const FString&
 	if (USoundBase* Sound = ATTEffects::Sound(*Recording))
 	{
 		const float Pitch = FMath::Lerp(1.f, 0.7f, GM->Story->GetTorchGlow());
-		Voice = bPaused ? UGameplayStatics::SpawnSound2D(this, Sound, 1.f, Pitch)
+		Voice = bPaused || !Who ? UGameplayStatics::SpawnSound2D(this, Sound, 1.f, Pitch)
 			: UGameplayStatics::SpawnSoundAtLocation(this, Sound, Who->GetActorLocation() + FVector(0.f, 0.f, 60.f), FRotator::ZeroRotator, 1.3f, Pitch, 0.f, GM->Effects ? GM->Effects->GetAttenuation() : nullptr);
 		Seconds = FMath::Max(1.f, Sound->GetDuration() / Pitch + 0.4f);
 	}
@@ -570,9 +620,16 @@ void ATTFolk::Speak(ATTPedestrian* Who, const FString& Recording, const FString&
 	{
 		GM->Effects->Hush(Seconds);
 	}
+	if (bFirst)
+	{
+		FirstUntil = Clock + Seconds;
+	}
 	if (!bPaused)
 	{
-		Who->Speaks(Seconds);
+		if (Who)
+		{
+			Who->Speaks(Seconds);
+		}
 		Line = {Recording, Title, Text};
 		LineUntil = Clock + Seconds;
 	}
@@ -614,7 +671,7 @@ ATTPedestrian* ATTFolk::GetNeighbour() const
 	const ATTPlayerCharacter* Player = GM->GetPlayerCharacter();
 	const FVector Here = Player->GetActorLocation(), Ahead = Player->GetActorForwardVector();
 	ATTPedestrian* Best = nullptr;
-	double Least = TTFolk::TalkReach;
+	double Least = 1.0e9;
 	const auto Try = [&](ATTPedestrian* P)
 	{
 		if (!P || P->IsDead() || P->IsDown() || P->GetState() == ETTPedState::Flee || P->IsTalking())
@@ -623,19 +680,21 @@ ATTPedestrian* ATTFolk::GetNeighbour() const
 		}
 		const FVector To = P->GetActorLocation() - Here;
 		const double Far = To.Size2D();
-		if (Far < Least && FMath::Abs(To.Z) < 170.0 && FVector::DotProduct(To, Ahead) > 0.2 * Far)
+		// Who belongs to a side job comes before the passers-by.
+		const double Order = Far + (GM->Errands && !GM->Errands->GetPrompt(P).IsEmpty() ? 0.0 : 1000.0);
+		if (Far < TTFolk::TalkReach && Order < Least && FMath::Abs(To.Z) < 170.0 && FVector::DotProduct(To, Ahead) > 0.2 * Far)
 		{
-			Least = Far;
+			Least = Order;
 			Best = P;
 		}
 	};
-	for (const TWeakObjectPtr<ATTGuest>& G : People)
+	ForEachPerson([&](ATTGuest* G)
 	{
-		if (G.IsValid() && G->GetTask() != ETTTask::Keeper)
+		if (G->GetTask() != ETTTask::Keeper)
 		{
-			Try(G.Get());
+			Try(G);
 		}
-	}
+	});
 	if (GM->Traffic)
 	{
 		for (const TWeakObjectPtr<ATTPedestrian>& P : GM->Traffic->GetPeople())
@@ -654,7 +713,10 @@ FString ATTFolk::GetPrompt(bool bCar) const
 		const bool bSells = Kind == TTHouse::Kind::Shop || Kind == TTHouse::Kind::Cafe || Kind == TTHouse::Kind::Store;
 		return (bSells ? FString(TEXT("Buy something: ")) : FString(TEXT("Ask for help: "))) + UTF8_TO_TCHAR(TTFolk::KeeperOf(Kind).Place);
 	}
-	return !bCar && GetNeighbour() ? FString(TEXT("Talk")) : FString();
+	const ATTPedestrian* Near = GetNeighbour();
+	const ATTErrands* Errands = ATTErrands::Get(this);
+	const FString Job = Errands ? Errands->GetPrompt(Near) : FString();
+	return !Job.IsEmpty() ? Job : !bCar && Near ? FString(TEXT("Talk")) : FString();
 }
 
 bool ATTFolk::OpenShop()
@@ -677,10 +739,16 @@ bool ATTFolk::OpenShop()
 
 bool ATTFolk::Use(bool bCar)
 {
-	ATTPedestrian* Who = bCar ? nullptr : GetNeighbour();
-	if (!Who)
+	ATTPedestrian* Who = GetNeighbour();
+	ATTErrands* Errands = ATTErrands::Get(this);
+	if (!Who || (bCar && (!Errands || Errands->GetPrompt(Who).IsEmpty())))
 	{
 		return false;
+	}
+	if (Errands && Errands->Talk(Who))
+	{
+		ATTGameMode::Get(this)->Story->Note(&TTLesson::Deeds::Talked);
+		return true;
 	}
 	const TTFolk::Character& C = TTFolk::CharacterOf(Who->GetJob());
 	const FString Group = FString(UTF8_TO_TCHAR(C.Voice)) + (Who->IsWoman() ? TEXT("W") : TEXT("M"));
@@ -708,7 +776,7 @@ std::vector<TTFolk::Offer> ATTFolk::GetOffers() const
 	{
 		return {};
 	}
-	return TTFolk::OffersOf(TTHouse::KindOf(GM->Houses->GetHouse(Seller->GetHouse())), Seller->GetHouse(), !GM->Story->IsExplorer(), GM->Wanted ? GM->Wanted->GetWantedLevel() : 0, static_cast<unsigned>(GM->Story->GetProfile()->FoundItems));
+	return TTFolk::OffersOf(TTHouse::KindOf(GM->Houses->GetHouse(Seller->GetHouse())), Seller->GetHouse(), !GM->Story->IsExplorer(), GM->Wanted ? GM->Wanted->GetWantedLevel() : 0, static_cast<unsigned>(GM->Story->GetProfile()->FoundItems), GM->Story->GetProfile()->Upgrades);
 }
 
 FString ATTFolk::NameOf(const TTFolk::Offer& Offer)
@@ -778,6 +846,10 @@ bool ATTFolk::Buy(const TTFolk::Offer& Offer, FString& Answer)
 		{
 			GM->Wanted->Clear(true);
 		}
+		break;
+	case TTFolk::Ware::Upgrade:
+		Profile->Upgrades = TTFolk::Upgraded(Profile->Upgrades, Offer.Which); // the story director puts it into the torch and the vest
+		Sound = TEXT("S_Unlock");
 		break;
 	}
 	Profile->Save();

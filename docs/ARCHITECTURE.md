@@ -19,6 +19,7 @@
  TTHouseLogic.h   all floors      ──►  TTCityGenerator, TTHouses, TTHumanBase
  TTFolkLogic.h    people, shops,  ──►  TTFolk, TTPedestrian, TTMenu
                   money
+ TTErrandLogic.h  side jobs       ──►  TTErrands, TTHUD, TTHeistQuest
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
                   ranks, lessons,      TTHUD
                   age regions
@@ -28,7 +29,7 @@
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of fourteen headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of fifteen headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
 **No maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
@@ -51,6 +52,13 @@ house is a shell of walls and roofs with the windows of the whole house, so nobo
 **People with a task.** `TTFolk` holds everything that is said and sold: who stands behind which counter, what is on it, what it costs, the clothes and the pace of every character, and where musicians stand.
 `ATTFolk` puts keepers and guests only into the houses around the player, those upstairs only on the floors around the player, plays one voice at a time and hands over what is bought. `folk.mjs` is the port
 for the browser; one number in `Tests/Web/city.json` proves that both editions sell the same things at the same prices.
+
+**Side jobs.** `TTErrand::Board` decides when somebody needs help, which of the six jobs it is (all six before one comes again) and how long there is; the functions beside it choose the places from the plan of
+the city, so that every parcel can be delivered in time. `ATTErrands` is the only class that knows about them: it borrows its people from `ATTFolk`, the machine in disguise from `ATTHeistQuest`, and the
+music from `ATTStoryDirector`. The lost song is one recording taken apart into its instruments; four mixes of it run in step, and with every page another one is heard. `errands.mjs` is the port.
+
+**The city behind the windows.** From the second floor on the walls of a room are drawn with `M_InteriorWall`: the same code as `M_Interior`, but the panes are holes. Behind them would stand the inner side of the
+front, so `M_Facade` draws the inner sides of all fronts together into one point. What one sees is the real street with its cars. On the ground floor the windows are shop windows with a picture of the street, as before.
 
 **Two clocks.** The torch sets the global time dilation to 0.32 and gives the player a time of their own, so they run at 0.8.
 Weapons, reloads and recovery of the player use their own clock (`OwnTime()`), the vault clock uses the world's.
