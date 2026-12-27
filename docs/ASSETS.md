@@ -14,7 +14,7 @@
 | Browser edition (`site/play`): city, cars, people, machines, weapons, surfaces, and the sounds used while a recording loads | Calculated by its own JavaScript and shaders, except the wall surfaces above; nothing from Unreal Engine | Apache 2.0 |
 | The icon of the Mac app and of the Windows program (`Mac/icon.png`, `Build/Windows/Application.ico`) | Drawn by code from the shape of the icon of the website | Apache 2.0 |
 | Mac app: the frame that shows the browser edition | Electron 45.8.2 with Chromium, added when GitHub builds the app | MIT, BSD and others; the licence files lie beside the app. Not in the repository |
-| Voices of Wick, the player and the vault guard (93 lines, 124 recordings, `Voices/` and `site/play/voice/`) | Text from this game, spoken by the ElevenLabs premade voices Bill, Sarah and Will; made by `Scripts/voices.py` | ElevenLabs terms (Creator plan); not Apache 2.0 |
+| Voices of Wick, the player and the vault guard (113 lines, 144 recordings, `Voices/` and `site/play/voice/`) | Text from this game, spoken by the ElevenLabs premade voices Bill, Sarah and Will; made by `Scripts/voices.py` | ElevenLabs terms (Creator plan); not Apache 2.0 |
 | Story, radio lines, shop names and all other texts | Written for this game | Apache 2.0 |
 | Body (mannequin without its head) and its animations | Unreal Engine 5.9, `TemplateResources/High/Characters` | Unreal Engine EULA; copied at build time, not in the repository |
 | Pistol, rifle, grenade launcher (used as a shotgun) | Unreal Engine 5.9, `TemplateResources/Standard/Weapons` | Unreal Engine EULA; as above |
@@ -34,7 +34,7 @@
 | 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 81 lines of keepers, passers-by and musicians | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs sound effects | default model | Creator | 5 sounds for the shops | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs music | music_v2 | Creator | 6 instrumental pieces for shops, musicians and the battle royale | ElevenLabs music terms of the paid plan |
-| 2026-12 | ElevenLabs speech to text | scribe_v1 | Creator | Checked that the 81 recordings say what the game shows; nothing of it is in the game | ElevenLabs terms of the paid plan |
+| 2026-12 | ElevenLabs speech to text | scribe_v1 | Creator | Checked that the 81 lines and 275 of the later calls say what the script says; nothing of it is in the game | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 20 lines for the parts of the tutorial after the first vault, 1,240 characters | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 31 lines of the side jobs in 32 recordings | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs sound effects | default model | Creator | 3 sounds of the side jobs | ElevenLabs terms of the paid plan |
