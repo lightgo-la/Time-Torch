@@ -57,6 +57,10 @@ for the browser; one number in `Tests/Web/city.json` proves that both editions s
 the city, so that every parcel can be delivered in time. `ATTErrands` is the only class that knows about them: it borrows its people from `ATTFolk`, the machine in disguise from `ATTHeistQuest`, and the
 music from `ATTStoryDirector`. The lost song is one recording taken apart into its instruments; four mixes of it run in step, and with every page another one is heard. `errands.mjs` is the port.
 
+**Who calls out what.** `TTCalls` (`TTCallLogic.h`) lists the groups of recordings: whose voice, at which moment, how many takes and how many seconds until the next one. `ATTRobber::Cry` asks for a moment,
+`ATTEffects::Call` chooses a take that was not the last one. Machines, people and police speak one at a time, zombies and the player beside them, and nobody speaks over the radio.
+`ATTStoryDirector::UpdateMusic` chooses the piece of music and, beside it, the air of the place: a room, the stopped city, the walls of a level, the edge of the ring, the own heart. The browser reads the same list from `data.mjs`.
+
 **The city behind the windows.** From the second floor on the walls of a room are drawn with `M_InteriorWall`: the same code as `M_Interior`, but the panes are holes. Behind them would stand the inner side of the
 front, so `M_Facade` draws the inner sides of all fronts together into one point. What one sees is the real street with its cars. On the ground floor the windows are shop windows with a picture of the street, as before.
 
