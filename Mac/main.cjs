@@ -21,6 +21,7 @@ const outside = url => { if (/^https:\/\//.test(url)) shell.openExternal(url); }
 function open() {
   const win = new BrowserWindow({width: 1280, height: 800, minWidth: 480, minHeight: 320, title: 'Time Torch', backgroundColor: '#020305', ...(!MAC && {icon: path.join(ROOT, 'icon.png')}), webPreferences: {contextIsolation: true, sandbox: true, nodeIntegration: false}});
   if (!MAC) win.setMenuBarVisibility(false); // F11 still works
+  win.on('page-title-updated', e => e.preventDefault()); // the title of the page speaks of a browser
   win.webContents.setWindowOpenHandler(({url}) => { outside(url); return {action: 'deny'}; });
   win.webContents.on('will-navigate', (e, url) => {
     if (url.startsWith('timetorch://game/play/')) return;
