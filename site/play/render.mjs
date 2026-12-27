@@ -978,7 +978,7 @@ export class Renderer {
     for (const t of game.things) {
       const d = Math.hypot(t.x - eye[0], t.y - eye[1]), goal = t.kind === 'key' || t.kind === 'piece';
       if (goal) this.beams.push({x: t.x, y: t.y, wide: 1.1, tall: 26, color: [2.6, 1.35, 0.3], strength: 1});
-      else if (d < 40) this.beams.push({x: t.x, y: t.y, z: t.z, wide: 0.6, tall: t.indoors ? 2.4 : 2.6, color: t.kind === 'health' ? [0.9, 0.14, 0.1] : t.kind === 'cash' ? [0.25, 0.85, 0.3] : [0.25, 0.5, 0.95], strength: 0.8});
+      else if (d < 40) this.beams.push({x: t.x, y: t.y, z: t.z, wide: 0.6, tall: t.indoors ? 2.4 : 2.6, color: t.kind === 'health' ? [0.9, 0.14, 0.1] : t.kind === 'cash' ? [0.25, 0.85, 0.3] : t.kind === 'good' ? [0.95, 0.62, 0.2] : [0.25, 0.5, 0.95], strength: 0.8});
       if (d < 60) drawThing(s, props, t, game.real);
       if (goal && d < 25) near.push({d, x: t.x, y: t.y, z: 1.2, reach: 7, color: gold.map(v => v * 4)});
     }

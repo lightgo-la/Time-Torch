@@ -7,12 +7,13 @@ import {Traffic} from './traffic.mjs';
 import {Heist} from './heist.mjs';
 import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
+import {Bag, KIT} from './bag.mjs';
 import {Clothes} from './clothes.mjs';
 import {Folk, VEST, VEST_HEALTH, burnScale, checkedUpgrades, forVault, stepOf, upgraded} from './folk.mjs';
 import {Errands} from './errands.mjs';
 import {Indoors} from './indoors.mjs';
 import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
-import {FOLK, ROYALE, VOICES} from './data.mjs';
+import {BAG, FOLK, ROYALE, VOICES, WARDROBE} from './data.mjs';
 import {weaponIcon} from './street.mjs';
 import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt, onGrass} from './city.mjs';
 
@@ -44,8 +45,10 @@ class Machine {
   }
 }
 
+const BACKPACK = 'wear' + WARDROBE.flatMap(s => s.choices).find(c => c.need[0] === 4 && c.need[1] === BAG.backpack).shape;
+
 export class Game {
-  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0, found = [], money = FOLK.start, lessons, upgrades = 0} = {}) {
+  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0, found = [], money = FOLK.start, lessons, upgrades = 0, bag = 0} = {}) {
     const [x, y] = place === 'city' ? START : [-14, 0];
     Object.assign(this, {level, vault, explorer, zombies: zombies && !explorer && !rivals, rivals: explorer ? 0 : rivals, royale: null, lesson, seed: seed >>> 0 || 1});
     this.time = 0;      // of the world: slow in torch light
@@ -62,6 +65,7 @@ export class Game {
       weapon: 0, owned: [true, true, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
       arm: 3.8, side: 0.55, zoom: 1, room: 1};
     this.clothes = new Clothes(this, found);
+    this.bag = new Bag(this, bag);
     this.indoors = new Indoors(this);
     this.open();
     // The machines of a robbery in the city stand outside the maze and have no cell.
@@ -94,6 +98,8 @@ export class Game {
   upgrade(which) { this.upgrades = upgraded(this.upgrades, which); this.equip(); this.tell('upgrades', {upgrades: this.upgrades}); }
   /** Yes or no to the question on the screen. */
   answer(yes) { if (this.heist.offered) this.heist.answer(yes); else this.errands.answer(yes); }
+  /** The backpack is worn: there is more room in the bag. */
+  get backpack() { return !!this.outfit && this.outfit.worn.some(w => w.mesh === BACKPACK); }
   /** Nobody else is in the city: no traffic, no people, no police. */
   get empty() { return this.zombies || this.rivals > 0; }
   tell(type, more) { this.events.push({type, ...more}); }
@@ -780,11 +786,15 @@ export class Game {
   collect() {
     const p = this.player, maze = this.maze;
     for (const t of this.things) {
-      if (t.gone || Math.hypot(t.x - p.x, t.y - p.y) > 1.15 || Math.abs((t.z || 0) - p.z) > 1.7) continue;
+      if (t.held) t.held = Math.hypot(t.x - p.x, t.y - p.y) < 2.2; // the player has just put it there
+      if (t.gone || t.held || Math.hypot(t.x - p.x, t.y - p.y) > 1.15 || Math.abs((t.z || 0) - p.z) > 1.7) continue;
       if (t.kind === 'health') {
-        if (p.health >= p.maxHealth) { this.learn.note('taken'); continue; } // walked over it, that is enough to learn it
-        p.health = Math.min(p.maxHealth, p.health + t.amount);
-        this.say(`+${t.amount} HEALTH`, 1.2, 'good');
+        this.learn.note('taken'); // walked over it, that is enough to learn it
+        if (this.bag.take(KIT, {gives: t.amount}) === 'leave') continue;
+        this.tell('pickup');
+      } else if (t.kind === 'good') {
+        this.learn.note('taken');
+        if (this.bag.take(t.good) === 'leave') continue;
         this.tell('pickup');
       } else if (t.kind === 'ammo') {
         this.takeRounds(t.weapon, t.amount);

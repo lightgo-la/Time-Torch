@@ -126,7 +126,7 @@ namespace TTFolk
 		case TTHouse::Kind::Store:
 			if (bArmed)
 			{
-				All.push_back({Ware::Kit, 0, 30, 60, "FIRST-AID KIT", "+60 health."});
+				All.push_back({Ware::Kit, 0, 25, 50, "FIRST-AID KIT", "+50 health."});
 				All.push_back({Ware::Rounds, 1, 45, 60, "SMG ROUNDS", "60 rounds. The first box comes with the weapon."});
 				All.push_back({Ware::Rounds, 2, 45, 16, "SHOTGUN SHELLS", "16 shells. The first box comes with the weapon."});
 				All.push_back({Ware::Rounds, 3, 60, 50, "RIFLE ROUNDS", "50 rounds. The first box comes with the weapon."});
@@ -152,6 +152,20 @@ namespace TTFolk
 		}
 		All.push_back(Oil);
 		return All;
+	}
+	/** What can be carried away in the bag instead of being used at the counter; -1 = nothing of the kind. */
+	constexpr int GoodOf(Ware W)
+	{
+		switch (W)
+		{
+		case Ware::Kit: return static_cast<int>(TTBag::Good::Kit);
+		case Ware::Meal: return static_cast<int>(TTBag::Good::Meal);
+		case Ware::Pills: return static_cast<int>(TTBag::Good::Pills);
+		case Ware::Coffee: return static_cast<int>(TTBag::Good::Coffee);
+		case Ware::Vitamins: return static_cast<int>(TTBag::Good::Vitamins);
+		case Ware::Torch: return static_cast<int>(TTBag::Good::Oil);
+		default: return -1;
+		}
 	}
 	/** Why somebody would pay for nothing; empty = it is of use. Health and Torch: shares from 0 to 1. */
 	inline const char* Useless(Ware What, double Health, double Torch, int Wanted)

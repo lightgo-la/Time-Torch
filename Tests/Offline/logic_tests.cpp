@@ -937,7 +937,7 @@ static void TestTutorialParts()
 		CHECK(Ids.insert(T.Spoken.Id).second && std::string(T.Spoken.Speaker) == "WICK" && std::string(T.Spoken.Text).size() > 10, "Wick says something else to every step");
 	}
 	Deeds All;
-	All.Aimed = All.Torch = 1.0; All.Ran = 21.0; All.Taken = All.Talked = All.Shopped = All.Dressed = All.Photos = All.Reloads = All.Changes = All.Beaten = All.Level = 1; All.Fired = Shots;
+	All.Aimed = All.Torch = 1.0; All.Ran = 21.0; All.Taken = All.Talked = All.Shopped = All.Packed = All.Dressed = All.Photos = All.Reloads = All.Changes = All.Beaten = All.Level = 1; All.Fired = Shots;
 	All.bInside = All.bArmed = All.bInRing = true;
 	for (int K = 0; K < Steps; ++K) CHECK(IsDone((Part)K, All), "every step can be done");
 	Deeds Two; Two.Fired = Shots - 1;
@@ -1139,6 +1139,61 @@ static void TestFolk()
 		for (int L = 0; L < Lines; ++L) CHECK((*C.Man[L] && (*C.Woman[L] || C.Look.Who == 2)), "everybody has something to say");
 	}
 	CHECK((ForVault(39, 4) > ForVault(0, 0) && ForVault(0, 0) > ForMachine), "harder vaults pay more");
+}
+
+static void TestBag()
+{
+	using namespace TTBag;
+	int Bag = 0;
+	for (int K = 0; K < Goods; ++K)
+	{
+		const Good G = static_cast<Good>(K);
+		CHECK((*SpecOf(G).Name && *SpecOf(G).About && *SpecOf(G).Shape), "every good has a name, a use and a shape");
+		for (int N = 0; N < Most; ++N) { CHECK((Fits(Bag, G, Most) && CountOf(Bag, G) == N), "there is room"); Bag = With(Bag, G); }
+		CHECK((!Fits(Bag, G, Most) && Fits(Bag, G, MostWithBackpack) && CountOf(Bag, G) == Most), "no more than three, five with the backpack");
+		CHECK((!IsOffered(G, true, false) || !Heals(G)), "nothing of a fight in explorer mode");
+		CHECK((IsOffered(G, false, false) && (IsOffered(G, false, true) == (G == Good::Kit))), "a match has only kits");
+	}
+	CHECK((Checked(Bag) == Bag && Checked(-1) == 0 && Checked(0x6) == 0 && Checked(0x555555) == 0x555555 && Checked(0x1000000) == 0), "a damaged number is an empty bag");
+	for (int K = 0; K < Goods; ++K) for (int N = 0; N < Most + 2; ++N) Bag = Without(Bag, static_cast<Good>(K));
+	CHECK(Bag == 0, "an empty bag stays empty");
+	CHECK((RoomFor(true, true) == Most && RoomFor(true, false) == MostWithBackpack), "a match gives everybody the same room");
+	const TTWardrobe::Place Where = TTWardrobe::PlaceOf(Backpack);
+	CHECK((Where.Slot == TTWardrobe::Back && std::string(TTWardrobe::Choices(Where.Slot)[Where.Choice].Name) == "BACKPACK"), "the backpack is the backpack");
+
+	CHECK((WhatWith(Good::Kit, 60.0, 50.0, 1.0, true, false) == Take::Use && WhatWith(Good::Kit, 10.0, 50.0, 1.0, true, false) == Take::Keep), "who is hurt uses a kit, for a scratch it is kept");
+	CHECK((WhatWith(Good::Kit, 10.0, 50.0, 1.0, false, false) == Take::Use && WhatWith(Good::Kit, 0.0, 50.0, 1.0, false, false) == Take::Leave), "a full bag");
+	CHECK((WhatWith(Good::Coffee, 0.0, 0.0, 1.0, false, false) == Take::Leave && WhatWith(Good::Coffee, 0.0, 0.0, 1.0, false, true) == Take::Use), "nobody drinks what lies on the ground without need");
+	CHECK((WhatWith(Good::Oil, 0.0, 0.0, 0.3, true, true) == Take::Use && WhatWith(Good::Oil, 0.0, 0.0, 0.9, true, true) == Take::Keep && WhatWith(Good::Oil, 0.0, 0.0, 1.0, false, true) == Take::Leave), "oil");
+	const int Kit = With(0, Good::Kit), Both = With(Kit, Good::Meal);
+	CHECK((ToHeal(Both, 0.0) == -1 && ToHeal(0, 50.0) == -1 && ToHeal(Both, 30.0) == static_cast<int>(Good::Meal) && ToHeal(Both, 60.0) == static_cast<int>(Good::Kit) && ToHeal(Kit, 5.0) == static_cast<int>(Good::Kit)), "the smaller thing when it is enough");
+
+	// The counters say the same as the bag.
+	int InBag = 0;
+	for (int K = 0; K < TTHouse::Kinds; ++K)
+		for (const TTFolk::Offer& O : TTFolk::OffersOf(static_cast<TTHouse::Kind>(K), 3, true, 0, 0u))
+			if (const int G = TTFolk::GoodOf(O.What); G >= 0)
+			{
+				const Spec& S = SpecOf(static_cast<Good>(G));
+				InBag |= 1 << G;
+				CHECK((std::string(S.Name) == O.Name && std::string(S.About) == O.About && S.Amount == O.Amount), "a ware is the same in the shop and in the bag");
+			}
+	CHECK(InBag == (1 << Goods) - 1, "every good is sold somewhere");
+	// All of them lie around in the houses as well.
+	int Lying[2] = {};
+	for (int I = 0; I < 40; ++I)
+		for (int J = 0; J < 40; ++J)
+		{
+			TTHouse::House H;
+			H.Pick = TTLogic::Hash(I, J, 77);
+			H.Floors = 2;
+			H.SizeX = H.SizeY = 1700;
+			H.bHospital = J % 7 == 0; // medicine lies only there
+			H.SignX = H.SignY = 1;
+			for (const bool bArmed : {false, true})
+				if (const TTHouse::Loot L = TTHouse::LootAt(H, J % 5, I, bArmed, false, 10); L.What == TTHouse::Find::Good) Lying[bArmed] |= 1 << static_cast<int>(L.Which);
+		}
+	CHECK((Lying[1] == (1 << Goods) - 1 - (1 << static_cast<int>(Good::Kit)) && Lying[0] == (7 << Healing)), ("goods in the houses " + std::to_string(Lying[1]) + " " + std::to_string(Lying[0])).c_str());
 }
 
 static void TestErrands()
@@ -1448,8 +1503,8 @@ static void TestHouses()
 			{
 				++Places1;
 				Full1 += LootAt(H, S, Round, true, false, TTStory::NormalLevel).What != Find::Nothing;
-				CHECK((LootAt(H, S, Round, false, false, 0).What == Find::Nothing || LootAt(H, S, Round, false, false, 0).What == Find::Clothes || LootAt(H, S, Round, false, false, 0).What == Find::Cash), "explorer mode: only clothes and money");
-				CHECK((LootAt(H, S, Round, true, true, 0).What != Find::Cash), "no money in a battle royale");
+				CHECK((LootAt(H, S, Round, false, false, 0).What == Find::Nothing || LootAt(H, S, Round, false, false, 0).What == Find::Clothes || LootAt(H, S, Round, false, false, 0).What == Find::Cash || (LootAt(H, S, Round, false, false, 0).What == Find::Good && TTBag::IsOffered(LootAt(H, S, Round, false, false, 0).Which, true, false))), "explorer mode: only clothes, money and what is good for the way");
+				CHECK((LootAt(H, S, Round, true, true, 0).What != Find::Cash && LootAt(H, S, Round, true, true, 0).What != Find::Good), "no money and no wares in a battle royale");
 			}
 
 		// Somebody walks from the street to a thing and back out to the other side, by the rules for everybody.
@@ -1860,6 +1915,7 @@ int main(int argc, char** argv)
 		{"TestStreet", TestStreet},
 		{"TestHouses", TestHouses},
 		{"TestFolk", TestFolk},
+		{"TestBag", TestBag},
 		{"TestErrands", TestErrands},
 		{"TestShare", TestShare},
 		{"TestPhoto", TestPhoto},

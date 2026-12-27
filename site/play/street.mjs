@@ -10,6 +10,7 @@ export const posterCell = k => part(k % 4 * 512, (k >> 2) * 683, 512, 682);
 
 // Icons: 8 x 3 fields for the things by their number, below them 4 wide ones for the weapons. For the class "icon" of play.css.
 export const thingIcon = id => `--x:${id % 8};--y:${id >> 3}`;
+export const goodIcon = good => `--x:${good};--y:4`;
 export const weaponIcon = k => `--x:${k * 2};--y:3`;
 
 // house: the number of a house, side 0: the front along y, 1: the one along x, bay: the shop window.

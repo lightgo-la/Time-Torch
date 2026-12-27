@@ -1,5 +1,6 @@
 // The houses from the ground floor to the top: doors, stairs, furniture, things to find and the way in, up, down and out.
 // A port of Source/TimeTorch/TTHouseLogic.h, in cm like there; city.mjs and game.mjs turn the numbers into metres.
+import {COFFEE, MEAL, OIL, PILLS, VITAMINS} from './bag.mjs';
 import {Rng} from './rules.mjs';
 import {shopIndex} from './street.mjs';
 
@@ -213,14 +214,17 @@ export function spotsOf(whole, inside, level = 0) {
 export function lootAt(h, spot, round, armed, royale, level) {
   const r = new Rng((Math.imul(h.pick, 2654435761) + spot * 977 + round * 7919 + 31) >>> 0);
   for (let i = 0; i < 4; ++i) r.next();
-  const dice = r.range(100), which = r.range(100), kind = kindOf(h);
+  const dice = r.range(100), which = r.range(100), other = r.range(100), kind = kindOf(h), good = k => ({what: 'good', gun: 0, amount: 1, good: k});
   const cash = () => ({what: 'cash', gun: 0, amount: 5 + 5 * (which % 4)});
   const last = h.floors > 2 && levelOfSpot(spot) === h.floors - 1;
+  if (!armed && dice >= 34 && dice < 48) return good(kind === HOSPITAL ? VITAMINS : kind === CAFE || which < 50 ? COFFEE : OIL);
   if (!armed) return dice < 34 ? {what: 'clothes', gun: 0, amount: 1} : dice >= 66 || last ? cash() : null;
   if (!royale && dice >= 78) return cash(); // nobody sells anything in a battle royale
   const full = royale ? 100 : 78, all = Math.max(0, Math.min(70, (royale ? 8 : 30) + level)), empty = last ? 0 : spot >= SPOTS ? all >> 1 : all;
   if (dice < empty) return null;
   const share = Math.floor((dice - empty) * 100 / (full - empty)), med = kind === HOSPITAL ? 80 : kind === CAFE ? 45 : kind === STATION ? 15 : 28, wear = kind === SHOP ? 14 : kind === LOBBY ? 12 : 5;
+  // Some of the kits are something else: food in a cafe, medicine in a hospital, oil among the tools of a store.
+  if (share < med && !royale && other < (kind === CAFE ? 65 : 35)) return good(kind === HOSPITAL ? which < 60 ? PILLS : VITAMINS : kind === STORE ? OIL : which < 55 ? MEAL : COFFEE);
   if (share < med) return {what: 'health', gun: 0, amount: kind === HOSPITAL ? 60 : 40};
   if (share < med + wear) return {what: 'clothes', gun: 0, amount: 1};
   if (which < 50) return {what: 'ammo', gun: 1, amount: 30};

@@ -22,14 +22,16 @@ h2{font-size:1em;font-weight:700}
 #floor{font-weight:700;color:var(--pale);font-size:calc(18*var(--u));letter-spacing:.04em;white-space:nowrap;margin:0 0 calc(4*var(--u))}
 #purse{font-weight:700;color:var(--good);font-size:calc(22*var(--u));white-space:nowrap;margin:0 0 calc(4*var(--u))}
 #purse small{font-size:calc(16*var(--u));font-weight:400;color:var(--pale);margin-left:.7em}
+#kits{position:absolute;left:calc(100% + 8*var(--u));bottom:0;display:flex;align-items:center;gap:calc(4*var(--u));font-size:calc(17*var(--u));color:var(--pale);white-space:nowrap}#kits[hidden]{display:none}
+#kits .icon{position:static;--q:calc(28*var(--u));background:url(pic/icons.png) calc(-1*var(--x)*var(--q)) calc(-1*var(--y)*var(--q))/calc(8*var(--q)) calc(8*var(--q)) no-repeat}.touch #kits{left:auto;right:calc(100% + 8*var(--u))}
 #torch b{position:absolute;left:calc(100% + 8*var(--u));top:50%;transform:translateY(-50%);font-size:calc(17*var(--u));color:var(--gold);white-space:nowrap}
 
 #gun{position:absolute;right:calc(36*var(--u));bottom:calc(28*var(--u));text-align:right}
 #slots{display:flex;gap:calc(10*var(--u));justify-content:flex-end;margin-bottom:calc(6*var(--u))}
 /* A field of pic/icons.png: --q is its height, --x and --y its place. */
-.icon{--q:calc(40*var(--u));width:var(--q);height:var(--q);background:url(pic/icons.png) calc(-1*var(--x)*var(--q)) calc(-1*var(--y)*var(--q))/calc(8*var(--q)) calc(4*var(--q)) no-repeat}
+.icon{--q:calc(40*var(--u));width:var(--q);height:var(--q);background:url(pic/icons.png) calc(-1*var(--x)*var(--q)) calc(-1*var(--y)*var(--q))/calc(8*var(--q)) calc(8*var(--q)) no-repeat}
 /* The weapons are white: multiplied with a colour, and cut out along their own outline. */
-#slots .icon{--q:calc(32*var(--u));position:relative;width:calc(2*var(--q));background-color:#000;background-blend-mode:multiply;opacity:.6;-webkit-mask:url(pic/icons.png) calc(-1*var(--x)*var(--q)) calc(-1*var(--y)*var(--q))/calc(8*var(--q)) calc(4*var(--q)) no-repeat;mask:url(pic/icons.png) calc(-1*var(--x)*var(--q)) calc(-1*var(--y)*var(--q))/calc(8*var(--q)) calc(4*var(--q)) no-repeat}
+#slots .icon{--q:calc(32*var(--u));position:relative;width:calc(2*var(--q));background-color:#000;background-blend-mode:multiply;opacity:.6;-webkit-mask:url(pic/icons.png) calc(-1*var(--x)*var(--q)) calc(-1*var(--y)*var(--q))/calc(8*var(--q)) calc(8*var(--q)) no-repeat;mask:url(pic/icons.png) calc(-1*var(--x)*var(--q)) calc(-1*var(--y)*var(--q))/calc(8*var(--q)) calc(8*var(--q)) no-repeat}
 #slots .has{background-color:#c3c4cc;opacity:.85}#slots .on{background-color:var(--gold);opacity:1}
 #slots{filter:drop-shadow(0 0 1px #000) drop-shadow(0 1px 2px #000a)}
 #gunName{color:var(--gold);font-size:calc(20*var(--u));font-weight:700}
@@ -74,7 +76,7 @@ h2{font-size:1em;font-weight:700}
 .touch #heist{left:10px;top:92px}
 
 #message{position:absolute;left:0;right:0;top:25%;text-align:center;font-size:calc(40*var(--u));line-height:1.15;font-weight:700;opacity:0;transition:opacity .25s;color:var(--gold);padding:0 1em;text-shadow:0 0 3px #000,0 0 12px #000,0 2px 4px #000}
-#message.found::before{--q:calc(84*var(--u));content:"";display:block;width:var(--q);height:var(--q);margin:0 auto calc(6*var(--u));background:url(pic/icons.png) calc(-1*var(--x)*var(--q)) calc(-1*var(--y)*var(--q))/calc(8*var(--q)) calc(4*var(--q)) no-repeat;filter:drop-shadow(0 0 6px #000c)}
+#message.found::before{--q:calc(84*var(--u));content:"";display:block;width:var(--q);height:var(--q);margin:0 auto calc(6*var(--u));background:url(pic/icons.png) calc(-1*var(--x)*var(--q)) calc(-1*var(--y)*var(--q))/calc(8*var(--q)) calc(8*var(--q)) no-repeat;filter:drop-shadow(0 0 6px #000c)}
 #message.wide::before{width:calc(2*var(--q))}
 #message.pale{color:var(--pale)}#message.bad{color:var(--bad)}#message.good{color:var(--good)}#message.police{color:var(--police)}#message.clothes{color:#e6bcff}
 #lesson{left:50%;top:13.5%;transform:translateX(-50%);padding:calc(10*var(--u)) calc(26*var(--u)) calc(12*var(--u));text-align:center;opacity:0;transition:opacity .3s;min-width:calc(420*var(--u));max-width:92vw}
@@ -107,6 +109,7 @@ h2{font-size:1em;font-weight:700}
 #tTorch{right:calc(24px + clamp(58px,16vh,92px));bottom:62px}
 #tCar{right:calc(34px + 2*clamp(58px,16vh,92px));bottom:48px}
 #tGun{right:18px;bottom:calc(92px + clamp(58px,16vh,92px));transform:scale(.8)}
+#tHeal{right:calc(24px + clamp(58px,16vh,92px));bottom:calc(80px + clamp(58px,16vh,92px));transform:scale(.8)}
 #touch #tMenu{width:40px;left:50%;top:8px;margin-left:-20px;border-radius:6px}
 #stick{position:absolute;width:120px;height:120px;margin:-60px;border-radius:50%;border:2px solid #ffffff55;opacity:0}
 #stick i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;background:#ffffff70}
@@ -123,7 +126,7 @@ h2{font-size:1em;font-weight:700}
 /* Phones with a notch, round corners or a bar at the bottom. */
 .touch #job,.touch #wanted,.touch #heist{margin-left:env(safe-area-inset-left,0px);margin-top:env(safe-area-inset-top,0px)}
 .touch #self{margin-right:env(safe-area-inset-right,0px);margin-top:env(safe-area-inset-top,0px)}
-.touch #gun,.touch #car,#tFire,#tTorch,#tCar,#tGun{margin-right:env(safe-area-inset-right,0px);margin-bottom:env(safe-area-inset-bottom,0px)}
+.touch #gun,.touch #car,#tFire,#tTorch,#tCar,#tGun,#tHeal{margin-right:env(safe-area-inset-right,0px);margin-bottom:env(safe-area-inset-bottom,0px)}
 .touch #radio{margin-bottom:env(safe-area-inset-bottom,0px)}
 
 #menu{position:fixed;inset:0;display:flex;overflow:auto;touch-action:pan-y pinch-zoom;background:#0000001f}
@@ -162,6 +165,18 @@ button,input,select{font:inherit;color:inherit}
 .tile.worn{background:#ffa8394d;color:var(--gold);box-shadow:inset 0 calc(-4*var(--u)) var(--gold)}
 .tile.missing{background:#ffffff08;color:var(--dim)}.tile.missing i{background-color:#0000;opacity:.5}
 .touch .item.tile{min-height:44px}
+/* The bag: larger fields with how much there is, and below them the weapons. */
+.bag .things{grid-template-columns:repeat(12,minmax(0,1fr));gap:calc(8*var(--u))}
+.bag .things b{grid-column:1/-1;margin-top:calc(6*var(--u))}
+.bag .item.tile{grid-column:span 4;position:relative;flex-direction:column;justify-content:center;text-align:center;gap:calc(2*var(--u));min-height:max(calc(132*var(--u)),76px)}
+.bag .item.tile.gun{grid-column:span 3;min-height:max(calc(92*var(--u)),60px)}
+.bag .tile i{--q:max(calc(78*var(--u)),40px)}
+.bag .tile.gun i{--q:max(calc(44*var(--u)),24px);width:calc(2*var(--q))}
+.bag .tile small{position:absolute;right:calc(8*var(--u));top:calc(5*var(--u));font-size:max(calc(17*var(--u)),11px);font-weight:700;color:var(--gold)}
+.bag .tile.gun small{position:static;color:var(--pale);font-weight:400}
+.bag .tile.missing small{color:var(--dim)}
+.tabs{display:flex;gap:calc(26*var(--u));margin:0 0 calc(8*var(--u));font-weight:700;color:var(--dim)}.tabs span{padding-bottom:calc(3*var(--u))}.tabs .on{color:var(--gold);box-shadow:0 calc(3*var(--u)) var(--gold)}
+.gauges{display:flex;flex-wrap:wrap;gap:0 calc(26*var(--u));color:var(--pale);font-size:calc(19*var(--u)*var(--text,1))}.gauges s{display:inline-block;text-decoration:none;vertical-align:middle;width:calc(110*var(--u));height:calc(8*var(--u));margin-left:.5em;background:linear-gradient(to right,var(--c) calc(100%*var(--v)),#000a 0)}
 .item.tile:focus{border-color:var(--pale)}
 @media(orientation:portrait) and (max-width:700px){.things{grid-template-columns:repeat(4,minmax(0,1fr))}.things b{grid-column:1/-1;font-size:11px}.item.tile{flex-direction:column;justify-content:center;text-align:center;gap:3px;padding:4px 2px;font-size:10px}.tile i{--q:28px}}
 a{color:var(--gold)}

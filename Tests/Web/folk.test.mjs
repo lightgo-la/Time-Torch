@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as C from '../../site/play/city.mjs';
 import * as F from '../../site/play/folk.mjs';
+import {COFFEE, PILLS} from '../../site/play/bag.mjs';
 import {Game} from '../../site/play/game.mjs';
 import {FOLK, ITEMS, LEVELS, WEAPONS} from '../../site/play/data.mjs';
 import {KINDS as KIND_NAMES, keeperAt} from '../../site/play/houses.mjs';
@@ -97,8 +98,9 @@ test('what is bought does what it says, and costs what it says', () => {
   const buy = (s, what) => { const o = s.offer(what), money = s.g.folk.money, r = s.g.folk.buy(s.keeper, o); assert.equal(s.g.folk.money, money - (r.ok ? o.price : 0)); return r.ok; };
   assert.ok(buy(cafe, 'coffee'));
   assert.equal(cafe.g.folk.money, had - 15);
-  assert.ok(cafe.p.quickUntil > cafe.g.real + 80);
-  assert.ok(!buy(cafe, 'meal'), 'not hurt');
+  assert.ok(cafe.g.bag.count(COFFEE) === 1 && cafe.g.bag.use(COFFEE) && cafe.p.quickUntil > cafe.g.real + 80, 'it waits in the bag');
+  cafe.g.bag.all = 0x30;
+  assert.ok(!buy(cafe, 'meal'), 'not hurt, and three in the bag');
   cafe.p.health = 20;
   assert.ok(buy(cafe, 'meal'));
   assert.ok(cafe.p.health >= 60);
@@ -119,7 +121,7 @@ test('what is bought does what it says, and costs what it says', () => {
   hospital.p.health = 10;
   assert.ok(buy(hospital, 'treatment'));
   assert.equal(hospital.p.health, hospital.p.maxHealth);
-  assert.ok(buy(hospital, 'pills'));
+  assert.ok(buy(hospital, 'pills') && hospital.g.bag.use(PILLS));
   const health = hospital.p.health;
   hospital.g.hurtPlayer(20, {x: hospital.p.x + 5, y: hospital.p.y});
   assert.ok(Math.abs(health - hospital.p.health - 10) < 0.01, 'half of the damage');

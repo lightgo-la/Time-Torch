@@ -1,9 +1,9 @@
-"""Icons of the clothing items (96 x 96) and of the weapons (192 x 96, white with holes, so that the game can colour them)."""
+"""Icons of the clothing items and of what is in the bag (96 x 96) and of the weapons (192 x 96, white with holes, so that the game can colour them)."""
 import math
 import os
 import re
 
-from .pen import circle, fade, group, line, oval, path, picture, rect, tones
+from .pen import circle, fade, flame, group, line, oval, path, picture, rect, tones
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEAPONS = ('Pistol', 'SMG', 'Shotgun', 'Rifle')
@@ -200,10 +200,59 @@ GUNS = {'Pistol': pistol, 'SMG': smg, 'Shotgun': shotgun, 'Rifle': rifle}
 def weapon(name):
     return picture(group(GUNS[name](), transform='translate(6 3) scale(.9375)'), 256, 128, (192, 96))
 
+# ---- what is carried in the bag, in the order of TTBagLogic.h ------------------------------------------------------------------
+
+def first_aid():
+    red, dark = '#d0202a', '#8f1119'
+    return (line('M35,27 C35,14 61,14 61,27', '#2a2d37', 6) + rect(8, 27, 80, 57, '#b9b5a8', 9) + rect(8, 25, 80, 56, '#f1eee4', 9) + rect(12, 29, 72, 10, '#ffffff', 5) + line('M8,45 H88', '#cfcabb', 2)
+            + rect(20, 40, 10, 9, '#8d93a3', 2) + rect(66, 40, 10, 9, '#8d93a3', 2) + rect(39.5, 41, 17, 37, dark, 2.5) + rect(29.5, 51, 37, 17, dark, 2.5) + rect(39.5, 39.5, 17, 37, red, 2.5) + rect(29.5, 49.5, 37, 17, red, 2.5) + rect(42.5, 42, 4, 32, '#ec5a5f', 2))
+
+
+def sandwich():
+    lettuce = 'M9,53 C13,47 17,57 22,51 C27,45 31,57 36,51 C41,45 45,57 50,51 C55,45 59,57 64,51 C69,45 73,57 78,51 C82,47 85,52 87,53 L85,61 H11 Z'
+    return (path('M10,66 H86 C89,66 90,70 89,74 C88,80 84,83 78,83 H18 C12,83 8,80 7,74 C6,70 7,66 10,66 Z', '#b97a36') + path('M10,66 H86 C88,66 89,67.500 89.4,69 H6.6 C7,67.500 8,66 10,66 Z', '#f0cf96')
+            + rect(9, 58, 78, 9, '#c4524a', 4) + rect(12, 58.5, 70, 3, '#e07c70', 1.5) + path('M12,56 H84 L78,64 L68,58 L57,65 L46,58 L34,64 L24,58 Z', '#f4b52e') + path(lettuce, '#4f9a3a') + path(lettuce, '#7cc25a', transform='translate(0 -2.5) scale(1 .97)')
+            + path('M7,46 C7,26 25,15 48,15 C71,15 89,26 89,46 C89,49 86,50 83,50 H13 C10,50 7,49 7,46 Z', '#c98a40') + path('M13,42 C14,29 29,20 48,19 C36,24 27,32 25,46 H16 C14,46 13,45 13,42 Z', '#e9b566')
+            + ''.join(oval(x, y, 2.6, 1.6, '#f7e6bd', transform=f'rotate({a} {x} {y})') for x, y, a in ((38, 27, -20), (52, 23, 10), (66, 29, 25), (57, 34, -10), (72, 38, 30), (43, 37, 15), (32, 37, -30))))
+
+
+def tablets():
+    return (rect(24, 6, 40, 17, '#c9ccd4', 4) + rect(24, 6, 40, 6, '#f2f3f6', 3) + line('M31,14 V21 M38,14 V21 M45,14 V21 M52,14 V21 M59,14 V21', '#8d93a3', 2) + path('M27,23 H61 V27 C67,29 70,33 70,38 V80 C70,85 67,88 62,88 H26 C21,88 18,85 18,80 V38 C18,33 21,29 27,27 Z', '#d9661c')
+            + path('M23,38 C23,34 25,31 29,30 V84 C25,84 23,82 23,79 Z', '#ff9a4d') + rect(18, 44, 52, 28, '#f6f3ea') + rect(18, 44, 52, 6, '#2a5aa8') + line('M26,58 H52 M26,65 H44', '#a9a597', 3)
+            + group(rect(55, 70, 34, 16, '#f6f3ea', 8) + path('M72,70 H81 A8,8 0 0 1 81,86 H72 Z', '#d0202a') + rect(60, 72.5, 23, 3.6, '#ffffff', 1.8, opacity=.7), transform='rotate(-24 72 78)'))
+
+
+def cup():
+    steam = line('M39,17 C34,12 44,8 39,2 M52,17 C47,12 57,8 52,2', '#dfe3ea', 3.6, opacity=.8)
+    return (steam + path('M22,30 H74 L68,84 C67.5,88 65,90 61,90 H35 C31,90 28.5,88 28,84 Z', '#f1eee4') + path('M26,30 H36 L39,90 H35 C31,90 28.5,88 28,84 Z', '#ffffff') + path('M24.500,46 H71.500 L68.600,72 H27.400 Z', '#8a5a2e') + path('M24.500,46 H35 L36.500,72 H27.400 Z', '#a9743f')
+            + path('M48,51 C56,51 57,59 48,67 C39,59 40,51 48,51 Z', '#f1e3c8') + line('M49.500,52 C45,57 51,60 47,65', '#8a5a2e', 2) + path('M24,20 H72 L75,30 H21 Z', '#2f8f6b') + rect(18, 28, 60, 7, '#1f6b4f', 3.5) + rect(27, 21.5, 22, 3.6, '#6cc7a3', 1.8) + rect(56, 17, 9, 4, '#1f6b4f', 1.5))
+
+
+def vitamins():
+    return (path('M50,28 C50,16 60,9 72,9 C72,21 64,28 50,28 Z', '#4f9a3a') + path('M50,28 C54,20 61,14 72,9', stroke='#a6dc86', stroke_width=2.4) + line('M48,32 C48,26 46,22 42,18', '#6b4a22', 4.4)
+            + circle(46, 58, 31, '#d9720f') + circle(46, 56.5, 30, '#f59a23') + path('M20,55 C21,40 31,31 44,29 C34,36 29,46 29,60 C29,68 31,74 34,79 C25,74 20,66 20,55 Z', '#ffc56a')
+            + ''.join(circle(x, y, 1.3, '#c8650a') for x, y in ((46, 42), (58, 46), (66, 58), (53, 60), (42, 66), (60, 72), (48, 79)))
+            + circle(71, 72, 18, '#1f6b4f') + circle(71, 71, 17, '#38b27c') + rect(68, 60, 6, 22, '#ffffff', 2) + rect(60, 68, 22, 6, '#ffffff', 2))
+
+
+def oil_can():
+    d, glow = fade((0, '#ffd27a'), (1, '#e07a12'))
+    return (f'<defs>{d}</defs>' + line('M66,42 C80,40 82,28 88,14', '#8a5a14', 9) + line('M66,42 C80,40 82,28 88,14', '#e2b45a', 5) + line('M22,40 C6,42 6,74 22,76', '#8a5a14', 7) + line('M22,40 C8,43 8,72 22,75', '#e2b45a', 3)
+            + rect(35, 12, 18, 9, '#8a5a14', 3) + rect(38, 19, 12, 9, '#c08a2a') + path('M26,34 C30,28 36,26 44,26 C52,26 58,28 62,34 L70,40 V82 C70,87 67,89 62,89 H26 C21,89 18,87 18,82 V40 Z', '#c08a2a') + path('M23,42 C27,34 32,30 38,29 V86 H27 C24,86 23,84 23,82 Z', '#f0cb78')
+            + rect(18, 78, 52, 5, '#8a5a14') + circle(46, 58, 16, '#4a2e08') + circle(46, 58, 13.5, glow) + flame(46, 68, 20))
+
+
+GOODS = (first_aid, sandwich, tablets, cup, vitamins, oil_can)
+
+
+def good(draw):
+    return picture(group(group(draw(), filter='url(#rim)'), transform='translate(5 5) scale(.896)'), 128, 128, (96, 96), RIM)
+
 
 def sheet():
-    """One picture for all: 8 x 3 fields of 128 for the items by their number, below 4 fields of 256 x 128 for the weapons. (picture, width, height)"""
+    """One picture for all: 8 x 3 fields of 128 for the items by their number, below 4 fields of 256 x 128 for the weapons, then a row for the bag. (picture, width, height)"""
     out = ''.join(group(clothing(*item), transform=f'translate({k % 8 * 128} {k // 8 * 128})') for k, item in enumerate(items()))
     # The masks of the weapons are measured in their own field, so each one needs its own name.
     out += ''.join(group(weapon(name).replace('id="cut"', f'id="cut{k}"').replace('#cut)', f'#cut{k})'), transform=f'translate({k * 256} 384)') for k, name in enumerate(WEAPONS))
-    return picture(out, 1024, 512), 1024, 512
+    out += ''.join(group(good(draw), transform=f'translate({k * 128} 512)') for k, draw in enumerate(GOODS))
+    return picture(out, 1024, 1024), 1024, 1024

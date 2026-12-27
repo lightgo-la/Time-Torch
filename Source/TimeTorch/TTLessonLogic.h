@@ -15,7 +15,7 @@ namespace TTLesson
 
 	enum class Step : uint8_t
 	{
-		GoInside, Climb, Take, Talk, Shop, Dress, Photo,
+		GoInside, Climb, Take, Talk, Shop, Bag, Dress, Photo,
 		Aim, Fire, Reload, Change, Beat,
 		Light, Away, Noise, Rest,
 		Arm, Cover, Ring, Win,
@@ -33,7 +33,7 @@ namespace TTLesson
 	{
 		static const ChapterText T[Chapters] = {
 			{"THE FIRST VAULT", "Walk, drive, light the torch, find the coin and bring it out."},
-			{"THE CITY", "Houses and stairs, things to find, people, shops, clothes and photos."},
+			{"THE CITY", "Houses and stairs, things to find, people, shops, your bag, clothes and photos."},
 			{"WEAPONS", "At the gate of the vault. The machines there wait until you are ready."},
 			{"ZOMBIES", "What calls them, what slows them down, and how to get away."},
 			{"BATTLE ROYALE", "Better weapons, cover, and the ring that closes."}};
@@ -73,6 +73,8 @@ namespace TTLesson
 			 {"Learn4", "WICK", "People like a chat. Say hello to one of them."}},
 			{"GO SHOPPING", "Go to the counter of a shop and press [F]", "Go to the counter of a shop and press [Y]", "Go to the counter of a shop and touch SHOP",
 			 {"Learn5", "WICK", "The money you find is good in every shop. A coffee makes you faster, for a while."}},
+			{"YOUR ITEMS", "Press [I] - what you carry waits in your bag", "Press [View], then [RB] - what you carry waits in your bag", "Open the menu, then ITEMS",
+			 {"Learn21", "WICK", "What you do not need yet goes into your bag. Three of each kind, and more with a backpack."}},
 			{"YOUR CHARACTER", "Press [C] - hats, bags, shoes and more", "Press [View] - hats, bags, shoes and more", "Open the menu, then HATS, BAGS AND MORE",
 			 {"Learn6", "WICK", "Hats, bags, shoes. What you find is yours to wear."}},
 			{"TAKE A PHOTO", "Press [V]", "Click the right stick", "Open the menu, then TAKE A PHOTO",
@@ -123,7 +125,7 @@ namespace TTLesson
 		double Aimed = 0.0;        // seconds
 		double Torch = 0.0;        // seconds
 		double Ran = 0.0;          // metres
-		int Taken = 0, Talked = 0, Shopped = 0, Dressed = 0, Photos = 0;
+		int Taken = 0, Talked = 0, Shopped = 0, Packed = 0, Dressed = 0, Photos = 0;
 		int Fired = 0, Reloads = 0, Changes = 0, Beaten = 0;
 		// How things are right now.
 		bool bInside = false;      // in a house
@@ -141,6 +143,7 @@ namespace TTLesson
 		case Step::Take: return D.Taken > 0;
 		case Step::Talk: return D.Talked > 0;
 		case Step::Shop: return D.Shopped > 0;
+		case Step::Bag: return D.Packed > 0;
 		case Step::Dress: return D.Dressed > 0;
 		case Step::Photo: return D.Photos > 0;
 		case Step::Aim: return D.Aimed > AimSeconds || D.Fired > 0;

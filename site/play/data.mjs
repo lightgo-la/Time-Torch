@@ -136,6 +136,15 @@ export const FOLK = {start: 40, most: 9999, machine: 5, robbery: 150, quick: 1.2
     {voice: "N_Busker", title: "STREET MUSICIAN", pace: 0, look: {who: 2, cut: 1, top: [0.10000000149011612, 0.05000000074505806, 0.029999999329447746], legs: [0.029999999329447746, 0.04500000178813934, 0.09000000357627869], hair: [0.10000000149011612, 0.05000000074505806, 0.019999999552965164], cap: null, worn: [["TopHat", [0.029999999329447746, 0.029999999329447746, 0.03500000014901161]], ["Guitar", [0.41999998688697815, 0.20000000298023224, 0.05999999865889549]]]},
       woman: ["", "", ""], man: ["Any requests? I know four songs.", "Thanks for listening. Stay as long as you like.", "Much obliged! This one is for you."]},
   ]};
+// What the player can carry (TTBagLogic.h): so many of each kind, more with the backpack; the first ones help against harm
+export const BAG = {most: 3, more: 5, backpack: 10, healing: 3, goods: [
+  {name: "FIRST-AID KIT", about: "+50 health.", amount: 50, shape: "MedKit"},
+  {name: "SANDWICH", about: "+40 health.", amount: 40, shape: "Meal"},
+  {name: "PAINKILLERS", about: "Half of the damage for 90 seconds.", amount: 90, shape: "Pills"},
+  {name: "COFFEE", about: "You run a quarter faster for 90 seconds.", amount: 90, shape: "Coffee"},
+  {name: "VITAMINS", about: "You run a quarter faster for three minutes.", amount: 180, shape: "Vitamins"},
+  {name: "TORCH OIL", about: "The Time Torch is full again.", amount: 0, shape: "Oil"},
+]};
 // The player (TTHeroLogic.h): the first name is the one that was recorded
 export const HERO = {longest: 12, names: ["Ember", "Ash", "Robin", "Sol", "Flint", "Nova", "Kai", "Luna"]};
 // The wardrobe (TTWardrobeLogic.h): name, linear colour, what it takes (0 nothing, 1 vaults, 2 rank, 3 place) with two numbers, how much it glows, how to earn it
@@ -162,17 +171,18 @@ export const CUTS = [[0, 1, 0, 0], [0, 0, 0, 0], [0, 0, 1, 0], [1, 0, 0, 0], [0,
 // What Wick says to the steps of the tutorial (TTStory::SpokenFor), and after how many seconds
 export const TEACH = [["WICK", "Take a look around first. The gold marker is where you are going.", "Teach1"], ["WICK", "Now walk a few steps. Easy does it.", "Teach2"], ["WICK", "Faster. That hour will not wait for you.", "Teach3"], ["WICK", "Light the torch for a second. The world slows down, and you hardly do.", "Teach4"], ["WICK", "It is a long way north. Borrow one of the parked cars.", "Teach5"], ["WICK", "Nice and steady. And mind the people.", "Teach6"], ["WICK", "Follow the gold marker to the maze, and leave the car outside.", "Teach7"], ["WICK", "Those machines at the gate do not talk. Raise your weapon and take aim.", "Teach8"], ["WICK", "That is the gate. The clock starts when you walk in.", "Teach9"], ["WICK", "See the beam of light? The coin is right under it.", "Teach10"], ["", "", ""]], TEACH_AFTER = 0.8;
 // The other parts of the tutorial (TTLessonLogic.h): seconds, metres and shots. first: the step a part begins with, keys, pad and touch: how it is done.
-export const LEARN = {aim: 0.5, torch: 0.8, run: 20, least: 1.2, wake: 30, shots: 3, prize: 50, beat: 11,
+export const LEARN = {aim: 0.5, torch: 0.8, run: 20, least: 1.2, wake: 30, shots: 3, prize: 50, beat: 12,
   parts: [{title: "THE FIRST VAULT", about: "Walk, drive, light the torch, find the coin and bring it out.", first: 0, size: 11, modes: [0, 1, 2]},
-    {title: "THE CITY", about: "Houses and stairs, things to find, people, shops, clothes and photos.", first: 0, size: 7, modes: [0, 1]},
-    {title: "WEAPONS", about: "At the gate of the vault. The machines there wait until you are ready.", first: 7, size: 5, modes: [0]},
-    {title: "ZOMBIES", about: "What calls them, what slows them down, and how to get away.", first: 12, size: 4, modes: [2]},
-    {title: "BATTLE ROYALE", about: "Better weapons, cover, and the ring that closes.", first: 16, size: 4, modes: [3]}],
+    {title: "THE CITY", about: "Houses and stairs, things to find, people, shops, your bag, clothes and photos.", first: 0, size: 8, modes: [0, 1]},
+    {title: "WEAPONS", about: "At the gate of the vault. The machines there wait until you are ready.", first: 8, size: 5, modes: [0]},
+    {title: "ZOMBIES", about: "What calls them, what slows them down, and how to get away.", first: 13, size: 4, modes: [2]},
+    {title: "BATTLE ROYALE", about: "Better weapons, cover, and the ring that closes.", first: 17, size: 4, modes: [3]}],
   steps: [{title: "GO INSIDE", keys: "Walk up to a house - the door opens by itself", pad: "Walk up to a house - the door opens by itself", touch: "Walk up to a house - the door opens by itself", say: ["WICK", "Have a look at the city. Every door here is open, and nobody minds.", "Learn1"]},
     {title: "GO UP", keys: "Take the stairs to the next floor", pad: "Take the stairs to the next floor", touch: "Take the stairs to the next floor", say: ["WICK", "The stairs go all the way to the last floor. The higher you climb, the more you find.", "Learn2"]},
     {title: "TAKE SOMETHING", keys: "Walk over a thing that lies on the floor", pad: "Walk over a thing that lies on the floor", touch: "Walk over a thing that lies on the floor", say: ["WICK", "Take what you need. In a few minutes there is something new.", "Learn3"]},
     {title: "TALK TO SOMEBODY", keys: "Go close to somebody and press [F]", pad: "Go close to somebody and press [Y]", touch: "Go close to somebody and touch TALK", say: ["WICK", "People like a chat. Say hello to one of them.", "Learn4"]},
     {title: "GO SHOPPING", keys: "Go to the counter of a shop and press [F]", pad: "Go to the counter of a shop and press [Y]", touch: "Go to the counter of a shop and touch SHOP", say: ["WICK", "The money you find is good in every shop. A coffee makes you faster, for a while.", "Learn5"]},
+    {title: "YOUR ITEMS", keys: "Press [I] - what you carry waits in your bag", pad: "Press [View], then [RB] - what you carry waits in your bag", touch: "Open the menu, then ITEMS", say: ["WICK", "What you do not need yet goes into your bag. Three of each kind, and more with a backpack.", "Learn21"]},
     {title: "YOUR CHARACTER", keys: "Press [C] - hats, bags, shoes and more", pad: "Press [View] - hats, bags, shoes and more", touch: "Open the menu, then HATS, BAGS AND MORE", say: ["WICK", "Hats, bags, shoes. What you find is yours to wear.", "Learn6"]},
     {title: "TAKE A PHOTO", keys: "Press [V]", pad: "Click the right stick", touch: "Open the menu, then TAKE A PHOTO", say: ["WICK", "One picture, to remember the day. Smile, if you like.", "Learn7"]},
     {title: "AIM", keys: "Hold the right mouse button", pad: "Hold [LT]", touch: "FIRE aims by itself", say: ["WICK", "I have put the machines at the gate to sleep for a moment. Take your time, and take aim.", "Learn8"]},

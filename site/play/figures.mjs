@@ -245,6 +245,25 @@ export function drawThing(s, props, t, time) {
     const a = time * 2 * Math.PI / 4;
     s.put('box', g, 0.145, Math.sin(a) * 0.04, 0.32 + Math.cos(a) * 0.04, 0.012, 0.02, 0.09, [0.02, 0.02, 0.02], 0.5);
     s.put('ball', g, 0, 0, 0.5, 0.035, 0.035, 0.035, [0.3, 0.02, 0.02], 0.4, [lit, lit * 0.1, lit * 0.05]);
+  } else if (t.kind === 'good') { // something for the bag, in the order of BAG.goods
+    const u = move(f, 0, 0, 0.1), dim = c => c.map(v => v * 0.16);
+    const rod = (z, r, h, c, y = 0) => s.put('rod', u, 0, y, z, r, r, h, c, 0.5, dim(c));
+    if (t.good === 1) { // a sandwich
+      rod(-0.07, 0.17, 0.07, [0.6, 0.33, 0.12]); rod(-0.01, 0.175, 0.04, [0.5, 0.12, 0.08]); rod(0.03, 0.19, 0.03, [0.25, 0.55, 0.16]);
+      s.put('ball', u, 0, 0, 0.045, 0.17, 0.17, 0.1, [0.72, 0.42, 0.16], 0.6, dim([0.72, 0.42, 0.16]));
+    } else if (t.good === 2) { // a bottle of pills
+      rod(0, 0.095, 0.26, [0.75, 0.24, 0.04]); rod(0, 0.098, 0.13, [0.88, 0.86, 0.8]); rod(0.16, 0.07, 0.07, [0.85, 0.86, 0.9]);
+    } else if (t.good === 3) { // a paper cup
+      rod(-0.09, 0.075, 0.12, [0.88, 0.86, 0.8]); rod(0.03, 0.09, 0.14, [0.36, 0.2, 0.09]); rod(0.12, 0.1, 0.05, [0.88, 0.86, 0.8]); rod(0.16, 0.108, 0.035, [0.06, 0.38, 0.24]);
+    } else if (t.good === 4) { // an orange with its leaf
+      s.put('ball', u, 0, 0, 0, 0.15, 0.15, 0.15, [0.95, 0.45, 0.05], 0.5, dim([0.95, 0.45, 0.05]));
+      s.put('rod', u, 0, 0, 0.17, 0.012, 0.012, 0.06, [0.25, 0.15, 0.06], 0.7); s.put('ball', u, 0, 0.06, 0.19, 0.03, 0.07, 0.012, [0.16, 0.5, 0.12], 0.6, dim([0.16, 0.5, 0.12]));
+    } else { // an oil can with its spout
+      const brass = [0.72, 0.45, 0.1];
+      s.put('rod', u, 0, 0, 0, 0.15, 0.15, 0.2, brass, 0.3, dim(brass), 0.8); s.put('rod', u, 0, 0, 0.13, 0.09, 0.09, 0.08, brass, 0.3, dim(brass), 0.8); s.put('rod', u, 0, 0, 0.19, 0.045, 0.045, 0.06, [0.2, 0.12, 0.03], 0.5);
+      s.put('rod', tilt(move(u, 0.19, 0, 0.1), 0.6), 0, 0, 0, 0.018, 0.018, 0.24, brass, 0.3, dim(brass), 0.8);
+      s.put('ball', u, 0, 0, 0, 0.158, 0.158, 0.05, [1, 0.5, 0.08], 0.4, [1.6, 0.7, 0.1]);
+    }
   } else if (t.kind === 'cash') { // two bundles of notes and a few coins
     for (const [z, a] of [[0, 0], [0.09, 0.3]]) {
       const g = twist(move(f, 0, 0, z), a);

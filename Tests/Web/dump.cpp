@@ -176,6 +176,13 @@ int main(int Argc, char** Argv)
 		std::fprintf(F, "    {voice: %s, title: %s, pace: %g, look: %s,\n      woman: %s, man: %s},\n", Q(P.Voice).c_str(), Q(P.Title).c_str(), P.Pace / 100.0, Clothes(P.Look).c_str(), List(P.Woman, TTFolk::Lines).c_str(), List(P.Man, TTFolk::Lines).c_str());
 	}
 	std::fprintf(F, "  ]};\n");
+	std::fprintf(F, "// What the player can carry (TTBagLogic.h): so many of each kind, more with the backpack; the first ones help against harm\nexport const BAG = {most: %d, more: %d, backpack: %d, healing: %d, goods: [\n", TTBag::Most, TTBag::MostWithBackpack, TTBag::Backpack, TTBag::Healing);
+	for (int K = 0; K < TTBag::Goods; ++K)
+	{
+		const TTBag::Spec& G = TTBag::SpecOf(static_cast<TTBag::Good>(K));
+		std::fprintf(F, "  {name: %s, about: %s, amount: %d, shape: %s},\n", Q(G.Name).c_str(), Q(G.About).c_str(), G.Amount, Q(G.Shape).c_str());
+	}
+	std::fprintf(F, "]};\n");
 	std::fprintf(F, "// The player (TTHeroLogic.h): the first name is the one that was recorded\nexport const HERO = {longest: %d, names: [", TTHero::LongestName);
 	for (int K = 0; K < TTHero::NameCount; ++K) std::fprintf(F, "%s%s", K ? ", " : "", Q(TTHero::Names[K]).c_str());
 	std::fprintf(F, "]};\n");
@@ -531,6 +538,7 @@ int main(int Argc, char** Argv)
 						const TTHouse::Loot L = TTHouse::LootAt(H, S, Round, Way > 0, Way > 1, Round * 25);
 						Houses.Add((uint32_t)L.What);
 						Houses.Add((uint32_t)L.Amount);
+						Houses.Add((uint32_t)L.Which);
 					}
 				// The first steps from the street and back.
 				const City::Vec2 From = H.At + City::Vec2(H.SignX * (H.SizeX * 0.5 + 300.0), (S - 1) * H.SizeY * 0.6);
@@ -558,6 +566,7 @@ int main(int Argc, char** Argv)
 					const TTHouse::Loot L = TTHouse::LootAt(H, TTHouse::FirstSpot(Level) + S, I, J % 4 > 0, J % 4 > 2, J * 5);
 					Houses.Add((uint32_t)L.What);
 					Houses.Add((uint32_t)L.Amount);
+					Houses.Add((uint32_t)L.Which);
 				}
 			}
 			const int Low = TTHouse::LowFloors(H.Floors);
@@ -640,6 +649,29 @@ int main(int Argc, char** Argv)
 			for (const TTFolk::Offer& O : TTFolk::OffersOf((TTHouse::Kind)K, 4, K % 2 > 0, 0, 0u, Upgrades)) { Folk.Add((uint32_t)O.Price); Folk.Add((uint32_t)O.Amount); }
 	for (int V = -2; V < 20; ++V) Folk.Add((uint32_t)TTFolk::CheckedUpgrades(V));
 	for (int V = 0; V < 16; ++V) { Folk.Add((uint32_t)TTFolk::Upgraded(V, 0)); Folk.Add((uint32_t)TTFolk::Upgraded(V, 1)); Folk.Add((uint32_t)std::floor(TTFolk::BurnScale(V, TTStory::BurnSeconds) * 1e6)); }
+	// The bag: how much there is, what happens to something new, what heals.
+	Hash Bag;
+	for (int W = 0; W <= (int)TTFolk::Ware::Upgrade; ++W) Bag.Add((uint32_t)(TTFolk::GoodOf((TTFolk::Ware)W) + 1));
+	for (int V : {-1, 0, 5, 0x555555, 0x555556, 0x600000, 0x1000000, 0x123450}) Bag.Add((uint32_t)TTBag::Checked(V));
+	for (int K = 0; K < TTBag::Goods; ++K)
+	{
+		const TTBag::Good G = (TTBag::Good)K;
+		int All = 0x012012;
+		for (int V = 0; V < 4; ++V)
+		{
+			Bag.Add((uint32_t)TTBag::IsOffered(G, V & 1, (V & 2) > 0));
+			Bag.Add((uint32_t)TTBag::RoomFor(V & 1, (V & 2) > 0));
+			Bag.Add((uint32_t)TTBag::Fits(All, G, 3));
+			All = TTBag::With(All, G);
+			Bag.Add((uint32_t)All);
+		}
+		for (int V = 0; V < 6; ++V) { All = TTBag::Without(All, G); Bag.Add((uint32_t)All); Bag.Add((uint32_t)TTBag::CountOf(All, G)); }
+		for (double Missing : {0.0, 10.0, 24.9, 25.0, 70.0})
+			for (double Torch : {0.2, 0.5, 0.8, 1.0})
+				for (int V = 0; V < 4; ++V) Bag.Add((uint32_t)TTBag::WhatWith(G, Missing, 50.0, Torch, V & 1, (V & 2) > 0));
+		for (int V = 0; V < 4; ++V) for (const char* T = TTBag::Useless(G, V & 1 ? 1.0 : 0.4, V & 2 ? 1.0 : 0.4); *T; ++T) Bag.Add((uint32_t)(unsigned char)*T);
+	}
+	for (int All : {0, 1, 0x10, 0x11, 0x32}) for (double Missing : {0.0, 5.0, 40.0, 41.0, 90.0}) Bag.Add((uint32_t)(TTBag::ToHeal(All, Missing) + 1));
 	// The side jobs: who waits where, where things lie, what the three people know, and the order of the jobs.
 	Hash Errands;
 	const auto Real = [&Errands](double V) { Errands.Add((uint32_t)(int64_t)std::floor(V * 1000.0 + 0.5 + 1e-6)); };
@@ -707,7 +739,7 @@ int main(int Argc, char** Argv)
 	}
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
-	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u, \"folk\": %u, \"errands\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H, Folk.H, Errands.H);
+	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u, \"folk\": %u, \"errands\": %u, \"bag\": %u}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H, Folk.H, Errands.H, Bag.H);
 	std::fclose(F);
 	// Whole matches: the player stands at the start or runs into the ring, and hits whoever is nearest now and then.
 	F = std::fopen(Argv[4], "wb");

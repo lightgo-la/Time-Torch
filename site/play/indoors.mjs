@@ -103,7 +103,7 @@ export class Indoors {
       s.things[k] = null;
       if (!l) return;
       if (l.what === 'clothes') { g.clothes.put(x / 100, y / 100, undefined, {indoors: true, z}); s.things[k] = g.clothes.list[g.clothes.list.length - 1]; return; }
-      g.things.push(s.things[k] = {kind: l.what, weapon: l.gun, amount: l.amount, x: x / 100, y: y / 100, z, indoors: true});
+      g.things.push(s.things[k] = {kind: l.what, weapon: l.gun, amount: l.amount, good: l.good, x: x / 100, y: y / 100, z, indoors: true});
     });
   }
   /** Takes them away again; what was collected stays away until the house is filled again. */
