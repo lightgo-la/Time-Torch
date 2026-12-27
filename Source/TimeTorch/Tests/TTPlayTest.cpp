@@ -1611,17 +1611,20 @@ bool FTTLessonTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("the marker shows a thing in this house, on this floor if there is one"), Goal && S->GM->Houses->At(*Goal) == N->House && (Level == 1 || Here == 0), FString::Printf(TEXT("%s, floor %d, %d things on this one"), Goal ? *Goal->ToCompactString() : TEXT("none"), Level, Here));
 		if (Goal) S->Teleport(FVector(Goal->X, Goal->Y, 115.0 + Level * TTHouse::Storey));
 	}, [=]() { Is(TEXT("a thing is taken"), Step::Talk); });
-	Do(TEXT("next to somebody"), 1.4f, [=]()
+	// Guests walk about: next to one of them once more just before the key.
+	auto Beside = [=]()
 	{
 		for (const TWeakObjectPtr<ATTGuest>& G : S->GM->Folk->GetPeople())
 		{
 			if (G.IsValid() && G->GetTask() == ETTTask::Guest && G->GetHouse() == N->House && G->GetLevel() == 1)
 			{
 				S->Teleport(G->GetActorLocation() + FVector(110.0, 0.0, 0.0), 180.f);
-				break;
+				return;
 			}
 		}
-	}, nullptr);
+	};
+	Do(TEXT("next to somebody"), 1.4f, Beside, nullptr);
+	Do(TEXT("next to somebody"), 0.15f, Beside, nullptr);
 	Do(TEXT("a talk"), 0.4f, [=]() { Tap(EKeys::F); }, [=]() { Is(TEXT("F talks"), Step::Shop); });
 	Do(TEXT("the counter"), 1.4f, Enter, [=]()
 	{
@@ -1941,7 +1944,7 @@ bool FTTStreetTest::RunTest(const FString& Parameters)
 	{
 		const UTexture2D* Icons = TTArt::Picture(TEXT("T_Icons"));
 		const UTexture2D* Modes = TTArt::Picture(TEXT("T_Modes"));
-		S->Check(TEXT("the pictures for the HUD are there in full"), Icons && Modes && Icons->GetSizeX() == 1024 && Icons->GetSizeY() == 512 && Modes->GetSizeX() == 1024 && Modes->GetSizeY() == 2048,
+		S->Check(TEXT("the pictures for the HUD are there in full"), Icons && Modes && Icons->GetSizeX() == 1024 && Icons->GetSizeY() == 1024 && Modes->GetSizeX() == 1024 && Modes->GetSizeY() == 2048,
 			Icons && Modes ? FString::Printf(TEXT("%d x %d, %d x %d"), Icons->GetSizeX(), Icons->GetSizeY(), Modes->GetSizeX(), Modes->GetSizeY()) : FString(TEXT("missing")));
 	}});
 
