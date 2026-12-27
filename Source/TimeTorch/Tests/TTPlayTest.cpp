@@ -1674,12 +1674,13 @@ bool FTTLessonTest::RunTest(const FString& Parameters)
 
 	// ---- the battle royale
 	Begin(Chapter::Royale);
+	// A weapon that lies in a house: whoever takes it is under cover as well.
 	Do(TEXT("a weapon"), 1.6f, [=]()
 	{
 		const FVector* Goal = Story->GetPartGoal();
 		S->Check(TEXT("a match, and the marker shows a weapon"), S->GM->Royale->IsOn() && Goal, Goal ? Goal->ToCompactString() : TEXT("none"));
 		if (Goal) S->Teleport(FVector(Goal->X, Goal->Y, S->Player()->GetActorLocation().Z));
-	}, [=]() { Is(TEXT("a better weapon"), Step::Cover); });
+	}, [=]() { S->Check(TEXT("a better weapon"), Story->GetPart() == Chapter::Royale && (Story->GetStep() == Step::Cover || Story->GetStep() == Step::Ring), Now()); });
 	Shot(TEXT("l_royale"));
 	// When the house stands in the ring the next step may be over as well.
 	Do(TEXT("cover"), 1.6f, Enter, [=]() { S->Check(TEXT("a house is cover"), Story->GetPart() == Chapter::Royale && (Story->GetStep() == Step::Ring || Story->GetStep() == Step::Win), Now()); });
