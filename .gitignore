@@ -40,3 +40,8 @@ Textures/raw/
 /Mac/node_modules/
 /Mac/work/
 /Mac/out/
+
+# Package for Ubuntu (Linux/build.mjs)
+/Linux/node_modules/
+/Linux/work/
+/Linux/out/

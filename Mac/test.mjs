@@ -1,18 +1,20 @@
 // Starts the finished app and plays for some seconds: node test.mjs [path of the app] [folder for pictures]
 // HALF=x86_64 plays the half for Intel processors; Rosetta runs it on an Apple processor. Rosetta translates the program
 // while it runs, so that half gets more time for the same checks.
+// On Ubuntu it starts the installed package. The machines of GitHub have no graphics processor there: SOFTWARE=1 lets the processor draw, with more time as well.
 import {spawn} from 'node:child_process';
 import {existsSync, mkdirSync, readdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-const out = join(import.meta.dirname, 'out'), found = existsSync(out) ? readdirSync(out).find(n => /-Mac$/.test(n)) : '';
-const app = process.argv[2] || join(out, found, 'Time Torch.app'), pictures = process.argv[3] || join(out, 'pictures'), wait = ms => new Promise(r => setTimeout(r, ms));
-const half = process.env.HALF, program = join(app, 'Contents/MacOS/Time Torch'), options = ['--remote-debugging-port=9400'];
+const linux = process.platform === 'linux', out = join(process.cwd(), 'out'), found = existsSync(out) && readdirSync(out).find(n => /-Mac$/.test(n)) || '';
+const app = process.argv[2] || (linux ? '/usr/bin/time-torch' : join(out, found, 'Time Torch.app')), pictures = process.argv[3] || join(out, 'pictures'), wait = ms => new Promise(r => setTimeout(r, ms));
+const half = process.env.HALF, slow = half || process.env.SOFTWARE, program = linux ? app : join(app, 'Contents/MacOS/Time Torch');
+const options = ['--remote-debugging-port=9400', ...(process.env.SOFTWARE ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])];
 mkdirSync(pictures, {recursive: true});
 const game = half ? spawn('arch', ['-' + half, program, ...options], {stdio: 'inherit'}) : spawn(program, options, {stdio: 'inherit'});
 let failed = 0;
 const check = (what, good, more = '') => { console.log(good ? 'ok  ' : 'FAIL', what, more); if (!good) ++failed; };
-const stop = setTimeout(() => { console.log('FAIL too slow'); game.kill(); process.exit(1); }, half ? 840000 : 300000);
+const stop = setTimeout(() => { console.log('FAIL too slow'); game.kill(); process.exit(1); }, slow ? 840000 : 300000);
 
 let target;
 for (let k = 0; k < 240 && !target; ++k) { await wait(500); try { target = (await (await fetch('http://127.0.0.1:9400/json')).json()).find(t => t.type === 'page' && t.url.startsWith('timetorch:')); } catch {} }
@@ -48,7 +50,7 @@ const press = async label => {
   for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', {type, ...at, button: 'left', clickCount: 1});
 };
 // Asks until the answer is yes, or the time is up.
-const until = async (expression, seconds) => { for (const end = Date.now() + (half ? 60 : seconds) * 1000; ;) { if (await evaluate(expression)) return true; if (Date.now() > end) return false; await wait(250); } };
+const until = async (expression, seconds) => { for (const end = Date.now() + (slow ? 60 : seconds) * 1000; ;) { if (await evaluate(expression)) return true; if (Date.now() > end) return false; await wait(250); } };
 const key = async (code, text) => { for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', {type, code, key: text, text: type === 'keyDown' ? text : undefined}); };
 for (const domain of ['Runtime', 'Page']) await call(domain + '.enable');
 
@@ -72,7 +74,7 @@ for (let k = 0; k < 60 && await evaluate('timeTorch.mode') !== 'play'; ++k) awai
 await wait(2000);
 check('the game runs', await evaluate('timeTorch.mode') === 'play', await evaluate('timeTorch.mode'));
 check('the mouse belongs to the game', await until(`document.pointerLockElement === document.getElementById('view')`, 3));
-const before = await evaluate('timeTorch.game.real'), begun = Date.now(), patience = half ? 60000 : 3000;
+const before = await evaluate('timeTorch.game.real'), begun = Date.now(), patience = slow ? 60000 : 3000;
 let passed = 0;
 while (passed < 1 && Date.now() - begun < patience) { await wait(500); passed = await evaluate('timeTorch.game.real') - before; }
 check('time goes on', passed >= 1, `${passed.toFixed(1)} s in ${((Date.now() - begun) / 1000).toFixed(1)} s`);

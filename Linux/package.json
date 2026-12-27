@@ -1,0 +1,14 @@
+{
+  "name": "time-torch-linux",
+  "private": true,
+  "description": "Tools that put the browser edition of Time Torch into a package for Ubuntu",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node ../Mac/test.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1"
+  }
+}

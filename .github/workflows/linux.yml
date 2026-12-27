@@ -1,0 +1,116 @@
+# Puts the browser edition into a package for Ubuntu (Linux/build.mjs), installs and plays it on three versions of Ubuntu, and adds it to a new release.
+# By hand it can be added to a release that is there already: gh workflow run linux -f release=v1.2.3
+name: linux
+on:
+  release:
+    types: [published]
+  push:
+    branches: ['**']
+    paths: ['Linux/**', 'Mac/main.cjs', 'Mac/test.mjs', '.github/workflows/linux.yml']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Tag of the release that gets the package (empty for none)
+        default: ''
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: The game has to be the one of that release
+        if: inputs.release != ''
+        env:
+          TAG: ${{ inputs.release }}
+        run: |
+          git fetch -q --depth 1 origin "refs/tags/$TAG"
+          git diff --stat FETCH_HEAD HEAD -- site/play Config/DefaultGame.ini
+          git diff --quiet FETCH_HEAD HEAD -- site/play Config/DefaultGame.ini
+          grep -qx "ProjectVersion=${TAG#v}" <(tr -d '\r' < Config/DefaultGame.ini)
+      - name: Build
+        working-directory: Linux
+        run: npm ci --ignore-scripts && npm run build
+      - name: Look at the package
+        working-directory: Linux/out
+        run: |
+          dpkg-deb --info ./*.deb
+          dpkg-deb --contents ./*.deb | grep -v "/locales/" | head -60
+          sha256sum -c ./*.sha256
+          ls -la
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: Linux/out/*.deb*
+  play:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ['22.04', '24.04', '26.04']
+    runs-on: ubuntu-${{ matrix.ubuntu }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: package
+      - name: Install
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq xvfb x11-utils xdotool desktop-file-utils openbox
+          sudo apt-get install -yq "$PWD"/package/*.deb
+          desktop-file-validate /usr/share/applications/time-torch.desktop
+          ls -la /usr/bin/time-torch /etc/apparmor.d/time-torch || true
+          ldd /opt/time-torch/time-torch | grep "not found" && exit 1 || true
+          # As on a desktop since 24.04: programs that Ubuntu does not know build no sandbox of their own.
+          [ "${{ matrix.ubuntu }}" = 22.04 ] || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+      - name: Play
+        working-directory: Linux
+        env:
+          SOFTWARE: 1
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" bash -c '
+            openbox & sleep 1
+            (for k in $(seq 40); do sleep 2; [ -n "$(xdotool search --name "Time Torch")" ] && break; done; sleep 2; for w in $(xdotool search --name "Time Torch"); do xprop -id "$w" WM_CLASS WM_NAME; done; for p in $(pgrep -f "time-torch.*type=renderer"); do echo "renderer $(grep -E "^(Seccomp|NSpid):" /proc/$p/status | tr -s "\t\n" "  ")"; done) > out-window.txt 2>&1 &
+            npm test'
+      - name: The window belongs to its icon, and the game runs in a sandbox
+        if: always()
+        working-directory: Linux
+        run: |
+          cat out-window.txt
+          grep -q '"time-torch"' out-window.txt
+          grep -q 'WM_NAME.*= "Time Torch"' out-window.txt
+          grep -qE 'renderer NSpid: [0-9]+ [0-9]+.* Seccomp: 2' out-window.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures-${{ matrix.ubuntu }}
+          path: Linux/out/pictures
+      - name: Remove
+        run: |
+          sudo apt-get remove -yq time-torch
+          test ! -e /opt/time-torch -a ! -e /usr/bin/time-torch -a ! -e /etc/apparmor.d/time-torch
+  attach:
+    if: github.event_name == 'release' || inputs.release != ''
+    needs: [build, play]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release || github.event.release.tag_name }}
+        run: gh release upload "$TAG" ./*-Ubuntu.deb ./*-Ubuntu.deb.sha256 --clobber --repo "$GITHUB_REPOSITORY"
