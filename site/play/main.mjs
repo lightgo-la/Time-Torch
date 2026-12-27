@@ -284,35 +284,36 @@ function things(from, at = 0) {
   otherWindow = both ? toBag : null;
 }
 
-/** The bag: what is carried, to be used or put down, and the weapons. The game waits. */
+/** The bag: what is carried, to be used or put down, and the weapons. The game waits. A finger chooses first and uses with the second touch. */
+let picked = -1;
 function bagPage(from, at = 0, note = '') {
   const b = game.bag, p = game.player, room = b.room, royale = !!game.royale;
   game.learn.note('packed');
   tried = null;
   behind = armed = false;
-  const leave = () => { layDown = otherWindow = null; }, done = () => { leave(); from(); }, again = (k, text) => { for (const e of game.events.splice(0)) handle(e); bagPage(from, k, text); };
+  const leave = () => { layDown = otherWindow = null; picked = -1; }, done = () => { leave(); from(); }, again = (k, text) => { for (const e of game.events.splice(0)) handle(e); bagPage(from, k, text); };
   let chosen = 0;
   const hand = wantWeapon >= 0 ? wantWeapon : p.weapon;
   const goods = b.goods.map((good, k) => {
     const g = GOODS[good], many = b.count(good), no = () => uselessGood(good, p.health / p.maxHealth, game.torch.fuel);
     return {label: g.name, tile: {slot: good < BAG.healing ? 100 : 101, row: good < BAG.healing ? 'FOR YOUR HEALTH' : 'FOR THE WAY', icon: goodIcon(good), many: `${many} / ${Math.max(room, many)}`, owned: many > 0, worn: false},
-      act: () => { sound.click(); again(k, b.use(good) ? `${g.name}: used. ${g.about}` : many ? no() : 'You have none.'); },
-      more: () => { chosen = k; return `<p class="${many && !no() ? 'dim' : 'gold'}">${g.about} ${!many ? 'You have none.' : no() || (touch.used ? 'Touch it to use it.' : `${usingPad ? 'A uses it, X' : 'Enter uses it, G'} puts it on the ground.`)}</p>`; }};
+      act: () => { sound.click(); if (touch.used && picked !== good) { picked = good; again(k); } else again(k, b.use(good) ? `${g.name}: used. ${g.about}` : many ? no() : 'You have none.'); },
+      more: () => { chosen = k; return `<p class="${many && !no() ? 'dim' : 'gold'}">${g.about} ${!many ? 'You have none.' : no() || (touch.used ? picked === good ? 'Touch it again to use it.' : 'Touch it to choose it.' : `${usingPad ? 'A uses it, X' : 'Enter uses it, G'} puts it on the ground.`)}</p>`; }};
   });
   const guns = game.explorer ? [] : WEAPONS.slice(0, 4).map((w, n) => ({label: w.name, tile: {slot: 102, row: 'WEAPONS', gun: true, icon: weaponIcon(n), many: !p.owned[n] ? 'not found' : p.ammo[n].reserve < 0 ? `${p.ammo[n].mag} / unlimited` : `${p.ammo[n].mag} / ${p.ammo[n].reserve}`, owned: p.owned[n], worn: hand === n},
     act: () => { if (p.owned[n]) wantWeapon = n; again(goods.length + n, p.owned[n] ? `${w.name}: in your hand.` : 'Not found yet.'); },
     more: () => { chosen = -1; return `<p class="dim">${p.owned[n] ? hand === n ? 'In your hand.' : touch.used ? 'Touch it to take it into your hand.' : `${usingPad ? 'A' : 'Enter'} takes it into your hand.` : 'Not found yet.'}</p>`; }}));
   const down = () => {
-    const good = b.goods[chosen];
-    if (good === undefined) return;
+    const good = touch.used ? picked : b.goods[chosen], place = b.goods.indexOf(good);
+    if (place < 0) { if (touch.used) $('below').innerHTML = '<p class="gold" role="status">Touch something first to choose it.</p>'; return; }
     const ok = canChange() && b.putDown(good, framed ? framed.yaw : undefined, framed ? [1.9, -1.9, 2.5, -2.5, Math.PI] : undefined);
     sound.click();
-    again(chosen, ok ? `Put down: ${GOODS[good].name}. Walk over it to take it again.` : 'You have none.');
+    again(place, ok ? `Put down: ${GOODS[good].name}. Walk over it to take it again.` : 'You have none.');
   };
   const rest = () => { chosen = -1; return ''; }, share = v => clamp(v, 0, 1), toClothes = () => { leave(); things(from); };
   show('CHARACTER', `${tabs(0)}<p class="gauges"><span>HEALTH ${Math.ceil(p.health)}<s style="--c:#e0533a;--v:${share(p.health / p.maxHealth)}"></s></span>${royale ? '' : `<span>TORCH<s style="--c:var(--gold);--v:${share(game.torch.fuel)}"></s></span><span class="good">$${game.folk.money}</span>`}</p>
     <p class="dim">${royale ? `Up to ${room} kits. This bag is only for the match.` : `Up to ${room} of each kind${game.backpack ? ', with your backpack' : `, ${BAG.more} with a backpack`}. Shops sell them, and they lie in the houses.`}</p>`, [...goods, ...guns,
-    ...(touch.used ? [{label: 'PUT THE CHOSEN THING ON THE GROUND', act: down}] : []),
+    ...(touch.used ? [{label: 'PUT IT ON THE GROUND', act: down}] : []),
     {label: 'CLOTHES', act: toClothes, more: rest}, {label: 'DONE', act: done, more: rest}], {escape: done, at, pose: true, look: 'bag'});
   if (note) $('below').innerHTML = `<p class="gold" role="status">${note}</p>`;
   $('hint').textContent = usingPad ? 'D-pad: choose     A: use     X: put on the ground     B: back' : 'Arrow keys or mouse: choose     Enter: use     G: put on the ground     Esc: back';

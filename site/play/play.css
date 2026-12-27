@@ -165,6 +165,8 @@ button,input,select{font:inherit;color:inherit}
 .tile.worn{background:#ffa8394d;color:var(--gold);box-shadow:inset 0 calc(-4*var(--u)) var(--gold)}
 .tile.missing{background:#ffffff08;color:var(--dim)}.tile.missing i{background-color:#0000;opacity:.5}
 .touch .item.tile{min-height:44px}
+/* A finger chooses and presses at once: the text below keeps its room, so that no line moves away in between. */
+.touch .body #below{min-height:calc(76*var(--u)*var(--text,1) + 1em)}
 /* The bag: larger fields with how much there is, and below them the weapons. */
 .bag .things{grid-template-columns:repeat(12,minmax(0,1fr));gap:calc(8*var(--u))}
 .bag .things b{grid-column:1/-1;margin-top:calc(6*var(--u))}

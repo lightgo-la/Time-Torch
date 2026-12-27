@@ -9,6 +9,7 @@ class ATTGameMode;
 class ATTPlayerCharacter;
 class ATTRoyale;
 class FTTMenu;
+struct FTTMenuItem;
 class UFont;
 class UTTProfile;
 struct FTTResult;
