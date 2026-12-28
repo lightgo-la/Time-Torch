@@ -4345,7 +4345,7 @@ bool FTTMapTest::RunTest(const FString& Parameters)
 	FParse::Value(FCommandLine::Get(), TEXT("Maps="), Which, false);
 	TArray<FString> Chosen;
 	Which.ParseIntoArray(Chosen, TEXT(","));
-	struct FTour { TWeakObjectPtr<ACameraActor> Eye; int32 Looks = 0, Astray = 0, Cars = 0; FString Where; };
+	struct FTour { TWeakObjectPtr<ACameraActor> Eye; int32 Looks = 0, Astray = 0, Cars = 0; uint64 Frame = 0; double Since = 0.0; FString Where; };
 	TSharedPtr<FTour> T = MakeShared<FTour>();
 	/** In the lanes of a street or on a crossing where streets meet; a car that was pushed may stand with one wheel on the kerb. */
 	auto OnStreet = [](const FVector& At)
@@ -4412,6 +4412,7 @@ bool FTTMapTest::RunTest(const FString& Parameters)
 			S->Check(TEXT("closed streets have a pavement, canals have none"), Wrong == 0, FString::Printf(TEXT("%d closed, %d canals, %d wrong%s"), Raised, Canals, Wrong, *T->Where));
 			S->Check(TEXT("the map has its music and its air"), Map == 0 || !S->World->GetAudioDeviceRaw() || S->GM->Story->Hears(*FString::Printf(TEXT("M_Map%d"), Map)) && S->GM->Story->Hears(*FString::Printf(TEXT("A_Map%d"), Map)), S->World->GetAudioDeviceRaw() ? TEXT("heard") : TEXT("no sound in this run"));
 		}});
+		S->Steps.Add({TEXT("clock"), nullptr, 0.5f, [=]() { T->Frame = GFrameCounter; T->Since = FPlatformTime::Seconds(); }});
 		// Cars stay in the streets that are open.
 		for (int32 K = 0; K < 16; ++K) S->Steps.Add({TEXT("traffic"), nullptr, 0.5f, [=]()
 		{
@@ -4426,6 +4427,10 @@ bool FTTMapTest::RunTest(const FString& Parameters)
 				}
 			}
 			T->Cars = FMath::Max(T->Cars, T->Looks / (K + 1));
+		}});
+		S->Steps.Add({TEXT("speed"), nullptr, 0.1f, [=]()
+		{
+			UE_LOG(LogTemp, Display, TEXT("TOUR %s: %.1f ms a picture in the street"), *Name, (FPlatformTime::Seconds() - T->Since) * 1000.0 / FMath::Max<uint64>(1, GFrameCounter - T->Frame));
 		}});
 		S->Steps.Add({TEXT("cars"), nullptr, 0.1f, [=]() { S->Check(TEXT("cars drive only where a street is"), T->Cars >= 8 && T->Astray == 0, FString::Printf(TEXT("%d cars, %d of %d looks beside a street %s"), T->Cars, T->Astray, T->Looks, T->Astray ? *T->Where : TEXT(""))); }});
 		// Walking into the next block and back is possible: the player leaves the corner and stays above the ground.

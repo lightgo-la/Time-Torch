@@ -247,7 +247,7 @@ void ATTCityGenerator::BuildHorizon(FRandomStream& Rng)
 		Wood(420, 14, 220, 1.0, 1.7);
 		break;
 	case TTMap::Outside::Forest:
-		Wood(4200, 7, 200, 1.1, 2.2);
+		Wood(7500, 7, 200, 1.1, 2.2);
 		for (int32 K = 0; K < 30; ++K) { Big(Hill, Around(K / 30.0, Rand(270, 480)), Rand(140, 230), Rand(34, 90), FLinearColor(0.10f, 0.23f, 0.10f), 0.1); }
 		break;
 	default:

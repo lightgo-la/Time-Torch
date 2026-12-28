@@ -382,7 +382,7 @@ if (kind != 2) p += float3(sin(T * (.7 + d) + i), cos(T * (.6 + a) + i * 1.3), .
 p = frac((p - Eye) / (2 * reach)) * 2 * reach - reach;                       // from the eye
 p.z = p.z * (kind == 5 ? .12 : .62) + (kind == 5 ? 0 : 400);
 float away = length(p), fade = smoothstep(60, 180, away) * (1 - smoothstep(reach * .72, reach * .98, away)); if (kind == 5 && !grain) fade = smoothstep(200, 900, away) * (1 - smoothstep(reach * .7, reach, away));
-float size = kind == 1 ? 1.5 + 1.9 * d : kind == 2 ? .6 : kind == 3 ? 3.0 + 1.6 * d : kind == 4 ? 4.6 + 3 * d : grain ? .8 + .9 * a : kind == 5 ? 260 + 300 * d : d > .93 ? 1.3 : 1.7 + 2 * a;
+float size = kind == 1 ? 1.5 + 1.9 * d : kind == 2 ? .6 : kind == 3 ? 2.0 + 1.3 * d : kind == 4 ? 3.8 + 2.6 * d : grain ? .8 + .9 * a : kind == 5 ? 260 + 300 * d : d > .93 ? 1.3 : 1.7 + 2 * a;
 float3 to = p / max(away, 1), x = normalize(cross(float3(0, 0, 1), to)), y = cross(to, x);
 if (kind == 2) y = normalize(way) * -(34 / size);
 else if (kind == 3 || kind == 4) { float turn = i + T * (1 + 2.5 * d), cs = cos(turn), sn = sin(turn); float3 u = x * cs + y * sn, w = (y * cs - x * sn) * (.35 + .65 * abs(sin(turn * .7 + i))); x = u; y = w; }
@@ -396,9 +396,9 @@ return at + (x * corner.x + y * corner.y) * size * step(.01, fade) - P;""", inpu
     b.link(b.custom('return float3(F, I);', {'F': (move, 'Fade'), 'I': (move, 'Id')}), kept, 'VS')
     c = b.custom("""
 int kind = (int)(Kind + .5); float2 q = UV * 2 - 1; float r = length(q), a = K.y, d = K.z; bool grain = kind == 5 && frac(d * 31.7) > .05;
-float shape = kind == 2 ? 1 - abs(q.x) : kind == 5 && !grain ? pow(saturate(1 - r), 1.5) : smoothstep(1, kind == 1 ? .2 : .75, r);
+float shape = kind == 2 ? 1 - abs(q.x) : kind == 4 ? smoothstep(1, .86, abs(q.x) * 1.9 + q.y * q.y) : kind == 3 ? smoothstep(1, .8, abs(q.x) * 1.25 + q.y * q.y * .9) : kind == 5 && !grain ? pow(saturate(1 - r), 1.5) : smoothstep(1, kind == 1 ? .2 : .75, r);
 float4 c = kind == 1 ? float4(.92, .95, 1, .9) : kind == 2 ? float4(.62, .70, .82, .30) : kind == 3 ? float4(lerp(float3(.95, .36, .52), float3(1, .66, .77), a), 1)
-    : kind == 4 ? float4(lerp(float3(.55, .13, .02), float3(.72, .42, .06), a), 1) : kind == 5 ? float4(.72, .52, .32, grain ? .55 : .075) : float4(.30, .285, .28, .85);
+    : kind == 4 ? float4(lerp(float3(.55, .13, .02), float3(.72, .42, .06), a), 1) : kind == 5 ? float4(.72, .52, .32, grain ? .55 : .075) : float4(.20, .19, .19, .85);
 bool ember = kind == 6 && d > .93; Opac = saturate(shape * c.a * K.x);
 return ember ? float3(7, 1.7, .25) : c.rgb * Light;""", {'UV': b.node('TextureCoordinate'), 'K': kept, 'Kind': b.num('Kind', 0), 'Light': b.vec('Light', (.8, .8, .8))}, [('Opac', 1)])
     b.out(c, 'EMISSIVE_COLOR', 'return'); b.out(c, 'OPACITY', 'Opac')

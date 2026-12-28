@@ -203,7 +203,8 @@ void ATTMazeMission::BuildGarden()
 	FRandomStream Rng(4711);
 	TArray<FTransform> Plants[5];
 	auto Spot = [&Rng]() { return FVector(TTMaze::OriginX + Rng.FRand() * TTMaze::MaxSize, TTMaze::DoorY + (Rng.FRand() - 0.5) * TTMaze::MaxSize, 0.0); };
-	for (int32 K = 0; K < 350; ++K)
+	const int32 Trees = TTMap::View().Beyond == TTMap::Outside::Forest ? 800 : 350;
+	for (int32 K = 0; K < Trees; ++K)
 	{
 		const FVector Where = Spot();
 		const double Scale = Rng.FRandRange(0.9f, 1.45f);
