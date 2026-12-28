@@ -41,8 +41,9 @@ Remove-Item -LiteralPath $StampFile -ErrorAction SilentlyContinue
 $Cmd = Join-Path $EngineDir 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
 # The engine starts a shader compiler for nearly every core, and each takes about 0.35 GB: only as many as fit into the free memory beside the editor.
 $Cores = [Environment]::ProcessorCount
-$FreeGB = (Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1MB
-$Workers = [Math]::Max(2, [Math]::Min($Cores - 3, [Math]::Floor(($FreeGB - 5) / 0.35)))
+$Windows = Get-CimInstance Win32_OperatingSystem
+$FreeGB = [Math]::Min($Windows.FreeVirtualMemory / 1MB, $Windows.FreePhysicalMemory / 1MB)   # with room in the page file alone the PC only swaps
+$Workers = [Math]::Max(2, [Math]::Min($Cores - 3, [Math]::Floor(($FreeGB - 4) / 0.35)))
 Write-Host ("{0:N1} GB of memory free: {1} shader compilers" -f $FreeGB, $Workers)
 & $Cmd (Join-Path $Root 'TimeTorch.uproject') -run=pythonscript "-script=$(Join-Path $Art 'make_assets.py')" -unattended -nosplash -nopause -AllowCommandletRendering "-ini:Engine:[DevOptions.Shaders]:NumUnusedShaderCompilingThreads=$($Cores - $Workers)" "-abslog=$Log" | Out-Null
 if ($LASTEXITCODE -ne 0 -or -not (Select-String -Path $Log -Pattern 'TTART done' -Quiet)) { throw "Asset generation failed. See $Log" }
