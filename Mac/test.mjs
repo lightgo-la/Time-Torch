@@ -74,7 +74,7 @@ for (let k = 0; k < 60 && await evaluate('timeTorch.mode') !== 'play'; ++k) awai
 await wait(2000);
 check('the game runs', await evaluate('timeTorch.mode') === 'play', await evaluate('timeTorch.mode'));
 check('the mouse belongs to the game', await until(`document.pointerLockElement === document.getElementById('view')`, 3));
-const before = await evaluate('timeTorch.game.real'), begun = Date.now(), patience = slow ? 60000 : 3000;
+const before = await evaluate('timeTorch.game.real'), begun = Date.now(), patience = slow ? 150000 : 3000; // without a graphics card one picture takes 4 to 7 seconds, and a second of the game needs ten
 let passed = 0;
 while (passed < 1 && Date.now() - begun < patience) { await wait(500); passed = await evaluate('timeTorch.game.real') - before; }
 check('time goes on', passed >= 1, `${passed.toFixed(1)} s in ${((Date.now() - begun) / 1000).toFixed(1)} s`);
