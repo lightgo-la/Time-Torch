@@ -203,10 +203,10 @@ void ATTMazeMission::BuildGarden()
 	FRandomStream Rng(4711);
 	TArray<FTransform> Plants[5];
 	auto Spot = [&Rng]() { return FVector(TTMaze::OriginX + Rng.FRand() * TTMaze::MaxSize, TTMaze::DoorY + (Rng.FRand() - 0.5) * TTMaze::MaxSize, 0.0); };
-	const int32 Trees = TTMap::View().Beyond == TTMap::Outside::Forest ? 800 : 350;
-	for (int32 K = 0; K < Trees; ++K)
+	const bool bForest = TTMap::View().Beyond == TTMap::Outside::Forest; // there it covers the whole meadow
+	for (int32 K = 0; K < (bForest ? 1500 : 350); ++K)
 	{
-		const FVector Where = Spot();
+		const FVector Where = Spot() * FVector(1.0, bForest ? 2.0 * (TTCity::WorldEdge - 600.0) / TTMaze::MaxSize : 1.0, 1.0);
 		const double Scale = Rng.FRandRange(0.9f, 1.45f);
 		const FRotator Turn(0.f, Rng.FRandRange(0.f, 360.f), 0.f);
 		if (!TTMaze::IsInside(Maze, TT::ToVec2(Where), 700.0))

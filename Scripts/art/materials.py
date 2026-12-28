@@ -382,13 +382,13 @@ if (kind != 2) p += float3(sin(T * (.7 + d) + i), cos(T * (.6 + a) + i * 1.3), .
 p = frac((p - Eye) / (2 * reach)) * 2 * reach - reach;                       // from the eye
 p.z = p.z * (kind == 5 ? .12 : .62) + (kind == 5 ? 0 : 400);
 float away = length(p), fade = smoothstep(60, 180, away) * (1 - smoothstep(reach * .72, reach * .98, away)); if (kind == 5 && !grain) fade = smoothstep(200, 900, away) * (1 - smoothstep(reach * .7, reach, away));
-float size = kind == 1 ? 1.5 + 1.9 * d : kind == 2 ? .6 : kind == 3 ? 2.0 + 1.3 * d : kind == 4 ? 3.8 + 2.6 * d : grain ? .8 + .9 * a : kind == 5 ? 260 + 300 * d : d > .93 ? 1.3 : 1.7 + 2 * a;
+float size = kind == 1 ? 1.5 + 1.9 * d : kind == 2 ? .6 : kind == 3 ? 2.5 + 1.5 * d : kind == 4 ? 3.8 + 2.6 * d : grain ? .8 + .9 * a : kind == 5 ? 260 + 300 * d : d > .93 ? 1.3 : 1.7 + 2 * a;
 float3 to = p / max(away, 1), x = normalize(cross(float3(0, 0, 1), to)), y = cross(to, x);
 if (kind == 2) y = normalize(way) * -(34 / size);
 else if (kind == 3 || kind == 4) { float turn = i + T * (1 + 2.5 * d), cs = cos(turn), sn = sin(turn); float3 u = x * cs + y * sn, w = (y * cs - x * sn) * (.35 + .65 * abs(sin(turn * .7 + i))); x = u; y = w; }
 float3 at = p + Eye; float4 rooms[5] = {R0, R1, R2, R3, R4}; float3 spans[5] = {S0, S1, S2, S3, S4};
 for (int k = 0; k < 5; ++k) { float2 q = abs(at.xy - rooms[k].xy) - rooms[k].zw; if (rooms[k].w > 0 && at.z > spans[k].x && at.z < spans[k].y && max(q.x, q.y) < 35) fade = 0; }
-if (frac(d * 13.7 + a * 5.3) > Thick * (kind == 3 || kind == 4 || kind == 6 ? .4 : 1)) fade = 0;   // petals, leaves and ash are few and large
+if (frac(d * 13.7 + a * 5.3) > Thick * (kind == 3 ? .85 : kind == 4 ? .75 : kind == 6 ? .5 : 1)) fade = 0;   // petals, leaves and ash are few and large
 Fade = fade; Id = float2(a, d);
 return at + (x * corner.x + y * corner.y) * size * step(.01, fade) - P;""", inputs, [('Fade', 1), ('Id', 2)])
     b.out(move, 'WORLD_POSITION_OFFSET', 'return')

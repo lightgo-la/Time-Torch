@@ -4440,7 +4440,8 @@ bool FTTMapTest::RunTest(const FString& Parameters)
 		}
 		struct FView { const TCHAR* Name; FVector From; float Yaw, Pitch, Wide; };
 		static const FView Views[] = {{TEXT("street"), FVector::ZeroVector, 0.f, 0.f, 0.f}, {TEXT("high"), FVector(-25000, -21500, 15000), 41.f, -28.6f, 75.f}, {TEXT("far"), FVector(6000, -3000, 3400), 149.f, -3.4f, 80.f},
-			{TEXT("mid"), FVector(-3200, 350, 700), 2.9f, -6.9f, 78.f}, {TEXT("shore"), FVector(-24200, 3000, 900), 205.f, -4.f, 80.f}, {TEXT("north"), FVector(-6000, 3000, 9000), 15.f, -8.f, 80.f}};
+			{TEXT("mid"), FVector(-3200, 350, 700), 2.9f, -6.9f, 78.f}, {TEXT("shore"), FVector(-24200, 3000, 900), 205.f, -4.f, 80.f}, {TEXT("way"), FVector(3200, -350, 520), 177.f, -10.f, 82.f},
+			{TEXT("pond"), FVector::ZeroVector, 0.f, -18.f, 82.f}, {TEXT("north"), FVector(-6000, 3000, 9000), 15.f, -8.f, 80.f}};
 		for (const FView& V : Views)
 		{
 			S->Steps.Add({TEXT("view"), [=]()
@@ -4457,7 +4458,32 @@ bool FTTMapTest::RunTest(const FString& Parameters)
 					T->Eye = S->World->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
 					T->Eye->GetCameraComponent()->SetConstraintAspectRatio(false);
 				}
-				T->Eye->SetActorLocationAndRotation(V.From, FRotator(V.Pitch, V.Yaw, 0.f));
+				FVector From = V.From;
+				float Yaw = V.Yaw;
+				if (V.Name[0] == TEXT('w')) // along a street without cars, a canal if there is one
+				{
+					bool bCanal = false;
+					for (int32 I = 1; I < TTLogic::Blocks; ++I) for (int32 J = 1; J < TTLogic::Blocks; ++J) for (const bool bNorth : {true, false})
+					{
+						const TTMap::Way Way = TTMap::WayAt(I, J, bNorth);
+						if (Way == TTMap::Way::Street || bCanal) continue;
+						bCanal = Way == TTMap::Way::Canal;
+						Yaw = bNorth ? 0.f : 90.f;
+						From = TT::ToVector(TTLogic::NodePos(TTLogic::Node(I, J)), 520.0) + (bNorth ? FVector(300, 330, 0) : FVector(330, 300, 0));
+					}
+				}
+				else if (V.Name[0] == TEXT('p')) // a pond if there is one, otherwise a park or a square
+				{
+					bool bPond = false;
+					for (int32 I = 0; I < TTLogic::Blocks; ++I) for (int32 J = 0; J < TTLogic::Blocks; ++J)
+					{
+						if (bPond || !TTMap::IsOpenGround(I, J)) continue;
+						bPond = TTMap::BlockAt(I, J) == 'L';
+						From = TT::ToVector(TTLogic::NodePos(TTLogic::Node(I, J)), 650.0) + FVector(1000, 1000, 0);
+						Yaw = 45.f;
+					}
+				}
+				T->Eye->SetActorLocationAndRotation(From, FRotator(V.Pitch, Yaw, 0.f));
 				T->Eye->GetCameraComponent()->SetFieldOfView(V.Wide);
 				PC->SetViewTarget(T->Eye.Get());
 			}, 3.f, [=]() { FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("m%d_%s.png"), Map, V.Name), false, false); }});

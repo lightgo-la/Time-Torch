@@ -496,8 +496,11 @@ void ATTCityGenerator::BuildWays(FRandomStream& Rng)
 						const double U = Rand(1300, 4700), V = Rand(160, 560) * (K & 1 ? 1 : -1);
 						AddTree(At(U, V, SH), static_cast<float>(Rand(0.85, 1.35)), Rng, true);
 					}
-					const FVector A = At(W, -W + 20), B = At(Pitch - W, W - 20);
-					ScatterGrass(FVector2D(A.ComponentMin(B)), FVector2D(A.ComponentMax(B)), static_cast<float>(SH), 420, Rng);
+					for (const double V : {-1.0, 1.0}) // none on the path
+					{
+						const FVector A = At(W, V * 145), B = At(Pitch - W, V * (W - 20));
+						ScatterGrass(FVector2D(A.ComponentMin(B)), FVector2D(A.ComponentMax(B)), static_cast<float>(SH), 190, Rng);
+					}
 					continue;
 				}
 				for (const double V : {-1.0, 1.0})
