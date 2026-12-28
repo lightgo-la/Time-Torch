@@ -167,11 +167,12 @@ void ATTErrands::Dismiss()
 void ATTErrands::Tidy()
 {
 	const APawn* Pawn = ATTGameMode::Get(this)->GetPlayerPawn();
+	const bool bEmpty = ATTGameMode::Get(this)->Story->IsCityEmpty(); // among zombies and in a match nobody walks home
 	for (int32 K = Leaving.Num() - 1; K >= 0; --K)
 	{
 		ATTGuest* G = Leaving[K].Get();
 		const FVector Off = G ? G->GetActorLocation() - Pawn->GetActorLocation() : FVector::ZeroVector;
-		if (!G || Off.Size2D() > GoneBeyond || FMath::Abs(Off.Z) > 500.0)
+		if (!G || bEmpty || Off.Size2D() > GoneBeyond || FMath::Abs(Off.Z) > 500.0)
 		{
 			if (G)
 			{

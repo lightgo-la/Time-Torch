@@ -1,16 +1,18 @@
 // The browser edition of Time Torch: menus, input, display and the loop. The rules are in game.mjs, the picture in render.mjs.
-import {ERRAND, FOLK, HEIST, HERO, LEARN, PHOTO, REGIONS, ROYALE, SHARE, TEACH, TEACH_AFTER, WARDROBE, ZOMBIES} from './data.mjs';
+import {BAG, ERRAND, FOLK, HEIST, HERO, LEARN, PHOTO, REGIONS, ROYALE, SHARE, TEACH, TEACH_AFTER, WARDROBE, ZOMBIES} from './data.mjs';
 import {shareCard, shareLink, shareText} from './share.mjs';
 import {BODY, PLACE, SELFIE, nextPose, photoCard, photoWords, stance} from './photo.mjs';
 import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, cleanName, clock as time, jobFor, linesFor, nextSeed, personal, regionFor} from './rules.mjs';
 import {Game, LESSONS} from './game.mjs';
-import {checkedUpgrades} from './folk.mjs';
+import {GOOD_OF, checkedUpgrades} from './folk.mjs';
 import * as Lessons from './lessons.mjs';
 import {placeOf} from './clothes.mjs';
-import {thingIcon, weaponIcon} from './street.mjs';
+import {goodIcon, thingIcon, weaponIcon} from './street.mjs';
+import {GOODS, KIT, MEAL, checkedBag, uselessGood} from './bag.mjs';
 import {BACK, CAP, GUNS, THINGS, checkFound, checkLook, isThing, slotToEmpty, dress, isOpen, opened, nextChoice, slots, tiles, toggled} from './wardrobe.mjs';
 import {crowdFor, crowdIndex, nextCrowd, outWord, royaleLines, whoFor} from './royale.mjs';
 import * as C from './city.mjs';
+import {MAPS, MAP_FAR, MAP_LATER} from './maps.mjs';
 import {Renderer} from './render.mjs';
 import {Sound} from './audio.mjs';
 
@@ -23,18 +25,20 @@ const safe = t => String(t).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 // ---- what is remembered, on this device only ---------------------------------------------------
 
 const KEY = 'time-torch';
-const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, game: 'heist', rivals: 50, money: FOLK.start, upgrades: 0, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, lessons: 0, best: {}, bestZombies: {}, bestRoyale: {}, look: [], ranks: {}, place: 0, found: [], cleared: 0, run: null};
+const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, game: 'heist', map: 0, rivals: 50, money: FOLK.start, upgrades: 0, bag: 0, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, lessons: 0, best: {}, bestZombies: {}, bestRoyale: {}, look: [], ranks: {}, place: 0, found: [], cleared: 0, run: null};
 try {
   // A damaged entry keeps its default, the others are taken over.
   const kept = JSON.parse(localStorage.getItem(KEY) || '{}') || {};
   for (const k of Object.keys(state)) if (k in kept && (k === 'run' ? kept.run && typeof kept.run === 'object' && kept.run.vault >= 1 && kept.run.seed > 0 : typeof kept[k] === typeof state[k] && kept[k] !== null)) state[k] = kept[k];
 } catch { /* private window: nothing is remembered */ }
 if (!['heist', 'zombies', 'royale'].includes(state.game)) state.game = 'heist';
+state.map = clamp(Math.trunc(Number(state.map) || 0), 0, MAPS.length - 1);
 state.name = cleanName(state.name);
 state.level = clamp(Math.trunc(Number(state.level) || 0), 0, LEVELS.length - 1);
 state.rivals = crowdFor(Number(state.rivals));
 state.lessons = Lessons.checked(state.lessons);
 state.upgrades = checkedUpgrades(state.upgrades);
+state.bag = checkedBag(state.bag);
 state.money = clamp(Math.trunc(Number(state.money) || 0), 0, FOLK.most);
 // Results from before there was a wardrobe count as well. state.ranks also holds those of explorer mode.
 for (const [k, b] of Object.entries(state.best)) if (b && b.rank > (state.ranks[k] || 0)) state.ranks[k] = b.rank;
@@ -60,19 +64,19 @@ let items = [], back = null;
  * A page of the menu. list: {label, value, act}. With a value the arrow keys and the signs at its sides call act with -1 or 1,
  * a click or Enter calls it with 0.
  */
-function show(title, html, list, {big = false, wide = false, escape = null, at = 0, pose = false} = {}) {
+function show(title, html, list, {big = false, wide = false, escape = null, at = 0, pose = false, look = ''} = {}) {
   items = list;
   back = escape;
   const was = framed;
   framed = pose && mode === 'pause' && canChange() ? framed || frameHero() : null;
   if (was && !framed && mode === 'pause') renderer.draw(game, 0); // the game as it was left
-  const grid = list.map((i, k) => i.tile ? `${k && list[k - 1].tile.slot === i.tile.slot ? '' : `<b>${WARDROBE[i.tile.slot].name}</b>`}<button class="item tile${i.tile.worn ? ' worn' : ''}${i.tile.owned ? '' : ' missing'}" data-k="${k}" aria-pressed="${i.tile.worn}"><i class="icon" style="${thingIcon(i.tile.id)}">${i.tile.owned ? '' : '?'}</i>${i.label}</button>` : '').join('');
+  const grid = list.map((i, k) => i.tile ? `${k && list[k - 1].tile.slot === i.tile.slot ? '' : `<b>${i.tile.row || WARDROBE[i.tile.slot].name}</b>`}<button class="item tile${i.tile.worn ? ' worn' : ''}${i.tile.owned ? '' : ' missing'}${i.tile.gun ? ' gun' : ''}" data-k="${k}" aria-pressed="${i.tile.worn}"><i class="icon" style="${i.tile.icon || thingIcon(i.tile.id)}">${i.tile.owned || i.tile.row ? '' : '?'}</i>${i.label}${i.tile.many ? `<small>${i.tile.many}</small>` : ''}</button>` : '').join('');
   // The same page with a new value stays where it is, also when it is higher than the screen.
   const stay = page.dataset.title === title ? [menu.scrollTop, page.scrollTop] : [0, 0];
   page.dataset.title = title;
   page.innerHTML = `<h1>${title}</h1>${html}${grid && `<div class="things">${grid}</div>`}<div class="items">${list.map((i, k) => i.tile ? '' : `<button class="item" data-k="${k}">${i.label}${i.price === undefined ? '' : `<span class="price">$${i.price}</span>`}${i.value === undefined ? '' : `<span><s data-by="-1">&lt;</s>${safe(i.value)}<s data-by="1">&gt;</s></span>`}</button>`).join('')}</div><div id="below"></div><p id="hint" class="dim"></p>`;
   menu.hidden = false;
-  menu.className = (big ? '' : 'deep') + (wide ? ' wide' : '') + (framed ? ' pose' : '') + (grid ? ' grid' : '') + (pose ? ' body' : '');
+  menu.className = (big ? '' : 'deep') + (wide ? ' wide' : '') + (framed ? ' pose' : '') + (grid ? ' grid' : '') + (pose ? ' body' : '') + (look && ` ${look}`);
   for (const b of page.querySelectorAll('.item')) {
     b.onclick = e => use(Number(b.dataset.k), Number(e.target.dataset && e.target.dataset.by) || 0);
     b.onpointermove = () => { if (document.activeElement !== b && !/INPUT|SELECT/.test(document.activeElement.tagName)) b.focus({preventScroll: true}); };
@@ -239,7 +243,9 @@ function openPhoto() {
 }
 
 /** The character window: a tile for everything that lies around in the city, to put on, take off and put down. */
-let layDown = null;
+let layDown = null, windowKey = '', otherWindow = null;
+/** The names of the two windows of the character, and the keys that open them. */
+const tabs = k => `<p class="tabs">${[['ITEMS', 'I'], ['CLOTHES', 'C']].map(([name, key], n) => `<span${n === k ? ' class="on"' : ''}>${name}${touch.used || usingPad ? '' : ` [${key}]`}</span>`).join('')}${usingPad ? '<span>[LB] [RB]</span>' : ''}</p>`;
 function things(from, at = 0) {
   if (mode === 'pause') game.learn.note('dressed');
   const now = progress(), all = tiles();
@@ -266,14 +272,66 @@ function things(from, at = 0) {
       things(from, k);
     }, more: () => { behind = t.slot === BACK; chosen = k; return `<p class="${owned ? 'dim' : 'gold'}">${owned ? `${c.name}: ${worn ? 'you wear it' : 'yours'}.${mode === 'pause' && canChange() && !touch.used ? ` ${usingPad ? 'X' : 'G'} puts it on the ground.` : ''}` : `${worn ? 'Only tried on.' : 'Not found yet.'} ${c.how}`}</p>`; }};
   }), rest = () => { behind = false; return ''; };
-  show('CHARACTER', `<p class="dim">${safe(state.name)} has found ${state.found.length} of ${all.length} things. Choose one to put it on or take it off.</p>`, [...list,
+  const toBag = () => { keep(); bagPage(from); }, both = mode === 'pause' && canChange() && !from.wardrobe;
+  show('CHARACTER', `${both ? tabs(1) : ''}<p class="dim">${safe(state.name)} has found ${state.found.length} of ${all.length} things. Choose one to put it on or take it off.</p>`, [...list,
     ...(touch.used && mode === 'pause' ? [{label: 'PUT THE CHOSEN THING ON THE GROUND', act: down, more: rest}] : []),
     {label: 'TAKE EVERYTHING OFF', act: () => { for (const s of THINGS) { if (all.some(t => t.slot === s && t.choice === state.look[s])) state.look[s] = 0; tried[s] = state.look[s]; } save(); things(from, items.findIndex(i => i.label === 'TAKE EVERYTHING OFF')); }, more: rest},
+    ...(both ? [{label: 'ITEMS', act: toBag, more: rest}] : []),
     ...(from.wardrobe ? [] : [{label: 'WARDROBE', act: () => { keep(); wardrobe(Object.assign(() => things(from), {things: true})); }, more: rest}]),
     {label: 'DONE', act: done, more: rest}], {big: mode === 'menu', escape: done, at, pose: true});
   if (!usingPad) $('hint').textContent = `Arrow keys or mouse: choose     Enter: put on, take off     ${mode === 'pause' ? 'G: put on the ground     ' : ''}Esc: back`;
   else $('hint').textContent = 'D-pad: choose     A: put on, take off     X: put on the ground     B: back';
   layDown = down;
+  windowKey = 'KeyC';
+  otherWindow = both ? toBag : null;
+}
+
+/** The bag: what is carried, to be used or put down, and the weapons. The game waits. A finger chooses first and uses with the second touch. */
+let picked = -1;
+function bagPage(from, at = 0, note = '') {
+  const b = game.bag, p = game.player, room = b.room, royale = !!game.royale;
+  game.learn.note('packed');
+  tried = null;
+  behind = armed = false;
+  const leave = () => { layDown = otherWindow = null; picked = -1; }, done = () => { leave(); from(); }, again = (k, text) => { for (const e of game.events.splice(0)) handle(e); bagPage(from, k, text); };
+  let chosen = 0;
+  const hand = wantWeapon >= 0 ? wantWeapon : p.weapon;
+  const goods = b.goods.map((good, k) => {
+    const g = GOODS[good], many = b.count(good), no = () => uselessGood(good, p.health / p.maxHealth, game.torch.fuel);
+    return {label: g.name, tile: {slot: good < BAG.healing ? 100 : 101, row: good < BAG.healing ? 'FOR YOUR HEALTH' : 'FOR THE WAY', icon: goodIcon(good), many: `${many} / ${Math.max(room, many)}`, owned: many > 0, worn: false},
+      act: () => { sound.click(); if (touch.used && picked !== good) { picked = good; again(k); } else again(k, b.use(good) ? `${g.name}: used. ${g.about}` : many ? no() : 'You have none.'); },
+      more: () => { chosen = k; return `<p class="${many && !no() ? 'dim' : 'gold'}">${g.about} ${!many ? 'You have none.' : no() || (touch.used ? picked === good ? 'Touch it again to use it.' : 'Touch it to choose it.' : `${usingPad ? 'A uses it, X' : 'Enter uses it, G'} puts it on the ground.`)}</p>`; }};
+  });
+  const guns = game.explorer ? [] : WEAPONS.slice(0, 4).map((w, n) => ({label: w.name, tile: {slot: 102, row: 'WEAPONS', gun: true, icon: weaponIcon(n), many: !p.owned[n] ? 'not found' : p.ammo[n].reserve < 0 ? `${p.ammo[n].mag} / unlimited` : `${p.ammo[n].mag} / ${p.ammo[n].reserve}`, owned: p.owned[n], worn: hand === n},
+    act: () => { if (p.owned[n]) wantWeapon = n; again(goods.length + n, p.owned[n] ? `${w.name}: in your hand.` : 'Not found yet.'); },
+    more: () => { chosen = -1; return `<p class="dim">${p.owned[n] ? hand === n ? 'In your hand.' : touch.used ? 'Touch it to take it into your hand.' : `${usingPad ? 'A' : 'Enter'} takes it into your hand.` : 'Not found yet.'}</p>`; }}));
+  const down = () => {
+    const good = touch.used ? picked : b.goods[chosen], place = b.goods.indexOf(good);
+    if (place < 0) { if (touch.used) $('below').innerHTML = '<p class="gold" role="status">Touch something first to choose it.</p>'; return; }
+    const ok = canChange() && b.putDown(good, framed ? framed.yaw : undefined, framed ? [1.9, -1.9, 2.5, -2.5, Math.PI] : undefined);
+    sound.click();
+    again(place, ok ? `Put down: ${GOODS[good].name}. Walk over it to take it again.` : 'You have none.');
+  };
+  const rest = () => { chosen = -1; return ''; }, share = v => clamp(v, 0, 1), toClothes = () => { leave(); things(from); };
+  show('CHARACTER', `${tabs(0)}<p class="gauges"><span>HEALTH ${Math.ceil(p.health)}<s style="--c:#e0533a;--v:${share(p.health / p.maxHealth)}"></s></span>${royale ? '' : `<span>TORCH<s style="--c:var(--gold);--v:${share(game.torch.fuel)}"></s></span><span class="good">$${game.folk.money}</span>`}</p>
+    <p class="dim">${royale ? `Up to ${room} kits. This bag is only for the match.` : `Up to ${room} of each kind${game.backpack ? ', with your backpack' : `, ${BAG.more} with a backpack`}. Shops sell them, and they lie in the houses.`}</p>`, [...goods, ...guns,
+    ...(touch.used ? [{label: 'PUT IT ON THE GROUND', act: down}] : []),
+    {label: 'CLOTHES', act: toClothes, more: rest}, {label: 'DONE', act: done, more: rest}], {escape: done, at, pose: true, look: 'bag'});
+  if (note) $('below').innerHTML = `<p class="gold" role="status">${note}</p>`;
+  $('hint').textContent = usingPad ? 'D-pad: choose     A: use     X: put on the ground     B: back' : 'Arrow keys or mouse: choose     Enter: use     G: put on the ground     Esc: back';
+  layDown = down;
+  windowKey = 'KeyI';
+  otherWindow = toClothes;
+}
+/** From the game itself: I. */
+function openBag() {
+  if (mode !== 'play') return;
+  if (game.player.car) { handle({type: 'message', text: 'GET OUT OF THE CAR TO OPEN YOUR BAG', seconds: 2, tone: NEWS}); return; }
+  if (!canChange()) return;
+  pause(true); // what is used can be heard
+  sound.start();
+  sound.event({type: 'bag'}, {x: 0, y: 0, yaw: 0});
+  bagPage(resume);
 }
 
 /** Clothes and the colour of the weapons. Everything can be tried on, only what is owned is kept. */
@@ -311,6 +369,49 @@ const levelItem = again => ({...value('DIFFICULTY', LEVELS[state.level].name, by
   const b = bests()[state.level];
   return `<p>${isExplorer() ? `Level ${state.level + 1} of 25: a maze of ${LEVELS[state.level].cells} x ${LEVELS[state.level].cells}, against the clock.` : isRoyale() ? `Level ${state.level + 1} of 25: you against ${whoFor(state.rivals)}. ${safe(ROYALE.about[Math.floor(state.level / 5)])} You have ${LEVELS[state.level].own} health; theirs is at ${Math.round(LEVELS[state.level].health * 100)}%.` : safe(LEVELS[state.level].text)}</p>${b ? `<p class="dim">Best result: ${b.place ? `place ${b.place} of ${state.rivals + 1}, ` : ''}rank ${RANKS[b.rank]}, ${b.score} points</p>` : ''}${mode === 'pause' && game.level !== state.level ? `<p class="gold">${game.royale ? 'It counts from the next match.' : 'It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu.'}</p>` : ''}`;
 }});
+/** The colours of a plan: blocks by their letters, and what is between them. */
+const PLAN = {P: '#39602f', L: '#39602f', W: '#24452a', S: '#a08c66', Y: '#67594a', B: '#57432f', H: '#e8e4da', C: '#3a78e0', '=': '#a89878', '.': '#39602f', '~': '#2f6f92', street: '#4b4d52', water: '#2f6f92', ground: ['#1d3320', '#1d3a48', '#59616b', '#4f3d24', '#1d3320', '#1d3320', '#2a2120', '#14281a', '#1d3340']};
+/** A map from above, drawn from its plan. North is up. */
+function planOf(k) {
+  const m = MAPS[k], out = [], box = (x, y, w, h, fill, more = '') => out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"${more}/>`);
+  box(0, 0, 100, 100, PLAN.ground[m.beyond]);
+  box(4, 4, 92, 92, PLAN.street);
+  // A crossing is 2.8 wide, a block 8.2.
+  const at = i => 4 + (i >> 1) * 11.15 + (i & 1 ? 2.8 : 0), long = i => i & 1 ? 8.35 : 2.8;
+  m.plan.forEach((line, r) => [...line].forEach((c, q) => {
+    if (r % 2 && q % 2) {
+      const tall = '123456'.indexOf(c), shade = c === '#' ? 46 : 40 + Math.max(0, tall) * 13;
+      box(at(q), at(r), long(q), long(r), PLAN[c] || `rgb(${shade},${shade + 3},${shade + 9})`, ' rx="0.8"');
+      if (c === 'L') out.push(`<circle cx="${at(q) + 4.2}" cy="${at(r) + 4.2}" r="2.4" fill="${PLAN.water}"/>`);
+      if (c === 'H') out.push(`<path d="M${at(q) + 4.2} ${at(r) + 1.6}v5.2M${at(q) + 1.6} ${at(r) + 4.2}h5.2" stroke="#d8301f" stroke-width="1.7"/>`);
+    } else if (PLAN[c]) box(at(q) - 0.1, at(r) - 0.1, long(q) + 0.2, long(r) + 0.2, PLAN[c]);
+    else if (c === '+' && r > 0 && q > 0 && r < 16 && q < 16) { const around = [m.plan[r - 1][q], m.plan[r + 1][q], line[q - 1], line[q + 1]]; if (around.every(v => PLAN[v])) box(at(q), at(r), 2.8, 2.8, PLAN[around[0]]); }
+  }));
+  return `<svg viewBox="0 0 100 100" aria-hidden="true">${out.join('')}</svg>`;
+}
+const WEATHER = ['Clear sky', 'Snow', 'Rain', 'Falling blossom', 'Falling leaves', 'Dust in the wind', 'Falling ash'];
+const aboutMap = k => `<div class="plan">${planOf(k)}<p><b>${MAPS[k].name}</b><br>${safe(MAPS[k].note)}<br><span class="dim">${WEATHER[MAPS[k].air]}${MAPS[k].night ? ', night' : ''}</span></p></div>`;
+let building = 0;
+/** The city behind the title follows at once, but not every step of somebody who leafs through the maps. */
+const chooseMap = k => { state.map = (k + MAPS.length) % MAPS.length; clearTimeout(building); building = setTimeout(() => { if (mode === 'menu' && !dead) setStage(); }, 220); };
+/** The map item, where a click opens all of them. In a game the map stays. */
+const mapItem = again => { const i = {...value('MAP', MAPS[state.map].name, by => chooseMap(state.map + by), again), more: () => aboutMap(state.map)}, act = i.act; return {...i, act: by => by ? act(by) : maps(() => again(0))}; };
+function maps(from) {
+  show('MAP', `<div class="maps" role="group" aria-label="Maps">${MAPS.map((m, k) => `<button data-map="${k}"${k === state.map ? ' data-first' : ''} aria-pressed="${k === state.map}">${planOf(k)}<small>${m.name}</small></button>`).join('')}</div>
+    <div id="mapText"></div>`, [{label: 'DONE', act: from}], {escape: from, wide: true});
+  const text = k => { $('mapText').innerHTML = `<p><b>${MAPS[k].name}</b><br>${safe(MAPS[k].note)} <span class="dim">${WEATHER[MAPS[k].air]}${MAPS[k].night ? ', night' : ''}.</span></p>`; };
+  for (const b of page.querySelectorAll('[data-map]')) {
+    b.onfocus = b.onpointerenter = () => text(Number(b.dataset.map));
+    b.onclick = () => {
+      chooseMap(Number(b.dataset.map));
+      save();
+      page.querySelectorAll('[data-map]').forEach(o => o.setAttribute('aria-pressed', o === b));
+      sound.start(); sound.click();
+      text(state.map);
+    };
+  }
+  text(state.map);
+}
 /** The level item, where a click opens all 25 levels. */
 const levelLink = again => { const i = levelItem(again), act = i.act; return {...i, act: by => by ? act(by) : levels(() => again(0))}; };
 
@@ -330,7 +431,7 @@ function title(at = 0) {
     {label: 'START AT THE VAULT GATE', act: () => start(null, 'gate'), more: () => `<p>Straight to the maze.${isExplorer() ? '' : isZombies() ? ' They stand in front of the gate.' : ' Guard machines stand in front of you.'} The city lies behind you.</p>`},
     {label: 'START IN THE CITY', act: () => start(null, 'city'), more: () => isZombies() ? '<p>Find a car, drive north and find the vault maze. Whoever walks in the streets is not awake.</p>' : `<p>Take a car, drive north and find the vault maze. The streets have traffic, people and police.${isExplorer() ? '' : ' The guard machines wait at the maze, 270 m away.'}</p>`}]),
     ...(isExplorer() && state.audience === 'oldEnough' ? [{label: 'SWITCH TO THE FULL GAME', act: () => { state.explorer = false; save(); setStage(); title(); }, more: () => '<p>With weapons, guard machines and police.</p>'}] : []),
-    ...modeItem(again), levelLink(again), {label: 'YOUR CHARACTER', act: () => hero(again)},
+    ...modeItem(again), mapItem(again), levelLink(again), {label: 'YOUR CHARACTER', act: () => hero(again)},
     {label: 'TUTORIAL', act: () => tutorial(again)}, {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)}], {big: true, at});
 }
 
@@ -401,7 +502,7 @@ function tutorial(from, at = 0) {
 function controls(from) {
   const rows = [['Walk, look', 'W A S D, mouse or arrow keys', 'Left stick, right stick'], ['Run, jump', 'Shift, Space', 'Click left stick, A'], ...(isRoyale() ? [] : [['Time Torch', 'hold Q', 'hold B', 1]]), ['Get in / out, talk, buy', 'F', 'Y'], ['Drive', 'W S A D, Space handbrake', 'RT, LT, left stick, A'],
     ...(isZombies() || isRoyale() ? [] : [['Side quest: yes, no', 'Y, N', 'D-pad up, down']]),
-    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-4 or mouse wheel', 'X, LB / RB']]), ['Character: clothes and bags', 'C', 'View'], ['Put down a clothing item', 'G', 'D-pad left'], ['Take a photo', 'V', 'Click right stick'], ['Menu', 'Esc or P', 'Start']];
+    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-4 or mouse wheel', 'X, LB / RB']]), ['Character: clothes and bags', 'C', 'View'], ['Your items', 'I', 'View, then RB'], ...(isExplorer() ? [] : [['Use a first-aid kit', 'H', 'D-pad up']]), ['Put down a clothing item', 'G', 'D-pad left'], ['Take a photo', 'V', 'Click right stick'], ['Menu', 'Esc or P', 'Start']];
   show('HOW TO PLAY', `<table><tr><th></th><th>KEYBOARD AND MOUSE</th><th>GAMEPAD</th></tr>${rows.map(r => `<tr${r[3] ? ' class="mark"' : ''}><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>
     <p>Touch screen: drag on the left to walk or drive, on the right to look. CAR gets in and out${isExplorer() ? '' : ', FIRE aims by itself'}.</p>
     <p>${isRoyale() ? 'The Time Torch does not burn in this mode: everybody has the same time.' : 'The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank.'}</p>
@@ -430,10 +531,10 @@ function shopPage(keeper, at = 0, note = '') {
     const r = folk.buy(keeper, o);
     for (const e of game.events.splice(0)) handle(e);
     save();
-    shopPage(keeper, Math.min(n, folk.offers(keeper).length), r.ok ? `${name(o)}: yours.` : r.text);
+    shopPage(keeper, Math.min(n, folk.offers(keeper).length), r.ok && !r.kept ? `${name(o)}: yours.` : r.text);
   };
   show(k.place, `<p class="gold">You have $${folk.money}.</p><p id="said" role="status"><b>${k.title}</b> &nbsp;${safe(keeperSays || k.hi[0])}</p>${note ? `<p class="gold" role="status">${safe(note)}</p>` : ''}`, [
-    ...offers.map((o, n) => ({label: name(o), price: o.price, act: () => buy(o, n), more: () => { wear(o); const no = folk.reason(o); return `<p class="${no ? 'gold' : 'dim'}">${no || o.about}</p>`; }})),
+    ...offers.map((o, n) => ({label: name(o), price: o.price, act: () => buy(o, n), more: () => { wear(o); const no = folk.reason(o), good = GOOD_OF[o.what]; return `<p class="${no ? 'gold' : 'dim'}">${no || `${o.about}${good === undefined ? '' : folk.way(o) === 'keep' ? ` It goes into your bag: you carry ${game.bag.count(good)} of ${game.bag.room}.` : ' You use it at once.'}`}</p>`; }})),
     {label: 'LEAVE', act: resume, more: () => { wear(null); return offers.length ? '' : '<p class="dim">You have everything that is sold here.</p>'; }}], {escape: resume, at, pose: true});
 }
 function openShop(keeper) {
@@ -531,12 +632,12 @@ function pausePage(at = 0) {
     ...(won ? [{label: 'SHARE THE LAST RESULT', act: () => sharePage(again)}] : []),
     ...(game.royale ? [{label: 'START A NEW MATCH', act: () => start(null)}] : game.state === 'complete' ? [] : [{label: 'RESTART THE VAULT', act: () => { game.restart(state.level); remember(); resume(); }}]),
     teaching ? {label: 'SKIP THE TUTORIAL', act: () => { if (!game.royale) { game.lesson = LESSONS.length; state.taught = true; } game.deeds = {}; game.learn.stop(); state.lessons = game.learn.memory; save(); resume(); }} : {label: 'TUTORIAL', act: () => tutorial(again)},
-    {label: 'YOUR CHARACTER', act: () => hero(again)}, ...(canChange() ? [{label: 'HATS, BAGS AND MORE', act: () => things(again)}] : []),
+    {label: 'YOUR CHARACTER', act: () => hero(again)}, ...(canChange() ? [{label: 'ITEMS', act: () => bagPage(again)}, {label: 'HATS, BAGS AND MORE', act: () => things(again)}] : []),
     {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)},
     {label: 'BACK TO THE TITLE', act: () => { release(); setStage(); title(); }}], {escape: resume, at});
 }
 function resume() {
-  framed = layDown = tried = photo = null;
+  framed = layDown = otherWindow = tried = photo = null;
   page.dataset.title = ''; // the next menu begins at its top
   armed = behind = false;
   game.outfit = dress(state.look);
@@ -566,7 +667,10 @@ function start(run, place = 'city', part = -1) {
   // Asked for at once: a browser gives the mouse only within some seconds of the click, and a slow computer builds the city for longer.
   if (!touch.used) lock();
   const explorer = isExplorer(), royale = isRoyale(), seed = run ? run.seed : (crypto.getRandomValues(new Uint32Array(1))[0] || 1);
-  game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, zombies: isZombies(), lesson: part === Lessons.HEIST ? 0 : part > 0 || state.taught || royale ? LESSONS.length : 0, place, rivals: royale ? state.rivals : 0, found: state.found, money: state.money, lessons: state.lessons, upgrades: state.upgrades});
+  clearTimeout(building);
+  C.useMap(part >= 0 ? 0 : run ? run.map || 0 : state.map); // the tutorial is at home in the first city
+  spoken = {since: 0, far: 12};
+  game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, zombies: isZombies(), lesson: part === Lessons.HEIST ? 0 : part > 0 || state.taught || royale ? LESSONS.length : 0, place, rivals: royale ? state.rivals : 0, found: state.found, money: state.money, lessons: state.lessons, upgrades: state.upgrades, bag: state.bag});
   if (part > 0) game.learn.begin(part);
   game.place = place;
   game.man = state.man;
@@ -592,15 +696,27 @@ function start(run, place = 'city', part = -1) {
   if (part > 0) { game.say(`TUTORIAL: ${Lessons.PARTS[part].title}`, 3); return; }
   say(game.vault === 1 ? linesFor('intro', 1, explorer, 0, game.zombies) : linesFor('vaultOpen', game.vault, explorer, 0, game.zombies), true);
   if (game.vault === 1) say(linesFor('vaultOpen', 1, explorer, 0, game.zombies));
+  if (C.mapNumber()) say([C.mapNow().say[0]]);
   if (!explorer) game.say(game.zombies ? place === 'city' ? 'THE COIN IS IN THE VAULT MAZE - FOLLOW THE GOLD MARKER' : 'THEY COME TO NOISE AND TO LIGHT' : place === 'city' ? 'THE GUARD MACHINES ARE AT THE VAULT MAZE - FOLLOW THE GOLD MARKER' : touch.used ? 'GUARDS AHEAD - PRESS FIRE' : usingPad ? 'GUARD MACHINES AHEAD - [LT] AIMS, [RT] FIRES' : 'GUARD MACHINES AHEAD - RIGHT BUTTON AIMS, LEFT BUTTON FIRES', touch.used ? 3.5 : 5);
 }
-let matches = 0, matchEnds = 0;
+let matches = 0, matchEnds = 0, spoken = {since: 0, far: 12};
+const remarks = new Set();
+/** What belongs to the map: a sound from far away now and then, and after a while in the streets a second line of Wick. */
+function hearMap(dt, outside, busy) {
+  const k = C.mapNumber();
+  if (!k || !outside) return;
+  if ((spoken.far -= dt) < 0) { spoken.far = MAP_FAR[0] + (MAP_FAR[1] - MAP_FAR[0]) * Math.random(); sound.far('S_Map' + k); }
+  if (game.royale || busy || remarks.has(k) || (spoken.since += dt) < MAP_LATER || radio.queue.length || game.real < radio.until) return;
+  remarks.add(k);
+  say([C.mapNow().say[1]]);
+}
 /** What CONTINUE goes on with. A finished vault stays finished, also when the player leaves before the next one opens. */
-const remember = () => { if (game.royale) return; const done = game.state === 'complete'; state.run = {level: game.level, vault: game.vault + done, seed: done ? nextSeed(game.seed) : game.seed, explorer: game.explorer, zombies: game.zombies, total: game.total, place: game.place}; save(); };
+const remember = () => { if (game.royale) return; const done = game.state === 'complete'; state.run = {level: game.level, vault: game.vault + done, seed: done ? nextSeed(game.seed) : game.seed, explorer: game.explorer, zombies: game.zombies, total: game.total, place: game.place, map: C.mapNumber()}; save(); };
 
 /** The pictures behind the title: the gate with its guards, and the city from above the streets. */
 let stage = null;
 function setStage() {
+  C.useMap(state.map);
   const zombies = isZombies(), gate = new Game({level: 5, seed: 4, vault: 1, zombies, lesson: LESSONS.length}), city = new Game({level: 5, seed: 4, vault: 1, zombies, lesson: LESSONS.length, place: 'city', explorer: !zombies}), p = gate.player;
   city.player.health = Infinity;
   city.maze = gate.maze;
@@ -678,7 +794,7 @@ addEventListener('keydown', e => {
     // The same Esc that freed the mouse must not close the menu again.
     if (e.code === 'Escape' && back && !e.repeat && performance.now() - pausedAt > 300) { e.preventDefault(); back(); }
     if (photo && framed && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyV') { e.preventDefault(); back(); return; }
-    if (layDown && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && ['KeyG', 'KeyC', 'KeyI'].includes(e.code)) { e.preventDefault(); if (e.code === 'KeyG') layDown(); else back(); return; }
+    if (layDown && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && ['KeyG', 'KeyC', 'KeyI'].includes(e.code)) { e.preventDefault(); if (e.code === 'KeyG') layDown(); else if (e.code === windowKey || !otherWindow) back(); else otherWindow(); return; }
     if ((e.code === 'ArrowDown' || e.code === 'ArrowUp') && !menu.hidden && document.activeElement.tagName !== 'SELECT') { e.preventDefault(); step(e.code === 'ArrowDown' ? 1 : -1); }
     if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !menu.hidden && change(e.code === 'ArrowRight' ? 1 : -1)) e.preventDefault();
     return;
@@ -693,7 +809,9 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyT') shareNow();
   if (e.code === 'KeyG') putDown();
   if (e.code === 'KeyV') { openPhoto(); return; }
-  if (e.code === 'KeyC' || e.code === 'KeyI') { openThings(); return; }
+  if (e.code === 'KeyH') game.bag.heal();
+  if (e.code === 'KeyC') { openThings(); return; }
+  if (e.code === 'KeyI') { openBag(); return; }
   if (e.code === 'KeyY' || e.code === 'KeyN') game.answer(e.code === 'KeyY');
   if (e.code === 'Escape' || e.code === 'KeyP') pause();
 });
@@ -768,6 +886,7 @@ for (const type of ['pointerdown', 'pointermove']) addEventListener(type, e => {
   document.body.classList.remove('touch');
   $('touch').hidden = true;
 }, {capture: true});
+$('tHeal').addEventListener('touchstart', e => { e.preventDefault(); if (mode === 'play') game.bag.heal(); }, {passive: false});
 for (const [id, name] of [['tTorch', 'torch'], ['tFire', 'fire'], ['tGun', 'gun'], ['tCar', 'car'], ['tMenu', 'menu']]) {
   const b = $(id);
   b.addEventListener('touchstart', e => { e.preventDefault(); if (name === 'menu') pause(); else { touch[name] = true; b.classList.add('on'); } }, {passive: false});
@@ -811,7 +930,7 @@ function readPad(dt) {
     if (hit(2)) wantReload = true;
     if (hit(4)) mouse.wheel = -1;
     if (hit(5)) mouse.wheel = 1;
-    if (hit(12) || hit(13)) game.answer(!!hit(12));
+    if (game.heist.offered || game.errands.asked) { if (hit(12) || hit(13)) game.answer(!!hit(12)); } else if (hit(12)) game.bag.heal();
     if (hit(15)) shareNow();
     if (hit(14)) putDown();
     if (hit(8)) openThings(); else if (hit(11)) openPhoto(); else if (hit(9)) pause();
@@ -822,6 +941,7 @@ function readPad(dt) {
     if (hit(14)) change(-1);
     if (hit(0) && document.activeElement && page.contains(document.activeElement)) document.activeElement.click();
     if (hit(2) && layDown) layDown();
+    if ((hit(4) || hit(5)) && layDown && otherWindow) otherWindow();
     if ((hit(1) || (hit(8) && layDown) || (hit(11) && photo && framed)) && back) back();
     // Start closes all pages one after the other, so that each keeps what was chosen. After a match there is nothing to go back to.
     if (hit(9)) for (let n = 0; n < 8 && mode === 'pause' && back; ++n) back();
@@ -907,6 +1027,9 @@ function handle(e) {
     case 'turn': look.yaw = e.yaw; look.pitch = e.pitch; lookedAt = performance.now(); break;
     case 'clothes': putOn(e.id); break;
     case 'money': state.money = e.money; if (Math.abs(e.amount) > FOLK.machine) save(); break;
+    case 'bag': state.bag = e.all; save(); break;
+    case 'packed': handle({type: 'message', text: `IN YOUR BAG: ${GOODS[e.good].name}  ${e.count} / ${game.bag.room}${touch.used ? '' : usingPad ? '     [View] [RB] your items' : `     [I] your items${e.good === KIT || e.good === MEAL ? '     [H] use' : ''}`}`, seconds: 2.5, tone: NEWS, icon: goodIcon(e.good)}); break;
+    case 'used': sound.event({type: ['bandage', 'eat', 'pills', 'drink', 'pills', 'pour'][e.good]}, {x: 0, y: 0, yaw: 0}); break;
     case 'upgrades': state.upgrades = e.upgrades; save(); break;
     case 'voice': voice(e); break;
     case 'shop': openShop(e.keeper); break;
@@ -948,7 +1071,7 @@ function drawMap(dt) {
   const g = mapContext, W = 440, p = game.player, m = game.maze, city = p.x < -2;
   span += ((city ? 65 : 45) - span) * (1 - Math.exp(-3.7 * dt));
   const half = span, k = W / 2 / half, X = y => W / 2 + (y - p.y) * k, Y = x => W / 2 - (x - p.x) * k, box = (x0, y0, x1, y1) => g.fillRect(X(y0), Y(x1), (y1 - y0) * k, (x1 - x0) * k);
-  g.fillStyle = '#1d3320';
+  g.fillStyle = PLAN.ground[C.mapNow().beyond];
   g.fillRect(0, 0, W, W);
   if (p.x - half < C.CX + C.EDGE) { // streets and blocks
     g.fillStyle = '#4b4d52';
@@ -959,8 +1082,15 @@ function drawMap(dt) {
       if (x > p.x + half || x + w < p.x - half || y > p.y + half || y + w < p.y - half) continue;
       g.fillStyle = '#8c8a84';
       box(x, y, x + w, y + w);
-      g.fillStyle = C.isPark(i, j) ? '#39602f' : '#26282d';
+      const letter = C.blockAt(i, j);
+      g.fillStyle = 'PLWSY'.includes(letter) ? PLAN[letter] : '#26282d';
       box(x + C.WALK, y + C.WALK, x + w - C.WALK, y + w - C.WALK);
+      if (letter === 'L') { g.fillStyle = PLAN.water; g.beginPath(); g.arc(X(y + w / 2), Y(x + w / 2), C.POND * k, 0, 7); g.fill(); }
+    }
+    for (const w of C.cityPlan().ways) {
+      if (w.x0 > p.x + half || w.x1 < p.x - half || w.y0 > p.y + half || w.y1 < p.y - half) continue;
+      g.fillStyle = PLAN['+=.~'[w.kind]];
+      box(w.x0, w.y0, w.x1, w.y1);
     }
   }
   g.fillStyle = '#8c8a84';
@@ -1062,6 +1192,10 @@ function drawHud(dt) {
   const text = M ? `<span class="now">${M.alive} of ${game.rivals} left</span><span>${M.match.playerOut} ${outWord(game.rivals)}</span><span class="${game.glow > 0.5 ? 'lit' : ''}">time ${time(M.match.time)}</span>` : `<span class="${game.glow > 0.5 ? 'lit' : game.runSeconds > game.par ? 'late' : 'now'}">time ${time(game.runSeconds)}</span><span>good time ${time(game.par)}</span>${game.explorer ? '' : `<span>${game.zombies ? 'zombies' : 'machines'} ${game.alive}${p.x < -40 ? ' at the maze' : ''}</span>`}${far >= 0 ? `<span>signal ${far} m</span>` : ''}`;
   if (text !== numbers) $('numbers').innerHTML = numbers = text;
   $('health').firstElementChild.style.transform = `scaleX(${p.health / p.maxHealth})`;
+  const heal = game.bag.count(KIT) + game.bag.count(MEAL), kits = !game.explorer && heal > 0;
+  $('kits').hidden = !kits;
+  $('tHeal').hidden = !kits || p.health >= p.maxHealth;
+  if (kits) { write($('kits').lastElementChild, touch.used ? `${heal}` : `${heal}  [${usingPad ? 'D-pad up' : 'H'}]`); const look = goodIcon(game.bag.count(KIT) ? KIT : MEAL); if ($('kits').dataset.t !== look) $('kits').firstElementChild.style = $('kits').dataset.t = look; }
   $('torch').hidden = $('tTorch').hidden = !!M && !ROYALE.torch;
   $('torch').firstElementChild.style.transform = `scaleX(${game.torch.fuel})`;
   const left = until => Math.ceil((until || 0) - game.real), purse = `$${game.folk.money}${left(p.quickUntil) > 0 ? `<small>FASTER ${left(p.quickUntil)} s</small>` : ''}${left(p.toughUntil) > 0 ? `<small>PAINKILLERS ${left(p.toughUntil)} s</small>` : ''}`;
@@ -1176,13 +1310,14 @@ function advance(passed) {
       for (const c of T.cars) if (c.siren) { const d = Math.hypot(c.x - ear.x, c.y - ear.y); if (d < least) { least = d; siren = c; } }
       sound.streets(game.player.car, siren, game.zombies ? 0 : clamp((-game.player.x - 4) / 30, 0, 1), ear);
       heat += ((hunted ? 1 : game.inMaze() ? 0.12 : 0) - heat) * Math.min(1, dt * 1.5);
-      const inMaze = game.inMaze(), house = game.folk.open && game.folk.inside ? FOLK.keepers[game.folk.inside.kind] : null;
+      const land = C.mapNumber(), inMaze = game.inMaze(), house = game.folk.open && game.folk.inside ? FOLK.keepers[game.folk.inside.kind] : null;
       // A hunt in the city has a piece of its own; it goes on for some seconds after the last one gave up.
       if (T.level > 0) hunt = {piece: 'M_Wanted', until: game.real + 3}; else if (game.zombies && chased) hunt = {piece: 'M_Horde', until: game.real + 6};
       sound.update(heat, game.glow, game.gateLeft >= 0, music.update(dt, inMaze, !few && (inMaze || !game.zombies) && prey, game.state === 'escaping'), game.zombies,
-        few ? 'M_Final' : game.royale ? 'M_Royale' : game.errands.song ? 'M_Song' + game.errands.song : game.real < hunt.until ? hunt.piece : house ? house.music : '');
+        few ? 'M_Final' : game.royale ? 'M_Royale' : game.errands.song ? 'M_Song' + game.errands.song : game.real < hunt.until ? hunt.piece : house ? house.music : land && !game.zombies ? 'M_Map' + land : '');
       const p = game.player, city = game.zombies ? 0 : clamp((-p.x - 4) / 30, 0, 1), still = game.zombies ? clamp((-p.x - 4) / 30, 0, 1) : 0, room = house && house.air;
-      sound.air({A_City: city * (room ? 0.15 : 0.5), A_Still: still * 0.6, [['A_Hedge', 'A_Vault', 'A_Vault', 'A_Steel', 'A_Deep'][Math.floor(game.level / 5)]]: (1 - Math.max(city, still)) * 0.4, ...(room ? {[room]: 0.45} : {}),
+      hearMap(dt, p.x < -4 && !room, chased);
+      sound.air({A_City: city * (room ? 0.15 : land ? 0.2 : 0.5), ...(land ? {['A_Map' + land]: Math.max(city, still * 0.7) * (room ? 0.12 : 0.6)} : {}), A_Still: still * 0.6, [['A_Hedge', 'A_Vault', 'A_Vault', 'A_Steel', 'A_Deep'][Math.floor(game.level / 5)]]: (1 - Math.max(city, still)) * 0.4, ...(room ? {[room]: 0.45} : {}),
         S_RingBurn: game.royale && !p.dead && !game.royale.over && game.royale.outside() ? 0.5 : 0, S_Heart: !p.dead && p.health < 0.3 * p.maxHealth ? 0.6 : 0});
       const busker = game.folk.music;
       sound.busker(busker && !game.errands.song && Math.hypot(busker.x - ear.x, busker.y - ear.y) < 60 ? busker : null, ear, game.errands.whole ? 'M_Song4' : 'M_Busker');

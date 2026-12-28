@@ -226,8 +226,8 @@ test('things lie in the houses close by, are found once and are put down again l
   assert.equal(s.round, round + 1, 'filled again');
 });
 
-test('explorer mode: only clothes and money; the harder, the emptier', () => {
-  const count = (armed, royale, level) => houses.reduce((n, h) => n + [0, 1, 2].filter(k => { const l = House.lootAt(h.plan, k, 0, armed, royale, level); if (l && !armed) assert.ok(l.what === 'clothes' || l.what === 'cash'); if (royale) assert.ok(!l || l.what !== 'cash'); return l; }).length, 0) / houses.length / 3;
+test('explorer mode: only clothes, money and what is good for the way; the harder, the emptier', () => {
+  const count = (armed, royale, level) => houses.reduce((n, h) => n + [0, 1, 2].filter(k => { const l = House.lootAt(h.plan, k, 0, armed, royale, level); if (l && !armed) assert.ok(l.what === 'clothes' || l.what === 'cash' || (l.what === 'good' && l.good >= 3)); if (royale) assert.ok(!l || (l.what !== 'cash' && l.what !== 'good')); return l; }).length, 0) / houses.length / 3;
   const [explorer, easy, hard, royale] = [count(false, false, 0), count(true, false, 0), count(true, false, 39), count(true, true, 0)];
   assert.ok(explorer > 0.2 && easy > hard && royale > easy && hard > 0.15, [explorer, easy, hard, royale].join(' '));
 });

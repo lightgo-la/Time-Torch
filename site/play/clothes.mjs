@@ -60,11 +60,16 @@ export class Clothes {
     }
     if (this.list.some(c => c.gone)) this.list = this.list.filter(c => !c.gone);
   }
-  /** In front of the feet, or right here when there is a wall. */
-  putDown(id, face = this.game.player.face, fan = [0, 0.6, -0.6, 1.2, -1.2]) {
+  /** Where something is put down: in front of the feet, or right here when there is a wall. */
+  place(face = this.game.player.face, fan = [0, 0.6, -0.6, 1.2, -1.2]) {
     // Several in a row do not lie in each other.
-    const g = this.game, p = g.player, a = face + fan[this.laid++ % fan.length], x = p.x + Math.cos(a) * 1.6, y = p.y + Math.sin(a) * 1.6, high = p.z > 1.7 ? {z: g.indoors.floor(p.x, p.y, p.z)} : {}, free = g.walls.sees(p.x, p.y, 1.2 + p.z, x, y, 1.2 + p.z);
+    const g = this.game, p = g.player, a = face + fan[this.laid++ % fan.length], x = p.x + Math.cos(a) * 1.6, y = p.y + Math.sin(a) * 1.6, free = g.walls.sees(p.x, p.y, 1.2 + p.z, x, y, 1.2 + p.z);
+    const at = free ? {x: p.x + Math.cos(a) * 1.2, y: p.y + Math.sin(a) * 1.2} : {x: p.x, y: p.y};
+    return {...at, z: p.z > 1.7 ? g.indoors.floor(p.x, p.y, p.z) : groundAt(at.x, at.y)};
+  }
+  putDown(id, face, fan) {
+    const {x, y, z} = this.place(face, fan);
     this.found.delete(id);
-    if (free) this.put(p.x + Math.cos(a) * 1.2, p.y + Math.sin(a) * 1.2, id, {held: true, ...high}); else this.put(p.x, p.y, id, {held: true, ...high});
+    this.put(x, y, id, {held: true, z});
   }
 }

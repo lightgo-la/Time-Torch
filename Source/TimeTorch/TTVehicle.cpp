@@ -703,7 +703,7 @@ void ATTVehicle::BuildLaneRoute()
 void ATTVehicle::AdvanceLane()
 {
 	const TTLogic::Node NewTo = TTLogic::Step(LaneTo, NextDir);
-	if (TTLogic::IsValid(NewTo))
+	if (TTLogic::HasStreet(LaneTo, NextDir))
 	{
 		LaneFrom = LaneTo;
 		LaneTo = NewTo;
@@ -732,11 +732,11 @@ void ATTVehicle::ResumeLaneFromHere()
 	}
 	TTLogic::Node Ahead = TTLogic::NearestNode(TT::ToVec2(GetActorLocation() + Fwd * (TTLogic::Pitch * 0.5)));
 	TTLogic::Node Behind = TTLogic::Step(Ahead, TTLogic::Opposite(Heading));
-	if (!TTLogic::IsValid(Behind))
+	if (!TTLogic::HasStreet(Ahead, TTLogic::Opposite(Heading)))
 	{
 		for (int32 D = 0; D < 4; ++D)
 		{
-			if (TTLogic::IsValid(TTLogic::Step(Ahead, D)))
+			if (TTLogic::HasStreet(Ahead, D))
 			{
 				Behind = TTLogic::Step(Ahead, D);
 				break;

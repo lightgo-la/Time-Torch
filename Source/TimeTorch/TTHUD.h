@@ -9,6 +9,7 @@ class ATTGameMode;
 class ATTPlayerCharacter;
 class ATTRoyale;
 class FTTMenu;
+struct FTTMenuItem;
 class UFont;
 class UTTProfile;
 struct FTTResult;
@@ -79,7 +80,15 @@ private:
 	bool DrawIcon(const TTStreet::Cell& Cell, float X, float Y, float W, float H, const FLinearColor& Color);
 	/** The chosen game mode as a picture beside the menu, whose right edge is Left. */
 	void DrawMode(const UTTProfile& Profile, float Left);
+	/** A map from above, drawn from its plan; north is up. */
+	void DrawPlan(int32 Map, float X, float Y, float Size);
+	/** The page with all maps. Returns the height where the list goes on. */
+	float DrawMaps(FTTMenu& Menu, float X, float Y, float W);
 	float DrawTiles(FTTMenu& Menu, float X, float Y, float W, float Bottom);
+	/** The items: larger tiles, with how many there are. */
+	float DrawBag(FTTMenu& Menu, float X, float Y, float W, float Bottom);
+	/** The ground of a tile; it is remembered for the mouse. */
+	void DrawTile(FTTMenuItem& I, float X, float Y, float W, float H, bool bSel);
 
 	// Drawing
 	FSlateFontInfo FontFor(float Size, bool bBold) const;

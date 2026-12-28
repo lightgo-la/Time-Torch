@@ -1,9 +1,10 @@
 // People with a task: keepers behind the counters, guests in the houses and characters in the streets; what the shops sell, and money.
 // The rules are a port of Source/TimeTorch/TTFolkLogic.h (metres here, centimetres there); the tables come from data.mjs.
 import {FOLK, ITEMS} from './data.mjs';
-import {BLOCKS, KERB, blockLoop, blockOf, isPark} from './city.mjs';
+import {BLOCKS, KERB, blockLoop, blockOf, isOpenGround, mapNow, mapNumber} from './city.mjs';
 import {keeperAt, lookOf} from './houses.mjs';
 import {floorAt, homeOf} from './indoors.mjs';
+import {COFFEE, GOODS, KIT, MEAL, OIL, PILLS, VITAMINS, fits, whatWith} from './bag.mjs';
 import {Person} from './traffic.mjs';
 
 export const QUARTER = Math.PI / 2;
@@ -42,7 +43,7 @@ export function offersOf(kind, shop, armed, wanted, found, upgrades = 0) {
     case LOBBY: if (armed) add('police', 0, 70 * stars, 0, 'LAWYER', 'One call, and the police stop looking for you.'); break;
     case STORE:
       if (!armed) { better(WICK, 'LONGER WICK', LONGER); break; }
-      add('kit', 0, 30, 60, 'FIRST-AID KIT', '+60 health.');
+      add('kit', 0, 25, 50, 'FIRST-AID KIT', '+50 health.');
       add('rounds', 1, 45, 60, 'SMG ROUNDS', '60 rounds. The first box comes with the weapon.');
       add('rounds', 2, 45, 16, 'SHOTGUN SHELLS', '16 shells. The first box comes with the weapon.');
       add('rounds', 3, 60, 50, 'RIFLE ROUNDS', '50 rounds. The first box comes with the weapon.');
@@ -60,6 +61,8 @@ export function offersOf(kind, shop, armed, wanted, found, upgrades = 0) {
   add('torch', 0, 25, 0, 'TORCH OIL', 'The Time Torch is full again.');
   return all;
 }
+/** What can be carried away in the bag instead of being used at the counter; undefined = nothing of the kind. */
+export const GOOD_OF = {kit: KIT, meal: MEAL, pills: PILLS, coffee: COFFEE, vitamins: VITAMINS, torch: OIL};
 /** Why somebody would pay for nothing; empty = it is of use. health and torch: shares from 0 to 1. */
 export const useless = (what, health, torch, wanted) => ['meal', 'kit', 'treatment'].includes(what) ? health >= 0.995 ? 'You are not hurt.' : '' : what === 'torch' ? torch >= 0.995 ? 'Your torch is full.' : ''
   : what === 'police' && wanted <= 0 ? 'The police are not looking for you.' : '';
@@ -98,7 +101,7 @@ export class Folk {
   constructor(game) {
     Object.assign(this, {game, money: 0, wait: 0, number: 0, greeted: null, said: {}, inside: null, heard: -9});
     this.places = [];
-    for (let i = 0; i < BLOCKS; ++i) for (let j = 0; j < BLOCKS; ++j) if (isPark(i, j)) this.places.push(buskerAt(i, j));
+    for (let i = 0; i < BLOCKS; ++i) for (let j = 0; j < BLOCKS; ++j) if (isOpenGround(i, j)) this.places.push(buskerAt(i, j));
   }
   /** The modes ZOMBIES and BATTLE ROYALE have neither shops nor keepers. */
   get open() { return !this.game.empty; }
@@ -195,6 +198,8 @@ export class Folk {
   talkTo(o) {
     const r = FOLK.roles[o.role ?? CITIZEN], n = this.turn(r.voice + o.woman, 3);
     if (o.role !== JOGGER && o.role !== COURIER) o.talk = 4;
+    // On another map everybody has something to say about it now and then.
+    if (mapNumber() && this.turn('map', 3) === 0) { this.speak(o, `N_Map${mapNumber()}${o.woman ? 'W' : 'M'}1`, r.title, mapNow().people[o.woman ? 0 : 1]); return; }
     this.speak(o, `${r.voice}${o.woman ? 'W' : 'M'}${n + 1}`, r.title, (o.woman ? r.woman : r.man)[n]);
   }
   /** What the use key does on foot: {shop: keeper} at a counter, {talk: person} next to somebody, or null. */
@@ -225,28 +230,33 @@ export class Folk {
   // ---- the counter -------------------------------------------------------------------------------
 
   offers(keeper) { const g = this.game; return offersOf(keeper.house.kind, keeper.house.n, !g.explorer, g.traffic.level, [...g.clothes.found], g.upgrades); }
-  reason(offer) { const g = this.game, p = g.player; return useless(offer.what, p.health / p.maxHealth, g.torch.fuel, g.traffic.level); }
+  /** What happens to it at once: 'keep' = it goes into the bag, 'use', or undefined for what is not carried. */
+  way(offer) {
+    const g = this.game, p = g.player, good = GOOD_OF[offer.what];
+    return good === undefined ? undefined : whatWith(good, p.maxHealth - p.health, offer.amount, g.torch.fuel, fits(g.bag.all, good, g.bag.room), true);
+  }
+  reason(offer) {
+    const g = this.game, p = g.player, way = this.way(offer), no = way === 'keep' ? '' : useless(offer.what, p.health / p.maxHealth, g.torch.fuel, g.traffic.level);
+    return no && way ? `${no} And you carry ${g.bag.count(GOOD_OF[offer.what])} already.` : no;
+  }
   /** Pays and hands over: {ok, text}. */
   buy(keeper, offer) {
     const g = this.game, p = g.player, no = this.reason(offer);
     if (no) return {ok: false, text: no};
     if (this.money < offer.price) { this.keeper(keeper, 'No'); return {ok: false, text: `You have $${this.money}. That is not enough.`}; }
     this.money = purse(this.money, -offer.price);
+    const good = GOOD_OF[offer.what], way = good === undefined ? '' : g.bag.take(good, {gives: offer.amount, paid: true});
     switch (offer.what) {
       case 'clothes': g.clothes.found.add(offer.which); g.tell('clothes', {id: offer.which}); break;
-      case 'coffee': case 'vitamins': p.quickUntil = Math.max(p.quickUntil || 0, g.real) + offer.amount; g.tell('drink'); break;
-      case 'pills': p.toughUntil = Math.max(p.toughUntil || 0, g.real) + offer.amount; g.tell('drink'); break;
-      case 'meal': case 'kit': p.health = Math.min(p.maxHealth, p.health + offer.amount); break;
       case 'treatment': p.health = p.maxHealth; break;
       case 'rounds': g.takeRounds(offer.which, offer.amount); break;
-      case 'torch': g.torch.refill(1); break;
       case 'police': g.traffic.clear(true); break;
       case 'upgrade': g.upgrade(offer.which); g.tell('unlocked'); break;
     }
     g.tell('money', {amount: -offer.price, money: this.money});
     g.tell('coins');
     this.keeper(keeper, 'Ty');
-    return {ok: true, text: 'Thank you!'};
+    return {ok: true, kept: !!way, text: way === 'keep' ? `${GOODS[good].name}: in your bag, ${g.bag.count(good)} of ${g.bag.room}.` : way ? `${GOODS[good].name}: used at once.` : 'Thank you!'};
   }
 
   // ---- one step ----------------------------------------------------------------------------------

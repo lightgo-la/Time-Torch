@@ -16,7 +16,7 @@ const make = more => {
 };
 
 test('every step is explained for keys, gamepad and touch, and Wick says something to it', () => {
-  assert.equal(L.STEPS.length, 20);
+  assert.equal(L.STEPS.length, 21);
   assert.equal(L.PARTS.slice(1).reduce((n, p) => n + p.size, 0), L.STEPS.length);
   assert.equal(L.PARTS[L.HEIST].size, LESSONS.length);
   for (const s of L.STEPS) {
@@ -48,7 +48,7 @@ test('the marker never shows a thing or somebody behind the wall to the neighbou
   assert.ok(seen.things > 20 && seen.people > 5, JSON.stringify(seen));
 });
 
-test('the part about the city: a house, the stairs, a thing, a talk, a shop, clothes and a photo', () => {
+test('the part about the city: a house, the stairs, a thing, a talk, a shop, the bag, clothes and a photo', () => {
   const {g, run, put, title, told} = make(), money = g.folk.money;
   assert.equal(title(), 'GO INSIDE', 'it begins by itself after the first vault');
   run(1);
@@ -73,8 +73,10 @@ test('the part about the city: a house, the stairs, a thing, a talk, a shop, clo
   const keeper = g.folk.here.find(o => o.keeper && o.house === shop);
   put(...keeper.front); run(0.1, {use: true}); run(1.4);
   assert.equal(told('shop').length, 1);
+  assert.equal(title(), 'YOUR ITEMS');
+  g.learn.note('packed'); run(1.4); // both windows belong to the page
   assert.equal(title(), 'YOUR CHARACTER');
-  g.learn.note('dressed'); run(1.4); // the window belongs to the page
+  g.learn.note('dressed'); run(1.4);
   assert.equal(title(), 'TAKE A PHOTO');
   g.learn.note('photos'); run(1.4);
   assert.equal(title(), '-');
@@ -82,7 +84,7 @@ test('the part about the city: a house, the stairs, a thing, a talk, a shop, clo
   assert.ok(g.folk.money >= money + LEARN.prize);
   assert.ok(L.finished(g.learn.memory, L.CITY));
   g.learn.begin(L.CITY);
-  g.learn.step = 6; g.learn.note('photos'); run(1.4);
+  g.learn.step = 7; g.learn.note('photos'); run(1.4);
   assert.equal(told('learned')[1].prize, 0, 'the prize is there once');
 });
 

@@ -116,16 +116,29 @@ ATTVehicle* ATTTrafficManager::SpawnCarAt(const FVector& Location, float Yaw, bo
 
 void ATTTrafficManager::SpawnParkedCarsNearStart()
 {
-	// Kerbside cars next to the player's start corner so there is always something to drive.
-	const TTLogic::Node Centre(4, 4);
-	const TTLogic::Node West(3, 4);
-	const TTLogic::Node South(4, 3);
+	// Kerbside cars next to the player's start corner so there is always something to drive: in its street to the south, then in that to the west.
+	const TTLogic::Node Centre = TTLogic::NearestNode(TTLogic::NodePos(TTLogic::Node(4, 4)));
 	const float Ts[] = {0.3f, 0.52f, 0.74f};
-	for (const float T : Ts)
+	int32 Streets = 0;
+	for (const int32 D : {2, 3, 0, 1})
 	{
-		SpawnCarAt(TT::ToVector(TTLogic::LanePoint(Centre, West, T, TTLogic::ParkOffset), 75.0), static_cast<float>(TTLogic::DirYaw(2)), false);
+		if (Streets == 2 || !TTLogic::HasStreet(Centre, D))
+		{
+			continue;
+		}
+		const TTLogic::Node Next = TTLogic::Step(Centre, D);
+		if (Streets++ == 0)
+		{
+			for (const float T : Ts)
+			{
+				SpawnCarAt(TT::ToVector(TTLogic::LanePoint(Centre, Next, T, TTLogic::ParkOffset), 75.0), static_cast<float>(TTLogic::DirYaw(D)), false);
+			}
+		}
+		else
+		{
+			SpawnCarAt(TT::ToVector(TTLogic::LanePoint(Centre, Next, 0.4, TTLogic::ParkOffset), 75.0), static_cast<float>(TTLogic::DirYaw(D)), false);
+		}
 	}
-	SpawnCarAt(TT::ToVector(TTLogic::LanePoint(Centre, South, 0.4, TTLogic::ParkOffset), 75.0), static_cast<float>(TTLogic::DirYaw(3)), false);
 }
 
 ATTVehicle* ATTTrafficManager::SpawnCarOnLane(bool bPolice, ETTDriveMode Mode, float MinDist, float MaxDist, int32 Quarter)
@@ -136,7 +149,7 @@ ATTVehicle* ATTTrafficManager::SpawnCarOnLane(bool bPolice, ETTDriveMode Mode, f
 		const TTLogic::Node A(Rng.RandRange(0, TTLogic::GridLines - 1), Rng.RandRange(0, TTLogic::GridLines - 1));
 		const int32 D = Rng.RandRange(0, 3);
 		const TTLogic::Node B = TTLogic::Step(A, D);
-		if (!TTLogic::IsValid(B))
+		if (!TTLogic::HasStreet(A, D))
 		{
 			continue;
 		}
@@ -380,7 +393,7 @@ void ATTTrafficManager::SetEmpty(bool bOn)
 		const TTLogic::Node A(Rng.RandRange(0, TTLogic::GridLines - 1), Rng.RandRange(0, TTLogic::GridLines - 1));
 		const int32 D = Rng.RandRange(0, 3);
 		const TTLogic::Node B = TTLogic::Step(A, D);
-		if (TTLogic::IsValid(B))
+		if (TTLogic::HasStreet(A, D))
 		{
 			const FVector At = TT::ToVector(TTLogic::LanePoint(A, B, Rng.FRandRange(0.25f, 0.75f), TTLogic::ParkOffset), 75.0);
 			Left += !IsNearPlayerView(At, 1200.f) && SpawnCarAt(At, static_cast<float>(TTLogic::DirYaw(D)), false) ? 1 : 0;

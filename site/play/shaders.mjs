@@ -10,6 +10,8 @@ precision highp usampler2D;
 const LIGHT = `
 uniform vec3 uEye, uSun;
 uniform float uNight; // the mode ZOMBIES: the last light after sunset, and mist
+uniform vec3 uSunLight, uSkyLight, uBounce, uHorizon, uZenith, uHalo, uClouds; // the light of the map, see lightOf() in render.mjs
+uniform vec4 uWeather; // how thick the haze is, snow on the ground, how wet it is, 1 = it is night on this map
 uniform mat4 uShadow, uShadowFar; // near the camera, and the whole district
 uniform sampler2DShadow uShadowMap, uShadowFarMap;
 uniform sampler2D uNoise;
@@ -23,14 +25,14 @@ uniform vec2 uRoomSpans[5]; // from which height to which
 uniform vec3 uRoomLights[5];
 uniform int uRoomCount;
 const float CELL = 4.2;
-#define SUN mix(vec3(1.0, 0.82, 0.57) * 2.3, vec3(0.34, 0.27, 0.17), uNight)
-#define SKY mix(vec3(0.50, 0.61, 0.80) * 0.58, vec3(0.115, 0.15, 0.145), uNight)
-#define BOUNCE mix(vec3(0.60, 0.46, 0.32) * 0.50, vec3(0.075, 0.07, 0.055), uNight)
+#define SUN mix(uSunLight, vec3(0.34, 0.27, 0.17), uNight)
+#define SKY mix(uSkyLight, vec3(0.115, 0.15, 0.145), uNight)
+#define BOUNCE mix(uBounce, vec3(0.075, 0.07, 0.055), uNight)
 
 vec3 skyColor(vec3 d) {
   float h = clamp(d.z, 0.0, 1.0);
-  vec3 c = mix(vec3(0.86, 0.87, 0.86), vec3(0.13, 0.30, 0.62), pow(h, 0.5)) * 0.82;
-  c += vec3(1.0, 0.72, 0.42) * 0.45 * pow(max(dot(d, uSun), 0.0), 6.0);
+  vec3 c = mix(uHorizon, uZenith, pow(h, 0.5)) * 0.82;
+  c += uHalo * pow(max(dot(d, uSun), 0.0), 6.0);
   return mix(c, mix(vec3(0.150, 0.145, 0.105), vec3(0.020, 0.032, 0.038), pow(h, 0.45)), uNight);
 }
 uint wallsAt(ivec2 c) {
@@ -119,6 +121,18 @@ vec3 lit(vec3 p, vec3 n, vec3 albedo, float rough, float metal, float open) {
     c += ambient * albedo * (1.0 - metal);
     c += fresnel * mix(BOUNCE, skyColor(r), smoothstep(-0.25, 0.35, r.z)) * open * mix(1.0, 0.35, rough);
   }
+  if (uWeather.w * (1.0 - uNight) > 0.5 && room < 0 && p.z < 7.4 && max(abs(p.x + 263.0), abs(p.y)) < 262.0) {
+    // The street lamps at night. They stand at the same places of every block, so nobody has to count them.
+    vec2 q = mod(p.xy - vec2(-263.0, 0.0) + 240.0, 60.0) - 30.0, side = vec2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
+    vec3 at = vec3(q * side, p.z), m = vec3(n.xy * side, n.z);
+    vec2 stands[4] = vec2[4](vec2(24.2, 12.88), vec2(12.88, 24.2), vec2(35.8, 12.88), vec2(12.88, 35.8));
+    for (int k = 0; k < 4; ++k) {
+      vec3 to = vec3(stands[k], 7.6) - at;
+      float l2 = dot(to, to), l = sqrt(l2);
+      vec3 b = to / l;
+      c += vec3(1.0, 0.70, 0.40) * 17.0 / (2.0 + l2) * pow(max(0.0, 1.0 - l / 24.0), 1.5) * (albedo * (1.0 - metal) * (0.12 + 0.88 * max(dot(m, b), 0.0)) + f0 * pow(max(dot(m, normalize(vec3(v.xy * side, v.z) + b)), 0.0), mix(160.0, 10.0, rough)) * 3.0);
+    }
+  }
   for (int k = 0; k < uLampCount; ++k) {
     vec3 to = uLamps[k].xyz - p;
     float l = length(to), reach = uLamps[k].w;
@@ -132,7 +146,7 @@ vec3 lit(vec3 p, vec3 n, vec3 albedo, float rough, float metal, float open) {
 vec3 haze(vec3 c, vec3 p) {
   vec3 d = p - uEye;
   float l = length(d);
-  return mix(c, skyColor(vec3(normalize(d).xy, 0.06)) * 0.92, 1.0 - exp(-l * mix(0.0007, 0.010, uNight) - l * l * 0.0000011));
+  return mix(c, skyColor(vec3(normalize(d).xy, 0.06)) * 0.92, 1.0 - exp(-l * mix(0.0007 * uWeather.x, 0.010, uNight) - l * l * 0.0000011));
 }
 `;
 
@@ -160,6 +174,8 @@ flat in vec4 vColor;
 uniform float uTrim, uTime, uPicture;
 uniform vec3 uTrimColor, uTop;
 uniform sampler2D uWall, uRelief;
+uniform vec3 uGrassA, uGrassB, uGrassC, uPavement, uPath, uSand; // the ground of the map
+uniform vec4 uCoast; // sea on all sides: the edges of the land in the south, north, west and east
 out vec4 oColor;
 
 float line(float at, float size, float width) { // 1 on the joints of a grid, soft at a distance
@@ -169,8 +185,8 @@ float line(float at, float size, float width) { // 1 on the joints of a grid, so
 const float CX = -263.0; // middle of the city, see city.mjs
 vec3 grass(vec2 p, inout vec3 n, out float rough) {
   float big = texture(uNoise, p * 0.011).r, mid = texture(uNoise, p * 0.09 + 0.3).r, f = texture(uNoise, vec2(p.x * 2.1, p.y * 0.9)).g, g = texture(uNoise, vec2(p.x * 0.8, p.y * 2.3) + 0.4).g, soft = clamp(1.0 - max(fwidth(p.x), fwidth(p.y)) * 6.0, 0.0, 1.0);
-  vec3 c = mix(vec3(0.075, 0.150, 0.030), vec3(0.160, 0.225, 0.055), big * 0.6 + mid * 0.4);
-  c = mix(c, vec3(0.24, 0.215, 0.10), smoothstep(0.58, 0.80, mid) * 0.4);
+  vec3 c = mix(uGrassA, uGrassB, big * 0.6 + mid * 0.4);
+  c = mix(c, uGrassC, smoothstep(0.58, 0.80, mid) * 0.4);
   n = normalize(n + vec3(f - 0.5, g - 0.5, 0.0) * 0.9 * soft);
   rough = 0.95;
   return c * (1.0 + (f + g - 1.0) * 1.1 * soft);
@@ -183,15 +199,35 @@ vec3 slabs(vec2 p, vec3 tint, float size, out float rough) {
   rough = 0.8 - big * 0.15;
   return tint * (1.0 + (fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.18 + (big - 0.5) * 0.4 + (texture(uNoise, p * 1.3).g - 0.5) * 0.14) * (1.0 - 0.55 * max(line(q.x * size, size, 0.008), line(q.y * size, size, 0.008)));
 }
+/** Snow that lies there: not everywhere the same, and less where somebody walks or drives. */
+vec3 snowy(vec3 c, vec2 p, float share, inout float rough) {
+  float s = uWeather.y * share * smoothstep(0.30, 0.55, texture(uNoise, p * 0.05).r * 0.7 + texture(uNoise, p * 0.31).g * 0.4);
+  rough = mix(rough, 0.95, s);
+  return mix(c, vec3(0.80, 0.83, 0.88) * (0.92 + 0.12 * texture(uNoise, p * 0.9).g), s);
+}
+/** Calm water in ponds and canals; ice where it snows. */
+vec3 water(vec2 p, inout vec3 n, out float rough) {
+  if (uWeather.y > 0.5) {
+    float crack = smoothstep(0.020, 0.0, abs(texture(uNoise, p * 0.045 + 0.2).b - 0.5)), white = smoothstep(0.45, 0.75, texture(uNoise, p * 0.07).r);
+    rough = mix(0.12, 0.6, white);
+    return mix(vec3(0.30, 0.42, 0.50), vec3(0.72, 0.78, 0.84), max(crack * 0.7, white * 0.8));
+  }
+  vec2 a = texture(uNoise, p * 0.11 + vec2(uTime * 0.011, uTime * 0.007)).rg, b = texture(uNoise, p * 0.27 - vec2(uTime * 0.013, -uTime * 0.017)).gr;
+  n = normalize(n + vec3(a + b - 1.0, 0.0) * 0.10);
+  rough = 0.05;
+  return mix(vec3(0.012, 0.045, 0.045), vec3(0.03, 0.085, 0.07), a.x);
+}
 vec3 street(vec2 p, inout vec3 n, out float rough) {
   vec2 r = mod(p - vec2(CX, 0.0) + 240.0 + 30.0, 60.0) - 30.0, a = abs(r);
   float across = min(a.x, a.y), along = max(a.x, a.y), w = max(fwidth(p.x), fwidth(p.y)) + 0.002;
   float big = texture(uNoise, p * 0.015).r, mid = texture(uNoise, p * 0.11).r, grain = texture(uNoise, p * 1.9).g, soft = clamp(1.0 - w * 12.0, 0.0, 1.0);
-  float tyre = exp(-pow((abs(across - 3.5) - 0.85) / 0.55, 2.0)) * step(across, 7.0), puddle = smoothstep(0.66, 0.72, texture(uNoise, p * 0.037 + 0.31).r + mid * 0.06) * (1.0 - tyre * 0.5);
+  float tyre = exp(-pow((abs(across - 3.5) - 0.85) / 0.55, 2.0)) * step(across, 7.0), puddle = smoothstep(0.66 - 0.20 * uWeather.z, 0.72 - 0.16 * uWeather.z, texture(uNoise, p * 0.037 + 0.31).r + mid * 0.06) * (1.0 - tyre * 0.5);
   vec3 c = mix(vec3(0.095, 0.097, 0.103), vec3(0.15, 0.15, 0.152), big * 0.7 + mid * 0.3) * (1.0 - tyre * 0.22) * (1.0 + (grain - 0.5) * 0.5 * soft);
   float crack = smoothstep(0.012, 0.0, abs(texture(uNoise, p * 0.02 + 0.7).b - 0.5)) * smoothstep(0.5, 0.62, big);
   c *= (1.0 - crack * 0.5 * soft) * (1.0 - puddle * 0.45);
-  rough = mix(mix(0.86, 0.70, tyre), 0.07, puddle);
+  rough = mix(mix(0.86, 0.70, tyre) - 0.45 * uWeather.z, 0.07, puddle);
+  c *= 1.0 - 0.45 * uWeather.z;
+  if (uWeather.y > 0.0) c = snowy(c, p, (1.0 - 0.8 * tyre) * smoothstep(1.5, 6.5, across + mid * 2.0), rough);
   // The paint, worn by the tyres.
   bool inside = abs(p.x - CX) < 247.0 && abs(p.y) < 247.0;
   if (inside && along > 7.0) {
@@ -204,7 +240,7 @@ vec3 street(vec2 p, inout vec3 n, out float rough) {
     c = mix(c, yellow > white ? vec3(0.78, 0.50, 0.06) : vec3(0.72, 0.72, 0.70), paint * (arms || zebra == 0.0 ? 1.0 : 0.0) * (1.0 - puddle * 0.5));
     rough = mix(rough, 0.55, paint);
   }
-  n = normalize(n + vec3(grain - 0.5, texture(uNoise, p * 1.9 + 0.37).g - 0.5, 0.0) * 0.35 * soft * (1.0 - puddle));
+  n = normalize(n + vec3(grain - 0.5, texture(uNoise, p * 1.9 + 0.37).g - 0.5, 0.0) * 0.35 * soft * (1.0 - puddle) * (1.0 - 0.7 * uWeather.z));
   return c;
 }
 void main() {
@@ -267,11 +303,36 @@ void main() {
     if (n.z < 0.5 || max(a.x, a.y) > 22.72) { // kerb stones
       float along = abs(n.x) > 0.5 || (n.z > 0.5 && a.x > a.y) ? p.y : p.x;
       c = vec3(0.47, 0.46, 0.44) * (0.8 + 0.3 * texture(uNoise, p.xy * 0.4).b) * (1.0 - 0.5 * line(along, 1.0, 0.008));
-    } else if (vColor.r > 0.5 && max(a.x, a.y) < 19.0) {
-      bool way = min(a.x, a.y) < 1.3 || a.x + a.y < 5.4;
-      if (way) { c = slabs(p.xy, vec3(0.42, 0.36, 0.27), 0.6, rough); } else c = grass(p.xy, n, rough);
-    } else c = slabs(p.xy, vec3(0.36, 0.35, 0.33), 0.6, rough);
+    } else if (vColor.r > 0.001 && max(a.x, a.y) < 19.0) { // 1 park, 2 with a pond, 3 wood, 4 square, 5 yard
+      int what = int(vColor.r * 255.0 + 0.5);
+      float r = length(l);
+      bool way = what == 1 ? min(a.x, a.y) < 1.3 || a.x + a.y < 5.4 : what == 2 ? (min(a.x, a.y) < 1.3 && r > 11.0) || (r > 11.3 && r < 14.2) : abs(a.x - a.y) < 1.2;
+      if (what == 2 && r < 10.6) { c = water(p.xy, n, rough); }
+      else if (what == 2 && r < 11.3) c = vec3(0.40, 0.385, 0.36) * (0.8 + 0.35 * texture(uNoise, p.xy * 0.7).g);
+      else if (what == 4) {
+        c = slabs(p.xy, mix(uPath, uPavement, step(0.80, fract(r / 3.4))), 0.45, rough);
+        c *= mix(1.0, 0.62, step(18.5, max(a.x, a.y)));
+      } else if (what == 5) {
+        c = slabs(p.xy, vec3(0.27, 0.265, 0.255), 3.2, rough);
+        c = mix(c, vec3(0.62, 0.42, 0.06), (1.0 - smoothstep(0.07, 0.09, abs(max(a.x, a.y) - 18.4))) * 0.8);
+      } else if (way) c = slabs(p.xy, uPath, 0.6, rough);
+      else { c = grass(p.xy, n, rough); if (what == 3) c = mix(c, uGrassC, 0.65 * smoothstep(0.35, 0.65, texture(uNoise, p.xy * 0.13).r)); }
+      if (n.z > 0.5 && !(what == 2 && r < 10.6)) { c = snowy(c, p.xy, 0.8, rough); rough = mix(rough, 0.25, uWeather.z * 0.6); c *= 1.0 - 0.3 * uWeather.z; }
+    } else { c = slabs(p.xy, uPavement, 0.6, rough); c = snowy(c, p.xy, 0.7, rough); rough = mix(rough, 0.16, uWeather.z * 0.75); c *= 1.0 - 0.35 * uWeather.z; }
     open = 0.94;
+  } else if (vKind == 16 || vKind == 17) { // streets without cars: paving or lawn; vColor.r: 0 along x, 1 along y, 2 a crossing
+    vec2 l = mod(p.xy - vec2(CX, 0.0) + 240.0 + 30.0, 60.0) - 30.0;
+    int run = int(vColor.r * 255.0 + 0.5);
+    float across = run == 0 ? abs(l.y) : run == 1 ? abs(l.x) : 3.0;
+    if (n.z < 0.5) c = vec3(0.47, 0.46, 0.44) * (0.8 + 0.3 * texture(uNoise, p.xy * 0.4).b);
+    else if (vKind == 17 && across > 1.15) c = grass(p.xy, n, rough);
+    else c = slabs(p.xy, vKind == 17 ? uPath : mix(uPath, uPavement, step(5.6, across) + step(across, 0.5)), vKind == 17 ? 0.6 : 0.42, rough);
+    if (n.z > 0.5) { c = snowy(c, p.xy, 0.8, rough); rough = mix(rough, 0.18, uWeather.z * 0.7); c *= 1.0 - 0.32 * uWeather.z; }
+    open = 0.94;
+  } else if (vKind == 18) c = water(p.xy, n, rough);
+  else if (vKind == 19) { // black stones of a volcano around the city
+    c = grass(p.xy, n, rough) * 0.8;
+    glow = vec3(2.6, 0.5, 0.06) * smoothstep(0.018, 0.0, abs(texture(uNoise, p.xy * 0.006 + 0.13).b - 0.5)) * smoothstep(0.42, 0.62, texture(uNoise, p.xy * 0.0031).r); // lava
   } else if (vKind >= 13) { // insides of the houses; vColor.r: what kind of floor
     int house = int(vColor.r * 255.0 + 0.5);
     float storey = storeyAt(p.z), high = p.z - 3.4 * storey;
@@ -293,7 +354,7 @@ void main() {
           vec3 day = mix(vec3(0.62, 0.72, 0.80), vec3(0.34, 0.55, 0.86), clamp(high - 1.4, 0.0, 1.0)) * (0.92 + 0.16 * f);
           bool pane = edge >= 0.0 && abs(along) >= 0.02;
           /*PANE*/
-          c = pane ? mix(day * 1.25, vec3(0.03, 0.04, 0.09), uNight) : vec3(0.60, 0.59, 0.56);
+          c = pane ? mix(day * 1.25, vec3(0.03, 0.04, 0.09), max(uNight, uWeather.w)) : vec3(0.60, 0.59, 0.56);
           rough = 0.35;
         }
       }
@@ -305,13 +366,15 @@ void main() {
       } else if (house == 3) { c = vec3(0.32, 0.315, 0.30) * (0.7 + 0.5 * f) * (0.9 + 0.2 * g); rough = 0.7; }
       else { vec2 id = floor(p.xy / 0.6); c = mix(vec3(0.60, 0.59, 0.56), vec3(0.40, 0.42, 0.44), house == 5 ? 0.9 : mod(id.x + id.y, 2.0) * 0.55) * (0.92 + 0.12 * f); c *= 1.0 - 0.5 * max(line(p.x, 0.6, 0.004), line(p.y, 0.6, 0.004)); rough = 0.3; }
     } else { c = vec3(0.68, 0.67, 0.64) * (1.0 - 0.35 * max(line(p.x, 0.6, 0.008), line(p.y, 0.6, 0.008))); }
-  } else if (vKind == 10) { float f = texture(uNoise, p.xy * 0.05).r; c = mix(vec3(0.46, 0.37, 0.25), vec3(0.58, 0.49, 0.34), f) * (0.86 + 0.28 * texture(uNoise, p.xy * 1.7).g); rough = 0.95; }
+  } else if (vKind == 10) { float f = texture(uNoise, p.xy * 0.05).r; c = mix(uSand, uSand * vec3(1.26, 1.32, 1.36), f) * (0.86 + 0.28 * texture(uNoise, p.xy * 1.7).g); rough = 0.95; }
   else if (vKind == 11) { // the sea
     vec2 g = vec2(0.0);
     float w = max(fwidth(p.x), fwidth(p.y)), amp = 0.16, k = 0.32, a = 0.4;
     for (int i = 0; i < 6; ++i) { vec2 d = vec2(cos(a), sin(a)); float q = dot(p.xy, d) * k + uTime * sqrt(k * 9.8) * 0.55 + float(i) * 1.7; g += d * cos(q + sin(q * 0.5) * 0.8) * amp * clamp(1.0 - w * k * 0.5, 0.0, 1.0); k *= 1.73; a += 1.9; amp *= 0.86; }
     n = normalize(vec3(-g * 0.42, 1.0));
-    c = mix(vec3(0.006, 0.035, 0.05), vec3(0.03, 0.12, 0.12), smoothstep(-575.0, -548.0, p.x));
+    float near = smoothstep(-575.0, -548.0, p.x);
+    if (uCoast.y > uCoast.x) near = 1.0 - smoothstep(0.0, 34.0, max(max(uCoast.x - p.x, p.x - uCoast.y), max(uCoast.z - p.y, p.y - uCoast.w)));
+    c = mix(vec3(0.006, 0.035, 0.05), vec3(0.03, 0.12, 0.12), near);
     rough = 0.08;
   }
   oColor = vec4(haze(lit(p, n, c, rough, metal, open) + glow, p), 1.0);
@@ -399,6 +462,7 @@ void main() {
   if (style == 4 || N.z > 0.5) { // roofs and the edge around them
     float f = texture(uNoise, vPos.xy * 0.05).r;
     vec3 c = style == 4 ? C : vec3(0.17, 0.165, 0.16);
+    if (N.z > 0.5) c = mix(c, vec3(0.62, 0.645, 0.68), uWeather.y * smoothstep(0.2, 0.5, f));
     oColor = vec4(haze(lit(vPos, N, c * (0.75 + f * 0.5), 0.9, 0.0, 1.0), vPos), 1.0);
     return;
   }
@@ -493,7 +557,7 @@ flat out vec4 vTint;
 flat out int vOf;
 void main() {
   vPos = aX.xyz * aPos.x + aY.xyz * aPos.y + aZ.xyz * aPos.z + vec3(aX.w, aY.w, aZ.w);
-  vNormal = aX.xyz * aNormal.x + aY.xyz * aNormal.y + aZ.xyz * aNormal.z;
+  vNormal = aX.xyz * aNormal.x / dot(aX.xyz, aX.xyz) + aY.xyz * aNormal.y / dot(aY.xyz, aY.xyz) + aZ.xyz * aNormal.z / dot(aZ.xyz, aZ.xyz); // mountains are not as wide as they are high
   vLocal = aPos; vMade = aMade.rgb; vOf = int(aMade.w + 0.5); vTint = aTint;
   gl_Position = uView * vec4(vPos, 1.0);
 }`;
@@ -518,6 +582,7 @@ void main() {
     c *= vTint.rgb * (0.45 + 1.15 * f * g + 0.35 * f);
     n = normalize(n + (vec3(f, g, f + g - 0.5) - 0.5) * 1.3);
     c *= 1.0 + 0.5 * pow(max(dot(normalize(vPos - uEye), uSun), 0.0), 3.0);
+    c = mix(c, vec3(0.78, 0.81, 0.86), uWeather.y * 0.85 * smoothstep(0.25, 0.75, normalize(vNormal).z + (f - 0.5) * 0.5));
     rough = 0.9;
   } else if (vOf == 5 || vOf == 15) { c *= 0.65 + 0.7 * texture(uNoise, vec2(vLocal.x * 3.0 + vLocal.y * 3.0, vLocal.z * 0.6)).g; rough = 0.8; }
   else if (vOf == 6) { // paint of a car
@@ -751,7 +816,7 @@ uniform sampler2D uSigns, uPosters;
 out vec4 oColor;
 void main() {
   vec3 a = texture(uSigns, vUv).rgb, b = texture(uPosters, vUv).rgb, c = pow(vMore.z < 0.5 ? a : b, vec3(2.2));
-  oColor = vec4(haze(lit(vPos, vec3(vMore.xy, 0.0), c * 0.8, 0.45, 0.0, 1.0) + c * vMore.w, vPos), 1.0);
+  oColor = vec4(haze(lit(vPos, vec3(vMore.xy, 0.0), c * 0.8, 0.45, 0.0, 1.0) + c * vMore.w * (1.0 + 2.2 * uWeather.w), vPos), 1.0);
 }`;
 
 // ---- depth for the shadows ---------------------------------------------------------------------
@@ -783,10 +848,62 @@ void main() {
     vec2 u = d.xy / (d.z + 0.12) * 0.11 + uTime * 0.0006;
     float a = texture(uNoise, u).r * 0.62 + texture(uNoise, u * 2.7 + 0.3).r * 0.26 + texture(uNoise, u * 7.0).b * 0.12;
     float cloud = smoothstep(0.50, 0.72, a) * smoothstep(0.0, 0.22, d.z), dark = smoothstep(0.60, 0.85, a);
-    c = mix(c, mix(vec3(1.08, 1.02, 0.94), vec3(0.52, 0.56, 0.63), dark), cloud * 0.88 * (1.0 - 0.8 * uNight));
+    c = mix(c, mix(vec3(1.08, 1.02, 0.94), vec3(0.52, 0.56, 0.63), dark) * uClouds, cloud * 0.88 * (1.0 - 0.8 * uNight));
   }
-  c += vec3(1.0, 0.85, 0.6) * 14.0 * (1.0 - uNight) * smoothstep(0.9994, 0.9998, dot(d, uSun));
+  if (uWeather.w > 0.5) { vec2 u = d.xy / (d.z + 0.3) * 140.0; c += vec3(0.8, 0.85, 1.0) * step(0.9965, fract(sin(dot(floor(u), vec2(12.9898, 78.233))) * 43758.5453)) * smoothstep(0.1, 0.5, d.z) * smoothstep(0.35, 0.1, length(fract(u) - 0.5)) * 0.6; }
+  c += vec3(1.0, 0.85, 0.6) * uSunLight.r / 2.3 * 14.0 * (1.0 - uNight) * smoothstep(0.9994, 0.9998, dot(d, uSun));
   oColor = vec4(c, 1.0);
+}`;
+
+/** Snow, rain, petals, leaves, dust and ash: they fill a box around the camera, and nothing of it is counted anywhere but here. */
+export const WEATHER_VS = HEAD + `
+uniform mat4 uView;
+uniform vec3 uEye, uAcross, uUpward;
+uniform float uTime;
+uniform int uKind;
+uniform vec4 uRooms[5];
+uniform vec2 uRoomSpans[5];
+uniform int uRoomCount;
+out vec2 vUv;
+flat out vec4 vColor;
+float one(float n) { return fract(sin(n * 12.9898 + 4.1) * 43758.5453); }
+void main() {
+  float i = float(gl_InstanceID), a = one(i), b = one(i + 1000.5), c = one(i + 2000.25), d = one(i + 3000.75), t = uTime, half_ = uKind == 5 ? 34.0 : uKind == 2 ? 14.0 : 19.0;
+  vec3 way = uKind == 1 ? vec3(0.5, 0.35, -1.15) : uKind == 2 ? vec3(0.9, 0.5, -11.0) : uKind == 3 ? vec3(0.8, 0.5, -0.75) : uKind == 4 ? vec3(1.3, 0.7, -1.0) : uKind == 5 ? vec3(3.6, 1.6, 0.0) : vec3(0.5, -0.3, -0.62);
+  vec3 p = vec3(a, b, c) * half_ * 2.0 + way * t * (0.75 + 0.5 * d);
+  if (uKind != 2) p += vec3(sin(t * (0.7 + d) + i), cos(t * (0.6 + a) + i * 1.3), 0.25 * sin(t * (1.1 + b) + i)) * (uKind == 5 ? 1.5 : 0.45);
+  p = mod(p - uEye, half_ * 2.0) - half_ + uEye;
+  p.z = uEye.z + (p.z - uEye.z) * (uKind == 5 ? 0.12 : 0.62) + (uKind == 5 ? 0.0 : 4.0);
+  vUv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+  float away = length(p - uEye), fade = smoothstep(0.6, 1.8, away) * (1.0 - smoothstep(half_ * 0.72, half_ * 0.98, away));
+  vec3 x = uAcross, y = uUpward;
+  float turn = i + t * (1.0 + 2.5 * d), cs = cos(turn), sn = sin(turn), size = 0.02;
+  if (uKind == 1) { size = 0.014 + 0.018 * d; vColor = vec4(0.92, 0.95, 1.0, 0.9); }
+  else if (uKind == 2) { size = 0.0055; vColor = vec4(0.62, 0.70, 0.82, 0.34); }
+  else if (uKind == 3) { size = 0.030 + 0.016 * d; vColor = vec4(mix(vec3(0.95, 0.52, 0.64), vec3(1.0, 0.80, 0.86), a), 1.0); }
+  else if (uKind == 4) { size = 0.045 + 0.03 * d; vColor = vec4(mix(vec3(0.62, 0.17, 0.03), vec3(0.75, 0.46, 0.07), a), 1.0); }
+  else if (uKind == 5) { size = 2.6 + 3.0 * d; vColor = vec4(0.72, 0.52, 0.32, 0.075); fade = smoothstep(2.0, 9.0, away) * (1.0 - smoothstep(half_ * 0.7, half_, away)); }
+  else { bool ember = d > 0.93; size = ember ? 0.012 : 0.016 + 0.02 * c; vColor = ember ? vec4(6.0, 1.6, 0.25, 1.0) : vec4(0.30, 0.285, 0.28, 0.85); }
+  if (uKind == 2) y = normalize(way) * -(0.34 / size) ;
+  else if (uKind == 3 || uKind == 4) { vec3 u = x * cs + y * sn, w = (y * cs - x * sn) * (0.35 + 0.65 * abs(sin(turn * 0.7 + i))); x = u; y = w; }
+  if (uKind == 2 && gl_InstanceID % 5 == 0) { // drops that burst on the ground
+    vec2 r = abs(mod(p.xy - vec2(-263.0, 0.0) + 240.0 + 30.0, 60.0) - 30.0);
+    p.z = min(r.x, r.y) < 7.0 ? 0.03 : 0.18; size = 0.02 + 0.07 * fract(t * 3.1 + a); x = vec3(1.0, 0.0, 0.0); y = vec3(0.0, 1.0, 0.0); vColor.a = 0.30 * (1.0 - fract(t * 3.1 + a));
+  }
+  for (int k = 0; k < uRoomCount; ++k) if (p.z > uRoomSpans[k].x && p.z < uRoomSpans[k].y + 0.6) { vec2 q = abs(p.xy - uRooms[k].xy) - uRooms[k].zw; if (max(q.x, q.y) < 0.35) fade = 0.0; }
+  vColor.a *= fade;
+  gl_Position = fade < 0.01 ? vec4(2.0, 2.0, 2.0, 1.0) : uView * vec4(p + (x * vUv.x + y * vUv.y) * size, 1.0);
+}`;
+export const WEATHER_FS = HEAD + `
+in vec2 vUv;
+flat in vec4 vColor;
+uniform vec3 uLight; // how bright the day is
+uniform int uKind;
+out vec4 oColor;
+void main() {
+  float r = length(vUv), a = uKind == 2 ? 1.0 - abs(vUv.x) : uKind == 5 ? pow(max(0.0, 1.0 - r), 1.5) : smoothstep(1.0, uKind == 1 ? 0.2 : 0.75, r);
+  if (a * vColor.a < 0.004) discard;
+  oColor = vec4(vColor.rgb * (vColor.r > 2.0 ? vec3(1.0) : uLight), vColor.a * a);
 }`;
 
 export const SPRITE_VS = HEAD + `

@@ -239,6 +239,11 @@ void ATTStoryDirector::StartGame()
 		if (!IsRoyale())
 		{
 			Say(TTStory::Moment::VaultOpen);
+			if (TTMap::Chosen() != 0)
+			{
+				const TTMap::Said& S = TTMap::HeardOn(TTMap::Chosen()).Arrival;
+				Speak({{S.Id, S.Speaker, S.Text}}, false);
+			}
 		}
 	}
 	StartLesson(Profile->bTutorialDone ? TTStory::Lesson::Done : TTStory::Lesson::Look);
@@ -1047,6 +1052,14 @@ bool ATTStoryDirector::PutDown(int32 Item)
 	LastPutOn = -1;
 	ApplyHero();
 	Profile->Save();
+	ATTPickup::SpawnClothes(GetWorld(), PlaceForThing(), C.A, 0.f, true);
+	GM->ShowFound(FString::Printf(TEXT("YOU PUT DOWN: %s"), UTF8_TO_TCHAR(C.Name)), 2.f, FLinearColor(0.93f, 0.72f, 1.f), C.A);
+	return true;
+}
+
+FVector ATTStoryDirector::PlaceForThing()
+{
+	const ATTPlayerCharacter* Player = GameMode()->GetPlayerCharacter();
 	// In front of the feet, or right here when there is a wall.
 	// In the character window it lies beside and behind the player, not between the camera and the player.
 	static const float Fan[2][5] = {{0.f, 35.f, -35.f, 70.f, -70.f}, {110.f, -110.f, 145.f, -145.f, 180.f}};
@@ -1055,9 +1068,7 @@ bool ATTStoryDirector::PutDown(int32 Item)
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPutDown), false, Player);
 	const bool bWall = GetWorld()->LineTraceSingleByChannel(Hit, Here, There + Ahead * 40.f, ECC_Visibility, Params);
-	ATTPickup::SpawnClothes(GetWorld(), (bWall ? Here : There) - FVector(0.f, 0.f, 45.f), C.A, 0.f, true);
-	GM->ShowFound(FString::Printf(TEXT("YOU PUT DOWN: %s"), UTF8_TO_TCHAR(C.Name)), 2.f, FLinearColor(0.93f, 0.72f, 1.f), C.A);
-	return true;
+	return (bWall ? Here : There) - FVector(0.f, 0.f, 45.f);
 }
 
 /** Keeps the streets supplied: the first ones near the player, later ones out of sight. */
@@ -1223,6 +1234,31 @@ bool ATTStoryDirector::IsHunted() const
 	return false;
 }
 
+void ATTStoryDirector::HearMap(float RealSeconds)
+{
+	const ATTGameMode* GM = GameMode();
+	const int32 Map = TTMap::Chosen();
+	if (Map == 0 || !bStarted || GetWorld()->IsPaused() || VaultMix > 0.1f || (GM && GM->Folk && GM->Folk->GetInside() != INDEX_NONE))
+	{
+		return;
+	}
+	if ((FarIn -= RealSeconds) < 0.f)
+	{
+		FarIn = FMath::FRandRange(static_cast<float>(TTMap::FarLeast), static_cast<float>(TTMap::FarMost));
+		if (GM && GM->Effects)
+		{
+			GM->Effects->Play2D(*FString::Printf(TEXT("S_Map%d"), Map), FMath::FRandRange(0.3f, 0.5f));
+		}
+	}
+	if (bMapTold || IsRoyale() || IsHunted() || IsWanted() || (SinceArrival += RealSeconds) < TTMap::LaterSeconds || !Queue.IsEmpty() || LineLeft > 0.f)
+	{
+		return;
+	}
+	bMapTold = true;
+	const TTMap::Said& S = TTMap::HeardOn(Map).Later;
+	Speak({{S.Id, S.Speaker, S.Text}}, false);
+}
+
 void ATTStoryDirector::UpdateMusic(float RealSeconds)
 {
 	const ATTGameMode* GM = GameMode();
@@ -1255,7 +1291,12 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 	};
 	// The shops and the battle royale have their own music, in place of that of the city.
 	const FString Shop = GM && GM->Folk ? GM->Folk->GetMusic() : FString();
-	const FString Place = !GM ? FString() : !bStarted ? FString(TEXT("M_Title")) : IsRoyale() ? FString(Left <= 10 ? TEXT("M_Final") : TEXT("M_Royale")) : HuntLeft > 0.f && !Shop.StartsWith(TEXT("M_Song")) ? HuntPiece : Shop;
+	const FString Place = !GM ? FString() : !bStarted ? FString(TEXT("M_Title")) : IsRoyale() ? FString(Left <= 10 ? TEXT("M_Final") : TEXT("M_Royale")) : HuntLeft > 0.f && !Shop.StartsWith(TEXT("M_Song")) ? HuntPiece
+		: Shop.IsEmpty() && TTMap::Chosen() != 0 && !IsZombies() ? FString::Printf(TEXT("M_Map%d"), TTMap::Chosen()) : Shop;
+	// The air of the map, in the houses only a little of it.
+	const bool bIndoors = GM && GM->Folk && GM->Folk->GetInside() != INDEX_NONE;
+	const FString Land = TTMap::Chosen() != 0 ? FString::Printf(TEXT("A_Map%d"), TTMap::Chosen()) : FString();
+	const float LandLoudness = 0.6f * (1.f - VaultMix) * (bIndoors ? 0.2f : IsZombies() ? 0.7f : 1.f);
 	// What is heard beside the music: the air of a room, of the stopped city or between the walls of some levels; the edge of the ring and the own heart.
 	const ATTPlayerCharacter* Hero = GM ? GM->GetPlayerCharacter() : nullptr;
 	const int32 Tier = Hero ? Hero->GetLevel() / TTStory::StepsPerTier : 1;
@@ -1263,7 +1304,7 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 	TArray<FString> Airs;
 	if (bStarted && Hero)
 	{
-		Airs = {GM->Folk ? GM->Folk->GetAir() : FString(), bVault ? Walls : IsZombies() ? FString(TEXT("A_Still")) : FString()};
+		Airs = {Land, GM->Folk ? GM->Folk->GetAir() : FString(), bVault ? Walls : IsZombies() ? FString(TEXT("A_Still")) : FString()};
 		if (!Hero->IsDead())
 		{
 			Airs.Add(GM->Royale && GM->Royale->IsRunning() && GM->Royale->IsPlayerOutside() ? TEXT("S_RingBurn") : TEXT(""));
@@ -1292,7 +1333,7 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 		float& Share = PlaceMix[P.Key];
 		Share = FMath::FInterpConstantTo(Share, P.Key == Place || Airs.Contains(P.Key) ? 1.f : 0.f, RealSeconds, P.Key.StartsWith(TEXT("S_")) ? 4.f : 0.9f);
 		const bool bMusic = P.Key.StartsWith(TEXT("M_"));
-		Set(P.Value, bMusic ? Profile->MusicVolume * Mix[static_cast<int32>(TTStory::Track::City)] * Share * Duck * (P.Key.StartsWith(TEXT("M_Song")) || P.Key == TEXT("M_Final") || P.Key == HuntPiece ? 1.25f : 0.9f) : 0.5f * Share);
+		Set(P.Value, bMusic ? Profile->MusicVolume * Mix[static_cast<int32>(TTStory::Track::City)] * Share * Duck * (P.Key.StartsWith(TEXT("M_Song")) || P.Key == TEXT("M_Final") || P.Key == HuntPiece ? 1.25f : 0.9f) : (P.Key == Land ? LandLoudness : 0.5f) * Share);
 		if (bMusic && P.Value)
 		{
 			Elsewhere = FMath::Min(Elsewhere, 1.f - Share);
@@ -1312,7 +1353,7 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 			Set(StillCity, bStill ? Volume : 0.f);
 		}
 	}
-	Set(Ambience, IsZombies() ? 0.f : 0.45f * (1.f - VaultMix * 0.8f) * (GM && GM->Folk && GM->Folk->GetInside() != INDEX_NONE ? 0.4f : 1.f));
+	Set(Ambience, IsZombies() ? 0.f : 0.45f * (1.f - VaultMix * 0.8f) * (bIndoors ? 0.4f : 1.f) * (Land.IsEmpty() ? 1.f : 0.4f));
 	Set(VaultAir, Walls.IsEmpty() ? 0.5f * VaultMix : 0.f);
 }
 
@@ -1402,6 +1443,7 @@ void ATTStoryDirector::Tick(float DeltaSeconds)
 		UpdateLesson(RealSeconds);
 		UpdateClothes(RealSeconds);
 	}
+	HearMap(RealSeconds);
 	UpdateMusic(RealSeconds);
 	UpdatePicture();
 }

@@ -36,6 +36,10 @@ namespace
 		{
 			return FLinearColor(0.25f, 0.9f, 0.35f);
 		}
+		if (Kind == ETTPickupKind::Good)
+		{
+			return FLinearColor(0.95f, 0.62f, 0.2f);
+		}
 		switch (Weapon)
 		{
 		case TTWeapons::Weapon::SMG: return FLinearColor(0.1f, 0.35f, 0.9f);
@@ -74,7 +78,7 @@ ATTPickup::ATTPickup()
 	Glow->MaxDistanceFadeRange = 1500.f;
 }
 
-ATTPickup* ATTPickup::SpawnPickup(UWorld* World, const FVector& Location, ETTPickupKind InKind, TTWeapons::Weapon InWeapon, int32 InAmount, float LifeSeconds)
+ATTPickup* ATTPickup::SpawnPickup(UWorld* World, const FVector& Location, ETTPickupKind InKind, TTWeapons::Weapon InWeapon, int32 InAmount, float LifeSeconds, int32 InItem, bool bPutDown)
 {
 	if (!World)
 	{
@@ -90,6 +94,8 @@ ATTPickup* ATTPickup::SpawnPickup(UWorld* World, const FVector& Location, ETTPic
 	P->Kind = InKind;
 	P->Weapon = InWeapon;
 	P->Amount = InAmount;
+	P->Item = InItem;
+	P->bWaitsForDistance = bPutDown;
 	P->BaseLocation = Location;
 	if (LifeSeconds > 0.f)
 	{
@@ -97,7 +103,7 @@ ATTPickup* ATTPickup::SpawnPickup(UWorld* World, const FVector& Location, ETTPic
 	}
 	const FLinearColor Color = PickupColor(InKind, InWeapon);
 	static const TCHAR* Meshes[] = {TEXT("SM_AmmoCase"), TEXT("SM_MedKit"), TEXT("SM_KeyCard"), TEXT("SM_CoinPiece"), nullptr, TEXT("SM_Cash")};
-	P->Crate->SetStaticMesh(TTArt::Mesh(Meshes[static_cast<int32>(InKind)]));
+	P->Crate->SetStaticMesh(TTArt::Mesh(InKind == ETTPickupKind::Good ? *(TEXT("SM_") + FString(UTF8_TO_TCHAR(TTBag::SpecOf(static_cast<TTBag::Good>(InItem)).Shape))) : Meshes[static_cast<int32>(InKind)]));
 	P->Glow->SetLightColor(Color);
 	if (P->IsToken())
 	{
@@ -109,6 +115,12 @@ ATTPickup* ATTPickup::SpawnPickup(UWorld* World, const FVector& Location, ETTPic
 	P->Trigger->OnComponentBeginOverlap.AddDynamic(P, &ATTPickup::OnOverlap);
 	P->CollectAtOnce();
 	return P;
+}
+
+ATTPickup* ATTPickup::SpawnGood(UWorld* World, const FVector& Location, TTBag::Good Good, float LifeSeconds, bool bPutDown)
+{
+	const bool bKit = Good == TTBag::Good::Kit;
+	return SpawnPickup(World, Location, bKit ? ETTPickupKind::Health : ETTPickupKind::Good, TTWeapons::Weapon::Pistol, TTBag::SpecOf(Good).Amount, LifeSeconds, static_cast<int32>(Good), bPutDown);
 }
 
 void ATTPickup::LiesIndoors()
@@ -182,9 +194,9 @@ void ATTPickup::Tick(float DeltaSeconds)
 		const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0);
 		bWaitsForDistance = Pawn && FVector::Dist2D(Pawn->GetActorLocation(), GetActorLocation()) < 220.0;
 	}
-	// Who stood on it with full health may need it now.
+	// Who stood on it with a full bag may have room now, or need it.
 	RetryIn -= DeltaSeconds;
-	if (Kind == ETTPickupKind::Health && RetryIn <= 0.f)
+	if ((Kind == ETTPickupKind::Health || Kind == ETTPickupKind::Good) && RetryIn <= 0.f)
 	{
 		RetryIn = 0.25f;
 		TArray<AActor*> Near;
@@ -241,8 +253,23 @@ void ATTPickup::TryCollect(AActor* OtherActor)
 		}
 		return;
 	}
-	const bool bUsed = Kind == ETTPickupKind::Health ? Player->Heal(static_cast<float>(Amount)) : Player->GiveAmmo(Weapon, Amount);
-	if (bUsed)
+	bool bTaken = false;
+	if (Kind == ETTPickupKind::Health || Kind == ETTPickupKind::Good)
+	{
+		ATTGameMode* GM = ATTGameMode::Get(this);
+		if (bWaitsForDistance || !GM || !GM->Story)
+		{
+			return;
+		}
+		NoteTaken(); // walked over it, that is enough to learn it; before the message about the bag
+		bTaken = GM->Bag.Take(Kind == ETTPickupKind::Health ? TTBag::Good::Kit : static_cast<TTBag::Good>(Item), static_cast<float>(Amount)) != TTBag::Take::Leave;
+	}
+	else
+	{
+		bTaken = Player->GiveAmmo(Weapon, Amount);
+		NoteTaken();
+	}
+	if (bTaken)
 	{
 		if (ATTEffects* FX = ATTEffects::Get(this))
 		{
@@ -250,7 +277,6 @@ void ATTPickup::TryCollect(AActor* OtherActor)
 		}
 		Destroy();
 	}
-	NoteTaken(); // walked over it, that is enough to learn it
 }
 
 void ATTPickup::NoteTaken() const

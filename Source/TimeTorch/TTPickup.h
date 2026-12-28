@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TTBagLogic.h"
 #include "TTMazeLogic.h"
 #include "TTPickup.generated.h"
 
@@ -18,6 +19,7 @@ enum class ETTPickupKind : uint8
 	Piece,  // part of the broken coin
 	Clothes, // something to put on
 	Cash,    // for the shops
+	Good,    // for the bag
 };
 
 /** Floating ammo crate, medkit, key card or piece of the coin; collected by walking into it. */
@@ -29,10 +31,13 @@ class TIMETORCH_API ATTPickup : public AActor
 public:
 	ATTPickup();
 
-	static ATTPickup* SpawnPickup(UWorld* World, const FVector& Location, ETTPickupKind InKind, TTWeapons::Weapon InWeapon, int32 InAmount, float LifeSeconds);
+	static ATTPickup* SpawnPickup(UWorld* World, const FVector& Location, ETTPickupKind InKind, TTWeapons::Weapon InWeapon, int32 InAmount, float LifeSeconds, int32 InItem = 0, bool bPutDown = false);
 
 	/** A clothing item (its number in TTWardrobeLogic.h). bPutDown: the player has just put it there and has to step away before it can be taken again. */
 	static ATTPickup* SpawnClothes(UWorld* World, const FVector& Location, int32 InItem, float LifeSeconds, bool bPutDown = false);
+
+	/** Something for the bag. bPutDown: as above. */
+	static ATTPickup* SpawnGood(UWorld* World, const FVector& Location, TTBag::Good Good, float LifeSeconds, bool bPutDown = false);
 
 	/** In a house: its light stays in the room and ends when nobody is near. */
 	void LiesIndoors();

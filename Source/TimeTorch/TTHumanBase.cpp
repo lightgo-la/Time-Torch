@@ -555,11 +555,18 @@ void ATTHumanBase::SetPhotoPose(int32 Pose, int32 View)
 
 void ATTHumanBase::DropToGround()
 {
-	if (DropSpeed >= 0.f || !GetCharacterMovement()->IsFalling())
+	const UCharacterMovementComponent* Move = GetCharacterMovement();
+	const FVector At = GetActorLocation();
+	// Whoever has lost the ground only in this frame counts as walking still.
+	FFindFloorResult Floor;
+	if (Move->IsMovingOnGround())
+	{
+		Move->FindFloor(At, Floor, false);
+	}
+	if (DropSpeed >= 0.f || !(Move->IsFalling() || (Move->IsMovingOnGround() && !Floor.IsWalkableFloor())))
 	{
 		return;
 	}
-	const FVector At = GetActorLocation();
 	FHitResult Ground;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTDrop), false, this);
 	if (GetWorld()->LineTraceSingleByObjectType(Ground, At, At - FVector(0.f, 0.f, 3000.f), TT::StaticObjects(), Params))

@@ -1,22 +1,34 @@
 #include "TTEnvironment.h"
 
+#include "Camera/PlayerCameraManager.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/PostProcessComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/SkyLight.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/KismetMaterialLibrary.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "TTArt.h"
+#include "TTCityGenerator.h"
+#include "TTHouseLogic.h"
+#include "TTShared.h"
 #include "UObject/ConstructorHelpers.h"
 
 ATTEnvironment::ATTEnvironment()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true; // only for the weather and the lamps of some maps
+	PrimaryActorTick.bStartWithTickEnabled = false;
 
 	USceneComponent* Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	Root->SetMobility(EComponentMobility::Movable);
@@ -112,15 +124,245 @@ void ATTEnvironment::SetNight(bool bOn)
 		return;
 	}
 	bNight = bOn;
-	Sun->SetRelativeRotation(bOn ? FRotator(-9.f, 38.f, 0.f) : FRotator(-27.f, 38.f, 0.f));
-	Sun->SetIntensity(bOn ? 1.1f : 9.f);
-	Sun->SetLightColor(bOn ? FLinearColor(0.75f, 0.62f, 0.42f) : FLinearColor(FColor(255, 226, 190)));
-	SkyLight->SetIntensity(bOn ? 1.5f : 2.3f);
-	Fog->SetFogDensity(bOn ? 0.05f : 0.011f);
-	Fog->SetFogHeightFalloff(bOn ? 0.06f : 0.11f);
-	Fog->SetFogInscatteringColor(bOn ? FLinearColor(0.035f, 0.045f, 0.035f) : FLinearColor(0.09f, 0.11f, 0.15f));
-	Fog->SetDirectionalInscatteringColor(bOn ? FLinearColor(0.12f, 0.08f, 0.03f) : FLinearColor(0.5f, 0.3f, 0.14f));
+	FLook Dusk;
+	Dusk.Sun = FRotator(-9.f, 38.f, 0.f);
+	Dusk.Power = 1.1f;
+	Dusk.Color = FLinearColor(0.75f, 0.62f, 0.42f);
+	Dusk.Sky = 1.5f;
+	Dusk.Fog = 0.05f;
+	Dusk.Falloff = 0.06f;
+	Dusk.Mist = FLinearColor(0.035f, 0.045f, 0.035f);
+	Dusk.Glare = FLinearColor(0.12f, 0.08f, 0.03f);
+	Show(bOn ? Dusk : Day);
+	if (Weather)
+	{
+		Weather->SetVisibility(!bOn); // nothing moves in a city that sleeps
+	}
 	SetTorch(LastGlow, bLastCalm); // the colours belong to the mode as well
+}
+
+void ATTEnvironment::Show(const FLook& Look)
+{
+	Sun->SetRelativeRotation(Look.Sun);
+	Sun->SetIntensity(Look.Power);
+	Sun->SetLightColor(Look.Color);
+	SkyLight->SetIntensity(Look.Sky);
+	Atmosphere->SetSkyLuminanceFactor(Look.SkyColor);
+	Fog->SetFogDensity(Look.Fog);
+	Fog->SetFogHeightFalloff(Look.Falloff);
+	Fog->SetFogInscatteringColor(Look.Mist);
+	Fog->SetDirectionalInscatteringColor(Look.Glare);
+}
+
+// ---- the other maps ----------------------------------------------------------------------------
+
+namespace
+{
+	/** The shore of every map, and a second colour for the leaves of some; the same as in site/play/render.mjs. */
+	const FLinearColor Sands[TTMap::Count] = {{0.46f, 0.37f, 0.25f}, {0.70f, 0.73f, 0.78f}, {0.10f, 0.095f, 0.10f}, {0.60f, 0.50f, 0.34f}, {0.42f, 0.29f, 0.16f}, {0.42f, 0.35f, 0.25f},
+		{0.46f, 0.38f, 0.28f}, {0.40f, 0.32f, 0.20f}, {0.20f, 0.185f, 0.16f}, {0.12f, 0.085f, 0.045f}, {0.05f, 0.046f, 0.045f}};
+	constexpr int32 NightLamps = 20;
+	constexpr float Mean(const FLinearColor& C) { return (C.R + C.G + C.B) / 3.f; }
+}
+
+void ATTEnvironment::SetMap(const ATTCityGenerator* InCity)
+{
+	City = InCity;
+	const int32 Map = TTMap::Chosen();
+	if (Map == 0)
+	{
+		return; // everything has its values already
+	}
+	const TTMap::Look &V = TTMap::View(), &First = TTMap::At(0).View;
+
+	// The ground, the leaves and what lies on them.
+	if (UMaterialParameterCollection* Look = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/TT/Materials/MPC_Map.MPC_Map")))
+	{
+		auto Number = [&](const TCHAR* Name, double Value) { UKismetMaterialLibrary::SetScalarParameterValue(this, Look, Name, static_cast<float>(Value)); };
+		auto Color = [&](const TCHAR* Name, const FLinearColor& Value) { UKismetMaterialLibrary::SetVectorParameterValue(this, Look, Name, Value); };
+		const FLinearColor Leaf = TT::ToColor(V.Leaf), Sand = Sands[Map];
+		Number(TEXT("Snow"), V.Snow);
+		Number(TEXT("Wet"), V.Beyond == TTMap::Outside::Desert ? -0.25 : V.Wet);
+		Number(TEXT("Dark"), V.bNight ? 1.0 : 0.0);
+		Color(TEXT("GroundA"), TT::ToColor(V.Ground));
+		Color(TEXT("GroundB"), TT::ToColor(V.Ground2));
+		Color(TEXT("GroundC"), TT::ToColor(V.Dry));
+		Color(TEXT("SandA"), Sand);
+		Color(TEXT("SandB"), Sand * 0.8f);
+		Color(TEXT("Leaf"), Leaf);
+		Color(TEXT("Leaf2"), Map == 6 ? FLinearColor(0.74f, 0.47f, 0.54f) : Map == 7 ? FLinearColor(0.50f, 0.30f, 0.035f) : Leaf * FLinearColor(1.18f, 1.1f, 0.9f));
+		// Hedges stay green where the trees have flowers or red leaves; without rain they are dry.
+		Color(TEXT("Bush"), V.Beyond == TTMap::Outside::Desert ? FLinearColor(0.16f, 0.15f, 0.065f) : V.Beyond == TTMap::Outside::Volcano ? FLinearColor(0.07f, 0.062f, 0.052f)
+			: Map == 6 || Map == 7 ? FLinearColor(0.07f, 0.115f, 0.035f) : Leaf);
+		const bool bIsland = V.Beyond == TTMap::Outside::Sea || V.Beyond == TTMap::Outside::Bay;
+		Color(TEXT("Coast"), bIsland ? FLinearColor(static_cast<float>(TTCity::ShoreX), static_cast<float>(TTCity::NorthEdge + TTCity::Coast), static_cast<float>(-TTCity::WorldEdge - TTCity::Coast), static_cast<float>(TTCity::WorldEdge + TTCity::Coast))
+			: FLinearColor(static_cast<float>(TTCity::ShoreX), 0.f, 0.f, 0.f));
+	}
+
+	// The sky of the engine follows from the sun; the factor brings its colours to those of the map.
+	auto By = [](const TTMap::Rgb& A, const TTMap::Rgb& B) { return FLinearColor(static_cast<float>(A.R / B.R), static_cast<float>(A.G / B.G), static_cast<float>(A.B / B.B)); };
+	const FLinearColor SunNow = By(V.Sun, First.Sun) * static_cast<float>(V.SunPower), Horizon = By(V.Horizon, First.Horizon), Zenith = By(V.Zenith, First.Zenith);
+	const FLinearColor Wanted = (Horizon + Zenith) * 0.5f;
+	Day.Sun = FRotator(static_cast<float>(-V.SunHeight), static_cast<float>(V.SunTurn), 0.f);
+	Day.Power = 9.f * static_cast<float>(V.SunPower);
+	Day.Color = FLinearColor(FColor(255, 226, 190)) * By(V.Sun, First.Sun);
+	// The air of the engine makes a low sun redder, and the colours of the maps are meant without that.
+	const double Longer = 1.0 / FMath::Sin(FMath::DegreesToRadians(V.SunHeight)) - 1.0 / FMath::Sin(FMath::DegreesToRadians(First.SunHeight));
+	const FLinearColor Clear(static_cast<float>(FMath::Exp(0.05 * Longer)), static_cast<float>(FMath::Exp(0.11 * Longer)), static_cast<float>(FMath::Exp(0.24 * Longer)));
+	Day.Color *= Clear;
+	const float Most = FMath::Max3(Day.Color.R, Day.Color.G, Day.Color.B);
+	Day.Color *= 1.f / Most;
+	Day.Power *= Most;
+	for (int32 K = 0; K < 3; ++K)
+	{
+		Day.SkyColor.Component(K) = Wanted.Component(K) / FMath::Max(0.02f, SunNow.Component(K) * Clear.Component(K));
+	}
+	const float Even = Mean(Day.SkyColor); // the haze colours the lower sky already; half of the difference keeps a blue sky blue
+	for (int32 K = 0; K < 3; ++K)
+	{
+		Day.SkyColor.Component(K) = FMath::Clamp(FMath::Lerp(Even, Day.SkyColor.Component(K), 0.5f), 0.25f, 4.f);
+	}
+	Day.Sky = 2.3f * static_cast<float>(V.SkyPower) * FMath::Clamp(Mean(Horizon * 0.86f + Zenith * 0.35f) / 1.21f / FMath::Max(0.05f, Mean(Wanted)), 0.6f, 1.6f);
+	Day.Fog = 0.011f * (1.f + (static_cast<float>(V.Haze) - 1.f) * 0.7f);
+	Day.Mist *= Horizon;
+	Day.Glare *= SunNow;
+	Show(Day);
+
+	if (V.Weather != TTMap::Air::Clear && V.Thick > 0.0)
+	{
+		Falling = UMaterialInstanceDynamic::Create(TTArt::Material(TEXT("M_Weather")), this);
+		Falling->SetScalarParameterValue(TEXT("Kind"), static_cast<float>(V.Weather));
+		Falling->SetScalarParameterValue(TEXT("Thick"), static_cast<float>(V.Thick));
+		Falling->SetVectorParameterValue(TEXT("Light"), FLinearColor::White * (V.bNight ? 0.35f : 0.25f + 0.4f * static_cast<float>(V.SunPower)));
+		Weather = NewObject<UStaticMeshComponent>(this, TEXT("Weather"));
+		Weather->SetMobility(EComponentMobility::Movable);
+		Weather->SetStaticMesh(TTArt::Mesh(TEXT("SM_Weather")));
+		Weather->SetMaterial(0, Falling);
+		Weather->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Weather->SetCastShadow(false);
+		Weather->bAffectDistanceFieldLighting = false;
+		Weather->BoundsScale = 40.f; // the material moves the quads to the camera
+		Weather->SetupAttachment(GetRootComponent());
+		Weather->RegisterComponent();
+	}
+	if (V.bNight && InCity)
+	{
+		InCity->GetLamps(Lamps);
+		for (int32 K = 0; K < FMath::Min(NightLamps, Lamps.Num()); ++K)
+		{
+			UPointLightComponent* Light = NewObject<UPointLightComponent>(this);
+			Light->SetMobility(EComponentMobility::Movable);
+			Light->SetupAttachment(GetRootComponent());
+			Light->SetCastShadows(false);
+			Light->SetIntensity(90000.f);
+			Light->SetAttenuationRadius(1700.f);
+			Light->SetSourceRadius(20.f);
+			Light->SetLightColor(FLinearColor(1.f, 0.72f, 0.42f));
+			Light->SetVisibility(false);
+			Light->RegisterComponent();
+			LampLights.Add(Light);
+		}
+	}
+	SetActorTickEnabled(Weather || LampLights.Num() > 0);
+}
+
+void ATTEnvironment::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (!PC || !PC->PlayerCameraManager)
+	{
+		return;
+	}
+	const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();
+	if (Weather)
+	{
+		Weather->SetWorldLocation(Eye);
+	}
+	if ((LookAround -= DeltaSeconds) > 0.f)
+	{
+		return;
+	}
+	LookAround = 0.4f;
+	if (Weather)
+	{
+		KeepRoomsDry(Eye);
+	}
+	if (LampLights.Num() > 0)
+	{
+		LightLamps(Eye);
+	}
+}
+
+void ATTEnvironment::KeepRoomsDry(const FVector& Eye)
+{
+	struct FNear { double Away; const TTHouse::House* House; };
+	TArray<FNear> Near;
+	if (City.IsValid())
+	{
+		for (const TTHouse::House& H : City->GetHouses())
+		{
+			const double Away = FMath::Max(FMath::Abs(H.At.X - Eye.X) - H.SizeX * 0.5, FMath::Abs(H.At.Y - Eye.Y) - H.SizeY * 0.5);
+			if (Away < 1500.0)
+			{
+				Near.Add({Away, &H});
+			}
+		}
+	}
+	Near.Sort([](const FNear& A, const FNear& B) { return A.Away < B.Away; });
+	static const FName Rooms[] = {TEXT("Room0"), TEXT("Room1"), TEXT("Room2"), TEXT("Room3"), TEXT("Room4")}, Spans[] = {TEXT("Span0"), TEXT("Span1"), TEXT("Span2"), TEXT("Span3"), TEXT("Span4")};
+	int32 Used = 0;
+	auto Keep = [&](const TTHouse::House& Part, double From, double To)
+	{
+		if (Used < 5)
+		{
+			Falling->SetVectorParameterValue(Rooms[Used], FLinearColor(static_cast<float>(Part.At.X), static_cast<float>(Part.At.Y), static_cast<float>(Part.SizeX * 0.5 - TTHouse::Wall), static_cast<float>(Part.SizeY * 0.5 - TTHouse::Wall)));
+			Falling->SetVectorParameterValue(Spans[Used++], FLinearColor(static_cast<float>(From), static_cast<float>(To), 0.f));
+		}
+	};
+	for (const FNear& N : Near)
+	{
+		const TTHouse::House& H = *N.House;
+		const int32 Low = TTHouse::LowFloors(H.Floors);
+		const double Step = TTLogic::SidewalkHeight + Low * TTHouse::Storey;
+		Keep(TTHouse::PartOf(H, 0), -100.0, Step - 20.0);
+		if (Low < H.Floors && N.Away < 0.0)
+		{
+			Keep(TTHouse::PartOf(H, Low), Step - 20.0, TTLogic::SidewalkHeight + H.Floors * TTHouse::Storey - 20.0); // a tower is narrower from the step on
+		}
+	}
+	for (; Used < 5; ++Used)
+	{
+		Falling->SetVectorParameterValue(Rooms[Used], FLinearColor(0.f, 0.f, 0.f, 0.f));
+	}
+}
+
+void ATTEnvironment::LightLamps(const FVector& Eye)
+{
+	Lamps.Sort([&Eye](const FVector& A, const FVector& B) { return FVector::DistSquared(A, Eye) < FVector::DistSquared(B, Eye); });
+	// A light that is still needed stays where it is, so that nothing flickers.
+	TArray<FVector> Open(Lamps.GetData(), FMath::Min(LampLights.Num(), Lamps.Num()));
+	TArray<UPointLightComponent*> Free;
+	for (UPointLightComponent* Light : LampLights)
+	{
+		const int32 At = Light->IsVisible() ? Open.IndexOfByPredicate([Light](const FVector& P) { return FVector::DistSquared(P, Light->GetComponentLocation()) < 1.0; }) : INDEX_NONE;
+		if (At != INDEX_NONE)
+		{
+			Open.RemoveAtSwap(At);
+		}
+		else
+		{
+			Free.Add(Light);
+		}
+	}
+	for (int32 K = 0; K < Free.Num(); ++K)
+	{
+		Free[K]->SetVisibility(K < Open.Num());
+		if (K < Open.Num())
+		{
+			Free[K]->SetWorldLocation(Open[K]);
+		}
+	}
 }
 
 void ATTEnvironment::SetTorch(float Glow, bool bCalm)

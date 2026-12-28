@@ -25,10 +25,12 @@ enum class ETTScreen : uint8
 	Match,     // a battle royale is over
 	Wardrobe,  // face, clothes and the colour of the weapons
 	Things,    // the character window: hats, bags and whatever else lies around in the city, to put on, take off and put down
+	Bag,       // the other half of the character window: what is carried, to be used or put down, and the weapons
 	Photo,     // the player looks into the camera: view, pose, background, stamp
 	Shot,      // the photo that has just been taken
 	Shop,      // at the counter of a house (TTFolk.h)
 	Tutorial,  // the parts of the tutorial (TTLessonLogic.h)
+	Maps,      // the cities to choose from (TTMapLogic.h)
 };
 
 /** How the next photo looks. View, pose and stamp stay for the one after it. */
@@ -54,7 +56,7 @@ struct FTTMenuItem
 	bool bOwned = false;
 	bool bWorn = false;
 	bool IsTile() const { return Slot >= 0; }
-	/** In a shop: what it costs, what it is good for, whether it is of use now, and the clothing item it is. */
+	/** In a shop: what it costs (in the bag: how many there are), what it is good for, whether it is of use now, and the clothing item it is. */
 	FString Price;
 	FString About;
 	bool bOfUse = true;
@@ -81,6 +83,14 @@ public:
 	static const TCHAR* ThingsLabel() { return TEXT("HATS, BAGS AND MORE"); }
 	/** Something for the back is chosen. */
 	bool ShowsBack() const;
+	static const TCHAR* BagLabel() { return TEXT("ITEMS"); }
+	/** The rows of the bag, as Slot of its tiles: for the health, for the way, weapons. */
+	static constexpr int32 BagRow = 100;
+	/** Clothes and items are two halves of one window. Not from the wardrobe and not before the game. */
+	bool HasTwoHalves() const;
+	static const TCHAR* MapLabel() { return TEXT("MAP"); }
+	/** The rows of the page with the maps, as Slot of its tiles, and so many maps in each. */
+	static constexpr int32 MapRow = 200, MapsPerRow = 6;
 	static const TCHAR* TutorialLabel() { return TEXT("TUTORIAL"); }
 	static const TCHAR* WardrobeLabel() { return TEXT("WARDROBE"); }
 	/** How to earn the choice shown in a line of the wardrobe; empty when it is free. */
@@ -88,6 +98,8 @@ public:
 	void Open(ETTScreen New);
 	void Close();
 	void Back();
+	/** Begins a part of the tutorial, in the mode it needs and in the first city. */
+	void Learn(TTLesson::Chapter Which);
 	bool IsOpen() const { return Screen != ETTScreen::None; }
 	ETTScreen GetScreen() const { return Screen; }
 
@@ -119,11 +131,15 @@ public:
 private:
 	void Build();
 	void ShowMode();
-	/** Begins a part of the tutorial, in the mode it needs. */
-	void Learn(TTLesson::Chapter Which);
+	/** The city is built anew, and the game begins with the title. */
+	void ChooseMap(int32 Map);
 	void Move(int32 Step);
 	/** To the next tile in the same row. */
 	void MoveAside(int32 Step);
+	/** From the clothes to the items and back. */
+	void Switch();
+	/** Another line or tile is chosen. */
+	void Chosen();
 	/** Puts the chosen thing on the ground. */
 	void LayDown();
 	void Act(int32 Direction);

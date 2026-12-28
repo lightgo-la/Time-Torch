@@ -120,6 +120,10 @@ public:
 	FString Reason(const TTFolk::Offer& Offer) const;
 	/** Pays and hands over. Answer: what the page says about it. */
 	bool Buy(const TTFolk::Offer& Offer, FString& Answer);
+	/** What is written about it in the list: also whether it goes into the bag. */
+	FString AboutOf(const TTFolk::Offer& Offer) const;
+	/** Coffee and vitamins make the player quicker, painkillers tougher; more of it lasts longer. */
+	void Strengthen(float Seconds, bool bTough);
 
 	/** Seconds that are left of a coffee, and of painkillers. */
 	float GetQuick() const { return FMath::Max(0.f, static_cast<float>(QuickUntil - Clock)); }

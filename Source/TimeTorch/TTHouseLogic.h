@@ -3,6 +3,7 @@
 // gets in, up, down and out.
 // Plain C++ without Unreal headers, also built by Tests/Offline and Tests/Web. site/play/houses.mjs is its port. Units: cm.
 
+#include "TTBagLogic.h"
 #include "TTCoreLogic.h"
 #include "TTMazeLogic.h"
 #include "TTStreetLogic.h"
@@ -42,6 +43,20 @@ namespace TTHouse
 		House P = H;
 		if (Level >= LowFloors(H.Floors)) { P.SizeX *= Narrow; P.SizeY *= Narrow; }
 		return P;
+	}
+
+	/** The big hall that fills a block 'B' of a map (TTMapLogic.h). */
+	inline House HallOf(int BI, int BJ)
+	{
+		House H;
+		H.At = Vec2(TTMap::Middle(BI), TTMap::Middle(BJ));
+		H.SizeX = 3300.0;
+		H.SizeY = 3100.0;
+		H.SignX = BI < TTLogic::Blocks / 2 ? 1 : -1; // the doors look to the middle of the city
+		H.SignY = BJ < TTLogic::Blocks / 2 ? 1 : -1;
+		H.Pick = TTLogic::Hash(BI * 2, BJ * 2, 1337);
+		H.Floors = 2 + (H.Pick >> 5) % 2;
+		return H;
 	}
 
 	// ---- doors ---------------------------------------------------------------------------------------------------------------
@@ -434,15 +449,16 @@ namespace TTHouse
 		return Out;
 	}
 
-	enum class Find : uint8_t { Nothing, Rounds, Medkit, Clothes, Cash };
+	enum class Find : uint8_t { Nothing, Rounds, Medkit, Clothes, Cash, Good };
 	struct Loot
 	{
 		Find What = Find::Nothing;
 		TTWeapons::Weapon Gun = TTWeapons::Weapon::SMG;
 		int Amount = 0;
+		TTBag::Good Which = TTBag::Good::Kit; // for Find::Good: something for the bag
 	};
 	/**
-	 * What lies on a place of a house. Round changes when a house is filled again. bArmed: false in explorer mode, where there are only clothes.
+	 * What lies on a place of a house. Round changes when a house is filled again. bArmed: false in explorer mode, where nothing is for a fight.
 	 * bRoyale: more of it, because there everybody begins with a pistol. Level: 0 = the easiest; the harder, the emptier. Less of the places
 	 * upstairs are empty, and none on the last floor of a house that has more than two.
 	 */
@@ -450,16 +466,23 @@ namespace TTHouse
 	{
 		TTMaze::Rng R(H.Pick * 2654435761u + static_cast<uint32_t>(Spot * 977 + Round * 7919) + 31u);
 		for (int I = 0; I < 4; ++I) R.Next();
-		const int Dice = R.Range(100), Which = R.Range(100);
+		const int Dice = R.Range(100), Which = R.Range(100), Other = R.Range(100);
 		const Kind K = KindOf(H);
+		const auto Good = [&](TTBag::Good G) { return Loot{Find::Good, TTWeapons::Weapon::Pistol, 1, G}; };
 		const Loot Cash{Find::Cash, TTWeapons::Weapon::Pistol, 5 + 5 * (Which % 4)};
 		const bool bLast = H.Floors > 2 && LevelOfSpot(Spot) == H.Floors - 1;
+		if (!bArmed && Dice >= 34 && Dice < 48) return Good(K == Kind::Hospital ? TTBag::Good::Vitamins : K == Kind::Cafe || Which < 50 ? TTBag::Good::Coffee : TTBag::Good::Oil);
 		if (!bArmed) return Dice < 34 ? Loot{Find::Clothes, TTWeapons::Weapon::Pistol, 1} : Dice >= 66 || bLast ? Cash : Loot{};
 		if (!bRoyale && Dice >= 78) return Cash; // nobody sells anything in a battle royale
 		const int Full = bRoyale ? 100 : 78, All = std::max(0, std::min(70, (bRoyale ? 8 : 30) + Level)), Empty = bLast ? 0 : Spot >= Spots ? All / 2 : All;
 		if (Dice < Empty) return {};
 		const int Share = (Dice - Empty) * 100 / (Full - Empty);
 		const int Med = K == Kind::Hospital ? 80 : K == Kind::Cafe ? 45 : K == Kind::Station ? 15 : 28, Wear = K == Kind::Shop ? 14 : K == Kind::Lobby ? 12 : 5;
+		// Some of the kits are something else: food in a cafe, medicine in a hospital, oil among the tools of a store.
+		if (Share < Med && !bRoyale && Other < (K == Kind::Cafe ? 65 : 35))
+		{
+			return Good(K == Kind::Hospital ? (Which < 60 ? TTBag::Good::Pills : TTBag::Good::Vitamins) : K == Kind::Store ? TTBag::Good::Oil : Which < 55 ? TTBag::Good::Meal : TTBag::Good::Coffee);
+		}
 		if (Share < Med) return {Find::Medkit, TTWeapons::Weapon::Pistol, K == Kind::Hospital ? 60 : 40};
 		if (Share < Med + Wear) return {Find::Clothes, TTWeapons::Weapon::Pistol, 1};
 		if (Which < 50) return {Find::Rounds, TTWeapons::Weapon::SMG, 30};

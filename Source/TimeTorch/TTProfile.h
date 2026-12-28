@@ -6,6 +6,7 @@
 #include "TTFolkLogic.h"
 #include "TTHeroLogic.h"
 #include "TTLessonLogic.h"
+#include "TTMapLogic.h"
 #include "TTRoyaleLogic.h"
 #include "TTStoryLogic.h"
 #include "TTWardrobeLogic.h"
@@ -25,6 +26,12 @@ public:
 	 */
 	static UTTProfile* LoadOrCreate();
 	void Save() const;
+	/** Opens the city anew on another map. This profile goes along, also a throw-away one. The game begins with the title, or with a part of the tutorial (NextPart). */
+	void Travel(const UObject* WorldContext, int32 InMap);
+	/** The map the city is built from: where somebody travels to, else -CityMap=, else the one that was chosen last. */
+	static int32 MapToBuild();
+	/** A part of the tutorial (TTLesson::Chapter) that begins after the journey: they are at home in the first city. */
+	int32 NextPart = INDEX_NONE;
 	/** Shared screens: the next player is asked again. */
 	void ForgetPlayer();
 	/** Results and settings as in a new game, and no file any more. The region stays as the first suggestion. */
@@ -46,6 +53,8 @@ public:
 	UPROPERTY() bool bRoyale = false;
 	bool IsRoyale() const { return bRoyale && !IsExplorer(); }
 	UPROPERTY() int32 RoyaleCrowd = TTRoyale::SmallCrowd;
+	/** The map that was chosen last (TTMap::At). */
+	UPROPERTY() int32 Map = 0;
 	/** Best results of the battle royale: every level with 50 rivals, then every level with 100 and so on (TTRoyale::Crowds). Place 0 = not played. */
 	UPROPERTY() TArray<int32> RoyaleBest;
 	UPROPERTY() TArray<uint8> RoyalePlaces; // of 1.0.7, when nobody could be 256th
@@ -62,6 +71,8 @@ public:
 	UPROPERTY() int32 Money = TTFolk::StartMoney;
 	/** Longer wick and better vest: how many steps of each were bought (TTFolk::StepOf). */
 	UPROPERTY() int32 Upgrades = 0;
+	/** What the player carries: how many of each kind (TTBag::CountOf). */
+	UPROPERTY() int32 Bag = 0;
 	/** What the player wears: a choice for each TTWardrobe::Slot. */
 	UPROPERTY() TArray<uint8> Look;
 	/** What the player really wears while something is only tried on. Never saved itself: Save() uses it. */

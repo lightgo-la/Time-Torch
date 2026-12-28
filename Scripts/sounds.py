@@ -88,6 +88,28 @@ EFFECTS = {
     'A_Hedge': (20.0, 0, .4, True, 'Inside a high hedge maze in a park: leaves in a light wind, a few distant birds, soft insects, no voices, no footsteps, no music'),
     'A_Steel': (20.0, 0, .4, True, 'Inside a maze of steel walls: low electric hum of transformers, now and then a distant metallic groan and a drop of water, no voices, no music'),
     'A_Deep': (20.0, 0, .4, True, 'Inside a maze of black volcanic glass deep below the ground: very low rumble, a slow glassy resonance, faint whispering air, no voices, no music'),
+    # The air of the ten other maps (TTMapLogic.h), by their number.
+    'A_Map1': (20.0, 0, .45, True, 'A snowy mountain town in winter: soft cold wind, snow falling quietly, a wooden sign creaks now and then, one small bell far away, no voices, no footsteps, no music'),
+    'A_Map2': (20.0, 0, .45, True, 'A big city at night in steady rain: rain on asphalt and glass, water in the gutters, distant wet traffic, a faint buzz of neon signs, no voices, no thunder, no music'),
+    'A_Map3': (20.0, 0, .45, True, 'A tropical island town: gentle sea waves on a beach, palm leaves in a warm breeze, a few seagulls and small birds, no voices, no music'),
+    'A_Map4': (20.0, 0, .45, True, 'A hot desert town: dry wind that carries sand through empty streets, a loose shutter taps now and then, cicadas, no voices, no music'),
+    'A_Map5': (20.0, 0, .45, True, 'An old town with canals in the early morning: water laps softly against stone walls and small boats, pigeons, one distant church bell, no voices, no music'),
+    'A_Map6': (20.0, 0, .45, True, 'A park on a hill in spring: light wind in blossom trees, songbirds, a small bamboo water fountain that knocks now and then, bees, no voices, no music'),
+    'A_Map7': (20.0, 0, .45, True, 'A city park in autumn: wind in dry leaves, leaves that blow over the path, crows and a squirrel, soft traffic far away, no voices, no music'),
+    'A_Map8': (20.0, 0, .45, True, 'A foggy harbour: small waves against a quay, slow metallic creaking of cranes and chains, a deep ship horn far away, seagulls, light drizzle, no voices, no music'),
+    'A_Map9': (20.0, 0, .45, True, 'A deep old forest: wind high in the trees, a woodpecker far away, an owl once, creaking trunks, small birds, soft insects, no voices, no footsteps, no music'),
+    'A_Map10': (20.0, 0, .45, True, 'A city under falling volcanic ash: very low distant rumble of a volcano, hot dull wind, soft crackle of embers, now and then small stones fall, no voices, no music'),
+    # Now and then something is heard from far away there.
+    'S_Map1': (7.0, 6.9, .5, False, 'One big church bell far away in a snowy mountain valley, three slow soft strokes with a long echo, wind, no voices, no music'),
+    'S_Map2': (7.0, 6.9, .5, False, 'Distant thunder that rolls slowly over a big city at night in the rain, deep and long, far away, no voices, no music'),
+    'S_Map3': (7.0, 6.9, .5, False, 'A few seagulls call while they fly past over a beach, a wave breaks softly, no voices, no music'),
+    'S_Map4': (7.0, 6.9, .5, False, 'A lone coyote howls far away in the desert, then another one answers faintly, dry wind, no voices, no music'),
+    'S_Map5': (7.0, 6.9, .5, False, 'An old clock tower rings four gentle strokes far away over canals, pigeons fly up, no voices, no music'),
+    'S_Map6': (7.0, 6.9, .5, False, 'One stroke of a deep temple bell far away on a hill, with a very long soft resonance, no voices, no music'),
+    'S_Map7': (7.0, 6.9, .5, False, 'A flock of wild geese flies over high above, calling, slowly going away, no voices, no music'),
+    'S_Map8': (7.0, 6.9, .5, False, 'One long deep horn of a big ship far away in a foggy harbour, with an echo, no voices, no music'),
+    'S_Map9': (7.0, 6.9, .5, False, 'A wolf howls far away in a deep forest, an owl answers, quiet, no voices, no music'),
+    'S_Map10': (7.0, 6.9, .5, False, 'A volcano booms far away, one deep eruption with a long low rumble, small stones fall, no voices, no music'),
     'Z_Seen3': (1.5, 1.3, .8, False, 'One short throaty roar of a zombie, aggressive, starts at once, no music'),
     'Z_Down1': (2.0, 1.6, .7, False, 'A zombie sinks down with one long relieved sigh and falls asleep, soft fall of a body on concrete, no music'),
     'Z_Down2': (2.0, 1.6, .7, False, 'One fading groan that ends in a peaceful breath out, soft fall of a body, no music'),
@@ -122,6 +144,11 @@ EFFECTS = {
     'S_Coins': (.8, .6, .55, False, 'A few coins and folded banknotes are picked up quickly from a table, light metal jingle, close, starts at once'),
     'S_Bell': (1.4, 1.2, .45, False, 'Small brass bell above a shop door rings once lightly as the door opens, close, clean, no voices'),
     'S_Drink': (1.4, 1.2, .55, False, 'Somebody takes one quick sip of hot coffee and puts the paper cup down with a soft tap, close, no voice'),
+    'S_Bag': (1.0, .8, .55, False, 'The zipper of a small canvas shoulder bag is pulled open quickly and the flap is thrown back, cloth rustle, close, starts at once, no voices'),
+    'S_Eat': (1.4, 1.2, .6, False, 'Somebody unwraps paper quickly and takes one crunchy bite of a fresh sandwich, close, dry, no voice'),
+    'S_Bandage': (1.4, 1.2, .6, False, 'A metal first-aid box snaps open and a strip of medical tape is torn off and pressed on, close, dry, starts at once, no voices'),
+    'S_Pills': (1.0, .8, .6, False, 'A small plastic bottle of pills is shaken once and two pills drop into a hand, light rattle, close, starts at once, no voices'),
+    'S_Pour': (1.6, 1.4, .6, False, 'Lamp oil is poured quickly from a small metal can into a brass lamp, short gurgle, then a soft whoosh as the flame grows, close, no voices'),
     'S_Beep': (.6, .16, .6, False, 'One single short clear radio beep of a hidden transmitter, electronic, 900 hertz, dry, starts at once, then silence'),
     'S_Ticking': (4.0, 0, .6, True, 'Loud ticking of a big brass alarm clock with a low electric hum below it, close, even, two ticks per second, no bell, no voices'),
     'S_Paper': (1.0, .8, .6, False, 'A sheet of paper is picked up from a wooden floor and rustles, close, clean, starts at once, no voices'),
@@ -166,6 +193,27 @@ MUSIC = {
     'M_Title': (90000, .6, 'Instrumental main theme of a video game about a torch that slows down time and a heist in a maze. 84 bpm, A minor. A ticking pocket watch, warm felt '
                 'piano with a simple memorable tune, soft strings, a low synth pad and a small golden bell. Mysterious, elegant and hopeful. Even level from the '
                 'first to the last bar, no intro, no ending, made to loop.'),
+    # The streets of the ten other maps (TTMapLogic.h), by their number.
+    'M_Map1': (90000, 0.6, 'Instrumental background music of a heist game, for a snowy mountain town in deep winter. 76 bpm, E minor. Celesta and soft sleigh bells, warm low strings, a gentle harp, a distant horn and light brushed drums. Cold air outside, warm windows, a little mysterious. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Map2': (90000, 0.64, 'Instrumental background music of a heist game, for a neon city at midnight in the rain. 98 bpm, F sharp minor. Dark synthwave: deep analogue bass, slow gated drums, glassy arpeggios, warm detuned pads and a lonely synth saxophone far away. Cool and dangerous. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Map3': (90000, 0.6, 'Instrumental background music of a heist game, for a sunny island with white houses and palm trees. 100 bpm, C major. Bright ukulele, marimba, nylon guitar, light hand percussion, shaker and a round bass. Lazy, clever and cheerful, like the start of a holiday heist. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Map4': (90000, 0.62, 'Instrumental background music of a heist game, for a dusty desert town at noon. 88 bpm, D minor. Twangy baritone guitar with tremolo, slow galloping hand drums, a lonely whistle, harmonica and hot shimmering strings. Dry, patient and proud like an old western. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Map5': (90000, 0.6, 'Instrumental background music of a heist game, for an old quarter of canals and bridges in the early morning. 96 bpm, G minor in three four time. Accordion, plucked mandolin, pizzicato strings, upright bass and a soft clarinet. Elegant, playful and sly. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Map6': (90000, 0.6, 'Instrumental background music of a heist game, for a hill of cherry trees in spring while the blossom falls. 80 bpm, D major pentatonic. Koto, bamboo flute, soft felt piano, warm pads and small wooden percussion. Light, floating and peaceful with a quiet pulse. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Map7': (90000, 0.6, 'Instrumental background music of a heist game, for a big city park in autumn between tall towers. 90 bpm, B flat major. Mellow jazz: brushed drums, double bass, warm Rhodes piano, muted trumpet and soft vibraphone. Golden, nostalgic and a little sly. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Map8': (90000, 0.64, 'Instrumental background music of a heist game, for a grey harbour with cranes, containers and fog. 86 bpm, C minor. Heavy industrial percussion of struck metal and chains, a slow growling bass, low brass like ship horns, a tense electric guitar drone. Rough, wet and suspicious. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Map9': (90000, 0.58, 'Instrumental background music of a heist game, for a village deep in an old misty forest. 72 bpm, A dorian. Low wooden flute, nyckelharpa-like fiddle drone, soft frame drum, plucked lyre and airy choir pads without words. Ancient, green, quiet and watchful. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Map10': (90000, 0.62, 'Instrumental background music of a heist game, for a city under the ash of a volcano. 70 bpm, C sharp minor. Slow deep taiko drums, low growling cellos, a dark choir pad without words, glowing metallic bells and a distant rumble. Grave, hot and beautiful. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
     # Inside the houses, by what they are, and the musician in the street.
     'M_Hospital': (60000, .42, 'Instrumental background music of a calm hospital. 66 bpm. Soft felt piano, warm slow pads and a gentle harp. Comforting, clean and quiet. Even '
                    'level from the first to the last bar, no intro, no ending, made to loop.'),
@@ -246,6 +294,17 @@ FOLK = {
     'K_StationHi': (BRIAN, '[stern, calm] Police station. State your business.', '[calm] Paying a fine? Then we can forget about it.', '[stern] No running in here, please.'),
     'K_StationTy': (BRIAN, '[calm] Paid in full. Stay out of trouble.', "[calm] All right. You're free to go."),
     'K_StationNo': (BRIAN, '[stern] That does not cover it.'),
+    # Who lives on the ten other maps; the words are those of TTMap::HeardOn.
+    'N_Map1W': (LAURA, "[worried, friendly] Careful, it's slippery today!"), 'N_Map1M': (ROGER, '[cheerful] Best snow in ten years. My feet disagree.'),
+    'N_Map2W': (LAURA, '[friendly] Do you have an umbrella? Nobody here does.'), 'N_Map2M': (ROGER, '[tired, friendly] This rain never stops. You get used to it.'),
+    'N_Map3W': (LAURA, '[happy, relaxed] The water is lovely today. You should go in.'), 'N_Map3M': (ROGER, '[relaxed] Slow down. This is an island, nobody hurries.'),
+    'N_Map4W': (LAURA, '[friendly, exhausted] Drink something. The heat gets everybody.'), 'N_Map4M': (ROGER, '[dry, amused] Dust in the morning, dust in the evening. Welcome.'),
+    'N_Map5W': (LAURA, '[friendly] Mind the canal. It is cold!'), 'N_Map5M': (ROGER, '[amused] I have lived here all my life, and I still get lost.'),
+    'N_Map6W': (LAURA, "[delighted] Isn't it beautiful? It only lasts a week."), 'N_Map6M': (ROGER, "[sighing, amused] I sweep the petals every morning. It's no use."),
+    'N_Map7W': (LAURA, '[dreamy] I could walk here for hours.'), 'N_Map7M': (ROGER, '[amused] Watch the squirrels. They steal everything.'),
+    'N_Map8W': (LAURA, "[suspicious, curious] You're not from the harbour, are you?"), 'N_Map8M': (ROGER, '[annoyed] The night ship is late again.'),
+    'N_Map9W': (LAURA, "[quiet, serious] Don't leave the path after dark."), 'N_Map9M': (ROGER, '[thoughtful] The trees grow faster than we can count them.'),
+    'N_Map10W': (LAURA, "[calm] It's only ash. We sweep it up and go on."), 'N_Map10M': (ROGER, '[grumpy, amused] The mountain grumbles every evening. So do I.'),
     'N_CitizenW': (LAUREN, '[friendly] Hello! Lovely day, right?', '[curious] What is that light you carry?', '[thoughtful] All the houses are open today. Even upstairs.'),
     'N_CitizenM': (ERIC, '[friendly] Hey, how are you doing?', '[worried] They say machines guard that maze over there.', '[amused] Nice outfit. Where did you get it?'),
     'N_JoggerW': (JESSICA, "[out of breath] Can't stop, best time today!", '[out of breath] One more lap around the block!', '[out of breath, cheerful] Come on, run with me!'),

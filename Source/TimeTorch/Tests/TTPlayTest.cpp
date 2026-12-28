@@ -41,6 +41,7 @@
 #include "TTProfile.h"
 #include "TTRobber.h"
 #include "TTCallLogic.h"
+#include "TTHUD.h"
 #include "TTRoyale.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
@@ -152,9 +153,22 @@ namespace
 			Test->TestTrue(FString::Printf(TEXT("%s (%s)"), What, *Detail), bOk);
 		}
 
+		/** The test goes on in another world after a journey to another map. */
+		bool bTravels = false;
+
 		/** Returns true when all steps are done. */
 		bool Tick()
 		{
+			if (bTravels)
+			{
+				UWorld* Now = FindGameWorld();
+				if (!Now || !ATTGameMode::Get(Now)->GetPlayerCharacter())
+				{
+					return false;
+				}
+				World = Now;
+				GM = ATTGameMode::Get(Now);
+			}
 			if (!Steps.IsValidIndex(Index))
 			{
 				return true;
@@ -1611,17 +1625,20 @@ bool FTTLessonTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("the marker shows a thing in this house, on this floor if there is one"), Goal && S->GM->Houses->At(*Goal) == N->House && (Level == 1 || Here == 0), FString::Printf(TEXT("%s, floor %d, %d things on this one"), Goal ? *Goal->ToCompactString() : TEXT("none"), Level, Here));
 		if (Goal) S->Teleport(FVector(Goal->X, Goal->Y, 115.0 + Level * TTHouse::Storey));
 	}, [=]() { Is(TEXT("a thing is taken"), Step::Talk); });
-	Do(TEXT("next to somebody"), 1.4f, [=]()
+	// Guests walk about: next to one of them once more just before the key.
+	auto Beside = [=]()
 	{
 		for (const TWeakObjectPtr<ATTGuest>& G : S->GM->Folk->GetPeople())
 		{
 			if (G.IsValid() && G->GetTask() == ETTTask::Guest && G->GetHouse() == N->House && G->GetLevel() == 1)
 			{
 				S->Teleport(G->GetActorLocation() + FVector(110.0, 0.0, 0.0), 180.f);
-				break;
+				return;
 			}
 		}
-	}, nullptr);
+	};
+	Do(TEXT("next to somebody"), 1.4f, Beside, nullptr);
+	Do(TEXT("next to somebody"), 0.15f, Beside, nullptr);
 	Do(TEXT("a talk"), 0.4f, [=]() { Tap(EKeys::F); }, [=]() { Is(TEXT("F talks"), Step::Shop); });
 	Do(TEXT("the counter"), 1.4f, Enter, [=]()
 	{
@@ -1630,7 +1647,9 @@ bool FTTLessonTest::RunTest(const FString& Parameters)
 		Tap(EKeys::F);
 	});
 	Do(TEXT("the shop"), 0.4f, nullptr, [=]() { S->Check(TEXT("the shop opens"), PC->Menu.GetScreen() == ETTScreen::Shop, FString()); Tap(EKeys::Escape); });
-	Do(TEXT("character"), 1.4f, nullptr, [=]() { Is(TEXT("a shop is visited"), Step::Dress); Tap(EKeys::C); });
+	Do(TEXT("the bag"), 1.4f, nullptr, [=]() { Is(TEXT("a shop is visited"), Step::Bag); Tap(EKeys::I); });
+	Do(TEXT("the bag"), 0.4f, nullptr, [=]() { S->Check(TEXT("the items open"), PC->Menu.GetScreen() == ETTScreen::Bag, FString()); Tap(EKeys::Escape); });
+	Do(TEXT("character"), 1.4f, nullptr, [=]() { Is(TEXT("the bag was open"), Step::Dress); Tap(EKeys::C); });
 	Do(TEXT("things"), 0.4f, nullptr, [=]() { S->Check(TEXT("the character window opens"), PC->Menu.GetScreen() == ETTScreen::Things, FString()); Tap(EKeys::Escape); });
 	Do(TEXT("photo"), 1.4f, nullptr, [=]() { Is(TEXT("the character window was open"), Step::Photo); Tap(EKeys::V); });
 	Do(TEXT("click"), 1.2f, [=]() { if (Choose(TEXT("TAKE THE PHOTO"))) Tap(EKeys::Enter); }, [=]() { Tap(EKeys::Escape); Tap(EKeys::Escape); });
@@ -1669,12 +1688,13 @@ bool FTTLessonTest::RunTest(const FString& Parameters)
 
 	// ---- the battle royale
 	Begin(Chapter::Royale);
+	// A weapon that lies in a house: whoever takes it is under cover as well.
 	Do(TEXT("a weapon"), 1.6f, [=]()
 	{
 		const FVector* Goal = Story->GetPartGoal();
 		S->Check(TEXT("a match, and the marker shows a weapon"), S->GM->Royale->IsOn() && Goal, Goal ? Goal->ToCompactString() : TEXT("none"));
 		if (Goal) S->Teleport(FVector(Goal->X, Goal->Y, S->Player()->GetActorLocation().Z));
-	}, [=]() { Is(TEXT("a better weapon"), Step::Cover); });
+	}, [=]() { S->Check(TEXT("a better weapon"), Story->GetPart() == Chapter::Royale && (Story->GetStep() == Step::Cover || Story->GetStep() == Step::Ring), Now()); });
 	Shot(TEXT("l_royale"));
 	// When the house stands in the ring the next step may be over as well.
 	Do(TEXT("cover"), 1.6f, Enter, [=]() { S->Check(TEXT("a house is cover"), Story->GetPart() == Chapter::Royale && (Story->GetStep() == Step::Ring || Story->GetStep() == Step::Win), Now()); });
@@ -1939,7 +1959,7 @@ bool FTTStreetTest::RunTest(const FString& Parameters)
 	{
 		const UTexture2D* Icons = TTArt::Picture(TEXT("T_Icons"));
 		const UTexture2D* Modes = TTArt::Picture(TEXT("T_Modes"));
-		S->Check(TEXT("the pictures for the HUD are there in full"), Icons && Modes && Icons->GetSizeX() == 1024 && Icons->GetSizeY() == 512 && Modes->GetSizeX() == 1024 && Modes->GetSizeY() == 2048,
+		S->Check(TEXT("the pictures for the HUD are there in full"), Icons && Modes && Icons->GetSizeX() == 1024 && Icons->GetSizeY() == 1024 && Modes->GetSizeX() == 1024 && Modes->GetSizeY() == 2048,
 			Icons && Modes ? FString::Printf(TEXT("%d x %d, %d x %d"), Icons->GetSizeX(), Icons->GetSizeY(), Modes->GetSizeX(), Modes->GetSizeY()) : FString(TEXT("missing")));
 	}});
 
@@ -2512,7 +2532,8 @@ bool FTTFolkTest::RunTest(const FString& Parameters)
 			break;
 		}
 		case TTHouse::Kind::Cafe:
-			Buy(TTFolk::Ware::Coffee, TEXT("a coffee makes faster"), [=]() { return Folk->GetQuick() > 60.f; });
+			Buy(TTFolk::Ware::Coffee, TEXT("a coffee goes into the bag"), [=]() { return Folk->GetQuick() == 0.f && S->GM->Bag.Count(TTBag::Good::Coffee) == 1; });
+			Do(TEXT("drink"), 0.2f, [=]() { S->GM->Bag.Use(TTBag::Good::Coffee); }, [=]() { S->Check(TEXT("a coffee makes faster"), Folk->GetQuick() > 60.f && S->GM->Bag.GetAll() == 0, FString::SanitizeFloat(Folk->GetQuick())); });
 			Do(TEXT("no money"), 0.4f, [=]() { N->Money = Who->Money; Who->Money = 1; if (Choose(TTFolk::Ware::Coffee)) Tap(EKeys::Enter); }, [=]()
 			{
 				S->Check(TEXT("without money nothing is sold"), Who->Money == 1 && !PC->Menu.Note.IsEmpty(), PC->Menu.Note);
@@ -2529,6 +2550,7 @@ bool FTTFolkTest::RunTest(const FString& Parameters)
 			Buy(TTFolk::Ware::Treatment, TEXT("a treatment heals"), [=]() { return S->Player()->GetHealth() >= S->Player()->GetMaxHealth(); });
 			Buy(TTFolk::Ware::Pills, TEXT("painkillers halve the damage"), [=]()
 			{
+				if (!S->GM->Bag.Use(TTBag::Good::Pills)) return false; // they were in the bag
 				FDamageEvent Hurt;
 				const float Had = S->Player()->GetHealth();
 				S->Player()->TakeDamage(20.f, Hurt, nullptr, nullptr);
@@ -2621,7 +2643,7 @@ bool FTTFolkTest::RunTest(const FString& Parameters)
 		TTHouse::Post Best;
 		for (int32 I = 0; I < TTLogic::Blocks; ++I) for (int32 J = 0; J < TTLogic::Blocks; ++J)
 		{
-			if (!ATTCityGenerator::IsParkBlock(I, J)) continue;
+			if (!TTMap::IsOpenGround(I, J)) continue;
 			const TTHouse::Post Post = TTFolk::BuskerAt(I, J);
 			const double Away = FVector::Dist2D(TT::ToVector(Post.At), S->Player()->GetActorLocation());
 			if (Away < Least) { Least = Away; Best = Post; }
@@ -3208,9 +3230,9 @@ bool FTTRepairTest::RunTest(const FString& Parameters)
 		S->Check(TEXT("20 pictures per second: the SMG fires as fast as it should"), Shots >= 17 && Shots <= 23, FString::Printf(TEXT("%d shots in 1.5 s, 20 expected"), Shots));
 		S->GM->Wanted->Clear(false);
 	});
-	Do(TEXT("medkit"), 0.6f, [=]() { N->Kit = ATTPickup::SpawnPickup(S->World, S->Player()->GetActorLocation(), ETTPickupKind::Health, TTWeapons::Weapon::Pistol, 50, 0.f); }, [=]()
+	Do(TEXT("medkit"), 0.6f, [=]() { Who->Bag = TTBag::Most; N->Kit = ATTPickup::SpawnPickup(S->World, S->Player()->GetActorLocation(), ETTPickupKind::Health, TTWeapons::Weapon::Pistol, 50, 0.f); }, [=]()
 	{
-		S->Check(TEXT("nobody needs a medkit with full health"), N->Kit.IsValid(), FString());
+		S->Check(TEXT("nobody needs a medkit with full health and a full bag"), N->Kit.IsValid(), FString());
 		Hurt(60.f);
 	});
 	Do(TEXT("medkit"), 0.8f, nullptr, [=]() { S->Check(TEXT("whoever stands on it and is hurt takes it"), !N->Kit.IsValid() && S->Player()->GetHealth() > S->Player()->GetMaxHealth() - 15.f, FString::Printf(TEXT("%.0f health"), S->Player()->GetHealth())); });
@@ -3922,6 +3944,145 @@ bool FTTCharacterTest::RunTest(const FString& Parameters)
 }
 
 // ---------------------------------------------------------------------------------------------
+// The bag: what lies around goes in or is used at once, the keys, the window, putting down, and the other modes. With -Shots=<folder>: also pictures.
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTBagTest, "TimeTorch.Character.Bag",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTBagTest::RunTest(const FString& Parameters)
+{
+	using Good = TTBag::Good;
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	P->bRealTime = true; // the window pauses the world
+	FPlay* S = P.Get();
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
+	ATTPlayerController* PC = Cast<ATTPlayerController>(P->World->GetFirstPlayerController());
+	ATTStoryDirector* Story = S->GM->Story;
+	UTTProfile* Who = Story->GetProfile();
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	struct FNotes { TWeakObjectPtr<ATTPickup> Thing; float Health = 0.f; FVector At = FVector::ZeroVector; };
+	TSharedPtr<FNotes> N = MakeShared<FNotes>();
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [S, Folder](const TCHAR* Name)
+	{
+		if (Folder.IsEmpty()) return;
+		S->Steps.Add({TEXT("picture"), [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name + TEXT(".png"), true, false); }, 0.5f, nullptr});
+	};
+	auto Tap = [S](const FKey& K) { S->Key(K, IE_Pressed); S->Key(K, IE_Released); };
+	auto Choose = [PC](Good G) { PC->Menu.Selected = PC->Menu.Items.IndexOfByPredicate([G](const FTTMenuItem& I) { return I.Slot >= FTTMenu::BagRow && I.Slot < FTTMenu::BagRow + 2 && I.Choice == static_cast<int32>(G); }); return PC->Menu.Selected != INDEX_NONE; };
+	auto Lay = [=](Good G) { N->Thing = ATTPickup::SpawnGood(S->World, S->Player()->GetActorLocation(), G, 0.f); };
+	auto Hurt = [S](float Amount)
+	{
+		FDamageEvent Event;
+		S->Player()->SetCanBeDamaged(true);
+		S->Player()->TakeDamage(Amount, Event, nullptr, nullptr);
+		S->Player()->SetCanBeDamaged(false);
+	};
+	auto Say = [=]() { return FString::Printf(TEXT("bag %x, health %.0f of %.0f, %s"), S->GM->Bag.GetAll(), S->Player()->GetHealth(), S->Player()->GetMaxHealth(), *S->GM->GetMessage()); };
+
+	Do(TEXT("the first frames are slow"), 5.f, [=]() { N->At = S->Player()->GetActorLocation(); Who->Bag = 0; Who->FoundItems |= 1 << TTBag::Backpack; }, nullptr);
+	Do(TEXT("a kit"), 0.5f, [=]() { Lay(Good::Kit); }, [=]()
+	{
+		S->Check(TEXT("with full health a kit goes into the bag"), !N->Thing.IsValid() && S->GM->Bag.Count(Good::Kit) == 1 && Who->Bag == S->GM->Bag.GetAll() && S->GM->GetMessageGood() == static_cast<int32>(Good::Kit), Say());
+	});
+	Shot(TEXT("b_found"));
+	Do(TEXT("hurt"), 0.5f, [=]() { Hurt(40.f); N->Health = S->Player()->GetHealth(); Lay(Good::Kit); }, [=]()
+	{
+		S->Check(TEXT("whoever is hurt uses it at once"), !N->Thing.IsValid() && S->GM->Bag.Count(Good::Kit) == 1 && S->Player()->GetHealth() > N->Health + 30.f, Say());
+	});
+	Do(TEXT("full"), 0.2f, [=]() { S->Player()->Heal(500.f); Who->Bag = 0x000003; Lay(Good::Kit); }, nullptr);
+	Do(TEXT("full"), 0.5f, nullptr, [=]()
+	{
+		S->Check(TEXT("there is room for three"), N->Thing.IsValid() && S->GM->Bag.Count(Good::Kit) == 3 && S->GM->Bag.GetRoom() == 3 && S->GM->GetMessage().Contains(TEXT("ALREADY")), Say());
+		Who->Look[TTWardrobe::Back] = static_cast<uint8>(TTWardrobe::PlaceOf(TTBag::Backpack).Choice);
+		Story->ApplyHero();
+	});
+	Do(TEXT("backpack"), 0.6f, nullptr, [=]() { S->Check(TEXT("and with the backpack for five"), !N->Thing.IsValid() && S->GM->Bag.Count(Good::Kit) == 4 && S->GM->Bag.GetRoom() == 5, Say()); });
+	Do(TEXT("H"), 0.3f, [=]() { Tap(EKeys::H); }, [=]() { S->Check(TEXT("H does nothing at full health"), S->GM->Bag.Count(Good::Kit) == 4, Say()); });
+	Do(TEXT("H"), 0.3f, [=]() { Hurt(70.f); N->Health = S->Player()->GetHealth(); Tap(EKeys::H); }, [=]() { S->Check(TEXT("H uses a kit"), S->GM->Bag.Count(Good::Kit) == 3 && S->Player()->GetHealth() >= N->Health + 49.f, Say()); });
+	Do(TEXT("H"), 0.3f, [=]() { S->Player()->Heal(500.f); Who->Bag = 0x111113; Hurt(35.f); N->Health = S->Player()->GetHealth(); Tap(EKeys::Gamepad_DPad_Up); }, [=]()
+	{
+		S->Check(TEXT("on the pad as well, and the sandwich when it is enough"), S->GM->Bag.Count(Good::Kit) == 3 && S->GM->Bag.Count(Good::Meal) == 0 && S->Player()->GetHealth() > N->Health + 30.f, Say());
+	});
+
+	// ---- the window
+	Do(TEXT("the window"), 0.6f, [=]() { Who->Bag = 0x012312; Hurt(60.f); Tap(EKeys::I); }, [=]()
+	{
+		S->Check(TEXT("I opens the items, the game waits"), PC->Menu.GetScreen() == ETTScreen::Bag && S->World->IsPaused() && PC->Menu.Items.Num() == TTBag::Goods + TTWeapons::PlayerWeaponCount + 2, FString::FromInt(PC->Menu.Items.Num()));
+	});
+	Shot(TEXT("b_window"));
+	Do(TEXT("use"), 0.4f, [=]() { N->Health = S->Player()->GetHealth(); Choose(Good::Kit); Tap(EKeys::Enter); }, [=]()
+	{
+		S->Check(TEXT("Enter uses what is chosen"), S->GM->Bag.Count(Good::Kit) == 1 && S->Player()->GetHealth() >= N->Health + 49.f && PC->Menu.IsOpen() && PC->Menu.Note.Contains(TEXT("used")), Say() + TEXT(", ") + PC->Menu.Note);
+	});
+	Shot(TEXT("b_used"));
+	Do(TEXT("large text"), 0.3f, [=]() { Who->TextScale = 1.5f; }, nullptr);
+	Shot(TEXT("b_large"));
+	Do(TEXT("large text"), 0.1f, [=]() { Who->TextScale = 1.f; }, nullptr);
+	Do(TEXT("coffee"), 0.3f, [=]() { Choose(Good::Coffee); Tap(EKeys::Enter); }, [=]() { S->Check(TEXT("coffee makes faster"), S->GM->Bag.Count(Good::Coffee) == 1 && S->GM->Folk->GetQuick() > 60.f, Say()); });
+	Do(TEXT("oil"), 0.3f, [=]() { Who->Bag = TTBag::With(Who->Bag, Good::Oil); Story->RefillTorch(); Choose(Good::Oil); Tap(EKeys::Enter); }, [=]() { S->Check(TEXT("nothing is wasted: the torch is full"), S->GM->Bag.Count(Good::Oil) == 1 && PC->Menu.Note.Contains(TEXT("full")), Say() + TEXT(", ") + PC->Menu.Note); });
+	Do(TEXT("weapon"), 0.3f, [=]()
+	{
+		PC->Menu.Selected = PC->Menu.Items.IndexOfByPredicate([](const FTTMenuItem& I) { return I.Slot == FTTMenu::BagRow + 2 && I.Choice == static_cast<int32>(TTWeapons::Weapon::SMG); });
+		Tap(EKeys::Enter);
+	}, [=]() { S->Check(TEXT("a weapon is taken into the hand"), S->Player()->GetCurrentWeapon() == TTWeapons::Weapon::SMG && PC->Menu.Items[PC->Menu.Selected].bWorn, PC->Menu.Note); });
+	Shot(TEXT("b_weapon"));
+	Do(TEXT("put down"), 0.4f, [=]() { Choose(Good::Vitamins); Tap(EKeys::G); }, [=]()
+	{
+		N->Thing = nullptr;
+		for (TActorIterator<ATTPickup> It(S->World); It; ++It) if (It->GetKind() == ETTPickupKind::Good && It->GetItem() == static_cast<int32>(Good::Vitamins) && FVector::Dist2D(It->GetActorLocation(), S->Player()->GetActorLocation()) < 200.0) N->Thing = *It;
+		S->Check(TEXT("G puts it on the ground"), N->Thing.IsValid() && S->GM->Bag.Count(Good::Vitamins) == 0 && PC->Menu.IsOpen(), Say());
+	});
+	Do(TEXT("halves"), 0.4f, [=]() { Tap(EKeys::C); }, [=]() { S->Check(TEXT("C turns to the clothes"), PC->Menu.GetScreen() == ETTScreen::Things && PC->Menu.IsOpen(), FString()); });
+	Shot(TEXT("b_clothes"));
+	Do(TEXT("halves"), 0.3f, [=]() { Tap(EKeys::Gamepad_RightShoulder); }, [=]() { S->Check(TEXT("RB back to the items"), PC->Menu.GetScreen() == ETTScreen::Bag, FString()); });
+	Do(TEXT("close"), 1.f, [=]() { Tap(EKeys::I); }, [=]()
+	{
+		S->Check(TEXT("I closes it, and what was put down stays there"), !PC->Menu.IsOpen() && !S->World->IsPaused() && N->Thing.IsValid() && S->GM->Bag.Count(Good::Vitamins) == 0, Say());
+	});
+	Shot(TEXT("b_ground"));
+	Do(TEXT("again"), 0.8f, [=]() { S->Teleport(N->At + FVector(700.0, 0.0, 0.0)); }, nullptr);
+	Do(TEXT("again"), 0.8f, [=]() { if (N->Thing.IsValid()) S->Teleport(N->Thing->GetActorLocation() + FVector(0.0, 0.0, 45.0)); }, [=]() { S->Check(TEXT("walking over it takes it again"), !N->Thing.IsValid() && S->GM->Bag.Count(Good::Vitamins) == 1, Say()); });
+	Do(TEXT("all goods"), 0.6f, [=]()
+	{
+		for (int32 K = 0; K < TTBag::Goods; ++K) ATTPickup::SpawnGood(S->World, S->Player()->GetActorLocation() + S->Player()->GetActorForwardVector() * 260.0 + S->Player()->GetActorRightVector() * (K - 2.5) * 70.0 - FVector(0.0, 0.0, 45.0), static_cast<Good>(K), 0.f);
+	}, nullptr);
+	Shot(TEXT("b_goods"));
+
+	// ---- the other modes
+	Do(TEXT("explorer"), 0.8f, [=]() { Who->bExplorer = true; Story->ApplyModeIfChanged(); Tap(EKeys::I); }, [=]()
+	{
+		S->Check(TEXT("explorers carry nothing for a fight"), PC->Menu.GetScreen() == ETTScreen::Bag && PC->Menu.Items.Num() == TTBag::Goods - TTBag::Healing + 2, FString::FromInt(PC->Menu.Items.Num()));
+		Tap(EKeys::Escape);
+		Who->bExplorer = false;
+	});
+	Do(TEXT("a match"), 2.f, [=]() { Who->Bag = 0x000012; Who->bRoyale = true; Story->ApplyModeIfChanged(); }, [=]()
+	{
+		S->Check(TEXT("a match begins with an empty bag, that of the city waits"), Story->IsRoyale() && S->GM->Bag.GetAll() == 0 && Who->Bag == 0x000012 && S->GM->Bag.GetRoom() == 3, FString::Printf(TEXT("%x and %x"), S->GM->Bag.GetAll(), Who->Bag));
+	});
+	Do(TEXT("a match"), 0.4f, [=]() { S->Player()->Heal(500.f); Lay(Good::Kit); }, [=]() { S->Check(TEXT("kits go into it"), S->GM->Bag.Count(Good::Kit) == 1 && Who->Bag == 0x000012, Say()); });
+	Shot(TEXT("b_match"));
+	Do(TEXT("a match"), 0.4f, [=]() { Tap(EKeys::I); }, [=]() { S->Check(TEXT("only kits and weapons"), PC->Menu.Items.Num() == 1 + TTWeapons::PlayerWeaponCount + 2, FString::FromInt(PC->Menu.Items.Num())); });
+	Shot(TEXT("b_royale"));
+	Do(TEXT("home"), 1.f, [=]() { Tap(EKeys::Escape); Who->bRoyale = false; Story->ApplyModeIfChanged(); }, [=]()
+	{
+		S->Check(TEXT("at home the bag is as before"), S->GM->Bag.GetAll() == 0x000012, Say());
+		// The tests after this one begin without things.
+		Who->Bag = Who->FoundItems = 0;
+		Who->Look[TTWardrobe::Back] = 0;
+		Story->ApplyHero();
+	});
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Photos: every view and pose, the arms where TTPhotoLogic.h wants them, and the file.
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTPhotoTest, "TimeTorch.Character.Photo",
@@ -4162,6 +4323,216 @@ bool FTTSoakTest::RunTest(const FString& Parameters)
 	S->GM = ATTGameMode::Get(S->World);
 	FParse::Value(FCommandLine::Get(), TEXT("SoakMinutes="), S->Minutes);
 	ADD_LATENT_AUTOMATION_COMMAND(FTTSoakCommand(S));
+	return true;
+}
+
+/** Every map (TTMapLogic.h): the journey, streets without cars, people, a dry player and what is heard. -Maps=0,3,5 visits only these; with -Shots=folder it keeps pictures. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTMapTest, "TimeTorch.Maps.Tour", EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTTMapTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	FPlay* S = P.Get();
+	S->Test = this;
+	S->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), S->World))
+	{
+		return false;
+	}
+	S->GM = ATTGameMode::Get(S->World);
+	S->bRealTime = S->bTravels = true;
+	FString Folder, Which;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	FParse::Value(FCommandLine::Get(), TEXT("Maps="), Which, false);
+	TArray<FString> Chosen;
+	Which.ParseIntoArray(Chosen, TEXT(","));
+	struct FTour { TWeakObjectPtr<ACameraActor> Eye; int32 Looks = 0, Astray = 0, Cars = 0; uint64 Frame = 0; double Since = 0.0; FString Where; };
+	TSharedPtr<FTour> T = MakeShared<FTour>();
+	/** In the lanes of a street or on a crossing where streets meet; a car that was pushed may stand with one wheel on the kerb. */
+	auto OnStreet = [](const FVector& At)
+	{
+		for (const double X : {-250.0, 0.0, 250.0}) for (const double Y : {-250.0, 0.0, 250.0})
+		{
+			if (TTLogic::IsOnRoad(TTLogic::Vec2(At.X + X, At.Y + Y)))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	for (int32 Map = 0; Map < TTMap::Count; ++Map)
+	{
+		if (!Chosen.IsEmpty() && !Chosen.Contains(FString::FromInt(Map)))
+		{
+			continue;
+		}
+		const FString Name = UTF8_TO_TCHAR(TTMap::At(Map).Name);
+		S->Steps.Add({TEXT("journey"), [=]()
+		{
+			S->GM->Story->GetProfile()->Map = Map;
+			S->GM->Story->GetProfile()->Money = 4000 + Map;
+			if (TTMap::Chosen() != Map) // with -CityMap= the first one is there already
+			{
+				S->GM->Story->GetProfile()->Travel(S->World, Map);
+			}
+		}, 1.f, nullptr});
+		S->Steps.Add({TEXT("arrival"), [=]()
+		{
+			S->Player()->SetCanBeDamaged(false);
+			S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
+			*T = FTour();
+		}, 6.f, [=]()
+		{
+			const UTTProfile* Profile = S->GM->Story->GetProfile();
+			const FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
+			UE_LOG(LogTemp, Display, TEXT("TOUR %s: %.2f GB in memory, %.2f GB in all"), *Name, Memory.UsedPhysical / 1073741824.0, Memory.UsedVirtual / 1073741824.0);
+			S->Check(TEXT("the city is the one that was chosen, and the profile came along"), TTMap::Chosen() == Map && Profile->Map == Map && Profile->Money == 4000 + Map, FString::Printf(TEXT("%s, %d"), *Name, TTMap::Chosen()));
+			int32 Houses = 0;
+			for (int32 I = 0; I < TTLogic::Blocks; ++I) for (int32 J = 0; J < TTLogic::Blocks; ++J) Houses += TTMap::HasHouses(I, J) ? 1 : 0;
+			S->Check(TEXT("it has houses"), S->GM->Houses->Num() > Houses, FString::Printf(TEXT("%d houses in %d blocks"), S->GM->Houses->Num(), Houses));
+			const FVector At = S->Player()->GetActorLocation();
+			S->Check(TEXT("the player stands on the pavement"), At.Z > 60.0 && At.Z < 160.0 && !S->Player()->GetCharacterMovement()->IsFalling(), At.ToCompactString());
+			S->Check(TEXT("people are in the streets"), S->CountPeds() > 25, FString::Printf(TEXT("%d"), S->CountPeds()));
+			// The way of a street that is closed is as high as the pavement, a canal is low.
+			int32 Wrong = 0, Raised = 0, Canals = 0;
+			for (int32 I = 0; I < TTLogic::GridLines; ++I) for (int32 J = 0; J < TTLogic::GridLines; ++J) for (const bool bNorth : {true, false})
+			{
+				if ((bNorth ? I : J) >= TTLogic::Blocks || TTMap::WayAt(I, J, bNorth) == TTMap::Way::Street) continue;
+				const FVector Node = TT::ToVector(TTLogic::NodePos(TTLogic::Node(I, J))), Mid = Node + (bNorth ? FVector(2050, 120, 0) : FVector(120, 2050, 0));
+				const bool bCanal = TTMap::WayAt(I, J, bNorth) == TTMap::Way::Canal;
+				FHitResult Hit;
+				S->World->LineTraceSingleByObjectType(Hit, Mid + FVector(0, 0, 150), Mid - FVector(0, 0, 100), FCollisionObjectQueryParams(ECC_WorldStatic));
+				const double High = Hit.bBlockingHit ? Hit.ImpactPoint.Z : -99.0;
+				(bCanal ? Canals : Raised) += 1;
+				if (bCanal ? High > 6.0 && TTMap::View().Snow < 0.5 : FMath::Abs(High - TTLogic::SidewalkHeight) > 3.0)
+				{
+					++Wrong;
+					T->Where = FString::Printf(TEXT(" at %.0f %.0f: %.1f"), Mid.X, Mid.Y, High);
+				}
+			}
+			S->Check(TEXT("closed streets have a pavement, canals have none"), Wrong == 0, FString::Printf(TEXT("%d closed, %d canals, %d wrong%s"), Raised, Canals, Wrong, *T->Where));
+			S->Check(TEXT("the map has its music and its air"), Map == 0 || !S->World->GetAudioDeviceRaw() || S->GM->Story->Hears(*FString::Printf(TEXT("M_Map%d"), Map)) && S->GM->Story->Hears(*FString::Printf(TEXT("A_Map%d"), Map)), S->World->GetAudioDeviceRaw() ? TEXT("heard") : TEXT("no sound in this run"));
+		}});
+		S->Steps.Add({TEXT("clock"), nullptr, 0.5f, [=]() { T->Frame = GFrameCounter; T->Since = FPlatformTime::Seconds(); }});
+		// Cars stay in the streets that are open.
+		for (int32 K = 0; K < 16; ++K) S->Steps.Add({TEXT("traffic"), nullptr, 0.5f, [=]()
+		{
+			for (TActorIterator<ATTVehicle> It(S->World); It; ++It)
+			{
+				if (!It->HasAIDriver()) continue;
+				++T->Looks;
+				if (!OnStreet(It->GetActorLocation()))
+				{
+					++T->Astray;
+					T->Where = It->GetActorLocation().ToCompactString();
+				}
+			}
+			T->Cars = FMath::Max(T->Cars, T->Looks / (K + 1));
+		}});
+		S->Steps.Add({TEXT("speed"), nullptr, 0.1f, [=]()
+		{
+			UE_LOG(LogTemp, Display, TEXT("TOUR %s: %.1f ms a picture in the street"), *Name, (FPlatformTime::Seconds() - T->Since) * 1000.0 / FMath::Max<uint64>(1, GFrameCounter - T->Frame));
+		}});
+		S->Steps.Add({TEXT("cars"), nullptr, 0.1f, [=]() { S->Check(TEXT("cars drive only where a street is"), T->Cars >= 8 && T->Astray == 0, FString::Printf(TEXT("%d cars, %d of %d looks beside a street %s"), T->Cars, T->Astray, T->Looks, T->Astray ? *T->Where : TEXT(""))); }});
+		// Walking into the next block and back is possible: the player leaves the corner and stays above the ground.
+		if (Folder.IsEmpty())
+		{
+			continue;
+		}
+		struct FView { const TCHAR* Name; FVector From; float Yaw, Pitch, Wide; };
+		static const FView Views[] = {{TEXT("street"), FVector::ZeroVector, 0.f, 0.f, 0.f}, {TEXT("high"), FVector(-25000, -21500, 15000), 41.f, -28.6f, 75.f}, {TEXT("far"), FVector(6000, -3000, 3400), 149.f, -3.4f, 80.f},
+			{TEXT("mid"), FVector(-3200, 350, 700), 2.9f, -6.9f, 78.f}, {TEXT("shore"), FVector(-24200, 3000, 900), 205.f, -4.f, 80.f}, {TEXT("way"), FVector(3200, -350, 520), 177.f, -10.f, 82.f},
+			{TEXT("pond"), FVector::ZeroVector, 0.f, -18.f, 82.f}, {TEXT("north"), FVector(-6000, 3000, 9000), 15.f, -8.f, 80.f}};
+		for (const FView& V : Views)
+		{
+			S->Steps.Add({TEXT("view"), [=]()
+			{
+				APlayerController* PC = S->World->GetFirstPlayerController();
+				PC->GetHUD()->bShowHUD = !FParse::Param(FCommandLine::Get(), TEXT("Clean")); // pictures for the site
+				if (V.Wide == 0.f)
+				{
+					PC->SetViewTarget(S->Player());
+					return;
+				}
+				if (!T->Eye.IsValid())
+				{
+					T->Eye = S->World->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
+					T->Eye->GetCameraComponent()->SetConstraintAspectRatio(false);
+				}
+				FVector From = V.From;
+				float Yaw = V.Yaw;
+				if (V.Name[0] == TEXT('w')) // along a street without cars, a canal if there is one
+				{
+					bool bCanal = false;
+					for (int32 I = 1; I < TTLogic::Blocks; ++I) for (int32 J = 1; J < TTLogic::Blocks; ++J) for (const bool bNorth : {true, false})
+					{
+						const TTMap::Way Way = TTMap::WayAt(I, J, bNorth);
+						if (Way == TTMap::Way::Street || bCanal) continue;
+						bCanal = Way == TTMap::Way::Canal;
+						Yaw = bNorth ? 0.f : 90.f;
+						From = TT::ToVector(TTLogic::NodePos(TTLogic::Node(I, J)), 520.0) + (bNorth ? FVector(300, 330, 0) : FVector(330, 300, 0));
+					}
+				}
+				else if (V.Name[0] == TEXT('p')) // a pond if there is one, otherwise a park or a square
+				{
+					bool bPond = false;
+					for (int32 I = 0; I < TTLogic::Blocks; ++I) for (int32 J = 0; J < TTLogic::Blocks; ++J)
+					{
+						if (bPond || !TTMap::IsOpenGround(I, J)) continue;
+						bPond = TTMap::BlockAt(I, J) == 'L';
+						From = TT::ToVector(TTLogic::NodePos(TTLogic::Node(I, J)), 650.0) + FVector(1000, 1000, 0);
+						Yaw = 45.f;
+					}
+				}
+				T->Eye->SetActorLocationAndRotation(From, FRotator(V.Pitch, Yaw, 0.f));
+				T->Eye->GetCameraComponent()->SetFieldOfView(V.Wide);
+				PC->SetViewTarget(T->Eye.Get());
+			}, 3.f, [=]() { FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("m%d_%s.png"), Map, V.Name), false, false); }});
+			S->Steps.Add({TEXT("shot"), nullptr, 0.6f, nullptr});
+		}
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("OnlyTour")))
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+		return true;
+	}
+	// The same by hand: the menu of a running game, the page with all maps, another one.
+	auto Menu = [S]() -> FTTMenu& { return CastChecked<ATTPlayerController>(S->World->GetFirstPlayerController())->Menu; };
+	auto Press = [S](const FKey& Key) { S->Key(Key, IE_Pressed); S->Key(Key, IE_Released); };
+	auto Find = [Menu](const TCHAR* Label) { return Menu().Items.IndexOfByPredicate([Label](const FTTMenuItem& I) { return I.Label == Label; }); };
+	S->Steps.Add({TEXT("menu"), [=]() { S->World->GetFirstPlayerController()->SetViewTarget(S->Player()); Press(EKeys::Escape); }, 0.6f, [=]()
+	{
+		const int32 At = Find(FTTMenu::MapLabel());
+		S->Check(TEXT("the menu of a running game names the map"), At != INDEX_NONE && Menu().Items[At].Value == UTF8_TO_TCHAR(TTMap::Now().Name), At != INDEX_NONE ? Menu().Items[At].Value : FString());
+		Menu().Selected = FMath::Max(0, At);
+	}});
+	S->Steps.Add({TEXT("menu picture"), nullptr, 0.4f, [=]() { if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / TEXT("menu.png"), true, false); }});
+	S->Steps.Add({TEXT("maps"), nullptr, 0.4f, [=]() { Press(EKeys::Enter); }});
+	S->Steps.Add({TEXT("maps page"), nullptr, 0.5f, [=]()
+	{
+		int32 Tiles = 0;
+		for (const FTTMenuItem& I : Menu().Items) Tiles += I.IsTile() ? 1 : 0;
+		S->Check(TEXT("the page shows all maps and begins with the one in use"), Menu().GetScreen() == ETTScreen::Maps && Tiles == TTMap::Count && Menu().Selected == TTMap::Chosen(), FString::Printf(TEXT("%d"), Tiles));
+		Menu().Selected = 2;
+		Press(EKeys::Down);
+		S->Check(TEXT("down leads to the row below"), Menu().Selected == 2 + FTTMenu::MapsPerRow, FString::FromInt(Menu().Selected));
+	}});
+	S->Steps.Add({TEXT("maps picture"), nullptr, 0.4f, [=]() { if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / TEXT("maps.png"), true, false); }});
+	S->Steps.Add({TEXT("choose"), nullptr, 0.4f, [=]()
+	{
+		Menu().Selected = TTMap::Chosen() == 5 ? 6 : 5;
+		T->Cars = Menu().Selected;
+		Press(EKeys::Enter);
+	}});
+	S->Steps.Add({TEXT("there"), nullptr, 4.f, [=]()
+	{
+		S->Check(TEXT("a map that is chosen is built, and the game goes on"), TTMap::Chosen() == T->Cars && S->GM->Story->GetProfile()->Map == T->Cars && !S->World->IsPaused() && !Menu().IsOpen(), FString::FromInt(TTMap::Chosen()));
+		Menu().Learn(TTLesson::Chapter::City);
+	}});
+	S->Steps.Add({TEXT("the tutorial is at home in the first city"), nullptr, 5.f, [=]()
+	{
+		S->Check(TEXT("a part of the tutorial begins in the first city, the choice stays"), TTMap::Chosen() == 0 && S->GM->Story->GetPart() == TTLesson::Chapter::City && S->GM->Story->GetProfile()->Map == T->Cars, FString::Printf(TEXT("map %d, chosen %d"), TTMap::Chosen(), S->GM->Story->GetProfile()->Map));
+	}});
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;
 }
 

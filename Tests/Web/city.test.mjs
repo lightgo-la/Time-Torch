@@ -83,7 +83,7 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
     for (const b of H.walls(h, 18, H.WALL, H.CEILING)) { houses.cm([b.x0, b.y0]); houses.cm([b.x1, b.y1]); houses.add(b.z1); }
     r.lie.forEach((p, s) => {
       houses.cm(p);
-      for (const round of [0, 1]) for (const way of [0, 1, 2]) { const l = H.lootAt(h, s, round, way > 0, way > 1, round * 25); houses.add(l ? {ammo: 1, health: 2, clothes: 3, cash: 4}[l.what] : 0, l ? l.amount : 0); }
+      for (const round of [0, 1]) for (const way of [0, 1, 2]) { const l = H.lootAt(h, s, round, way > 0, way > 1, round * 25); houses.add(l ? {ammo: 1, health: 2, clothes: 3, cash: 4, good: 5}[l.what] : 0, l ? l.amount : 0, (l && l.good) || 0); }
       const from = [h.x + h.signX * (h.sx * 0.5 + 300), h.y + (s - 1) * h.sy * 0.6];
       houses.cm(r.next(from, p)); houses.cm(r.next(p, from)); houses.cm(r.next(r.open[s % r.open.length].inside, p));
     });
@@ -94,7 +94,7 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
       houses.add(H.lookOf(h, level));
       boxes(H.rails(H.stairs(h, level - 1)));
       boxes(H.slabs(h, level, 18));
-      H.spotsOf(h, inside, level).forEach((p, s) => { houses.cm(p); const l = H.lootAt(h, H.firstSpot(level) + s, i, j % 4 > 0, j % 4 > 2, j * 5); houses.add(l ? {ammo: 1, health: 2, clothes: 3, cash: 4}[l.what] : 0, l ? l.amount : 0); });
+      H.spotsOf(h, inside, level).forEach((p, s) => { houses.cm(p); const l = H.lootAt(h, H.firstSpot(level) + s, i, j % 4 > 0, j % 4 > 2, j * 5); houses.add(l ? {ammo: 1, health: 2, clothes: 3, cash: 4, good: 5}[l.what] : 0, l ? l.amount : 0, (l && l.good) || 0); });
     }
     boxes(H.slabs(h, low, 18, true)); boxes(H.slabs(h, h.floors, 18)); boxes(H.shell(h, 18));
     if (low < h.floors) boxes(H.shell(h, 18, true));

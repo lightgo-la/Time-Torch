@@ -7,7 +7,7 @@ import {floorAt, homeOf} from './indoors.mjs';
 
 export const HEIST = 0, CITY = 1, WEAPONS = 2, ZOMBIES = 3, ROYALE = 4;
 export const PARTS = LEARN.parts, STEPS = LEARN.steps;
-const [INSIDE, CLIMB, TAKE, TALK, SHOP, DRESS, PHOTO, AIM, FIRE, RELOAD, CHANGE, BEAT, LIGHT, AWAY, NOISE, REST, ARM, COVER, RING, WIN] = STEPS.keys();
+const [INSIDE, CLIMB, TAKE, TALK, SHOP, BAG, DRESS, PHOTO, AIM, FIRE, RELOAD, CHANGE, BEAT, LIGHT, AWAY, NOISE, REST, ARM, COVER, RING, WIN] = STEPS.keys();
 const SKIPPED = 8, ALL = (1 << PARTS.length) - 1;
 
 /** What is remembered: a bit for every finished part, and eight places further one for every part that was skipped. */
@@ -33,6 +33,7 @@ export function done(step, d) {
     case TAKE: return d.taken > 0;
     case TALK: return d.talked > 0;
     case SHOP: return d.shopped > 0;
+    case BAG: return d.packed > 0;
     case DRESS: return d.dressed > 0;
     case PHOTO: return d.photos > 0;
     case AIM: return d.aimed > LEARN.aim || d.fired > 0;

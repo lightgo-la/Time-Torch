@@ -405,6 +405,9 @@ void ATTHouses::FillFloor(FState& S, int32 Level)
 		case TTHouse::Find::Cash:
 			Thing = ATTPickup::SpawnPickup(GetWorld(), Where, ETTPickupKind::Cash, Found.Gun, Found.Amount, 0.f);
 			break;
+		case TTHouse::Find::Good:
+			Thing = ATTPickup::SpawnGood(GetWorld(), Where, static_cast<TTBag::Good>(Found.Which), 0.f);
+			break;
 		default:
 			break;
 		}

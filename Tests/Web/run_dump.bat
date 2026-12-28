@@ -1,5 +1,6 @@
 @echo off
-rem Writes site\play\data.mjs, Tests\Web\golden.json and city.json again after a change of the C++ rules.
+rem Writes site\play\data.mjs, maps.mjs, Tests\Web\golden.json and city.json again after a change of the C++ rules.
+rem run_dump.bat maps: only maps.mjs, which takes a moment.
 setlocal
 set "HERE=%~dp0"
 set "OUT=%HERE%..\..\Intermediate\OfflineTests"
@@ -17,5 +18,6 @@ exit /b 2
 :build
 cl /nologo /std:c++17 /utf-8 /EHsc /W4 /WX /O2 /Fe"%OUT%\dump.exe" /Fo"%OUT%\\" "%HERE%dump.cpp"
 if errorlevel 1 exit /b 1
-"%OUT%\dump.exe" "%HERE%..\..\site\play\data.mjs" "%HERE%golden.json" "%HERE%city.json" "%HERE%royale.json"
+if "%1"=="maps" ("%OUT%\dump.exe" maps "%HERE%..\..\site\play\maps.mjs" & exit /b)
+"%OUT%\dump.exe" "%HERE%..\..\site\play\data.mjs" "%HERE%golden.json" "%HERE%city.json" "%HERE%royale.json" "%HERE%..\..\site\play\maps.mjs"
 exit /b %errorlevel%

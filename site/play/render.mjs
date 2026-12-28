@@ -17,13 +17,33 @@ const unit = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const SUN = unit([-0.42, -0.5, 0.76]);
+const SEA = 1, PEAKS = 2, DESERT = 3, TOWERS = 4, HILLS = 5, VOLCANO = 6, FOREST = 7, BAY = 8; // what lies around a map, see Outside in TTMapLogic.h
+/** The shore of every map, and a second colour for the leaves of some. */
+const SANDS = [[0.46, 0.37, 0.25], [0.70, 0.73, 0.78], [0.10, 0.095, 0.10], [0.60, 0.50, 0.34], [0.42, 0.29, 0.16], [0.42, 0.35, 0.25], [0.46, 0.38, 0.28], [0.40, 0.32, 0.20], [0.20, 0.185, 0.16], [0.12, 0.085, 0.045], [0.05, 0.046, 0.045]];
+const LEAVES = {6: [0.74, 0.47, 0.54], 7: [0.50, 0.30, 0.035]};
+const COAST = 46; // so wide is the beach where the sea is on all sides
+/** The light of a map as the shaders take it. The first map has the numbers of the browser edition from before there were others; they are a little brighter than those in TTMapLogic.h. */
+function lightOf(map, k) {
+  const by = (a, b) => a.map((v, i) => v * b[i]), all = (a, f) => a.map(v => v * f), lum = map.ground[0].reduce((a, b) => a + b) / 3, soft = Math.min(1, lum * 2.2), more = f => f.map(v => v + (1.12 - v) * (k ? soft : 0));
+  const high = k ? Math.min(62, Math.max(20, map.height * 1.35)) : 49.3, turn = -130.03 + map.turn - 38, a = Math.PI / 180, sun = all(map.sun, map.power);
+  return {
+    sun: k ? [Math.cos(turn * a) * Math.cos(high * a), Math.sin(turn * a) * Math.cos(high * a), Math.sin(high * a)] : SUN,
+    uSunLight: all(sun, 2.3), uSkyLight: by(all(map.horizon.map((v, i) => v + map.zenith[i]), 0.29 * map.sky), [1.0101, 1.0427, 1.0811]),
+    uBounce: by(all(sun, 0.5), [0.6, 0.561, 0.5614]).map((v, i) => v + map.snow * 0.16 * map.horizon[i]), uHorizon: map.horizon, uZenith: map.zenith, uHalo: all(by(sun, [1, 0.878, 0.7368]), 0.45),
+    uClouds: by(map.horizon, [1 / 0.86, 1 / 0.87, 1 / 0.86]), uWeather: [k ? 1 + (map.haze - 1) * 0.6 : 1, map.snow, map.wet, map.night ? 1 : 0],
+    uGrassA: k ? by(map.ground[0], more([1.5, 1.7, 1.07])) : [0.075, 0.150, 0.030], uGrassB: k ? by(map.ground[1], more([1.43, 1.63, 1.15])) : [0.160, 0.225, 0.055], uGrassC: k ? all(map.ground[2], 1.15) : [0.24, 0.215, 0.10],
+    uPavement: map.pavement, uPath: map.path, uSand: SANDS[k]
+  };
+}
+/** A frame that is wide times as wide and high times as high: mountains. */
+const vast = (x, y, z, yaw, wide, high) => frame(x, y, z, yaw).map((v, k) => k < 6 ? v * wide : k === 8 ? high : v);
 const SHADOW = 2048, SHADOW_HALF = 36, SHADOW_DEEP = 400, FAR_HALF = 210, FAR_STEP = 14, NEAR = 0.1, FAR = 1700;
-const KIND = {wall: 0, paving: 1, apron: 2, grass: 3, dark: 4, trim: 5, land: 6, plain: 7, street: 8, block: 9, sand: 10, sea: 11, top: 12, room: 13, floor: 14, ceiling: 15};
+const KIND = {wall: 0, paving: 1, apron: 2, grass: 3, dark: 4, trim: 5, land: 6, plain: 7, street: 8, block: 9, sand: 10, sea: 11, top: 12, room: 13, floor: 14, ceiling: 15, way: 16, lawn: 17, water: 18, lava: 19};
 const CHUNK = CELL * 8;
 /** The light in the houses, by their kind. */
 const ROOM_LIGHT = [[1.0, 0.88, 0.70], [1.0, 0.74, 0.48], [0.95, 0.93, 0.88], [0.92, 0.84, 0.68], [0.90, 1.0, 0.98], [0.86, 0.94, 1.05]];
 /** How far the things of the street are drawn, and their radius. */
-const REACH = {doorframe: [130, 2], shelf: [38, 1.6], island: [38, 1.6], counter: [38, 1.6], table: [38, 1.4], sofa: [38, 1.4], crates: [38, 1.4], plant: [38, 1.2], bed: [38, 1.4], locker: [38, 1.6], ceilinglamp: [46, 1], lamp: [190, 8], bin: [55, 1], hydrant: [70, 1], busstop: [130, 3], bench: [70, 1.5], cross: [400, 2], canopy: [300, 6], band: [400, 8], hedge: [110, 1.8], planter: [120, 1.5], signal: [200, 7], billboard: [420, 8], unit: [200, 2], tank: [420, 5]};
+const REACH = {doorframe: [130, 2], shelf: [38, 1.6], island: [38, 1.6], counter: [38, 1.6], table: [38, 1.4], sofa: [38, 1.4], crates: [38, 1.4], plant: [38, 1.2], bed: [38, 1.4], locker: [38, 1.6], ceilinglamp: [46, 1], lamp: [190, 8], bin: [55, 1], hydrant: [70, 1], bollard: [90, 1], busstop: [130, 3], bench: [70, 1.5], cross: [400, 2], canopy: [300, 6], band: [400, 8], hedge: [110, 1.8], planter: [120, 1.5], signal: [200, 7], billboard: [420, 8], unit: [200, 2], tank: [420, 5]};
 
 /** Quads of the maze and the ground, sorted into chunks. */
 class Builder {
@@ -94,7 +114,7 @@ export class Renderer {
       world: this.program(S.WORLD_VS, S.WORLD_FS), room: this.program(S.WORLD_VS, S.ROOM_FS), thing: this.program(S.THING_VS, S.THING_FS), sky: this.program(S.FULL_VS, S.SKY_FS),
       house: this.program(S.HOUSE_VS, S.HOUSE_FS), prop: this.program(S.PROP_VS, S.PROP_FS), body: this.program(S.BODY_VS, S.BODY_FS),
       shadowWorld: this.program(S.SHADOW_WORLD_VS, S.SHADOW_FS), shadowThing: this.program(S.SHADOW_THING_VS, S.SHADOW_FS), shadowHouse: this.program(S.SHADOW_HOUSE_VS, S.SHADOW_FS), shadowBody: this.program(S.SHADOW_BODY_VS, S.SHADOW_FS),
-      beam: this.program(S.SPRITE_VS, S.BEAM_FS), puff: this.program(S.SPRITE_VS, S.PUFF_FS), name: this.program(S.NAME_VS, S.NAME_FS), panel: this.program(S.PANEL_VS, S.PANEL_FS),
+      beam: this.program(S.SPRITE_VS, S.BEAM_FS), puff: this.program(S.SPRITE_VS, S.PUFF_FS), name: this.program(S.NAME_VS, S.NAME_FS), panel: this.program(S.PANEL_VS, S.PANEL_FS), weather: this.program(S.WEATHER_VS, S.WEATHER_FS),
       down: this.program(S.FULL_VS, S.DOWN_FS), up: this.program(S.FULL_VS, S.UP_FS), final: this.program(S.FULL_VS, S.FINAL_FS), corners: this.program(S.FULL_VS, S.AO_FS)
     };
     this.lit = ['world', 'room', 'thing', 'house', 'prop', 'body', 'sky', 'panel'].map(k => this.programs[k]);
@@ -112,9 +132,8 @@ export class Renderer {
     this.crowd = new Crowd();
     this.bodies = this.makeBodies(buildBodies());
     this.houses = this.makeHouses();
-    this.names = this.makeNames();
-    this.panels = this.makePanels();
-    this.fixed = this.cityItems();
+    this.names = this.panels = null;
+    this.city = null;
 
     this.sparks = [];
     this.tracers = [];
@@ -320,14 +339,16 @@ export class Renderer {
   }
   drawHouses(n = this.houses.n) { const gl = this.gl; gl.bindVertexArray(this.houses.vao); gl.drawElementsInstanced(gl.TRIANGLES, this.houses.count, gl.UNSIGNED_SHORT, 0, n); }
   /** Signs, posters and billboards with their two pictures. They hang there as soon as both have arrived. */
-  makePanels() {
-    const gl = this.gl, vao = gl.createVertexArray(), list = C.cityPlan().panels, out = {vao, n: list.length, pictures: []};
+  makePanels(old) {
+    const gl = this.gl, vao = gl.createVertexArray(), list = C.cityPlan().panels, out = {vao, n: list.length, pictures: old ? old.pictures : []};
+    if (old) { gl.deleteVertexArray(old.vao); gl.deleteBuffer(old.buffer); }
     // How much of its own light: only the boxes at the bus stops are lit from inside.
     const KINDS = {shop: [shopCell, 0, 0.22], board: [boardCell, 0, 0.18], window: [posterCell, 1, 0.10], lit: [posterCell, 1, 0.75]};
     gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.instances(3));
+    gl.bindBuffer(gl.ARRAY_BUFFER, out.buffer = this.instances(3));
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list.flatMap(p => { const [cell, picture, light] = KINDS[p.kind]; return [p.x, p.y, p.z, p.yaw, p.w / 2, p.h / 2, picture, light, ...cell(p.k)]; })), gl.STATIC_DRAW);
     gl.bindVertexArray(null);
+    if (old) return out;
     ['signs', 'posters'].forEach((name, k) => {
       const image = new Image();
       image.onload = () => {
@@ -354,7 +375,8 @@ export class Renderer {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
   }
   /** The names of the public buildings on one picture, and where they hang. */
-  makeNames() {
+  makeNames(old) {
+    if (old) { this.gl.deleteVertexArray(old.vao); this.gl.deleteBuffer(old.buffer); this.gl.deleteTexture(old.texture); }
     const gl = this.gl, c = document.createElement('canvas'), rows = C.SIGNS.length, high = 48;
     c.width = 1024; c.height = rows * high;
     const g = c.getContext('2d');
@@ -377,10 +399,21 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    return {texture: t, vao, n: list.length, rows};
+    return {texture: t, vao, buffer, n: list.length, rows};
   }
 
   // ---- the place -------------------------------------------------------------------------------
+
+  /** Another map was chosen: other signs, trees and lamps, other light. */
+  setCity() {
+    this.city = C.cityPlan();
+    const k = C.mapNumber(), map = C.mapNow(), base = [0.085, 0.135, 0.042];
+    this.light = lightOf(map, k);
+    this.leaves = [map.leaf, LEAVES[k] || map.leaf].map(l => l.map((v, i) => k ? v / base[i] : 1));
+    this.names = this.makeNames(this.names);
+    this.panels = this.makePanels(this.panels);
+    this.fixed = this.cityItems();
+  }
 
   /** Everything that stands still in the city: {name, row, x, y, z, reach, r}. */
   cityItems() {
@@ -398,7 +431,10 @@ export class Renderer {
     for (const t of plan.trees) out.push(this.tree(t));
     return out;
   }
-  tree(t) { return {name: 'tree' + t.kind, simple: 'far' + t.kind, row: made(frame(t.x, t.y, t.z, t.turn, t.size), [t.tone, 0.92 + 0.1 * t.tone, 0.95]), x: t.x, y: t.y, z: t.z + 3.4 * t.size, reach: 520, r: 4 * t.size, tree: true}; }
+  tree(t) {
+    const q = (t.turn * 7.3) % 1, leaf = this.leaves[0].map((v, k) => v + (this.leaves[1][k] - v) * q);
+    return {name: 'tree' + t.kind, simple: 'far' + t.kind, row: made(frame(t.x, t.y, t.z, t.turn, t.size), [t.tone * leaf[0], (0.92 + 0.1 * t.tone) * leaf[1], 0.95 * leaf[2]]), x: t.x, y: t.y, z: t.z + 3.4 * t.size, reach: 520, r: 4 * t.size, tree: true};
+  }
 
   setMaze(game) {
     const gl = this.gl, maze = game.maze, b = new Builder(), half = maze.size * CELL / 2, far = maze.size * CELL, north = game.walls.north, side = C.SIDE;
@@ -432,7 +468,13 @@ export class Renderer {
     flat(south, -C.EDGE, top, C.EDGE, 0, KIND.street, 'streets');
     for (let i = 0; i < C.BLOCKS; ++i) for (let j = 0; j < C.BLOCKS; ++j) {
       const x = C.nodeX(C.node(i, j)) + C.ROAD / 2, y = C.nodeY(C.node(i, j)) + C.ROAD / 2, w = C.PITCH - C.ROAD;
-      b.box(x, y, 0, x + w, y + w, C.KERB, KIND.block, [C.isPark(i, j) ? 255 : 0, 0, 0, 0], `b${i >> 1},${j >> 1}`);
+      b.box(x, y, 0, x + w, y + w, C.KERB, KIND.block, [Math.max(0, '.PLWSY'.indexOf(C.blockAt(i, j))), 0, 0, 0], `b${i >> 1},${j >> 1}`);
+    }
+    // Streets without cars.
+    for (const w of C.cityPlan().ways) {
+      const place = 'way' + Math.floor(w.x0 / 120) + ',' + Math.floor(w.y0 / 120), run = w.x1 - w.x0 > w.y1 - w.y0 + 1 ? 0 : w.y1 - w.y0 > w.x1 - w.x0 + 1 ? 1 : w.x1 - w.x0 < 13 ? 0 : w.y1 - w.y0 < 13 ? 1 : 2;
+      if (w.kind === C.CANAL) flat(w.x0, w.y0, w.x1, w.y1, 0.045, KIND.water, place);
+      else b.box(w.x0, w.y0, 0, w.x1, w.y1, C.KERB, w.kind === C.LAWN ? KIND.lawn : KIND.way, [run, 0, 0, 0], place);
     }
     // The first two floors of all houses. Those above are made around the player.
     for (const h of C.cityPlan().houses) {
@@ -441,13 +483,33 @@ export class Renderer {
       Object.assign(b.chunks.get(name), {house: h});
     }
     flat(south, C.EDGE, top, side, 0, KIND.grass); flat(south, -side, top, -C.EDGE, 0, KIND.grass);
-    flat(south - 11, -side - 400, south, side + 400, -0.005, KIND.grass);
+    const number = C.mapNumber(), around = C.mapNow().beyond, ocean = around === SEA || around === BAY, dry = around === DESERT || around === FOREST || around === VOLCANO || around === PEAKS;
+    const reach = ocean ? COAST : 400;
+    if (ocean) flat(south - 11, -side, south, side, -0.005, KIND.grass); else flat(south - 11, -side - 400, south, side + 400, -0.005, KIND.grass);
     // Beach and sea in the south, land in the other directions.
     const shore = C.SOUTH + 1;
+    const down = [0, 0, 0, 0], bank = points => b.quad(points, [0, 0, 1], KIND.sand, down, 'beach');
+    this.light.uCoast = ocean ? [shore, north + COAST, -side - COAST, side + COAST] : [0, 0, 0, 0];
+    if (ocean) { // an island
+      const e = side + COAST, n = north + COAST;
+      flat(shore, -e, south - 11, e, -0.01, KIND.sand, 'beach'); flat(north, -e, n, e, -0.01, KIND.sand, 'beach');
+      for (const s of [-1, 1]) {
+        flat(south - 11, Math.min(s * side, s * e), north, Math.max(s * side, s * e), -0.01, KIND.sand, 'beach');
+        bank([[shore, s * e, -0.01], [n, s * e, -0.01], [n + 34, s * (e + 34), -3], [shore - 34, s * (e + 34), -3]]);
+      }
+      bank([[n, -e, -0.01], [n, e, -0.01], [n + 34, e + 34, -3], [n + 34, -e - 34, -3]]);
+      bank([[shore - 34, -e - 34, -3], [shore, -e, -0.01], [shore, e, -0.01], [shore - 34, e + 34, -3]]);
+      flat(-2600, -2200, north + 2200, 2200, -0.45, KIND.sea, 'sea');
+    } else if (dry) { // no sea at all: a frozen lake, stones with fire in them, or more of the same land
+      flat(shore, -1700, south - 11, 1700, -0.01, KIND.sand, 'beach');
+      flat(shore - 1500, -1700, shore, 1700, -0.02, around === PEAKS ? KIND.water : around === VOLCANO ? KIND.lava : KIND.land, 'sea');
+    } else {
     flat(shore, -1500, south - 11, 1500, -0.01, KIND.sand, 'beach');
     b.quad([[shore - 34, -1500, -3], [shore, -1500, -0.01], [shore, 1500, -0.01], [shore - 34, 1500, -3]], [0, 0, 1], KIND.sand, [0, 0, 0, 0], 'beach');
     flat(-2600, -2200, shore + 2, 2200, -0.45, KIND.sea, 'sea');
-    flat(north, -1700, north + 1500, 1700, -0.08, KIND.land, 'land'); flat(south - 11, side, north, 1700, -0.08, KIND.land, 'land'); flat(south - 11, -1700, north, -side, -0.08, KIND.land, 'land');
+    }
+    if (!ocean) flat(north, -1700, north + 1500, 1700, -0.08, KIND.land, 'land');
+    if (!ocean) { flat(south - 11, side, north, 1700, -0.08, KIND.land, 'land'); flat(south - 11, -1700, north, -side, -0.08, KIND.land, 'land'); }
 
     this.world = this.solid(b, this.world);
 
@@ -468,11 +530,13 @@ export class Renderer {
     }
     const close = houses.length / 20, woods = [];
     const free = (x, y, m) => x > north + m || Math.abs(y) > side + m;
-    for (let k = 0; k < 260; ++k) {
+    const vista = []; // mountains and hills
+    if (number) this.outside(around, {rand, r, north, side, south, shore, free, put1, woods, vista});
+    else for (let k = 0; k < 260; ++k) {
       const a = rand(-1.955, 1.955), d = rand(520, 940), x0 = Math.cos(a) * d, y = Math.sin(a) * d, x = x0 + C.CX + (x0 + C.CX < north + 60 && Math.abs(y) < side + 60 ? north + 60 - C.CX : Math.max(0, x0) * (north - C.CX - C.EDGE) / d * 0.6), shade = rand(0.28, 0.52);
       if (free(x, y, 40)) put1(x, y, -0.1, Math.round(rand(1, 2.6) ** 2 * 26 / C.FLOOR) * C.FLOOR, rand(18, 42), rand(18, 42), r.range(4), k % 97, [shade, shade * 0.97, shade * 0.93], 0.25);
     }
-    for (let k = 0; k < 420; ++k) {
+    if (!number) for (let k = 0; k < 420; ++k) {
       const x = rand(south, north + 300), y = rand(-side - 320, side + 320);
       if (!free(x, y, 14)) continue;
       if (k % 3) { woods.push({x, y, z: -0.1, size: rand(1.1, 1.9), turn: rand(0, 6), tone: rand(0.75, 1.15), kind: r.range(3)}); continue; }
@@ -485,11 +549,55 @@ export class Renderer {
     this.houses.n = houses.length / 20;
     this.houses.close = close;
 
-    const hedge = (x, y, yaw) => ({name: 'hedge', row: made(frame(x, y, 0, yaw, 1.5)), x, y, z: 0, reach: REACH.hedge[0], r: 2.7}), hedges = [];
+    const shrub = around === DESERT ? [3.4, 1.5, 2.2] : around === VOLCANO ? [1.1, 0.42, 1.2] : [1, 1, 1];
+    const hedge = (x, y, yaw) => ({name: 'hedge', row: made(frame(x, y, 0, yaw, 1.5), shrub), x, y, z: 0, reach: REACH.hedge[0], r: 2.7}), hedges = [];
     for (const s of [-1, 1]) for (let x = south - 9; x < north; x += 2.9) hedges.push(hedge(x, s * (side - 0.6), Math.PI / 2));
     for (let y = -side + 1; y < side; y += 2.9) hedges.push(hedge(north - 0.6, y, 0));
-    this.items = [...this.fixed, ...hedges, ...game.walls.trees.map(t => this.tree(t)), ...woods.map(t => this.tree(t))];
+    this.items = [...this.fixed, ...hedges, ...game.walls.trees.map(t => this.tree(t)), ...woods.map(t => this.tree(t)), ...vista];
     this.farPlace = null;
+  }
+
+  /** What one sees beyond the edge of another map. */
+  outside(kind, {rand, r, north, side, south, shore, free, put1, woods, vista}) {
+    const midX = (north + shore) / 2, X = (north - shore) / 2;
+    /** A place outside: a from 0 to 1 once around the city, out metres away from its edge. */
+    const around = (a, out) => { const t = a * 2 * Math.PI, c = Math.cos(t), s = Math.sin(t), q = 1 / Math.max(Math.abs(c) / X, Math.abs(s) / side); return [midX + c * (q + out), s * (q + out)]; };
+    const big = (name, x, y, wide, high, tint, sink = 0.06) => vista.push({name, row: made(vast(x, y, -high * sink, rand(0, 6.28), wide, high), tint), x, y, z: high * 0.4, reach: 1700, r: Math.max(wide, high)});
+    const wood = (n, from, to, small, large) => { for (let k = 0; k < n; ++k) { const [x, y] = around(rand(0, 1), from + (to - from) * r.unit() ** 1.4); if (x > shore + 2.5 || kind === DESERT || kind === FOREST) woods.push({x, y, z: -0.1, size: rand(small, large), turn: rand(0, 6), tone: rand(0.7, 1.15), kind: [[0, 1, 2], [3, 4, 3], [5, 6, 5], [7, 8, 7], [9, 10, 9]][C.mapNow().trees][r.range(3)]}); } };
+    const lit = C.mapNow().night ? 0.6 : 0.25, walls = C.mapNow().walls;
+    const towers = (n, from, to, least, most, seaside) => { for (let k = 0; k < n; ++k) { const [x, y] = around(seaside ? rand(-0.36, 0.36) : rand(0, 1), rand(from, to)), w = walls[r.range(5)], f = rand(0.7, 1.05); put1(x, y, -0.1, Math.round(rand(least, most) / C.FLOOR) * C.FLOOR, rand(18, 40), rand(18, 40), r.range(4), k % 97, w.map(v => v * f), lit); } };
+    const huts = n => { for (let k = 0; k < n; ++k) {
+      const [x, y] = around(rand(-0.35, 0.35), rand(20, 300)), sx = rand(8, 13), sy = rand(8, 13), h = C.FLOOR * (1 + r.range(2)) + 2.6;
+      if (!free(x, y, 14)) continue;
+      put1(x, y, -0.2, h, sx, sy, r.range(2) * 2, k % 97, walls[r.range(5)], lit); put1(x, y, h - 0.2, 0.9, sx + 0.9, sy + 0.9, 4, 0, [0.26, 0.11, 0.08], 0);
+    } };
+    const green = C.mapNow().ground[1].map(v => v / 0.3);
+    if (kind === SEA) { // small islands, and palms on the beach
+      wood(150, 3, 34, 0.9, 1.4);
+      for (let k = 0; k < 9; ++k) { const [x, y] = around(k / 9 + rand(-0.03, 0.03), rand(330, 640)); big('hill', x, y, rand(50, 120), rand(16, 48), green, 0.2); }
+    } else if (kind === BAY) { // the other shore
+      wood(60, 4, 34, 0.8, 1.2);
+      towers(150, 430, 640, 30, 190, false);
+    } else if (kind === PEAKS) {
+      for (let k = 0; k < 34; ++k) { const [x, y] = around(k / 34 + rand(-0.01, 0.01), k % 2 ? rand(260, 330) : rand(430, 600)); big('peak' + k % 2, x, y, k % 2 ? rand(120, 170) : rand(200, 300), k % 2 ? rand(70, 130) : rand(170, 330), [1, 1, 1]); }
+      wood(520, 14, 210, 1, 1.8); huts(36);
+    } else if (kind === DESERT) {
+      for (let k = 0; k < 17; ++k) { const [x, y] = around(k / 17 + rand(-0.02, 0.02), rand(260, 620)); big('mesa', x, y, rand(50, 130), rand(45, 130), [1, 1, 1], 0.02); }
+      for (let k = 0; k < 26; ++k) { const [x, y] = around(rand(0, 1), rand(130, 420)); big('hill', x, y, rand(60, 130), rand(5, 16), C.mapNow().ground[1].map(v => v / 0.3), 0.2); }
+      wood(120, 14, 260, 0.9, 1.7);
+    } else if (kind === TOWERS) { wood(260, 14, 90, 0.9, 1.5); towers(210, 90, 520, 26, 230, true); }
+    else if (kind === HILLS) {
+      for (let k = 0; k < 30; ++k) { const [x, y] = around(rand(-0.34, 0.34), k % 2 ? rand(240, 330) : rand(420, 640)); big('hill', x, y, rand(140, 260), k % 2 ? rand(24, 50) : rand(50, 105), green, 0.12); }
+      wood(330, 14, 220, 1, 1.8); huts(80);
+    } else if (kind === VOLCANO) {
+      const [x, y] = around(0.06, 520);
+      big('volcano', x, y, 470, 330, [1, 1, 1], 0.01);
+      for (let k = 0; k < 16; ++k) { const [a, b] = around(k / 16 + 0.1, rand(280, 560)); big('mesa', a, b, rand(50, 110), rand(20, 70), [0.17, 0.24, 0.42], 0.05); }
+      wood(150, 14, 220, 1, 1.7);
+    } else if (kind === FOREST) {
+      wood(1500, 7, 190, 1.1, 2.2);
+      for (let k = 0; k < 30; ++k) { const [x, y] = around(k / 30, rand(270, 480)); big('hill', x, y, rand(140, 230), rand(34, 90), [0.10, 0.23, 0.10], 0.1); }
+    }
   }
 
   /** Puts what a builder has made on the graphics card, in place of what was there before. */
@@ -656,7 +764,10 @@ export class Renderer {
   draw(game, dt, look) {
     const gl = this.gl;
     if (gl.isContextLost()) return;
-    if (this.maze !== game.maze) this.setMaze(game);
+    const moved = this.city !== C.cityPlan();
+    if (moved) this.setCity();
+    if (moved || this.maze !== game.maze) this.setMaze(game);
+    const sun = this.light.sun;
     this.passed = dt;
     this.resize();
     this.moveEffects(dt * (1 - 0.68 * game.glow), game);
@@ -691,7 +802,7 @@ export class Renderer {
     gl.depthFunc(gl.LEQUAL);
 
     // Two maps of shadows: a sharp one in front of the camera, and one of the district for everything that stands still.
-    const sf = SUN.map(v => -v), sr = unit(cross(sf, [0, 0, 1])), su = cross(sr, sf), flat = unit([cam.forward[0], cam.forward[1], 1e-4]);
+    const sf = sun.map(v => -v), sr = unit(cross(sf, [0, 0, 1])), su = cross(sr, sf), flat = unit([cam.forward[0], cam.forward[1], 1e-4]);
     const cast = (target, mid, size, bodies) => {
       const m = rows(sr, su, sf, mid, size, size, 1 / SHADOW_DEEP, 0, 0), {shadowWorld, shadowHouse, shadowThing, shadowBody} = this.programs;
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.target);
@@ -748,7 +859,8 @@ export class Renderer {
     lamps.slice(0, 6).forEach((l, k) => { places.set([l.x, l.y, l.z, l.reach], k * 4); colors.set(l.color, k * 3); });
     for (const {p: program, u} of this.lit) {
       gl.useProgram(program);
-      gl.uniform3fv(u.uSun, SUN);
+      gl.uniform3fv(u.uSun, sun);
+      for (const name in this.light) if (u[name]) this.light[name].length === 4 ? gl.uniform4fv(u[name], this.light[name]) : gl.uniform3fv(u[name], this.light[name]);
       if (u.uEye) gl.uniform3fv(u.uEye, eye);
       if (u.uView) gl.uniformMatrix4fv(u.uView, false, view);
       if (u.uShadow) gl.uniformMatrix4fv(u.uShadow, false, shadow);
@@ -820,6 +932,19 @@ export class Renderer {
         gl.uniform4f(puff.u.uColor, q.tone, q.tone, q.tone, 0.4 * Math.min(1, q.life / q.full * 1.5));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
+    }
+    // The weather of the map.
+    const map = C.mapNow(), fall = !game.zombies && map.air ? Math.round([0, 2600, 3200, 420, 300, 46, 1500][map.air] * map.thick * (this.low ? 0.4 : 1)) : 0;
+    if (fall) {
+      const {p: program, u} = this.programs.weather, k = 0.30 + 0.55 * map.power;
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(program);
+      gl.uniformMatrix4fv(u.uView, false, view);
+      gl.uniform3fv(u.uEye, eye); gl.uniform3fv(u.uAcross, cam.right); gl.uniform3fv(u.uUpward, cam.up);
+      gl.uniform1f(u.uTime, time % 3600); gl.uniform1i(u.uKind, map.air); gl.uniform3f(u.uLight, k, k, k);
+      gl.uniform1i(u.uRoomCount, rooms.length);
+      if (rooms.length) { gl.uniform4fv(u.uRooms, rooms.flatMap(q => q.place)); gl.uniform2fv(u.uRoomSpans, rooms.flatMap(q => q.span)); }
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, fall);
     }
     // Beams of light stand over what has to be found.
     const beam = this.programs.beam;
@@ -900,6 +1025,13 @@ export class Renderer {
       if (i.light) i.row[15] = C.signal(i.light.node, i.light.dir, time);
       props.add(i.simple && d > 46 * k ? i.simple : i.name, i.row);
     }
+    // Landmarks, containers, bridges: [shape, x, y, z, size x, y, z, turn, colour, light, solid], see TTMap::Parts.
+    if (!deep) for (const [shape, x, y, z, sx, sy, sz, turn, color, glow] of this.city.parts) {
+      if (!shown(x, y, z + sz / 2, Math.hypot(sx, sy, sz) / 2, Math.min(1200, (60 + 60 * Math.max(sx, sy, sz)) * k))) continue;
+      const g = frame(x, y, z, turn * Math.PI / 180), shine = glow ? color.map(v => v * glow) : undefined;
+      if (shape === 2 || shape === 3) { const l = shape === 2 ? 'cone' : 'pyramid'; s.put(l, g, 0, 0, 0, sx, sy, sz, color, 0.8, shine); }
+      else s.put(shape === 1 ? 'rod' : shape === 4 ? 'container' : 'box', g, 0, 0, sz / 2, sx, sy, sz, color, shape === 4 ? 0.55 : 0.75, shine);
+    }
     // The leaves of the doors slide into the walls.
     for (const h of game.indoors.close || []) h.doors.forEach((d, n) => {
       const x = d.x / 100 - d.ox * 0.12, y = d.y / 100 - d.oy * 0.12;
@@ -978,7 +1110,7 @@ export class Renderer {
     for (const t of game.things) {
       const d = Math.hypot(t.x - eye[0], t.y - eye[1]), goal = t.kind === 'key' || t.kind === 'piece';
       if (goal) this.beams.push({x: t.x, y: t.y, wide: 1.1, tall: 26, color: [2.6, 1.35, 0.3], strength: 1});
-      else if (d < 40) this.beams.push({x: t.x, y: t.y, z: t.z, wide: 0.6, tall: t.indoors ? 2.4 : 2.6, color: t.kind === 'health' ? [0.9, 0.14, 0.1] : t.kind === 'cash' ? [0.25, 0.85, 0.3] : [0.25, 0.5, 0.95], strength: 0.8});
+      else if (d < 40) this.beams.push({x: t.x, y: t.y, z: t.z, wide: 0.6, tall: t.indoors ? 2.4 : 2.6, color: t.kind === 'health' ? [0.9, 0.14, 0.1] : t.kind === 'cash' ? [0.25, 0.85, 0.3] : t.kind === 'good' ? [0.95, 0.62, 0.2] : [0.25, 0.5, 0.95], strength: 0.8});
       if (d < 60) drawThing(s, props, t, game.real);
       if (goal && d < 25) near.push({d, x: t.x, y: t.y, z: 1.2, reach: 7, color: gold.map(v => v * 4)});
     }

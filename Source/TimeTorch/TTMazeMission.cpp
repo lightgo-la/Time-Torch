@@ -11,6 +11,7 @@
 #include "TimeTorch.h"
 #include "TTArt.h"
 #include "TTBitcoinBox.h"
+#include "TTCityGenerator.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
 #include "TTPickup.h"
@@ -83,10 +84,9 @@ void ATTMazeMission::BuildStaticGeometry()
 	CapLayer = TTArt::Layer(this, TEXT("MazeCaps"), Cube, TTArt::Make(this, TEXT("M_Solid"), FLinearColor(0.06f, 0.055f, 0.05f), {0.45f, 0.6f}), false);
 	BollardLayer = TTArt::Layer(this, TEXT("MazeBollards"), TTArt::Mesh(TEXT("SM_Bollard"), TT::CylinderPath()), nullptr, true);
 	TrimLayer->SetCastShadow(false);
-	const TCHAR* Plants[] = {TEXT("SM_Tree1"), TEXT("SM_Tree2"), TEXT("SM_Tree3"), TEXT("SM_Grass")};
-	for (const TCHAR* Name : Plants)
+	for (int32 K = 0; K < 4; ++K)
 	{
-		GardenLayers.Add(TTArt::Layer(this, *(FString(TEXT("Garden_")) + Name), TTArt::Mesh(Name), nullptr, false));
+		GardenLayers.Add(TTArt::Layer(this, *FString::Printf(TEXT("Garden%d"), K), TTArt::Mesh(K < 3 ? ATTCityGenerator::TreeName(K) : TEXT("SM_Grass")), nullptr, false));
 	}
 	GardenLayers[3]->SetCastShadow(false);
 	GardenLayers[3]->SetAffectDistanceFieldLighting(false);
@@ -203,9 +203,10 @@ void ATTMazeMission::BuildGarden()
 	FRandomStream Rng(4711);
 	TArray<FTransform> Plants[5];
 	auto Spot = [&Rng]() { return FVector(TTMaze::OriginX + Rng.FRand() * TTMaze::MaxSize, TTMaze::DoorY + (Rng.FRand() - 0.5) * TTMaze::MaxSize, 0.0); };
-	for (int32 K = 0; K < 350; ++K)
+	const bool bForest = TTMap::View().Beyond == TTMap::Outside::Forest; // there it covers the whole meadow
+	for (int32 K = 0; K < (bForest ? 1500 : 350); ++K)
 	{
-		const FVector Where = Spot();
+		const FVector Where = Spot() * FVector(1.0, bForest ? 2.0 * (TTCity::WorldEdge - 600.0) / TTMaze::MaxSize : 1.0, 1.0);
 		const double Scale = Rng.FRandRange(0.9f, 1.45f);
 		const FRotator Turn(0.f, Rng.FRandRange(0.f, 360.f), 0.f);
 		if (!TTMaze::IsInside(Maze, TT::ToVec2(Where), 700.0))

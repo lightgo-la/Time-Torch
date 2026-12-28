@@ -80,6 +80,8 @@ public:
 	void ShowTitle();
 	void StartGame();
 	bool HasStarted() const { return bStarted; }
+	/** A piece of music or an air that belongs to a place is playing now (tests). */
+	bool Hears(const TCHAR* Name) const { const float* Share = PlaceMix.Find(Name); return Share && *Share > 0.5f && Places.FindRef(Name); }
 	/** Age group or explorer mode changed: repopulates the maze and (dis)arms the player. */
 	void ApplyMode();
 	/** The menu closes: only when something else was chosen, because a run begins anew. */
@@ -177,6 +179,8 @@ public:
 	bool PutDown(int32 Item);
 	/** On foot and awake: only then can something be put on the ground, and the player be seen. */
 	bool CanChange() const;
+	/** Where the player puts something down: in front of the feet, in the character window beside or behind them. */
+	FVector PlaceForThing();
 	/** The character window: puts a choice on, or takes the place empty with 0. */
 	void Wear(int32 Slot, int32 Choice);
 	/** The camera of a page looks at the player. */
@@ -258,6 +262,10 @@ private:
 	ATTGameMode* GameMode() const;
 
 	bool bStarted = false;
+	/** What belongs to the map: a sound from far away now and then, and after a while in the streets a second line of Wick. */
+	void HearMap(float RealSeconds);
+	float FarIn = 12.f, SinceArrival = 0.f;
+	bool bMapTold = false;
 	/** Heist 0, explorer 1, zombies 2, battle royale 3: what the profile says, and what runs right now. */
 	int32 ChosenMode() const;
 	int32 AppliedMode = 0;

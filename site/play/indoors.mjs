@@ -9,9 +9,10 @@ const AROUND = 2, REACH = 1; // so many floors above and below the player are th
 /** Height of a floor, 0 = the ground floor. */
 export const floorAt = level => KERB + level * STOREY / 100;
 export const UPSTAIRS = floorAt(1);
-let byBlock = null;
+let byBlock = null, city = null;
 function lists() {
-  if (byBlock) return byBlock;
+  if (city === cityPlan()) return byBlock; // another map has other houses
+  city = cityPlan();
   byBlock = Array.from({length: BLOCKS * BLOCKS}, () => []);
   for (const h of cityPlan().houses) { const [i, j] = blockOf(h.x, h.y); byBlock[i * BLOCKS + j].push(h); }
   return byBlock;
@@ -103,7 +104,7 @@ export class Indoors {
       s.things[k] = null;
       if (!l) return;
       if (l.what === 'clothes') { g.clothes.put(x / 100, y / 100, undefined, {indoors: true, z}); s.things[k] = g.clothes.list[g.clothes.list.length - 1]; return; }
-      g.things.push(s.things[k] = {kind: l.what, weapon: l.gun, amount: l.amount, x: x / 100, y: y / 100, z, indoors: true});
+      g.things.push(s.things[k] = {kind: l.what, weapon: l.gun, amount: l.amount, good: l.good, x: x / 100, y: y / 100, z, indoors: true});
     });
   }
   /** Takes them away again; what was collected stays away until the house is filled again. */

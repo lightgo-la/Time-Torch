@@ -180,6 +180,8 @@ function street() {
   all.bin = new Model().cyl(26, 78, [0, 0, 4], [0.05, 0.12, 0.075], M, {top: 29}).cyl(31, 7, [0, 0, 82], DARK, M).cyl(20, 1, [0, 0, 89], [0.01, 0.01, 0.01]).cyl(22, 5, [0, 0, 0], DARK, M);
   const red = [0.55, 0.035, 0.025];
   all.hydrant = new Model().cyl(15, 6, [0, 0, 0], red).cyl(11, 52, [0, 0, 5], red).cyl(14, 4, [0, 0, 56], red).ball(11, [0, 0, 60], red).cyl(6, 40, [0, 20, 40], red, 0, {rot: [90, 0, 0]}).cyl(7.5, 19, [0, 0, 38], STEEL, M, {rot: [0, 90, 0]}).cyl(4, 6, [0, 0, 70], STEEL, M, {steps: 6});
+  // Closes a street that is not for cars.
+  all.bollard = new Model().cyl(11, 92, [0, 0, 0], DARK, M, {steps: 12}).cyl(12, 7, [0, 0, 76], [0.75, 0.56, 0.2], M, {steps: 12}).cyl(11, 5, [0, 0, 92], DARK, M, {top: 6, steps: 12});
   all.planter = new Model().box([150, 150, 46], [0, 0, 23], [0.33, 0.32, 0.3], 0, ZERO, 5).box([128, 128, 4], [0, 0, 45], [0.05, 0.035, 0.025]);
   for (let i = 0; i < 7; ++i) { const a = i * 2.4, r = 14 + i * 6; all.planter.ball(26, [Math.cos(a) * r, Math.sin(a) * r, 58], [0.06, 0.15, 0.035], OF.leaf, {sides: 9, rings: 6, rough: 0.2, seed: i}).ball(7, [Math.cos(a) * r, Math.sin(a) * r, 86], [[0.75, 0.15, 0.1], [0.85, 0.6, 0.1], [0.7, 0.3, 0.55]][i % 3], OF.matte, {sides: 7, rings: 5}); }
   m = all.unit = new Model().box([200, 120, 110], [0, 0, 62], [0.4, 0.41, 0.42], M, ZERO, 3);
@@ -275,6 +277,107 @@ function street() {
   return all;
 }
 
+// ---- the other maps ----------------------------------------------------------------------------
+
+/** Trees 3 and 4 are pines, 5 and 6 palms, 7 and 8 cacti, 9 and 10 bare ones; see TREES in city.mjs. */
+function moreTrees() {
+  const all = {}, L = OF.leaf, B = OF.bark;
+  for (const far of [0, 1]) {
+    const t = far ? 'far' : 'tree', steps = far ? 7 : 14;
+    [[11, 760, 185, 6], [10, 960, 150, 8]].forEach(([trunk, high, wide, floors], k) => {
+      const m = all[t + (3 + k)] = new Model(), n = far ? 3 : floors;
+      m.cyl(trunk * 1.3, high * 0.5, [0, 0, -5], [0.13, 0.085, 0.055], B, {top: trunk * 0.7, steps: far ? 5 : 8, caps: false});
+      for (let i = 0; i < n; ++i) {
+        const q = i / n, r = wide * (1 - q * 0.82), z = 115 + (high - 150) * q, h = (high - z) * (far ? 0.62 : 0.5) + 40, a = i * 1.7;
+        m.cyl(r, h, [Math.cos(a) * 5, Math.sin(a) * 5, z], [0.082, 0.135, 0.040].map(v => v * (0.82 + 0.34 * q)), L, {top: i === n - 1 ? 1 : r * 0.24, steps, caps: !far});
+        if (!far) for (let b = 0; b < 9; ++b) { const c = b / 9 * 6.283 + i; m.ball([r * 0.27, r * 0.27, 17], [Math.cos(c) * r * 0.82, Math.sin(c) * r * 0.82, z + 6], [0.082, 0.135, 0.040].map(v => v * (0.75 + 0.34 * q)), L, {sides: 6, rings: 4, rough: 0.2, seed: b + i}); }
+      }
+    });
+    [[640, 0.10, 11], [500, -0.17, 9]].forEach(([high, lean, fronds], k) => {
+      const m = all[t + (5 + k)] = new Model(), n = far ? 3 : 7, bark = [0.27, 0.20, 0.13], at = q => [lean * high * q * q, 0.04 * high * q * q, high * q];
+      for (let i = 0; i < n; ++i) {
+        const a = at(i / n), b = at((i + 1) / n), l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), way = Math.atan2(b[0] - a[0], b[2] - a[2]) * 180 / Math.PI;
+        m.cyl(16 - 6 * i / n, l + 4, [a[0], a[1], a[2] - 4], bark, B, {top: 15 - 6 * (i + 1) / n, rot: [0, -way, 0], steps: far ? 5 : 9, caps: false});
+      }
+      const c = at(1), count = far ? 7 : fronds;
+      for (let i = 0; i < count; ++i) {
+        const a = i / count * 360 + k * 13, up = 34 - i % 3 * 17;
+        let p = [...c], tilt = up;
+        for (const [q, [long, wide]] of (far ? [[130, 62], [140, 44]] : [[80, 40], [85, 58], [80, 46], [62, 24]]).entries()) {
+          const d = spin([1, 0, 0], [0, tilt, a]), mid = p.map((v, j) => v + d[j] * long / 2);
+          for (const s of far ? [0] : [-1, 1]) m.box([long + 7, far ? wide : wide / 2, 2.5], mid.map((v, j) => v + spin([0, s * wide / 4, -Math.abs(s) * wide * 0.09], [0, tilt, a])[j]), [0.09, 0.15, 0.036].map(v => v * (1.12 - q * 0.1)), L, [s * -24, tilt, a]);
+          p = p.map((v, j) => v + d[j] * long);
+          tilt -= far ? 48 : 27;
+        }
+      }
+      if (!far) for (let i = 0; i < 4; ++i) m.ball(12, [c[0] + Math.cos(i * 1.7) * 17, c[1] + Math.sin(i * 1.7) * 17, c[2] - 12], [0.16, 0.10, 0.045], B, {sides: 8, rings: 6});
+    });
+    const green = [0.085, 0.135, 0.050], limb = (m, x, y, z, r, h) => m.cyl(r, h, [x, y, z], green, L, {steps: far ? 6 : 12, caps: false}).ball([r, r, r], [x, y, z + h], green, L, {sides: far ? 6 : 12, rings: far ? 4 : 7});
+    let m = all[t + 7] = new Model();
+    limb(m, 0, 0, -5, 27, 395);
+    for (const [s, z, out, up] of [[1, 165, 82, 150], [-1, 220, 74, 108]]) { m.cyl(17, out, [0, 0, z], green, L, {rot: [s * -90, 0, 0], steps: far ? 6 : 10, caps: false}).ball(18, [0, s * out, z], green, L, {sides: far ? 6 : 10, rings: far ? 4 : 6}); limb(m, 0, s * out, z, 17, up); }
+    m = all[t + 8] = new Model();
+    for (const [x, y, r, h] of [[0, 0, 44, 62], [66, 22, 30, 40], [-30, 62, 26, 34], [-58, -34, 34, 46]]) m.ball([r, r, h], [x, y, h * 0.8], green, L, {sides: far ? 7 : 14, rings: far ? 4 : 8, rough: 0.05, seed: x});
+    if (!far) for (let i = 0; i < 5; ++i) m.ball(6, [Math.cos(i * 1.3) * 15, Math.sin(i * 1.3) * 15, 112], [0.75, 0.16, 0.28], 0, {sides: 6, rings: 4});
+    [[0.13, 0.115, 0.105, 3], [0.17, 0.15, 0.135, 8]].forEach(([r, g, b, seed], k) => {
+      const m = all[t + (9 + k)] = new Model(), rand = (q => () => (q = Math.imul(q ^ q >>> 15, 0x2c1b3c6d) + 0x9e3779b9 >>> 0) / 4294967296)(seed * 977);
+      const branch = (p, long, thick, tilt, turn, left) => {
+        const d = spin([0, 0, 1], [0, -tilt, turn]);
+        m.cyl(thick, long, p, [r, g, b], B, {top: thick * 0.62, rot: [0, -tilt, turn], steps: far || left < 2 ? 4 : 8, caps: false});
+        const e = p.map((v, j) => v + d[j] * long * 0.97);
+        if (left) for (let i = 0, n = left > 2 ? 4 : 3; i < n; ++i) branch(e, long * (0.60 + 0.16 * rand()), thick * 0.58, Math.min(98, tilt + 16 + 26 * rand()), turn + i / n * 360 + 70 * rand(), left - 1);
+      };
+      branch([0, 0, -5], 215 + k * 50, 17, 3, 40, far ? 2 : 3);
+    });
+  }
+  return all;
+}
+
+/** What stands on the horizon, 1 m high and with a radius of 1 m; the frame makes it big. Rock, snow and fire by the height. */
+function horizon() {
+  const all = {}, wave = (a, z, seed) => Math.sin(a * 3 + seed) * 0.5 + Math.sin(a * 7 + z * 9 + seed * 2.3) * 0.3 + Math.sin(a * 13 - z * 14 + seed * 4.1) * 0.2;
+  const make = (sides, rings, shape, paint, smooth = false) => {
+    const m = new Model(), P = [], faces = [], sum = new Map(), spot = p => p.map(v => v.toFixed(2)).join(); // smooth: one normal for all corners at one place
+    for (let i = 0; i <= rings; ++i) for (let k = 0; k <= sides; ++k) { const a = (k % sides) / sides * 2 * Math.PI, [r, z] = shape(i / rings, a); P.push([Math.cos(a) * r * 100, Math.sin(a) * r * 100, z * 100]); }
+    const w = sides + 1;
+    for (let i = 0; i < rings; ++i) for (let k = 0; k < sides; ++k) for (const t of [[i * w + k, i * w + k + 1, (i + 1) * w + k], [i * w + k + 1, (i + 1) * w + k + 1, (i + 1) * w + k]]) {
+      const [a, b, c] = t.map(q => P[q]), u = b.map((v, j) => v - a[j]), v = c.map((q, j) => q - a[j]);
+      let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const l = Math.hypot(...n);
+      if (l < 1e-6) continue;
+      n = n.map(q => q / l * (n[2] < 0 ? -1 : 1));
+      const [color, of] = paint((a[2] + b[2] + c[2]) / 300, n, i * 31 + k);
+      faces.push([[a, b, c], n, color, of]);
+      if (smooth) for (const p of [a, b, c]) { const s = sum.get(spot(p)) || [0, 0, 0]; sum.set(spot(p), s.map((q, j) => q + n[j])); }
+    }
+    for (const [corners, n, color, of] of faces) m.idx.push(...corners.map(p => { const s = smooth ? sum.get(spot(p)) : n, l = Math.hypot(...s); return m.add(p, s.map(q => q / l), color, of); }));
+    return m;
+  };
+  const tone = (c, k) => c.map(v => v * (0.88 + (k * 37 % 11) / 45));
+  /** Smooth noise from -1 to 1, and sharp crests with valleys between them from 0 to 1 (meshes.py). */
+  const value = (x, y, seed) => {
+    const i = Math.floor(x), j = Math.floor(y), ease = t => t * t * (3 - 2 * t), u = ease(x - i), v = ease(y - j);
+    const at = (p, q) => Math.abs(Math.sin((i + p) * 127.1 + (j + q) * 311.7 + seed * 74.7) * 43758.5453) % 1;
+    return 2 * ((at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) + (at(0, 1) * (1 - u) + at(1, 1) * u) * v) - 1;
+  };
+  const ridges = (x, y, seed) => {
+    let total = 0, share = 0.5, of = 0;
+    for (let k = 0; k < 4; ++k) { total += share * (1 - Math.abs(value(x, y, seed + k))) ** 2; of += share; [x, y, share] = [x * 2.1 + 3.7, y * 2.1 - 1.9, share * 0.5]; }
+    return total / of;
+  };
+  [1, 5].forEach((seed, k) => { all['peak' + k] = make(52, 18, (t, a) => {
+    const r = 1 - t, x = Math.cos(a) * r, y = Math.sin(a) * r;
+    return [r, Math.max(0, 0.78 * t ** 1.5 + Math.min(1, 3 * r) * 0.42 * t * (ridges(x * 2.2, y * 2.2, seed) - 0.32) + 0.22 * t ** 6)];
+  }, (z, n, q) => [z > 0.22 + 0.05 * Math.sin(q) && n[2] > 0.42 - z * 0.25 ? tone([0.82, 0.85, 0.9], q) : tone([0.20, 0.21, 0.24], q), OF.matte]); });
+  all.hill = make(40, 11, (t, a) => {
+    const r = Math.cos(t * Math.PI / 2) * (1 + 0.07 * Math.sin(a * 3 + 4) + 0.04 * Math.sin(a * 5 + 1)), x = Math.cos(a) * r, y = Math.sin(a) * r;
+    return [r, Math.sin(t * Math.PI / 2) ** 1.6 * (0.86 + 0.22 * value(x * 1.7, y * 1.7, 3) + 0.10 * value(x * 4.1, y * 4.1, 8))];
+  }, () => [[0.27, 0.27, 0.27], OF.tint], true);
+  all.mesa = make(22, 8, (t, a) => t < 0.45 ? [1.25 - t * 0.9 + 0.08 * wave(a, 0, 3), t * 0.8] : t < 0.9 ? [0.80 - t * 0.1 + 0.08 * wave(a, 0, 3), 0.36 + (t - 0.45) * 1.42] : [(1 - t) * 7, 1], (z, n, q) => [tone(Math.floor(z * 9) % 2 ? [0.44, 0.20, 0.10] : [0.52, 0.29, 0.15], q), OF.matte]);
+  all.volcano = make(34, 12, (t, a) => t > 0.92 ? [0.10 * (1 - t) / 0.08, 0.93] : [0.12 + 0.88 * (1 - t / 0.92) ** 1.7 * (1 + 0.07 * wave(a, t, 6)), t / 0.92 * (1 + 0.03 * wave(a, t, 1))], (z, n, q) => z > 0.9 && n[2] > 0.95 ? [[2.4, 0.55, 0.10], OF.lamp] : (q % 31 === 5 || q % 31 === 17) && z > 0.35 ? [[1.5, 0.30, 0.05], OF.lamp] : [tone([0.085, 0.078, 0.078], q), OF.matte]);
+  return all;
+}
+
 // ---- weapons: the origin is the grip, the barrel goes along x ----------------------------------
 
 function weapons() {
@@ -319,4 +422,4 @@ export const wearSize = name => {
   return {middle: low.map((v, k) => (v + high[k]) / 200), size: Math.max(0.8, Math.min(2.2, 26 / Math.max(...low.map((v, k) => (high[k] - v) / 2))))};
 };
 
-export const buildProps = () => ({...cars(), wheel: wheel(), ...street(), ...weapons(), ...wear()});
+export const buildProps = () => ({...cars(), wheel: wheel(), ...street(), ...moreTrees(), ...horizon(), ...weapons(), ...wear()});

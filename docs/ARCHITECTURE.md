@@ -6,6 +6,8 @@
  TTCoreLogic.h    roads, wanted,  ──►  TTCityGenerator, TTTrafficManager,   ◄──  Scripts/art/meshes.py
                   tyre physics,        TTVehicle, TTWantedSystem,                Scripts/art/materials.py
                   picture quality      TTStoryDirector
+ TTMapLogic.h     eleven cities   ──►  TTCityGenerator, TTCityMaps.cpp,
+                                       TTEnvironment, TTMenu, TTHUD
  TTMazeLogic.h    maze, weapons,  ──►  TTMazeMission, TTRobber, TTPickup         Scripts/art/heads.py
                   guard machines                                                 Scripts/art/audio.py
  TTHeroLogic.h    name, takes     ──►  TTProfile, TTMenu
@@ -19,6 +21,7 @@
  TTHouseLogic.h   all floors      ──►  TTCityGenerator, TTHouses, TTHumanBase
  TTFolkLogic.h    people, shops,  ──►  TTFolk, TTPedestrian, TTMenu
                   money
+ TTBagLogic.h     goods, room     ──►  TTBag, TTPickup, TTFolk, TTMenu, TTHUD
  TTErrandLogic.h  side jobs       ──►  TTErrands, TTHUD, TTHeistQuest
  TTStoryLogic.h   torch, levels,  ──►  TTStoryDirector, TTMenu, TTProfile,
                   ranks, lessons,      TTHUD
@@ -29,11 +32,17 @@
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of fifteen headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of sixteen headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
-**No maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
+**Nothing is placed by hand.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
 meshes (about 70,000 instances in 37 layers). Rooms behind windows exist only in the shader.
+
+**Eleven maps.** `TTMapLogic.h` holds every city as a plan of 17 lines with 17 letters (blocks, crossings and what lies between them: a street, a way for walkers, a lawn or a canal) and as a look: walls, trees,
+light, sky, mist, what falls and what lies around it. All other rules ask the plan: where a car may turn, where a signal stands, where a house has a door, where a musician finds listeners. The map is chosen before the
+city is built (`TTMap::Use`), so another one means a new world (`UTTProfile::Travel`). The materials read ground, leaves, snow and rain from one parameter collection (`MPC_Map`), whose defaults are the first city; what
+falls is one mesh whose quads the material moves around the camera, and nothing falls inside the houses close to it. `maps.mjs` is the same table for the browser, written by the C++ program, and one number for every map
+proves that both editions build the same city. The offline tests look at all maps for streets that lead nowhere, houses in the way and side jobs that nobody can reach; `TimeTorch.Maps.Tour` visits them all.
 
 **The houses.** `TTHouse` decides from the number of a house where its doors are, what kind of rooms it has, what stands in them and where things lie. The city generator
 builds the walls with holes for the doors; each piece of the front carries the numbers of the whole house, so that `M_Facade` draws it as if it were one box. The rooms have light of
@@ -52,6 +61,10 @@ house is a shell of walls and roofs with the windows of the whole house, so nobo
 **People with a task.** `TTFolk` holds everything that is said and sold: who stands behind which counter, what is on it, what it costs, the clothes and the pace of every character, and where musicians stand.
 `ATTFolk` puts keepers and guests only into the houses around the player, those upstairs only on the floors around the player, plays one voice at a time and hands over what is bought. `folk.mjs` is the port
 for the browser; one number in `Tests/Web/city.json` proves that both editions sell the same things at the same prices.
+
+**The bag.** `TTBagLogic` keeps what the player carries in one number, four bits for each of the six goods, and decides in one place what happens to something new (`WhatWith`): who is hurt uses it at once,
+otherwise it goes into the bag, and a full bag leaves it on the ground or, at a counter, uses it when it helps. `FTTBag` is the only class that changes the number: pickups, counters, the key H and the window
+(`ETTScreen::Bag`) all go through it. The one of the city is saved in the profile; a battle royale has its own, empty at the start. `bag.mjs` is the port, and both are tested with the same cases.
 
 **Side jobs.** `TTErrand::Board` decides when somebody needs help, which of the six jobs it is (all six before one comes again) and how long there is; the functions beside it choose the places from the plan of
 the city, so that every parcel can be delivered in time. `ATTErrands` is the only class that knows about them: it borrows its people from `ATTFolk`, the machine in disguise from `ATTHeistQuest`, and the

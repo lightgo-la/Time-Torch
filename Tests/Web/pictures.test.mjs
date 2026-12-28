@@ -14,11 +14,11 @@ const jpg = name => {
 };
 
 test('the pictures have the size the places are counted for', () => {
-  assert.deepEqual(png('Textures/T_Icons.png'), [1024, 512]);
+  assert.deepEqual(png('Textures/T_Icons.png'), [1024, 1024]);
   assert.deepEqual(png('Textures/T_Signs.png'), [2048, 2048]);
   assert.deepEqual(png('Textures/T_Posters.png'), [2048, 2048]);
   assert.deepEqual(png('Textures/T_Modes.png'), [1024, 2048]);
-  assert.deepEqual(png('site/play/pic/icons.png'), [1024, 512]);
+  assert.deepEqual(png('site/play/pic/icons.png'), [1024, 1024]);
   for (const name of ['signs', 'posters']) { const [w, h] = jpg(`site/play/pic/${name}.jpg`); assert.ok(w === h && w >= 1024); }
   let bytes = 0;
   for (const name of ['icons.png', 'signs.jpg', 'posters.jpg', 'heist.jpg', 'zombies.jpg', 'royale.jpg']) bytes += statSync(file('site/play/pic/' + name)).size;

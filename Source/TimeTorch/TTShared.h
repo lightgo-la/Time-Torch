@@ -22,6 +22,7 @@ namespace TT
 
 	inline FVector ToVector(const TTLogic::Vec2& V, double Z = 0.0) { return FVector(V.X, V.Y, Z); }
 	inline TTLogic::Vec2 ToVec2(const FVector& V) { return TTLogic::Vec2(V.X, V.Y); }
+	inline FLinearColor ToColor(const TTMap::Rgb& C) { return FLinearColor(static_cast<float>(C.R), static_cast<float>(C.G), static_cast<float>(C.B)); }
 
 	// ECC_WorldDynamic is used only by the invisible touch spheres of the Bitcoin box and the pickups. Object
 	// queries ignore collision responses, so including it would let those spheres stop bullets and lift wheels.
