@@ -272,7 +272,7 @@ ATTFolk::ATTFolk()
 	{
 		for (int32 J = 0; J < TTLogic::Blocks; ++J)
 		{
-			if (ATTCityGenerator::IsParkBlock(I, J))
+			if (TTMap::IsOpenGround(I, J))
 			{
 				Stands.push_back(TTFolk::BuskerAt(I, J));
 			}
@@ -763,7 +763,16 @@ bool ATTFolk::Use(bool bCar)
 	{
 		Who->TalkTo(4.f);
 	}
-	Speak(Who, FString::Printf(TEXT("%s%d"), *Group, N + 1), UTF8_TO_TCHAR(C.Title), UTF8_TO_TCHAR(Who->IsWoman() ? C.Woman[N] : C.Man[N]));
+	if (const int32 Map = TTMap::Chosen(); Map != 0 && NextLine(TEXT("Map"), 3) == 0)
+	{
+		// On another map everybody has something to say about it now and then.
+		const TTMap::Heard& H = TTMap::HeardOn(Map);
+		Speak(Who, FString::Printf(TEXT("N_Map%d%s1"), Map, Who->IsWoman() ? TEXT("W") : TEXT("M")), UTF8_TO_TCHAR(C.Title), UTF8_TO_TCHAR(Who->IsWoman() ? H.Woman : H.Man));
+	}
+	else
+	{
+		Speak(Who, FString::Printf(TEXT("%s%d"), *Group, N + 1), UTF8_TO_TCHAR(C.Title), UTF8_TO_TCHAR(Who->IsWoman() ? C.Woman[N] : C.Man[N]));
+	}
 	ATTGameMode::Get(this)->Story->Note(&TTLesson::Deeds::Talked);
 	return true;
 }

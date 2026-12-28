@@ -404,6 +404,29 @@ void ATTHUD::DrawVitals(const ATTGameMode* GM, const ATTPlayerCharacter* Player,
 	Label(bGamepad ? TEXT("B") : TEXT("Q"), X + W + 10.f * UIScale, TY - 7.f * UIScale, 17.f, Torch.bLit ? Gold : Dim, true);
 }
 
+/** The colours of a plan: blocks by their letters and what is between them; false for houses and streets. */
+static bool PlanColor(char Letter, FLinearColor& Out)
+{
+	static const TPair<char, FColor> Colors[] = {{'P', FColor(57, 96, 47)}, {'L', FColor(57, 96, 47)}, {'W', FColor(36, 69, 42)}, {'S', FColor(160, 140, 102)}, {'Y', FColor(103, 89, 74)}, {'B', FColor(87, 67, 47)},
+		{'H', FColor(232, 228, 218)}, {'C', FColor(58, 120, 224)}, {'=', FColor(168, 152, 120)}, {'.', FColor(57, 96, 47)}, {'~', FColor(47, 111, 146)}};
+	for (const TPair<char, FColor>& C : Colors)
+	{
+		if (C.Key == Letter)
+		{
+			Out = FLinearColor(C.Value);
+			return true;
+		}
+	}
+	return false;
+}
+
+/** What lies around a map, by TTMap::Outside. */
+static FLinearColor OutsideColor(TTMap::Outside Beyond)
+{
+	static const FColor Colors[] = {FColor(29, 51, 32), FColor(29, 58, 72), FColor(89, 97, 107), FColor(79, 61, 36), FColor(29, 51, 32), FColor(29, 51, 32), FColor(42, 33, 32), FColor(20, 40, 26), FColor(29, 51, 64)};
+	return FLinearColor(Colors[static_cast<int32>(Beyond)]);
+}
+
 void ATTHUD::DrawMinimap(const ATTGameMode* GM, const APawn* Pawn, float X, float Y, float Size)
 {
 	DrawRect(FLinearColor(0.02f, 0.03f, 0.04f, 0.72f), X, Y, Size, Size);
@@ -453,6 +476,53 @@ void ATTHUD::DrawMinimap(const ATTGameMode* GM, const APawn* Pawn, float X, floa
 		ToScreen(FVector(C, -Edge, 0), SX0, SY0);
 		ToScreen(FVector(C, Edge, 0), SX1, SY1);
 		ClippedRect(SX0, SY0 - RoadW * 0.5f, SX1, SY0 + RoadW * 0.5f, RoadColor);
+	}
+
+	// On the other maps: what is not a street, and the open ground between the houses.
+	if (TTMap::Chosen() != 0)
+	{
+		auto Area = [&](double X0, double Y0, double X1, double Y1, const FLinearColor& C)
+		{
+			float L, T, R, B;
+			ToScreen(FVector(X1, Y0, 0), L, T);
+			ToScreen(FVector(X0, Y1, 0), R, B);
+			ClippedRect(L, T, R, B, C);
+		};
+		constexpr double Half = TTMap::Half, Lane = TTMap::Lane, Unit = TTMap::Unit;
+		FLinearColor C;
+		for (int32 I = 0; I < TTLogic::GridLines; ++I) for (int32 J = 0; J < TTLogic::GridLines; ++J)
+		{
+			const double NX = I * Unit - Half, NY = J * Unit - Half;
+			if (FMath::Abs(NX + Unit * 0.5 - P.X) > Span * 0.5 + Unit || FMath::Abs(NY + Unit * 0.5 - P.Y) > Span * 0.5 + Unit)
+			{
+				continue;
+			}
+			static const char Ways[] = {'+', '=', '.', '~'};
+			if (const char Letter = TTMap::BlockAt(I, J); Letter != 'H' && Letter != 'C' && Letter != 'B' && PlanColor(Letter, C))
+			{
+				const double From = Lane + TTLogic::SidewalkWidth, To = Unit - From;
+				Area(NX + From, NY + From, NX + To, NY + To, C);
+				if (Letter == 'L')
+				{
+					const double Mid = Unit * 0.5, R = 1000.0;
+					PlanColor('~', C);
+					Area(NX + Mid - R, NY + Mid - R * 0.6, NX + Mid + R, NY + Mid + R * 0.6, C);
+					Area(NX + Mid - R * 0.6, NY + Mid - R, NX + Mid + R * 0.6, NY + Mid + R, C);
+				}
+			}
+			if (PlanColor(Ways[static_cast<int32>(TTMap::FillOf(I, J))], C))
+			{
+				Area(NX - Lane, NY - Lane, NX + Lane, NY + Lane, C);
+			}
+			if (I < TTLogic::Blocks && PlanColor(Ways[static_cast<int32>(TTMap::WayAt(I, J, true))], C))
+			{
+				Area(NX + Lane, NY - Lane, NX + Unit - Lane, NY + Lane, C);
+			}
+			if (J < TTLogic::Blocks && PlanColor(Ways[static_cast<int32>(TTMap::WayAt(I, J, false))], C))
+			{
+				Area(NX - Lane, NY + Lane, NX + Lane, NY + Unit - Lane, C);
+			}
+		}
 	}
 
 	// Landmarks.
@@ -1185,6 +1255,67 @@ void ATTHUD::DrawMode(const UTTProfile& Profile, float Left)
 	}
 }
 
+void ATTHUD::DrawPlan(int32 Map, float X, float Y, float Size)
+{
+	const TTMap::Map& M = TTMap::At(Map);
+	const float U = Size / 100.f; // a crossing is 2.8 wide, a block 8.35
+	auto Box = [&](float BX, float BY, float BW, float BH, const FLinearColor& C) { DrawRect(C, X + BX * U, Y + BY * U, BW * U, BH * U); };
+	auto At = [](int32 K) { return 4.f + (K >> 1) * 11.15f + (K & 1 ? 2.8f : 0.f); };
+	auto Long = [](int32 K) { return K & 1 ? 8.35f : 2.8f; };
+	const FLinearColor Water(FColor(47, 111, 146));
+	Box(0.f, 0.f, 100.f, 100.f, OutsideColor(M.View.Beyond));
+	Box(4.f, 4.f, 92.f, 92.f, FLinearColor(FColor(75, 77, 82)));
+	for (int32 R = 0; R < 17; ++R) for (int32 Q = 0; Q < 17; ++Q)
+	{
+		const char Letter = M.Plan[R][Q];
+		FLinearColor C;
+		const bool bKnown = PlanColor(Letter, C);
+		if ((R & 1) && (Q & 1))
+		{
+			const int32 Shade = Letter == '#' ? 46 : 40 + FMath::Clamp(Letter - '1', 0, 5) * 13;
+			Box(At(Q), At(R), Long(Q), Long(R), bKnown ? C : FLinearColor(FColor(Shade, Shade + 3, Shade + 9)));
+			if (Letter == 'L')
+			{
+				Box(At(Q) + 2.1f, At(R) + 2.1f, 4.2f, 4.2f, Water);
+			}
+			else if (Letter == 'H')
+			{
+				Box(At(Q) + 3.35f, At(R) + 1.6f, 1.7f, 5.2f, FLinearColor(FColor(216, 48, 31)));
+				Box(At(Q) + 1.6f, At(R) + 3.35f, 5.2f, 1.7f, FLinearColor(FColor(216, 48, 31)));
+			}
+		}
+		else if (bKnown)
+		{
+			Box(At(Q) - 0.1f, At(R) - 0.1f, Long(Q) + 0.2f, Long(R) + 0.2f, C);
+		}
+		else if (Letter == '+' && R > 0 && Q > 0 && R < 16 && Q < 16 && PlanColor(M.Plan[R + 1][Q], C) && PlanColor(M.Plan[R][Q - 1], C) && PlanColor(M.Plan[R][Q + 1], C) && PlanColor(M.Plan[R - 1][Q], C))
+		{
+			Box(At(Q), At(R), 2.8f, 2.8f, C); // no street leads to this crossing
+		}
+	}
+}
+
+/** What falls from the sky or blows through the streets of a map. */
+static FString WeatherOf(const TTMap::Look& View)
+{
+	static const TCHAR* Names[] = {TEXT("Clear sky"), TEXT("Snow"), TEXT("Rain"), TEXT("Falling blossom"), TEXT("Falling leaves"), TEXT("Dust in the wind"), TEXT("Falling ash")};
+	return FString(Names[static_cast<int32>(View.Weather)]) + (View.bNight ? TEXT(", night") : TEXT(""));
+}
+
+float ATTHUD::DrawMaps(FTTMenu& Menu, float X, float Y, float W)
+{
+	const float Gap = 14.f * UIScale, TW = (W + Gap) / FTTMenu::MapsPerRow - Gap, Pad = 7.f * UIScale, Name = 44.f * UIScale;
+	for (int32 K = 0; K < Menu.Items.Num() && Menu.Items[K].IsTile(); ++K)
+	{
+		FTTMenuItem& I = Menu.Items[K];
+		const float TX = X + (K % FTTMenu::MapsPerRow) * (TW + Gap), TY = Y + (K / FTTMenu::MapsPerRow) * (TW + Name + Gap);
+		DrawTile(I, TX, TY, TW, TW + Name - Pad, K == Menu.Selected);
+		DrawPlan(I.Choice, TX + Pad, TY + Pad, TW - 2.f * Pad);
+		Label(I.Label, TX + TW * 0.5f, TY + TW - Pad * 0.4f, 16.f, I.bWorn ? Gold : K == Menu.Selected ? Pale : Dim, true, 0.5f);
+	}
+	return Y + FMath::DivideAndRoundUp<int32>(TTMap::Count, FTTMenu::MapsPerRow) * (TW + Name + Gap);
+}
+
 void ATTHUD::DrawTile(FTTMenuItem& I, float X, float Y, float W, float H, bool bSel)
 {
 	I.Rect = FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + H));
@@ -1316,8 +1447,8 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 
 	const float X = Canvas->ClipX * 0.085f;
 	const bool bWide = Screen == ETTScreen::Ratings || Screen == ETTScreen::Controls || Screen == ETTScreen::Advice || Screen == ETTScreen::Credits;
-	const bool bThings = Screen == ETTScreen::Things, bBag = Screen == ETTScreen::Bag;
-	const float W = (bWide ? 1120.f : bThings || bBag ? 740.f : 700.f) * UIScale;
+	const bool bThings = Screen == ETTScreen::Things, bBag = Screen == ETTScreen::Bag, bMaps = Screen == ETTScreen::Maps;
+	const float W = (bWide || bMaps ? 1120.f : bThings || bBag ? 740.f : 700.f) * UIScale;
 	if (!FMath::IsNearlyEqual(Menu.PanelShare, (X + W) / Canvas->ClipX, 0.002f))
 	{
 		Menu.PanelShare = (X + W) / Canvas->ClipX;
@@ -1329,8 +1460,13 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	{
 		DrawMode(*P, X + W);
 	}
+	else if (const float Room = Canvas->ClipX - X - W; Menu.Items.IsValidIndex(Menu.Selected) && Menu.Items[Menu.Selected].Label == FTTMenu::MapLabel() && Room > 420.f * UIScale)
+	{
+		const float Size = FMath::Min(Room * 0.7f, 620.f * UIScale);
+		DrawPlan(TTMap::Chosen(), X + W + (Room - Size) * 0.5f, (Canvas->ClipY - Size) * 0.5f, Size);
+	}
 
-	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("CHARACTER"), TEXT("CHARACTER"), TEXT("TAKE A PHOTO"), TEXT("YOUR PHOTO"), TEXT("SHOP"), TEXT("TUTORIAL")};
+	static const TCHAR* Names[] = {TEXT(""), TEXT("BEFORE YOU START"), TEXT("ABOUT THIS GAME"), TEXT("YOUR CHARACTER"), TEXT("TIME TORCH"), TEXT("PAUSED"), TEXT("SETTINGS"), TEXT("HOW TO PLAY"), TEXT("AGE AND CONTENT"), TEXT("CREDITS"), TEXT("SHARE YOUR RESULT"), TEXT("THE MATCH IS OVER"), TEXT("WARDROBE"), TEXT("CHARACTER"), TEXT("CHARACTER"), TEXT("TAKE A PHOTO"), TEXT("YOUR PHOTO"), TEXT("SHOP"), TEXT("TUTORIAL"), TEXT("MAP")};
 	const TTFolk::Keeper* Seller = Screen == ETTScreen::Shop && GM->Folk ? GM->Folk->GetSellerWords() : nullptr;
 	float Y = Canvas->ClipY * (bTitle ? 0.07f : 0.1f);
 	const float TW = W - 70.f * UIScale;
@@ -1445,6 +1581,9 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		{
 			Text(FString(UTF8_TO_TCHAR(Seller->Title)) + TEXT(":  ") + GM->Folk->GetKeeperSays(), Pale, 21.f);
 		}
+		break;
+	case ETTScreen::Maps:
+		Text(GM->Story->HasStarted() ? TEXT("Where do you want to go? The game begins there with the title. What you have earned goes with you.") : TEXT("Where do you want to go? The vault stands at the north end of every city."), Pale, 21.f);
 		break;
 	case ETTScreen::Tutorial:
 		Text(TEXT("One thing at a time, while you play. A step ends when you have really done it."), Pale, 22.f);
@@ -1581,7 +1720,20 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	auto About = [&](const FString& Item)
 	{
 		TArray<FWords> Out;
-		if (bThings)
+		if (bMaps)
+		{
+			const FTTMenuItem* I = Menu.Items.FindByPredicate([&Item](const FTTMenuItem& T) { return T.IsTile() && T.Label == Item; });
+			if (I)
+			{
+				Out.Add({I->About, Pale, 22.f});
+				Out.Add({WeatherOf(TTMap::At(I->Choice).View) + (I->bWorn ? TEXT(". You are here.") : TEXT(".")), Dim, 19.f});
+			}
+		}
+		else if (Item == FTTMenu::MapLabel())
+		{
+			Out.Add({UTF8_TO_TCHAR(TTMap::Now().Note), Pale, 20.f});
+		}
+		else if (bThings)
 		{
 			const FTTMenuItem* I = Menu.Items.FindByPredicate([&Item](const FTTMenuItem& T) { return T.IsTile() && T.Label == Item; });
 			if (I && I->bOwned)
@@ -1687,6 +1839,10 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	{
 		Y = DrawTiles(Menu, X, Y, W - 30.f * UIScale, Canvas->ClipY - (90.f + 60.f * TextScale + 46.f * Lines) * UIScale);
 	}
+	else if (bMaps)
+	{
+		Y = DrawMaps(Menu, X, Y, W - 60.f * UIScale);
+	}
 	else if (bBag)
 	{
 		Y = DrawBag(Menu, X, Y, W - 48.f * UIScale, Canvas->ClipY - (100.f + 60.f * TextScale + 46.f * Lines) * UIScale);
@@ -1712,7 +1868,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			break;
 		}
 	}
-	const float Room = Canvas->ClipY - (Below > 0.f ? FMath::Max(bThings || bBag ? 110.f : 160.f, Below + 76.f) : Screen == ETTScreen::Share || Screen == ETTScreen::Shot ? 110.f : 68.f) * UIScale - Y;
+	const float Room = Canvas->ClipY - (Below > 0.f ? FMath::Max(bThings || bBag || bMaps ? 110.f : 160.f, Below + 76.f) : Screen == ETTScreen::Share || Screen == ETTScreen::Shot ? 110.f : 68.f) * UIScale - Y;
 	const float RowH = FMath::Clamp(Room / FMath::Max(1, Lines) - 4.f * UIScale, 21.f * UIScale, 50.f * UIScale * FMath::Min(TextScale, 1.2f));
 	for (int32 K = 0; K < Menu.Items.Num(); ++K)
 	{
@@ -1736,9 +1892,9 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		{
 			Label(I.Price, X + IW - 40.f * UIScale, TY, S, FLinearColor(0.5f, 1.f, 0.5f), true, 1.f);
 		}
-		if (I.bAdjustable)
+		if (!I.Value.IsEmpty())
 		{
-			Label((bSel ? TEXT("<  ") : TEXT("")) + I.Value + (bSel ? TEXT("  >") : TEXT("")), X + IW - 40.f * UIScale, TY, S, bSel ? Gold : Pale, false, 1.f);
+			Label((bSel && I.bAdjustable ? TEXT("<  ") : TEXT("")) + I.Value + (bSel && I.bAdjustable ? TEXT("  >") : TEXT("")), X + IW - 40.f * UIScale, TY, S, bSel ? Gold : Pale, false, 1.f);
 		}
 		Y += RowH + 4.f * UIScale;
 	}

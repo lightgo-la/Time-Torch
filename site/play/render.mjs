@@ -563,7 +563,7 @@ export class Renderer {
     /** A place outside: a from 0 to 1 once around the city, out metres away from its edge. */
     const around = (a, out) => { const t = a * 2 * Math.PI, c = Math.cos(t), s = Math.sin(t), q = 1 / Math.max(Math.abs(c) / X, Math.abs(s) / side); return [midX + c * (q + out), s * (q + out)]; };
     const big = (name, x, y, wide, high, tint, sink = 0.06) => vista.push({name, row: made(vast(x, y, -high * sink, rand(0, 6.28), wide, high), tint), x, y, z: high * 0.4, reach: 1700, r: Math.max(wide, high)});
-    const wood = (n, from, to, small, large) => { for (let k = 0; k < n; ++k) { const [x, y] = around(rand(0, 1), from + (to - from) * r.unit() ** 1.4); woods.push({x, y, z: -0.1, size: rand(small, large), turn: rand(0, 6), tone: rand(0.7, 1.15), kind: [[0, 1, 2], [3, 4, 3], [5, 6, 5], [7, 8, 7], [9, 10, 9]][C.mapNow().trees][r.range(3)]}); } };
+    const wood = (n, from, to, small, large) => { for (let k = 0; k < n; ++k) { const [x, y] = around(rand(0, 1), from + (to - from) * r.unit() ** 1.4); if (x > shore + 2.5 || kind === DESERT || kind === FOREST) woods.push({x, y, z: -0.1, size: rand(small, large), turn: rand(0, 6), tone: rand(0.7, 1.15), kind: [[0, 1, 2], [3, 4, 3], [5, 6, 5], [7, 8, 7], [9, 10, 9]][C.mapNow().trees][r.range(3)]}); } };
     const lit = C.mapNow().night ? 0.6 : 0.25, walls = C.mapNow().walls;
     const towers = (n, from, to, least, most, seaside) => { for (let k = 0; k < n; ++k) { const [x, y] = around(seaside ? rand(-0.36, 0.36) : rand(0, 1), rand(from, to)), w = walls[r.range(5)], f = rand(0.7, 1.05); put1(x, y, -0.1, Math.round(rand(least, most) / C.FLOOR) * C.FLOOR, rand(18, 40), rand(18, 40), r.range(4), k % 97, w.map(v => v * f), lit); } };
     const huts = n => { for (let k = 0; k < n; ++k) {
@@ -571,7 +571,7 @@ export class Renderer {
       if (!free(x, y, 14)) continue;
       put1(x, y, -0.2, h, sx, sy, r.range(2) * 2, k % 97, walls[r.range(5)], lit); put1(x, y, h - 0.2, 0.9, sx + 0.9, sy + 0.9, 4, 0, [0.26, 0.11, 0.08], 0);
     } };
-    const green = C.mapNow().ground[1].map((v, k) => v / 0.3 * [1.1, 1.25, 1][k]);
+    const green = C.mapNow().ground[1].map(v => v / 0.3);
     if (kind === SEA) { // small islands, and palms on the beach
       wood(150, 3, 34, 0.9, 1.4);
       for (let k = 0; k < 9; ++k) { const [x, y] = around(k / 9 + rand(-0.03, 0.03), rand(330, 640)); big('hill', x, y, rand(50, 120), rand(16, 48), green, 0.2); }

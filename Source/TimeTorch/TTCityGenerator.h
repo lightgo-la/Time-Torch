@@ -4,16 +4,28 @@
 #include "GameFramework/Actor.h"
 #include "TTCoreLogic.h"
 #include "TTHouseLogic.h"
+#include "TTMazeLogic.h"
 #include "TTStreetLogic.h"
 #include "TTCityGenerator.generated.h"
 
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 
+namespace TTCity
+{
+	constexpr double CityEdge = TTLogic::HalfExtent + TTLogic::RoadWidth * 0.5;
+	constexpr double WorldEdge = CityEdge + 4000.0;
+	constexpr double NorthEdge = TTMaze::NorthWorldEdge;
+	constexpr double ShoreX = -WorldEdge + 300.0;
+	/** So wide is the beach where the sea is on all sides. */
+	constexpr double Coast = 4600.0;
+}
+
 /**
  * Builds the whole city at runtime: an 8 x 8 grid of blocks (~490 m x 490 m) with roads, street
  * furniture, buildings and parks between a beach in the south and a skyline in the haze.
- * Layout constants and road-graph maths live in TTCoreLogic.h.
+ * Layout constants and road-graph maths live in TTCoreLogic.h, the plans of the maps in TTMapLogic.h;
+ * what only the ten other maps have is in TTCityMaps.cpp.
  */
 UCLASS()
 class TIMETORCH_API ATTCityGenerator : public AActor
@@ -35,6 +47,10 @@ public:
 
 	/** All houses that can be entered. */
 	const std::vector<TTHouse::House>& GetHouses() const { return Homes; }
+	/** The three trees that grow in the parks of the map in use. */
+	static const TCHAR* TreeName(int32 Which);
+	/** Where the light of the street lamps comes from. */
+	void GetLamps(TArray<FVector>& Out) const;
 	/**
 	 * The first two floors of every house are always there. Those above are built for so many houses at a time (ATTHouses decides for which):
 	 * two thousand furnished floors would be too much, and from outside nobody sees them.
@@ -48,13 +64,6 @@ public:
 	/** The light in the houses: less of it at night. */
 	void SetRoomLight(float Share);
 
-	static constexpr int32 HospitalBlockI = 1;
-	static constexpr int32 HospitalBlockJ = 1;
-	static constexpr int32 StationBlockI = 6;
-	static constexpr int32 StationBlockJ = 6;
-
-	/** Blocks that are parks instead of buildings. */
-	static bool IsParkBlock(int32 BI, int32 BJ);
 	/** In the grass of a park, not on the pavement around it. */
 	static bool IsOnGrass(const TTLogic::Vec2& Where);
 
@@ -111,6 +120,18 @@ private:
 		UInstancedStaticMeshComponent* FarTrees[3] = {};
 		UInstancedStaticMeshComponent* OuterRoad = nullptr;
 		UInstancedStaticMeshComponent* Field = nullptr;
+		// Of the other maps; empty or the same as above in the first city.
+		UInstancedStaticMeshComponent* Greens[3] = {}; // trees of parks, woods and lawns
+		UInstancedStaticMeshComponent* Paved = nullptr; // ways without cars
+		UInstancedStaticMeshComponent* Square = nullptr;
+		UInstancedStaticMeshComponent* Yard = nullptr;
+		UInstancedStaticMeshComponent* Pond = nullptr; // canals as well
+		UInstancedStaticMeshComponent* Ice = nullptr;
+		UInstancedStaticMeshComponent* Lava = nullptr;
+		UInstancedStaticMeshComponent* Bollard = nullptr;
+		UInstancedStaticMeshComponent* Hull = nullptr; // what containers are made of for everybody who runs into them
+		UInstancedStaticMeshComponent* Parts[5][2] = {}; // by shape, soft and hard
+		UInstancedStaticMeshComponent* Far[6] = {};
 	};
 
 	void CreateLayers();
@@ -118,8 +139,22 @@ private:
 	void BuildSkyline(FRandomStream& Rng);
 	/** Streets, houses, fields and woods outside the hedge: only to look at. */
 	void BuildSuburbs(FRandomStream& Rng);
-	void BuildStreetSide(const FVector& Corner, const FVector& Along, const FVector& Out, double Length, bool bPark, uint32 Stop, FRandomStream& Rng);
+	/** Beside: what runs along this side. Trees and bus stops need a street. */
+	void BuildStreetSide(const FVector& Corner, const FVector& Along, const FVector& Out, double Length, bool bPark, TTMap::Way Beside, uint32 Stop, FRandomStream& Rng);
 	void BuildPark(const FVector& Centre, double Inner, double Z, FRandomStream& Rng);
+	/** Layers and colours of another map. */
+	void DressMap();
+	/** Beach, sea or land around another map. */
+	void BuildCoast();
+	/** Mountains, islands, woods and towers around another map: only to look at. */
+	void BuildHorizon(FRandomStream& Rng);
+	/** A park with a pond ('L'), a wood ('W'), a square ('S') or a yard ('Y'); C is the middle of the block at the height of the pavement. */
+	void BuildGreen(char Letter, const FVector& C, double Inner, FRandomStream& Rng);
+	/** The ground of a block with a pond, which is as low as the street. */
+	void BuildPondBlock(const FVector& C, double Block);
+	/** Streets that are closed for cars: paving, lawn and canals with their bridges. */
+	void BuildWays(FRandomStream& Rng);
+	void AddPart(const TTMap::Part& P);
 	void ScatterGrass(const FVector2D& Min, const FVector2D& Max, float Z, int32 Count, FRandomStream& Rng);
 
 	/** Building whose windows are drawn by M_Facade from per-instance data. Base is the centre of its footprint. Shell: the walls and roofs of a house that is hollow, heights above the pavement; it looks as if it were one box. */
@@ -131,10 +166,11 @@ private:
 	void AddFloor(const FRoomLayers& To, int32 House, int32 Level);
 	/** bUnits: with machinery; not where a tower goes on. */
 	void AddRoof(const FVector& Top, double SizeX, double SizeY, int32 Style, FRandomStream& Rng, bool bUnits = true);
-	void AddTree(const FVector& Where, float Scale, FRandomStream& Rng);
+	/** bGreen: not in a street. */
+	void AddTree(const FVector& Where, float Scale, FRandomStream& Rng, bool bGreen = false);
 	void AddSign(const FVector& Where, float Yaw, const TCHAR* Text, float Size, const FColor& Color, float VisibleTo = 0.f);
 	/** A drawing on a flat board that looks to Yaw. Glow: how much light of its own it has. */
-	static void AddPanel(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, double Width, double Height, const TTStreet::Cell& Cell, float Glow);
+	void AddPanel(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, double Width, double Height, const TTStreet::Cell& Cell, float Glow) const;
 	/** Signs and posters at the shop windows of the two sides to the street, and on some low houses a billboard. */
 	void AddShops(const FVector& Base, const TTHouse::House& H);
 	static void Place(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, float Scale);
@@ -147,6 +183,10 @@ private:
 	std::vector<TTHouse::House> Homes;
 	/** Buildings so far: the number decides which of its windows are lit. */
 	int32 Facades = 0;
+	/** So much of the grass of the first city grows on this map. */
+	float Growth = 1.f;
+	/** Signs and shop windows shine more where it is night. */
+	float SignLight = 1.f;
 	bool bBuilt = false;
 
 	UPROPERTY()

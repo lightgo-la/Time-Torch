@@ -30,6 +30,7 @@ enum class ETTScreen : uint8
 	Shot,      // the photo that has just been taken
 	Shop,      // at the counter of a house (TTFolk.h)
 	Tutorial,  // the parts of the tutorial (TTLessonLogic.h)
+	Maps,      // the cities to choose from (TTMapLogic.h)
 };
 
 /** How the next photo looks. View, pose and stamp stay for the one after it. */
@@ -87,6 +88,9 @@ public:
 	static constexpr int32 BagRow = 100;
 	/** Clothes and items are two halves of one window. Not from the wardrobe and not before the game. */
 	bool HasTwoHalves() const;
+	static const TCHAR* MapLabel() { return TEXT("MAP"); }
+	/** The rows of the page with the maps, as Slot of its tiles, and so many maps in each. */
+	static constexpr int32 MapRow = 200, MapsPerRow = 6;
 	static const TCHAR* TutorialLabel() { return TEXT("TUTORIAL"); }
 	static const TCHAR* WardrobeLabel() { return TEXT("WARDROBE"); }
 	/** How to earn the choice shown in a line of the wardrobe; empty when it is free. */
@@ -94,6 +98,8 @@ public:
 	void Open(ETTScreen New);
 	void Close();
 	void Back();
+	/** Begins a part of the tutorial, in the mode it needs and in the first city. */
+	void Learn(TTLesson::Chapter Which);
 	bool IsOpen() const { return Screen != ETTScreen::None; }
 	ETTScreen GetScreen() const { return Screen; }
 
@@ -125,8 +131,8 @@ public:
 private:
 	void Build();
 	void ShowMode();
-	/** Begins a part of the tutorial, in the mode it needs. */
-	void Learn(TTLesson::Chapter Which);
+	/** The city is built anew, and the game begins with the title. */
+	void ChooseMap(int32 Map);
 	void Move(int32 Step);
 	/** To the next tile in the same row. */
 	void MoveAside(int32 Step);

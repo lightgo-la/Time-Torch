@@ -69,7 +69,7 @@ void FTTMenu::Open(ETTScreen New)
 	LeaveWardrobe();
 	Profile()->Worn = Profile()->Look;
 	Screen = New;
-	Selected = 0;
+	Selected = New == ETTScreen::Maps ? TTMap::Chosen() : 0;
 	if (Screen == ETTScreen::Things)
 	{
 		Story()->Note(&TTLesson::Deeds::Dressed);
@@ -194,6 +194,16 @@ void FTTMenu::Learn(TTLesson::Chapter Which)
 	{
 		P->bZombies = Mode == TTLesson::Mode::Zombies;
 		P->bRoyale = Mode == TTLesson::Mode::Royale;
+	}
+	if (TTMap::Chosen() != 0)
+	{
+		P->NextPart = static_cast<int32>(Which);
+		P->Save();
+		P->Travel(Owner, 0);
+		return;
+	}
+	if (Mode != Now)
+	{
 		ShowMode();
 	}
 	Close(); // in a game this changes the mode
@@ -203,6 +213,20 @@ void FTTMenu::Learn(TTLesson::Chapter Which)
 	{
 		GM->ShowMessage(FString(TEXT("TUTORIAL: ")) + UTF8_TO_TCHAR(TTLesson::TextFor(Which).Title), 3.f);
 	}
+}
+
+void FTTMenu::ChooseMap(int32 Map)
+{
+	UTTProfile* P = Profile();
+	P->Map = Map;
+	P->Save();
+	if (Map == TTMap::Chosen())
+	{
+		Back();
+		return;
+	}
+	Note = FString::Printf(TEXT("On the way to %s ..."), UTF8_TO_TCHAR(TTMap::At(Map).Name));
+	P->Travel(Owner, Map);
 }
 
 void FTTMenu::Close()
@@ -320,6 +344,11 @@ void FTTMenu::Build()
 		}
 	};
 	auto Go = [this](ETTScreen S) { return [this, S](int32) { Open(S); }; };
+	auto Maps = [&Button, &Go, this]()
+	{
+		Button(MapLabel(), Go(ETTScreen::Maps));
+		Items.Last().Value = UTF8_TO_TCHAR(TTMap::Now().Name);
+	};
 	auto Quit = [this, P](int32) { P->Save(); UKismetSystemLibrary::QuitGame(Owner, Owner, EQuitPreference::Quit, false); };
 
 	switch (Screen)
@@ -581,6 +610,7 @@ void FTTMenu::Build()
 		}
 		Mode();
 		Level();
+		Maps();
 		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
 		Button(TutorialLabel(), Go(ETTScreen::Tutorial));
 		Button(TEXT("HOW TO PLAY"), Go(ETTScreen::Controls));
@@ -632,6 +662,7 @@ void FTTMenu::Build()
 		{
 			Button(TutorialLabel(), Go(ETTScreen::Tutorial));
 		}
+		Maps();
 		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
 		if (Story()->CanChange())
 		{
@@ -659,6 +690,7 @@ void FTTMenu::Build()
 		}
 		Mode();
 		Level();
+		Maps();
 		Button(TEXT("SETTINGS"), Go(ETTScreen::Settings));
 		if (!P->bAskAge)
 		{
@@ -720,6 +752,20 @@ void FTTMenu::Build()
 					GM->AskAgain(true);
 				}
 			});
+		}
+		Button(TEXT("BACK"), [this](int32) { Back(); });
+		break;
+	case ETTScreen::Maps:
+		for (int32 K = 0; K < TTMap::Count; ++K)
+		{
+			FTTMenuItem& I = Items.AddDefaulted_GetRef();
+			I.Label = UTF8_TO_TCHAR(TTMap::At(K).Name);
+			I.About = UTF8_TO_TCHAR(TTMap::At(K).Note);
+			I.Slot = MapRow + K / MapsPerRow;
+			I.Choice = K;
+			I.bOwned = true;
+			I.bWorn = K == TTMap::Chosen();
+			I.Act = [this, K](int32) { ChooseMap(K); };
 		}
 		Button(TEXT("BACK"), [this](int32) { Back(); });
 		break;

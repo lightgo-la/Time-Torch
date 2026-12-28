@@ -32,6 +32,37 @@ struct TTNoise
 TTNoise N_;
 """
 
+# The look of the map in use (TTMapLogic.h). The game writes it into this collection (ATTEnvironment::SetMap); what stands here is the first city.
+LOOK = 'MPC_Map'
+LOOK_NUMBERS = {'Snow': 0, 'Wet': 0, 'Dark': 0}
+LOOK_COLOURS = {
+    'GroundA': (.050, .088, .028), 'GroundB': (.112, .138, .048), 'GroundC': (.20, .18, .085),   # grass, or what lies in its place
+    'SandA': (.46, .37, .25), 'SandB': (.58, .49, .34),
+    'Leaf': (.085, .135, .042), 'Leaf2': (.085, .135, .042), 'Bush': (.085, .135, .042),          # trees, some of the trees, hedges and tufts
+    'Coast': (0, 0, 0, 0)}                                                                        # sea on all sides: south, north, west and east edge of the land
+
+# Snow that lies on something: not everywhere the same.
+SNOWY = """
+float3 white = float3(.78, .81, .86); float drift = smoothstep(.30, .55, N_.fbm(P.xy * .0022) * .7 + N_.vn(P.xy * .021) * .4);
+"""
+
+
+def look():
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    c = tools.create_asset(LOOK, ROOT, unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
+    numbers, colours = [], []
+    for name, value in LOOK_NUMBERS.items():
+        v = unreal.CollectionScalarParameter()
+        v.set_editor_property('parameter_name', name); v.set_editor_property('default_value', value)
+        numbers.append(v)
+    for name, value in LOOK_COLOURS.items():
+        v = unreal.CollectionVectorParameter()
+        v.set_editor_property('parameter_name', name); v.set_editor_property('default_value', unreal.LinearColor(*value, *([1] if len(value) == 3 else [])))
+        colours.append(v)
+    c.set_editor_property('scalar_parameters', numbers)
+    c.set_editor_property('vector_parameters', colours)
+    unreal.EditorAssetLibrary.save_loaded_asset(c)
+
 
 class Builder:
     def __init__(self, name, blend='BLEND_OPAQUE', shading='MSM_DEFAULT_LIT', two_sided=False, skeletal=False, world_normal=False):
@@ -57,6 +88,15 @@ class Builder:
 
     def num(self, name, value):
         return self.node('ScalarParameter', parameter_name=name, default_value=value)
+
+    def look(self, name):
+        """A value of the map in use."""
+        e = self.node('CollectionParameter', collection=unreal.load_asset(f'{ROOT}/{LOOK}'), parameter_name=name)
+        if len(LOOK_COLOURS.get(name, ())) != 3:
+            return e
+        rgb = self.node('ComponentMask', r=True, g=True, b=True, a=False)
+        self.link(e, rgb, '')
+        return rgb
 
     def link(self, a, b, pin, out=''):
         if not MEL.connect_material_expressions(a, out, b, pin):
@@ -107,8 +147,9 @@ def solid():
 float n = N_.fbm(P.xy * .013 + P.z * .017) - .5;
 Rough = saturate(R + n * .25 * Var);
 Glow = C * E;
-return C * (1 + n * .35 * Var);""",
-                 {'P': b.position(), 'C': b.vec('Color', (.5, .5, .5)), 'R': b.num('Roughness', .55), 'E': b.num('Emissive', 0), 'Var': b.num('Variation', 0)},
+return lerp(C * (1 + n * .35 * Var), float3(.76, .79, .84), Lie * Snow * step(.6, Nv.z) * smoothstep(.38, .55, n + .5));""",
+                 {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'C': b.vec('Color', (.5, .5, .5)), 'R': b.num('Roughness', .55), 'E': b.num('Emissive', 0), 'Var': b.num('Variation', 0),
+                  'Lie': b.num('SnowLies', 0), 'Snow': b.look('Snow')},
                  [('Rough', 1), ('Glow', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'EMISSIVE_COLOR', 'Glow')
     b.out(b.num('Metallic', 0), 'METALLIC')
@@ -169,13 +210,18 @@ float2 r = abs(frac((p + 3000 + 24000) / 6000) * 6000 - 3000);
 float lane = r.x < r.y ? r.x : r.y;                        // distance to the nearest road centre line
 float tyre = exp(-pow((abs(lane - 350) - 85) / 55, 2.0)) * step(lane, 700);
 float crack = smoothstep(.035, .0, N_.edge(p * .0042 + mid * .6)) * smoothstep(.52, .62, big) * nearF;
-float puddle = smoothstep(.66, .71, N_.fbm(p * .0024 + 31) + mid * .08) * (1 - tyre * .5);
+float puddle = smoothstep(.66 - .20 * Wet, .71 - .16 * Wet, N_.fbm(p * .0024 + 31) + mid * .08) * (1 - tyre * .5) * saturate(1 + Wet * 4);   // below 0: dry, as in the desert
 float3 col = lerp(float3(.095, .097, .103), float3(.15, .15, .152), big * .7 + mid * .3);
-col *= 1 - tyre * .22; col *= 1 + (grain - .5) * .5 * nearF; col *= 1 - crack * .75; col *= 1 - puddle * .45;
-Rough = lerp(lerp(.86, .70, tyre) + (grain - .5) * .12, .07, puddle);
+col *= 1 - tyre * .22; col *= 1 + (grain - .5) * .5 * nearF; col *= 1 - crack * .75; col *= 1 - puddle * .45; col *= 1 - Wet * .45;
+Rough = lerp(lerp(.86, .70, tyre) + (grain - .5) * .12 - Wet * .42, .07, puddle);
 float e = .7; float hx = N_.vn((p + float2(e, 0)) * .9) - N_.vn((p - float2(e, 0)) * .9), hy = N_.vn((p + float2(0, e)) * .9) - N_.vn((p - float2(0, e)) * .9);
-Nrm = normalize(float3(-hx, -hy, 2.2 / max(nearF * (1 - puddle), .02)));
-return col;""", {'P': b.position()}, [('Rough', 1), ('Nrm', 3)])
+Nrm = normalize(float3(-hx, -hy, 2.2 / max(nearF * (1 - puddle) * (1 - Wet * .7), .02)));
+if (Snow > 0)
+{
+    // Ploughed: least where the tyres run, most at the kerb.""" + SNOWY + """
+    float s = saturate(Snow * drift * (1 - .8 * tyre) * smoothstep(150, 640, lane + mid * 220) * 1.25); col = lerp(col, white * (.92 + .12 * grain), s); Rough = lerp(Rough, .92, s);
+}
+return col;""", {'P': b.position(), 'Snow': b.look('Snow'), 'Wet': b.look('Wet')}, [('Rough', 1), ('Nrm', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'NORMAL', 'Nrm')
     return b.done()
 
@@ -184,7 +230,9 @@ def marking():
     b = Builder('M_Marking')
     c = b.custom("""
 float w = smoothstep(.56, .72, N_.fbm(P.xy * .05) * .6 + N_.vn(P.xy * 1.1) * .28 + N_.vn(P.xy * .35) * .2);
-return lerp(C, float3(.12, .12, .125), w * .7);""", {'P': b.position(), 'C': b.vec('Color', (.8, .8, .8))})
+float3 col = lerp(C, float3(.12, .12, .125), w * .7);
+if (Snow > 0) {""" + SNOWY + """col = lerp(col, white, saturate(Snow * (.35 + .65 * drift))); }
+return col * (1 - Wet * .35);""", {'P': b.position(), 'C': b.vec('Color', (.8, .8, .8)), 'Snow': b.look('Snow'), 'Wet': b.look('Wet')})
     b.out(c, 'BASE_COLOR'); b.out(b.num('Roughness', .55), 'ROUGHNESS')
     return b.done()
 
@@ -193,7 +241,8 @@ def paving():
     """Sidewalk slabs; also used for plazas and kerbs (Tile = slab size in cm)."""
     b = Builder('M_Paving', world_normal=True)
     c = b.custom("""
-float2 p = abs(Nv.z) > .5 ? P.xy : float2(P.x + P.y, P.z);
+float2 p = abs(Nv.z) > .5 ? P.xy : float2(P.x + P.y, P.z); float3 C = C1;
+if (Rings > 0) { float2 l = frac((P.xy + 24000) / 6000) * 6000 - 3000; C = lerp(C1, C2, step(.8, frac(length(l) / 340))) * lerp(1, .62, step(1850, max(abs(l.x), abs(l.y)))); }
 float aa = max(fwidth(p.x), fwidth(p.y)) + .001; float nearF = saturate(1 - aa / 6);
 float2 q = p / Tile; q.x += .5 * fmod(abs(floor(q.y)), 2); float2 id = floor(q), f = (q - id) * Tile;
 float2 dd = min(f, Tile - f); float d = min(dd.x, dd.y);
@@ -204,7 +253,10 @@ col *= 1 - joint * .55 * nearF;
 Rough = .78 - dirt * .15 + grain * .08;
 float2 g = (dd.x < dd.y ? float2(f.x < Tile * .5 ? -1 : 1, 0) : float2(0, f.y < Tile * .5 ? -1 : 1)) * smoothstep(2.5, .5, d) * .35 * nearF;
 Nrm = Nv.z > .5 ? normalize(float3(g, 1)) : Nv;
-return col;""", {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'C': b.vec('Color', (.40, .39, .37)), 'Tile': b.num('Tile', 60)},
+if (Nv.z > .5 && Snow > 0) {""" + SNOWY + """float s = Snow * drift * Lies; col = lerp(col, white * (.94 + .12 * (grain + .5)), s); Rough = lerp(Rough, .92, s); }
+if (Nv.z > .5 && Wet > 0) { float film = smoothstep(.40, .62, N_.fbm(p * .0031 + 7)); col *= 1 - Wet * .35; Rough = lerp(Rough, lerp(.34, .09, film), Wet * .8); }
+return col;""", {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'C1': b.vec('Color', (.40, .39, .37)), 'C2': b.vec('Color2', (.40, .39, .37)), 'Rings': b.num('Rings', 0), 'Tile': b.num('Tile', 60),
+                 'Lies': b.num('SnowLies', .85), 'Snow': b.look('Snow'), 'Wet': b.look('Wet')},
                  [('Rough', 1), ('Nrm', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'NORMAL', 'Nrm')
     return b.done()
@@ -215,12 +267,12 @@ def grass():
     c = b.custom("""
 float2 p = P.xy; float aa = max(fwidth(p.x), fwidth(p.y)) + .001; float nearF = saturate(1 - aa / 3);
 float big = N_.fbm(p * .0008), mid = N_.fbm(p * .006 + 3), fine = N_.vn(float2(p.x * .45, p.y * .18)) * .5 + N_.vn(float2(p.x * .2, p.y * .5) + 8) * .5;
-float3 col = lerp(float3(.050, .088, .028), float3(.112, .138, .048), big * .6 + mid * .4);
-col = lerp(col, float3(.20, .18, .085), smoothstep(.58, .78, mid) * .45);
-col *= 1 + (fine - .5) * .9 * nearF;
+float3 col = lerp(GA, GB, big * .6 + mid * .4);
+col = lerp(col, GC, smoothstep(.58, .78, mid) * .45);
+col *= 1 + (fine - .5) * lerp(.9, .16, Snow) * nearF;
 float e = 1.2; float hx = N_.vn((p + float2(e, 0)) * .3) - N_.vn((p - float2(e, 0)) * .3), hy = N_.vn((p + float2(0, e)) * .3) - N_.vn((p - float2(0, e)) * .3);
-Nrm = normalize(float3(-hx, -hy, .8 / max(nearF, .05)));
-return col;""", {'P': b.position()}, [('Nrm', 3)])
+Nrm = normalize(float3(-hx, -hy, lerp(.8, 2.6, Snow) / max(nearF, .05)));
+return col * (1 - Wet * .2);""", {'P': b.position(), 'GA': b.look('GroundA'), 'GB': b.look('GroundB'), 'GC': b.look('GroundC'), 'Snow': b.look('Snow'), 'Wet': b.look('Wet')}, [('Nrm', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(b.num('Roughness', .92), 'ROUGHNESS'); b.out(b.num('Specular', .2), 'SPECULAR'); b.out(c, 'NORMAL', 'Nrm')
     return b.done()
 
@@ -229,7 +281,7 @@ def sand():
     b = Builder('M_Sand')
     c = b.custom("""
 float n = N_.fbm(P.xy * .004), f = N_.vn(P.xy * .25);
-return lerp(float3(.46, .37, .25), float3(.58, .49, .34), n) * (.92 + f * .14);""", {'P': b.position()})
+return lerp(SA, SB, n) * (.92 + f * .14);""", {'P': b.position(), 'SA': b.look('SandA'), 'SB': b.look('SandB')})
     b.out(c, 'BASE_COLOR'); b.out(b.num('Roughness', .95), 'ROUGHNESS')
     return b.done()
 
@@ -247,8 +299,109 @@ for (int i = 0; i < 7; i++)
 }
 Nrm = normalize(float3(-g * .42, 1));
 float shore = smoothstep(-31500, -28600, p.x);
-return lerp(float3(.006, .035, .05), float3(.03, .12, .12), shore);""", {'P': b.position(), 'T': b.node('Time')}, [('Nrm', 3)])
+if (Coast.y > Coast.x) shore = 1 - smoothstep(0, 3400, max(max(Coast.x - p.x, p.x - Coast.y), max(Coast.z - p.y, p.y - Coast.w)));   // an island
+return lerp(float3(.006, .035, .05), float3(.03, .12, .12), shore);""", {'P': b.position(), 'T': b.node('Time'), 'Coast': b.custom('return C;', {'C': b.look('Coast')}, result=4)}, [('Nrm', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(b.num('Roughness', .09), 'ROUGHNESS'); b.out(b.num('Specular', .6), 'SPECULAR'); b.out(c, 'NORMAL', 'Nrm')
+    return b.done()
+
+
+def pond():
+    """Calm water in ponds and canals; ice where it snows."""
+    b = Builder('M_Pond', world_normal=True)
+    c = b.custom("""
+float2 p = P.xy;
+if (Snow > .5)
+{
+    float crack = smoothstep(.05, .0, N_.edge(p * .0040 + N_.fbm(p * .004) * .8)), white = smoothstep(.45, .75, N_.fbm(p * .0045 + 4));
+    Nrm = float3(0, 0, 1); Rough = lerp(.10, .6, white);
+    return lerp(float3(.20, .31, .39), float3(.70, .75, .81), max(crack * .6, white * .85));
+}
+float2 g = 0; float amp = .10, k = .011, a = .7; float aa = max(fwidth(p.x), fwidth(p.y));
+for (int i = 0; i < 5; i++) { float2 d = float2(cos(a), sin(a)); g += d * cos(dot(p, d) * k + T * sqrt(k * 300) * .5 + i * 2.1) * amp * saturate(1 - aa * k * .5); k *= 1.9; a += 2.1; amp *= .8; }
+Nrm = normalize(float3(-g * .30, 1)); Rough = .05;
+return lerp(float3(.010, .038, .038), float3(.026, .075, .060), N_.fbm(p * .0019 + T * .01));""", {'P': b.position(), 'T': b.node('Time'), 'Snow': b.look('Snow')}, [('Nrm', 3), ('Rough', 1)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(b.num('Specular', .6), 'SPECULAR'); b.out(c, 'NORMAL', 'Nrm')
+    return b.done()
+
+
+def lava():
+    """Black stones with fire in their cracks: the land around the volcano."""
+    b = Builder('M_Lava')
+    c = b.custom("""
+float2 p = P.xy; float n = N_.fbm(p * .0011), e = N_.edge(p * .00042 + n * 1.3), where = smoothstep(.40, .62, N_.fbm(p * .00019 + 3));
+float hot = smoothstep(.055, .0, e) * where, core = smoothstep(.022, .0, e) * where;
+Glow = (float3(1.0, .16, .015) * hot * 2.2 + float3(1.0, .55, .12) * core * 3.0) * (.75 + .25 * sin(T * .7 + n * 20));
+return float3(.045, .040, .038) * (.6 + .9 * n);""", {'P': b.position(), 'T': b.node('Time')}, [('Glow', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'EMISSIVE_COLOR', 'Glow'); b.out(b.num('Roughness', .9), 'ROUGHNESS')
+    return b.done()
+
+
+def part():
+    """Landmarks, containers and gates of the maps (TTMap::Parts). Custom data: colour and light of its own. Vertex colour: light and shade of the mesh."""
+    b = Builder('M_Part')
+    c = b.custom("""
+float n = N_.fbm(P.xy * .012 + P.z * .009), rust = smoothstep(.60, .78, N_.fbm(float2(P.x + P.y, P.z * .35) * .011 + 3));
+float3 col = C.rgb * V.rgb * (.82 + .36 * n); float own = saturate(G);
+col = lerp(col, col * float3(.55, .42, .36), rust * .5 * (1 - own));
+col = lerp(col, float3(.78, .81, .86), Snow * .9 * smoothstep(.45, .75, Nv.z) * smoothstep(.3, .5, n) * (1 - own));
+col *= 1 - Wet * .25 * (1 - own); Rough = lerp(.72, .22, Wet * (1 - own)); Glow = C.rgb * G * (1 + Dark * .6);
+return col;""", {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('VertexColor'), 'C': b.node('PerInstanceCustomData3Vector', data_index=0, const_default_value=unreal.LinearColor(.5, .5, .5, 1)),
+                 'G': b.node('PerInstanceCustomData', data_index=3, const_default_value=0), 'Snow': b.look('Snow'), 'Wet': b.look('Wet'), 'Dark': b.look('Dark')}, [('Glow', 3), ('Rough', 1)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'EMISSIVE_COLOR', 'Glow'); b.out(c, 'ROUGHNESS', 'Rough')
+    return b.done()
+
+
+def far():
+    """Mountains, hills and rocks on the horizon. Custom data: a tint. Vertex alpha 0: it burns."""
+    b = Builder('M_Far')
+    v = b.node('VertexColor')
+    c = b.custom("""
+float n = N_.fbm(P.xy * .00031 + P.z * .0004), m = N_.fbm(P.xy * .0021 + P.z * .0017); float hot = step(A, .25);
+Glow = V * hot * 2.5;
+return V * T.rgb * (.70 + .40 * n + .30 * m) * (1 - hot);""", {'P': b.position(), 'V': v, 'A': (v, 'A'), 'T': b.node('PerInstanceCustomData3Vector', data_index=0, const_default_value=unreal.LinearColor(1, 1, 1, 1))}, [('Glow', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'EMISSIVE_COLOR', 'Glow'); b.out(b.num('Roughness', .95), 'ROUGHNESS'); b.out(b.num('Specular', .15), 'SPECULAR')
+    return b.done()
+
+
+def weather():
+    """Snow, rain, petals, leaves, dust and ash (Kind 1 to 6 as in TTMap::Air). The quads of SM_Weather fill a box around the camera: nothing falls inside the houses Room0 to Room4 (middle and half size; from and to which height)."""
+    b = Builder('M_Weather', blend='BLEND_TRANSLUCENT', shading='MSM_UNLIT', two_sided=True)
+    v = b.node('VertexColor')
+    inputs = {'P': b.position(), 'L': b.node('LocalPosition'), 'UV': b.node('TextureCoordinate'), 'V': v, 'T': b.node('Time'), 'Eye': b.custom('return E;', {'E': b.node('CameraPositionWS')}),
+              'Kind': b.num('Kind', 0), 'Thick': b.num('Thick', 1)}
+    for k in range(5):
+        inputs[f'R{k}'] = b.custom('return A;', {'A': (b.vec(f'Room{k}', (0, 0, -1)), 'RGBA')}, result=4)
+        inputs[f'S{k}'] = b.vec(f'Span{k}', (0, 0, 0))
+    move = b.custom("""
+float2 corner = UV * 2 - 1; float3 seed = (L - float3(corner.x, corner.y, 0)) / 1000; float d = V.r, a = frac(seed.x * 7.13 + .5), i = seed.y * 97 + seed.z * 31; int kind = (int)(Kind + .5); bool grain = kind == 5 && frac(d * 31.7) > .05;   // dust: some clouds, and sand that flies low
+float reach = grain ? 1900 : kind == 5 ? 3400 : kind == 2 ? 1400 : 1900;
+float3 way = kind == 1 ? float3(50, 35, -115) : kind == 2 ? float3(90, 50, -1100) : kind == 3 ? float3(80, 50, -75) : kind == 4 ? float3(130, 70, -100) : kind == 5 ? float3(360, 160, 0) : float3(50, -30, -62);
+if (grain) way *= 1.8;
+float3 p = seed * reach + way * T * (.75 + .5 * d);
+if (kind != 2) p += float3(sin(T * (.7 + d) + i), cos(T * (.6 + a) + i * 1.3), .25 * sin(T * (1.1 + d) + i)) * (kind == 5 && !grain ? 150 : 45);
+p = frac((p - Eye) / (2 * reach)) * 2 * reach - reach;                       // from the eye
+p.z = p.z * (kind == 5 ? .12 : .62) + (kind == 5 ? 0 : 400);
+float away = length(p), fade = smoothstep(60, 180, away) * (1 - smoothstep(reach * .72, reach * .98, away)); if (kind == 5 && !grain) fade = smoothstep(200, 900, away) * (1 - smoothstep(reach * .7, reach, away));
+float size = kind == 1 ? 1.5 + 1.9 * d : kind == 2 ? .6 : kind == 3 ? 3.0 + 1.6 * d : kind == 4 ? 4.6 + 3 * d : grain ? .8 + .9 * a : kind == 5 ? 260 + 300 * d : d > .93 ? 1.3 : 1.7 + 2 * a;
+float3 to = p / max(away, 1), x = normalize(cross(float3(0, 0, 1), to)), y = cross(to, x);
+if (kind == 2) y = normalize(way) * -(34 / size);
+else if (kind == 3 || kind == 4) { float turn = i + T * (1 + 2.5 * d), cs = cos(turn), sn = sin(turn); float3 u = x * cs + y * sn, w = (y * cs - x * sn) * (.35 + .65 * abs(sin(turn * .7 + i))); x = u; y = w; }
+float3 at = p + Eye; float4 rooms[5] = {R0, R1, R2, R3, R4}; float3 spans[5] = {S0, S1, S2, S3, S4};
+for (int k = 0; k < 5; ++k) { float2 q = abs(at.xy - rooms[k].xy) - rooms[k].zw; if (rooms[k].w > 0 && at.z > spans[k].x && at.z < spans[k].y && max(q.x, q.y) < 35) fade = 0; }
+if (frac(d * 13.7 + a * 5.3) > Thick * (kind == 3 || kind == 4 || kind == 6 ? .4 : 1)) fade = 0;   // petals, leaves and ash are few and large
+Fade = fade; Id = float2(a, d);
+return at + (x * corner.x + y * corner.y) * size * step(.01, fade) - P;""", inputs, [('Fade', 1), ('Id', 2)])
+    b.out(move, 'WORLD_POSITION_OFFSET', 'return')
+    kept = b.node('VertexInterpolator')
+    b.link(b.custom('return float3(F, I);', {'F': (move, 'Fade'), 'I': (move, 'Id')}), kept, 'VS')
+    c = b.custom("""
+int kind = (int)(Kind + .5); float2 q = UV * 2 - 1; float r = length(q), a = K.y, d = K.z; bool grain = kind == 5 && frac(d * 31.7) > .05;
+float shape = kind == 2 ? 1 - abs(q.x) : kind == 5 && !grain ? pow(saturate(1 - r), 1.5) : smoothstep(1, kind == 1 ? .2 : .75, r);
+float4 c = kind == 1 ? float4(.92, .95, 1, .9) : kind == 2 ? float4(.62, .70, .82, .30) : kind == 3 ? float4(lerp(float3(.95, .36, .52), float3(1, .66, .77), a), 1)
+    : kind == 4 ? float4(lerp(float3(.55, .13, .02), float3(.72, .42, .06), a), 1) : kind == 5 ? float4(.72, .52, .32, grain ? .55 : .075) : float4(.30, .285, .28, .85);
+bool ember = kind == 6 && d > .93; Opac = saturate(shape * c.a * K.x);
+return ember ? float3(7, 1.7, .25) : c.rgb * Light;""", {'UV': b.node('TextureCoordinate'), 'K': kept, 'Kind': b.num('Kind', 0), 'Light': b.vec('Light', (.8, .8, .8))}, [('Opac', 1)])
+    b.out(c, 'EMISSIVE_COLOR', 'return'); b.out(c, 'OPACITY', 'Opac')
     return b.done()
 
 
@@ -354,8 +507,8 @@ float2 sz = D1.xy; float H = D1.z; float seed = D2.x; int style = (int)(D2.y + .
 float3 L = P - float3(D0.xy, D0.z);
 if (Nv.z > .5)
 {
-    float n = N_.fbm(P.xy * .01); Rough = .9; Glow = 0; Spec = .3; Nrm = Nv;
-    return float3(.17, .165, .16) * (.75 + n * .5) * (1 - .4 * step(.97, N_.vn(P.xy * .5)));
+    float n = N_.fbm(P.xy * .01); Rough = lerp(.9, .25, Wet * .8); Glow = 0; Spec = .3; Nrm = Nv;
+    return lerp(float3(.17, .165, .16) * (.75 + n * .5) * (1 - .4 * step(.97, N_.vn(P.xy * .5))), float3(.76, .79, .84), saturate(Snow * 1.25) * smoothstep(.28, .5, n));
 }
 bool xf = abs(Nv.x) > .5; float s = xf ? sign(Nv.x) : sign(Nv.y);
 float3 Ud = xf ? float3(0, -s, 0) : float3(s, 0, 0);
@@ -448,7 +601,7 @@ def facade():
     b = Builder('M_Facade', world_normal=True)
     zero = unreal.LinearColor(0, 0, 0, 1)
     d = [b.node('PerInstanceCustomData3Vector', data_index=i * 3, const_default_value=zero) for i in range(4)]
-    c = b.custom(FACADE, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'C': d[3]},
+    c = b.custom(FACADE, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'C': d[3], 'Snow': b.look('Snow'), 'Wet': b.look('Wet')},
                  [('Rough', 1), ('Spec', 1), ('Glow', 3), ('Nrm', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'SPECULAR', 'Spec'); b.out(c, 'EMISSIVE_COLOR', 'Glow'); b.out(c, 'NORMAL', 'Nrm')
     b.out(b.custom(INNER, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'D0': d[0], 'D1': d[1]}), 'WORLD_POSITION_OFFSET')
@@ -540,19 +693,28 @@ def room(name, blend='BLEND_OPAQUE'):
 
 
 def leaf():
-    b = Builder('M_Leaf', shading='MSM_TWO_SIDED_FOLIAGE', two_sided=True)
+    """Trees of the map, and M_Bush for hedges and tufts, which do not blossom."""
+    for name in ('M_Leaf', 'M_Bush'):
+        foliage(name)
+
+
+def foliage(name):
+    b = Builder(name, shading='MSM_TWO_SIDED_FOLIAGE', two_sided=True)
     v = b.node('VertexColor')
+    tree = name == 'M_Leaf'
     c = b.custom("""
 float tone = N_.fbm(P.xy * .0012 + 5);
-float3 col = C * lerp(float3(.8, .9, .8), float3(1.3, 1.08, .8), tone) * (.5 + V.g * .8);
-Sub = col * float3(1.05, 1.1, .5) * .8; return col;""", {'P': b.position(), 'C': b.vec('Color', (.085, .135, .042)), 'V': v}, [('Sub', 3)])
+float3 col = """ + ('lerp(C, C2, step(.5, frac(Which * 7.31)))' if tree else 'C') + """ * lerp(float3(.8, .9, .8), float3(1.3, 1.08, .8), tone) * (.5 + V.g * .8);
+Sub = col * """ + ('lerp(float3(1.05, 1.1, .5), float3(1, .9, .8), saturate((C.r - C.g) * 4))' if tree else 'float3(1.05, 1.1, .5)') + """ * .8;
+float s = Snow * .85 * smoothstep(.25, .75, Nv.z + (N_.fbm(P.xy * .02 + P.z * .03) - .5) * .7); Sub = lerp(Sub, float3(.30, .33, .37), s); return lerp(col, float3(.78, .81, .86), s);""",
+                 {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'C': b.look('Leaf' if tree else 'Bush'), 'V': v, 'Snow': b.look('Snow'), **({'C2': b.look('Leaf2'), 'Which': b.node('PerInstanceRandom')} if tree else {})}, [('Sub', 3)])
     w = b.custom("""
 float t = T * 1.3 + dot(P.xy, float2(.004, .003));
 return float3(sin(t) + .5 * sin(t * 2.7 + P.z * .02), cos(t * .9) * .7, sin(t * 1.9 + P.x * .03) * .35) * Amt * saturate(P.z * .002);""",
                  {'P': b.position(), 'T': b.node('Time'), 'Amt': b.num('Wind', 3)})
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'SUBSURFACE_COLOR', 'Sub'); b.out(b.num('Roughness', .7), 'ROUGHNESS')
     b.out(b.num('Specular', .25), 'SPECULAR'); b.out(w, 'WORLD_POSITION_OFFSET')
-    return b.done()
+    b.done()
 
 
 def person(folder):
@@ -810,7 +972,7 @@ return col;""", inputs, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
 
 
 def build_all(textures):
-    for f in (solid, prop, paint, glass, road, marking, paving, grass, sand, water, field, concrete, walls, drawn, facade, interior, leaf, face, signal):
+    for f in (look, solid, prop, paint, glass, road, marking, paving, grass, sand, water, pond, lava, part, far, weather, field, concrete, walls, drawn, facade, interior, leaf, face, signal):
         f()
         unreal.log(f'TTART material {f.__name__}')
     particles()

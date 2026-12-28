@@ -2,6 +2,7 @@
 
 #include "Internationalization/Culture.h"
 #include "Internationalization/Internationalization.h"
+#include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -14,10 +15,55 @@ namespace
 		static const bool bShared = FParse::Param(FCommandLine::Get(), TEXT("AskAge"));
 		return bShared ? TEXT("TimeTorchShared") : TEXT("TimeTorch");
 	}
+
+	/** On the way to another map: the profile that goes along, and where to. */
+	UTTProfile* Traveller = nullptr;
+	int32 TravelsTo = INDEX_NONE;
+}
+
+void UTTProfile::Travel(const UObject* WorldContext, int32 InMap)
+{
+	const UWorld* World = WorldContext ? WorldContext->GetWorld() : nullptr;
+	if (!World || Traveller)
+	{
+		return;
+	}
+	Traveller = this;
+	AddToRoot(); // nothing else holds it between the two worlds
+	TravelsTo = InMap;
+	UGameplayStatics::OpenLevel(World, FName(*UWorld::RemovePIEPrefix(World->GetOutermost()->GetName())));
+}
+
+int32 UTTProfile::MapToBuild()
+{
+	int32 Chosen = 0;
+	if (TravelsTo != INDEX_NONE)
+	{
+		return TravelsTo;
+	}
+	if (FParse::Value(FCommandLine::Get(), TEXT("CityMap="), Chosen))
+	{
+		return Chosen;
+	}
+	if (!FParse::Param(FCommandLine::Get(), TEXT("SkipIntro")) && !FParse::Param(FCommandLine::Get(), TEXT("NewProfile")) && !FParse::Param(FCommandLine::Get(), TEXT("AskAge")) && UGameplayStatics::DoesSaveGameExist(SlotName(), 0))
+	{
+		if (const UTTProfile* P = Cast<UTTProfile>(UGameplayStatics::LoadGameFromSlot(SlotName(), 0)))
+		{
+			Chosen = P->Map;
+		}
+	}
+	return Chosen; // TTMap::Use takes the first map for one that does not exist
 }
 
 UTTProfile* UTTProfile::LoadOrCreate()
 {
+	if (UTTProfile* P = Traveller)
+	{
+		P->RemoveFromRoot();
+		Traveller = nullptr;
+		TravelsTo = INDEX_NONE;
+		return P;
+	}
 	const bool bSkip = FParse::Param(FCommandLine::Get(), TEXT("SkipIntro"));
 	const bool bTemp = bSkip || FParse::Param(FCommandLine::Get(), TEXT("NewProfile"));
 	UTTProfile* P = nullptr;
@@ -87,6 +133,7 @@ UTTProfile* UTTProfile::LoadOrCreate()
 	P->LevelRanks.SetNumZeroed(TTStory::LevelCount);
 	P->bZombies &= !P->bRoyale;
 	P->RoyaleCrowd = TTRoyale::CrowdFor(P->RoyaleCrowd);
+	P->Map = P->Map > 0 && P->Map < TTMap::Count ? P->Map : 0;
 	if (P->RoyaleBest.IsEmpty()) P->RoyaleBest.Append(P->RoyalePlaces);
 	P->RoyalePlaces.Empty();
 	P->RoyaleBest.SetNumZeroed(TTRoyale::CrowdCount * TTStory::LevelCount);
@@ -120,6 +167,7 @@ void UTTProfile::ForgetPlayer()
 	// The next one starts from the beginning, in the normal game.
 	bExplorer = bZombies = bRoyale = bTutorialDone = false;
 	RoyaleCrowd = TTRoyale::SmallCrowd;
+	Map = 0;
 	Level = TTStory::NormalLevel;
 	VaultsCleared = TotalScore = BestScore = FoundItems = Lessons = Upgrades = Bag = 0;
 	Money = TTFolk::StartMoney;

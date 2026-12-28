@@ -96,7 +96,7 @@ class Model:
                 G.GeometryScript_MeshBooleans.apply_mesh_boolean(p, xf(), t, xf(), G.GeometryScriptBooleanOperation.SUBTRACT, G.GeometryScriptMeshBooleanOptions())
         return self.add(build, color, finish, slot, smooth)
 
-    def save(self, name, materials=('M_Prop',), collision=False, nanite=False):
+    def save(self, name, materials=('M_Prop',), collision=False, nanite=False, hull=False):
         o = G.GeometryScriptCreateNewStaticMeshAssetOptions()
         o.set_editor_property('enable_recompute_normals', False)
         o.set_editor_property('enable_recompute_tangents', True)
@@ -107,7 +107,7 @@ class Model:
             raise RuntimeError(f'could not create {name}')
         if collision:
             c = G.GeometryScriptCollisionFromMeshOptions()
-            c.set_editor_property('method', G.GeometryScriptCollisionGenerationMethod.ALIGNED_BOXES)
+            c.set_editor_property('method', getattr(G.GeometryScriptCollisionGenerationMethod, 'CONVEX_HULLS' if hull else 'ALIGNED_BOXES'))
             G.GeometryScript_Collision.set_static_mesh_collision_from_mesh(self.mesh, asset, c)
         slots = []
         for i, m in enumerate(materials):
@@ -233,12 +233,12 @@ def grass_tuft():
         tris.append((k, k + 1, k + 2))
     m = Model()
     add_buffers(m.mesh, verts, tris, normals, colors)
-    m.save('SM_Grass', ('M_Leaf',))
+    m.save('SM_Grass', ('M_Bush',))
 
 
 def hedge():
     """A 2 m piece of clipped hedge, 90 cm high."""
-    far_shapes(hedge_shape(1500).save('SM_Hedge', ('M_Leaf',)), [hedge_shape(300, 2.0, 0), hedge_shape(60, 4.0, 0)], (.09, .04))
+    far_shapes(hedge_shape(1500).save('SM_Hedge', ('M_Bush',)), [hedge_shape(300, 2.0, 0), hedge_shape(60, 4.0, 0)], (.09, .04))
 
 
 def hedge_shape(leaves, large=1.0, bevel=8):
@@ -262,6 +262,268 @@ def hedge_shape(leaves, large=1.0, bevel=8):
         tris += [(k, k + 1, k + 2), (k, k + 2, k + 3)]
     add_buffers(m.mesh, verts, tris, normals, colors)
     return m
+
+
+# ------------------------------------------------------------------------------------------- the other maps (TTMapLogic.h)
+
+BARK, LEAF = (.13, .085, .055), 1
+
+
+def spun(v, rot):
+    """v turned like the parts: rot = (roll, pitch, yaw) in degrees."""
+    r = unreal.MathLibrary.greater_greater_vector_rotator(V(*v), unreal.Rotator(*rot))
+    return (r.x, r.y, r.z)
+
+
+def fringe(m, blades, slot=LEAF):
+    """Thin leaves: (foot, tip, half width, normal, shade)."""
+    verts, tris, normals, colors = [], [], [], []
+    for a, b, wide, n, shade in blades:
+        d = [b[k] - a[k] for k in range(3)]
+        side = (d[1] * n[2] - d[2] * n[1], d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0])
+        l = math.sqrt(sum(q * q for q in side)) or 1
+        side = [q / l * wide for q in side]
+        mid = [a[k] + d[k] * .4 for k in range(3)]
+        k0 = len(verts)
+        verts += [tuple(a), tuple(mid[k] - side[k] for k in range(3)), tuple(b), tuple(mid[k] + side[k] for k in range(3))]
+        normals += [n] * 4
+        colors += [(1, shade * .8, 1, 1), (1, shade, 1, 1), (1, min(1, shade * 1.25), 1, 1), (1, shade, 1, 1)]
+        tris += [(k0, k0 + 1, k0 + 2), (k0, k0 + 2, k0 + 3)]
+    part = unreal.DynamicMesh()
+    add_buffers(part, verts, tris, normals, colors)
+    G.GeometryScript_Materials.enable_material_i_ds(part)
+    if slot:
+        G.GeometryScript_Materials.remap_material_i_ds(part, 0, slot)
+    EDIT.append_mesh(m.mesh, part, xf())
+
+
+def unit(v):
+    l = math.sqrt(sum(q * q for q in v)) or 1
+    return tuple(q / l for q in v)
+
+
+def pine_shape(seed, trunk, high, wide, floors, detail):
+    """Floors of hanging branches, each covered with needles. detail: 2 near, 1 farther away, 0 far away."""
+    rnd = random.Random(seed)
+    m = Model()
+    m.cyl(trunk * 1.3, high * .92, (0, 0, -8), BARK, top=2, steps=(4, 6, 10)[detail])
+    n = (3, floors, floors + 3)[detail]
+    blades = []
+    for i in range(n):
+        q = i / n
+        r, z = wide * (1 - q * .84), 110 + (high - 150) * q
+        h = (high - z) * (.62 if detail == 0 else .42) + 34
+        a = i * 1.7
+        m.cyl(r * (1 if detail == 0 else .74), h, (math.cos(a) * 4, math.sin(a) * 4, z), (1, .10 + .22 * q, 1), slot=LEAF, top=1 if i == n - 1 else r * .2, steps=(6, 9, 12)[detail])
+        for b in range((0, 26, 74)[detail]):
+            c = rnd.uniform(0, 6.283); up = rnd.random() ** 1.3
+            foot, out = r * (.62 * (1 - up) + .12), r * (1.06 - .80 * up) * rnd.uniform(.86, 1.08)
+            z0 = z + h * up * .8 + 12
+            tip = (math.cos(c) * out, math.sin(c) * out, z0 - rnd.uniform(10, 34) * (1 - up * .5))
+            blades.append(((math.cos(c) * foot, math.sin(c) * foot, z0 + 8), tip, rnd.uniform(9, 16) * (1.9 if detail == 1 else 1) * (.6 + .4 * (1 - q)), unit((math.cos(c) * .5, math.sin(c) * .5, .8)), .35 + .3 * q + rnd.uniform(0, .25)))
+    if blades:
+        fringe(m, blades)
+    return m
+
+
+def palm_shape(high, lean, fronds, turn, detail):
+    m = Model()
+    n = (3, 5, 9)[detail]
+    at = lambda q: (lean * high * q * q, .04 * high * q * q, high * q)
+    for i in range(n):
+        a, b = at(i / n), at((i + 1) / n)
+        d = [b[k] - a[k] for k in range(3)]
+        l = math.sqrt(sum(q * q for q in d))
+        pitch, yaw = math.degrees(math.acos(d[2] / l)), math.degrees(math.atan2(d[1], d[0]))
+        shade = 1 if i % 2 else .82
+        m.cyl(17 - 6 * i / n, l + 3, (a[0], a[1], a[2] - 3), tuple(c * shade for c in (.27, .20, .13)), rot=(0, -pitch, yaw), top=15 - 6 * (i + 1) / n, steps=(5, 7, 12)[detail])
+    c = at(1)
+    blades = []
+    for i in range((7, fronds, fronds + 5)[detail]):
+        yaw, tilt = math.radians(i / (7, fronds, fronds + 5)[detail] * 360 + turn), math.radians(42 - i % 3 * 20)
+        p, steps = list(c), (3, 5, 9)[detail]
+        for k in range(steps):
+            q = k / steps
+            d = (math.cos(yaw) * math.cos(tilt), math.sin(yaw) * math.cos(tilt), math.sin(tilt))
+            step = 300 / steps
+            e = [p[j] + d[j] * step for j in range(3)]
+            side, up = (-math.sin(yaw), math.cos(yaw), 0), (-math.cos(yaw) * math.sin(tilt), -math.sin(yaw) * math.sin(tilt), math.cos(tilt))
+            blades.append((p, [e[j] + d[j] * 4 for j in range(3)], 3.5 if detail else 16, up, .6))
+            for s in (-1, 1):
+                for t in range((1, 2, 3)[detail]):   # the leaflets hang to both sides
+                    f = [p[j] + d[j] * step * t / (1, 2, 3)[detail] for j in range(3)]
+                    long = (30 + 62 * math.sin(math.pi * min(1, q * .82 + .16))) * 1.1
+                    tip = [f[j] + side[j] * s * long * .82 + d[j] * long * .55 - (0, 0, long * .38)[j] for j in range(3)]
+                    blades.append((f, tip, (22, 10, 5.5)[detail], unit([up[j] + side[j] * s * .45 for j in range(3)]), .38 + .4 * q))
+            p = e
+            tilt -= math.radians(118 / steps)
+    fringe(m, blades)
+    if detail:
+        for i in range(5):
+            m.ball(12, (c[0] + math.cos(i * 1.3) * 18, c[1] + math.sin(i * 1.3) * 18, c[2] - 13), (.16, .10, .045), steps=5)
+    return m
+
+
+def cactus_shape(kind, detail):
+    m = Model()
+    green, steps = (1, .42, 1), (6, 10, 18)[detail]
+
+    def limb(x, y, z, r, h):
+        m.cyl(r, h, (x, y, z), green, slot=LEAF, steps=steps).ball(r, (x, y, z + h), green, slot=LEAF, steps=(2, 4, 7)[detail])
+        for k in range((0, 0, 9)[detail]):   # ribs
+            a = k / 9 * 6.283
+            m.box((3.2, 3.2, h), (x + math.cos(a) * r, y + math.sin(a) * r, z + h / 2), (1, .72, 1), slot=LEAF, rot=(0, 0, math.degrees(a)))
+    if kind == 1:
+        limb(0, 0, -5, 27, 395)
+        for s, z, out, up in ((1, 165, 82, 150), (-1, 220, 74, 108)):
+            m.cyl(17, out, (0, 0, z), green, slot=LEAF, rot=(s * -90, 0, 0), steps=steps).ball(18, (0, s * out, z), green, slot=LEAF, steps=(2, 4, 6)[detail])
+            limb(0, s * out, z, 17, up)
+    else:
+        for x, y, r, h in ((0, 0, 44, 62), (66, 22, 30, 40), (-30, 62, 26, 34), (-58, -34, 34, 46)):
+            m.ball(1, (x, y, h * .8), green, slot=LEAF, scale=(r, r, h), steps=(2, 5, 9)[detail])
+            for k in range((0, 0, 11)[detail]):
+                a = k / 11 * 6.283
+                m.ball(1, (x + math.cos(a) * r * .55, y + math.sin(a) * r * .55, h * .8), (1, .7, 1), slot=LEAF, scale=(r * .5, r * .5, h * .93), steps=4)
+        for i in range(5 if detail else 0):
+            m.ball(6, (math.cos(i * 1.3) * 15, math.sin(i * 1.3) * 15, 112), (.75, .16, .28), steps=4)
+    return m
+
+
+def bare_shape(seed, color, tall, detail):
+    rnd = random.Random(seed)
+    m = Model()
+
+    def branch(p, long, thick, tilt, turn, left):
+        d = spun((0, 0, 1), (0, -tilt, turn))
+        m.cyl(thick, long, p, color, top=thick * .62, rot=(0, -tilt, turn), steps=(3, 4, 9)[detail] if left > 1 else (3, 3, 5)[detail])
+        e = tuple(p[k] + d[k] * long * .97 for k in range(3))
+        n = 4 if left > 2 else 3
+        for i in range(n if left else 0):
+            branch(e, long * rnd.uniform(.60, .76), thick * .58, min(98, tilt + rnd.uniform(16, 42)), turn + i / n * 360 + rnd.uniform(0, 70), left - 1)
+    branch((0, 0, -5), tall, 17, 3, 40, (2, 3, 4)[detail])
+    return m
+
+
+def more_trees():
+    """Pines, palms, cacti and bare trees."""
+    makers = {'SM_Pine1': lambda d: pine_shape(3, 11, 760, 185, 6, d), 'SM_Pine2': lambda d: pine_shape(8, 10, 960, 150, 8, d),
+              'SM_Palm1': lambda d: palm_shape(640, .10, 11, 0, d), 'SM_Palm2': lambda d: palm_shape(500, -.17, 9, 13, d),
+              'SM_Cactus1': lambda d: cactus_shape(1, d), 'SM_Cactus2': lambda d: cactus_shape(2, d),
+              'SM_Bare1': lambda d: bare_shape(3, (.13, .115, .105), 215, d), 'SM_Bare2': lambda d: bare_shape(8, (.17, .15, .135), 265, d)}
+    for name, make in makers.items():
+        far_shapes(make(2).save(name, ('M_Prop', 'M_Leaf')), [make(1), make(0)], (.2, .075))
+
+
+def horizon():
+    """What stands on the horizon, 1 m high and with a radius of 1 m; the game makes it big. Rock, snow and fire by the height."""
+    wave = lambda a, z, seed: math.sin(a * 3 + seed) * .5 + math.sin(a * 7 + z * 9 + seed * 2.3) * .3 + math.sin(a * 13 - z * 14 + seed * 4.1) * .2
+
+    def make(name, sides, rings, shape, paint, smooth=False):
+        P = []
+        for i in range(rings + 1):
+            for k in range(sides):
+                r, z = shape(i / rings, k / sides * 2 * math.pi)
+                a = k / sides * 2 * math.pi
+                P.append((math.cos(a) * r * 100, math.sin(a) * r * 100, z * 100))
+        verts, tris, normals, colors = [], [], [], []
+        for i in range(rings):
+            for k in range(sides):
+                a, b, c, d = i * sides + k, i * sides + (k + 1) % sides, (i + 1) * sides + k, (i + 1) * sides + (k + 1) % sides
+                for t in ((a, c, b), (b, c, d)):
+                    p, q, r = (P[x] for x in t)
+                    u, v = [q[j] - p[j] for j in range(3)], [r[j] - p[j] for j in range(3)]
+                    n = (v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0])
+                    if math.sqrt(sum(x * x for x in n)) < 1e-3:
+                        continue
+                    n = unit(n)
+                    if n[2] < 0: n = tuple(-x for x in n)
+                    color = paint((p[2] + q[2] + r[2]) / 300, n, i * 31 + k)
+                    k0 = len(verts)
+                    verts += [p, q, r]; normals += [n] * 3; colors += [color if len(color) == 4 else (*color, 1)] * 3
+                    tris.append((k0, k0 + 1, k0 + 2))
+        if smooth: # the same normal for all corners at one place
+            total = {}
+            for v, n in zip(verts, normals):
+                k = tuple(round(x, 2) for x in v)
+                total[k] = tuple(x + y for x, y in zip(total.get(k, (0, 0, 0)), n))
+            normals = [unit(total[tuple(round(x, 2) for x in v)]) for v in verts]
+        m = Model()
+        add_buffers(m.mesh, verts, tris, normals, colors)
+        m.save(name, ('M_Far',))
+
+    tone = lambda c, k: tuple(v * (.88 + (k * 37 % 11) / 45) for v in c)
+
+    def value(x, y, seed):
+        """Smooth noise from -1 to 1."""
+        i, j = math.floor(x), math.floor(y)
+        u, v = (t * t * (3 - 2 * t) for t in (x - i, y - j))
+        at = lambda p, q: math.modf(abs(math.sin((i + p) * 127.1 + (j + q) * 311.7 + seed * 74.7) * 43758.5453))[0]
+        return 2 * ((at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) + (at(0, 1) * (1 - u) + at(1, 1) * u) * v) - 1
+
+    def ridges(x, y, seed):
+        """Sharp crests with valleys between them, 0 to 1."""
+        total, share, of = 0, .5, 0
+        for k in range(4):
+            total += share * (1 - abs(value(x, y, seed + k))) ** 2
+            of += share
+            x, y, share = x * 2.1 + 3.7, y * 2.1 - 1.9, share * .5
+        return total / of
+
+    for k, seed in enumerate((1, 5)):
+        def peak(t, a, seed=seed):
+            r = 1 - t
+            x, y = math.cos(a) * r, math.sin(a) * r
+            return r, max(0, .78 * t ** 1.5 + min(1, 3 * r) * .42 * t * (ridges(x * 2.2, y * 2.2, seed) - .32) + .22 * t ** 6)
+        make(f'SM_Peak{k + 1}', 84, 30, peak, lambda z, n, q: tone((.82, .85, .9), q) if z > .22 + .05 * math.sin(q) and n[2] > .42 - z * .25 else tone((.20, .21, .24), q))
+    def hill(t, a):
+        r = math.cos(t * math.pi / 2) * (1 + .07 * math.sin(a * 3 + 4) + .04 * math.sin(a * 5 + 1))
+        x, y = math.cos(a) * r, math.sin(a) * r
+        return r, math.sin(t * math.pi / 2) ** 1.6 * (.86 + .22 * value(x * 1.7, y * 1.7, 3) + .10 * value(x * 4.1, y * 4.1, 8))
+    make('SM_Hill', 60, 18, hill, lambda z, n, q: (.27, .27, .27), smooth=True)
+    make('SM_Mesa', 34, 12, lambda t, a: (1.25 - t * .9 + .08 * wave(a, 0, 3), t * .8) if t < .45 else (.80 - t * .1 + .08 * wave(a, 0, 3), .36 + (t - .45) * 1.42) if t < .9 else ((1 - t) * 7, 1),
+         lambda z, n, q: tone((.44, .20, .10) if int(z * 9) % 2 else (.52, .29, .15), q))
+    make('SM_Volcano', 48, 18, lambda t, a: (.10 * (1 - t) / .08, .93) if t > .92 else (.12 + .88 * (1 - t / .92) ** 1.7 * (1 + .07 * wave(a, t, 6)), t / .92 * (1 + .03 * wave(a, t, 1))),
+         lambda z, n, q: (1, .24, .04, 0) if z > .9 and n[2] > .95 else (1, .20, .03, 0) if q % 31 in (5, 17) and z > .35 else tone((.085, .078, .078), q))
+
+
+def landmarks():
+    """Bodies of TTMap::Parts, 1 m in every direction with the middle at 0 (cone and pyramid stand on it); a container and a bollard in their real size."""
+    white = (1, 1, 1)
+    Model().cyl(50, 100, (0, 0, -50), white, steps=40).save('SM_Round', ('M_Part',), collision=True, hull=True)
+    Model().cyl(50, 100, (0, 0, 0), white, top=.4, steps=40).save('SM_Cone', ('M_Part',), collision=True, hull=True)
+    m = Model()
+    corners = [(-50, -50, 0), (50, -50, 0), (50, 50, 0), (-50, 50, 0)]
+    m.add(lambda p, o: add_buffers(p, corners + [(0, 0, 100)], [(1, 0, 4), (2, 1, 4), (3, 2, 4), (0, 3, 4), (0, 1, 2), (0, 2, 3)]), white, smooth=10)
+    m.save('SM_Pyramid', ('M_Part',), collision=True, hull=True)
+    m = Model()                                             # 606 x 244 x 259, the middle at 0
+    m.box((598, 232, 250), (0, 0, 0), (.62, .62, .62))
+    for s in (-1, 1):
+        for k in range(26): m.box((11.5, 7, 226), (-287 + k * 22.9, s * 117.5, 0), white, bevel=2)
+        for z in (-1, 1):
+            m.box((606, 12, 13), (0, s * 116, z * 123), (.85, .85, .85)); m.box((12, 244, 13), (s * 297, 0, z * 123), (.85, .85, .85))
+        for y in (-1, 1): m.box((13, 13, 259), (s * 296.5, y * 115.5, 0), (.9, .9, .9))
+    for k in range(11): m.box((560, 11, 5), (0, -105 + k * 21, 126), white)
+    for s in (-1, 1): m.box((6, 108, 232), (299, s * 56, 0), white, bevel=1.5)
+    for y in (-88, -28, 28, 88): m.cyl(2.2, 226, (304, y, -113), (1.5, 1.5, 1.5), steps=8)
+    m.save('SM_Container', ('M_Part',), collision=False)
+    m = Model()
+    m.cyl(11, 92, (0, 0, 0), (.035, .038, .042), METAL, steps=20).cyl(11.6, 7, (0, 0, 76), (.75, .56, .2), steps=20).ball(11, (0, 0, 92), (.035, .038, .042), METAL, scale=(1, 1, .5), steps=6)
+    m.save('SM_StreetPost')
+
+
+def weather():
+    """Quads that M_Weather moves. The place in a box of 10 m in every direction and the colour are random numbers, the corners of a quad lie 1 cm from its middle."""
+    rnd = random.Random(12)
+    verts, tris, colors, uvs = [], [], [], []
+    for _ in range(9000):
+        x, y, z = (rnd.uniform(-1000, 1000) for _ in range(3))
+        k, d = len(verts), rnd.random()
+        for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+            verts.append((x + u * 2 - 1, y + v * 2 - 1, z)); uvs.append((u, v)); colors.append((d, d, d, 1))
+        tris += [(k, k + 2, k + 1), (k, k + 3, k + 2)]
+    m = Model()
+    add_buffers(m.mesh, verts, tris, [(0, 0, 1)] * len(verts), colors, uvs)
+    m.save('SM_Weather', ('M_Weather',))
 
 
 # ------------------------------------------------------------------------------------------- street
@@ -790,6 +1052,7 @@ def build_all():
     tree('SM_Tree1', 3, 720, 260, 7, 5200)
     tree('SM_Tree2', 11, 600, 215, 6, 4200)
     tree('SM_Tree3', 29, 840, 235, 8, 5600)
+    more_trees(); horizon(); landmarks(); weather()
     grass_tuft(); hedge(); street(); interior(); cars(); wheel(); people_props(); people_heads(); smg(); wear(); machines()
     house('SM_House1', (.62, .57, .48), (.24, .07, .045), (1000, 800), 1, True)
     house('SM_House2', (.50, .20, .13), (.09, .09, .10), (900, 760), 2, False)

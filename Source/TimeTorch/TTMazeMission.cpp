@@ -11,6 +11,7 @@
 #include "TimeTorch.h"
 #include "TTArt.h"
 #include "TTBitcoinBox.h"
+#include "TTCityGenerator.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
 #include "TTPickup.h"
@@ -83,10 +84,9 @@ void ATTMazeMission::BuildStaticGeometry()
 	CapLayer = TTArt::Layer(this, TEXT("MazeCaps"), Cube, TTArt::Make(this, TEXT("M_Solid"), FLinearColor(0.06f, 0.055f, 0.05f), {0.45f, 0.6f}), false);
 	BollardLayer = TTArt::Layer(this, TEXT("MazeBollards"), TTArt::Mesh(TEXT("SM_Bollard"), TT::CylinderPath()), nullptr, true);
 	TrimLayer->SetCastShadow(false);
-	const TCHAR* Plants[] = {TEXT("SM_Tree1"), TEXT("SM_Tree2"), TEXT("SM_Tree3"), TEXT("SM_Grass")};
-	for (const TCHAR* Name : Plants)
+	for (int32 K = 0; K < 4; ++K)
 	{
-		GardenLayers.Add(TTArt::Layer(this, *(FString(TEXT("Garden_")) + Name), TTArt::Mesh(Name), nullptr, false));
+		GardenLayers.Add(TTArt::Layer(this, *FString::Printf(TEXT("Garden%d"), K), TTArt::Mesh(K < 3 ? ATTCityGenerator::TreeName(K) : TEXT("SM_Grass")), nullptr, false));
 	}
 	GardenLayers[3]->SetCastShadow(false);
 	GardenLayers[3]->SetAffectDistanceFieldLighting(false);

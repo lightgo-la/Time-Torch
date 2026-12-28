@@ -52,7 +52,9 @@ void ATTGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 	City = World->SpawnActor<ATTCityGenerator>(ATTCityGenerator::StaticClass(), FTransform::Identity, Params);
 	if (City)
 	{
+		TTMap::Use(UTTProfile::MapToBuild());
 		City->Build();
+		Environment->SetMap(City);
 		Houses = World->SpawnActor<ATTHouses>(ATTHouses::StaticClass(), FTransform::Identity, Params);
 		Houses->Begin(City);
 		StartSpot = World->SpawnActor<APlayerStart>(APlayerStart::StaticClass(), City->GetPlayerStart(), Params);
@@ -227,13 +229,24 @@ void ATTGameMode::UpdateMenus()
 	{
 		bMenuShown = true;
 		Story->ApplySettings();
+		auto GoOnWithTutorial = [Controls, Profile]()
+		{
+			if (Profile->NextPart != INDEX_NONE)
+			{
+				const TTLesson::Chapter Part = static_cast<TTLesson::Chapter>(Profile->NextPart);
+				Profile->NextPart = INDEX_NONE;
+				Controls->Menu.Learn(Part);
+			}
+		};
 		if (Profile->bSkipIntro)
 		{
 			Story->StartGame();
+			GoOnWithTutorial();
 			return;
 		}
 		Story->ShowTitle();
 		Controls->Menu.Open(Profile->GetAudience() == TTStory::Audience::Unknown ? ETTScreen::Age : Profile->bHeroChosen ? ETTScreen::Title : ETTScreen::Hero);
+		GoOnWithTutorial();
 	}
 	else if (Profile->bAskAge && Profile->GetAudience() != TTStory::Audience::Unknown && Controls->GetIdleSeconds() > 180.0)
 	{
@@ -258,6 +271,11 @@ void ATTGameMode::AskAgain(bool bDeleteAll)
 	if (bDeleteAll)
 	{
 		Profile->DeleteSaved();
+	}
+	if (TTMap::Chosen() != 0)
+	{
+		Profile->Travel(this, 0); // the next one starts in the first city, there with the same question
+		return;
 	}
 	Story->ApplyMode();
 	Controls->Menu.Open(ETTScreen::Age);

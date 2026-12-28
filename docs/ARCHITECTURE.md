@@ -6,6 +6,8 @@
  TTCoreLogic.h    roads, wanted,  ──►  TTCityGenerator, TTTrafficManager,   ◄──  Scripts/art/meshes.py
                   tyre physics,        TTVehicle, TTWantedSystem,                Scripts/art/materials.py
                   picture quality      TTStoryDirector
+ TTMapLogic.h     eleven cities   ──►  TTCityGenerator, TTCityMaps.cpp,
+                                       TTEnvironment, TTMenu, TTHUD
  TTMazeLogic.h    maze, weapons,  ──►  TTMazeMission, TTRobber, TTPickup         Scripts/art/heads.py
                   guard machines                                                 Scripts/art/audio.py
  TTHeroLogic.h    name, takes     ──►  TTProfile, TTMenu
@@ -30,11 +32,17 @@
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of fifteen headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of sixteen headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
-**No maps.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
+**Nothing is placed by hand.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
 meshes (about 70,000 instances in 37 layers). Rooms behind windows exist only in the shader.
+
+**Eleven maps.** `TTMapLogic.h` holds every city as a plan of 17 lines with 17 letters (blocks, crossings and what lies between them: a street, a way for walkers, a lawn or a canal) and as a look: walls, trees,
+light, sky, mist, what falls and what lies around it. All other rules ask the plan: where a car may turn, where a signal stands, where a house has a door, where a musician finds listeners. The map is chosen before the
+city is built (`TTMap::Use`), so another one means a new world (`UTTProfile::Travel`). The materials read ground, leaves, snow and rain from one parameter collection (`MPC_Map`), whose defaults are the first city; what
+falls is one mesh whose quads the material moves around the camera, and nothing falls inside the houses close to it. `maps.mjs` is the same table for the browser, written by the C++ program, and one number for every map
+proves that both editions build the same city. The offline tests look at all maps for streets that lead nowhere, houses in the way and side jobs that nobody can reach; `TimeTorch.Maps.Tour` visits them all.
 
 **The houses.** `TTHouse` decides from the number of a house where its doors are, what kind of rooms it has, what stands in them and where things lie. The city generator
 builds the walls with holes for the doors; each piece of the front carries the numbers of the whole house, so that `M_Facade` draws it as if it were one box. The rooms have light of

@@ -336,8 +336,8 @@ function moreTrees() {
 /** What stands on the horizon, 1 m high and with a radius of 1 m; the frame makes it big. Rock, snow and fire by the height. */
 function horizon() {
   const all = {}, wave = (a, z, seed) => Math.sin(a * 3 + seed) * 0.5 + Math.sin(a * 7 + z * 9 + seed * 2.3) * 0.3 + Math.sin(a * 13 - z * 14 + seed * 4.1) * 0.2;
-  const make = (sides, rings, shape, paint) => {
-    const m = new Model(), P = [];
+  const make = (sides, rings, shape, paint, smooth = false) => {
+    const m = new Model(), P = [], faces = [], sum = new Map(), spot = p => p.map(v => v.toFixed(2)).join(); // smooth: one normal for all corners at one place
     for (let i = 0; i <= rings; ++i) for (let k = 0; k <= sides; ++k) { const a = (k % sides) / sides * 2 * Math.PI, [r, z] = shape(i / rings, a); P.push([Math.cos(a) * r * 100, Math.sin(a) * r * 100, z * 100]); }
     const w = sides + 1;
     for (let i = 0; i < rings; ++i) for (let k = 0; k < sides; ++k) for (const t of [[i * w + k, i * w + k + 1, (i + 1) * w + k], [i * w + k + 1, (i + 1) * w + k + 1, (i + 1) * w + k]]) {
@@ -347,13 +347,32 @@ function horizon() {
       if (l < 1e-6) continue;
       n = n.map(q => q / l * (n[2] < 0 ? -1 : 1));
       const [color, of] = paint((a[2] + b[2] + c[2]) / 300, n, i * 31 + k);
-      m.idx.push(...[a, b, c].map(p => m.add(p, n, color, of)));
+      faces.push([[a, b, c], n, color, of]);
+      if (smooth) for (const p of [a, b, c]) { const s = sum.get(spot(p)) || [0, 0, 0]; sum.set(spot(p), s.map((q, j) => q + n[j])); }
     }
+    for (const [corners, n, color, of] of faces) m.idx.push(...corners.map(p => { const s = smooth ? sum.get(spot(p)) : n, l = Math.hypot(...s); return m.add(p, s.map(q => q / l), color, of); }));
     return m;
   };
   const tone = (c, k) => c.map(v => v * (0.88 + (k * 37 % 11) / 45));
-  [1, 5].forEach((seed, k) => { all['peak' + k] = make(26, 9, (t, a) => [1 - t + 0.10 * wave(a, t, seed) * (1 - t), Math.max(0, t ** 1.25 * (1 + 0.16 * wave(a, t, seed + 2) * (1 - t)))], (z, n, q) => [z > 0.34 + 0.1 * Math.sin(q) && n[2] > 0.25 ? tone([0.82, 0.85, 0.9], q) : tone([0.20, 0.21, 0.24], q), OF.matte]); });
-  all.hill = make(24, 7, (t, a) => [Math.cos(t * Math.PI / 2) * (1 + 0.14 * wave(a, 0, 4)), Math.sin(t * Math.PI / 2) ** 1.4 * (1 + 0.06 * wave(a, t, 2) * (1 - t))], (z, n, q) => [tone([0.3, 0.3, 0.3], q), OF.tint]);
+  /** Smooth noise from -1 to 1, and sharp crests with valleys between them from 0 to 1 (meshes.py). */
+  const value = (x, y, seed) => {
+    const i = Math.floor(x), j = Math.floor(y), ease = t => t * t * (3 - 2 * t), u = ease(x - i), v = ease(y - j);
+    const at = (p, q) => Math.abs(Math.sin((i + p) * 127.1 + (j + q) * 311.7 + seed * 74.7) * 43758.5453) % 1;
+    return 2 * ((at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) + (at(0, 1) * (1 - u) + at(1, 1) * u) * v) - 1;
+  };
+  const ridges = (x, y, seed) => {
+    let total = 0, share = 0.5, of = 0;
+    for (let k = 0; k < 4; ++k) { total += share * (1 - Math.abs(value(x, y, seed + k))) ** 2; of += share; [x, y, share] = [x * 2.1 + 3.7, y * 2.1 - 1.9, share * 0.5]; }
+    return total / of;
+  };
+  [1, 5].forEach((seed, k) => { all['peak' + k] = make(52, 18, (t, a) => {
+    const r = 1 - t, x = Math.cos(a) * r, y = Math.sin(a) * r;
+    return [r, Math.max(0, 0.78 * t ** 1.5 + Math.min(1, 3 * r) * 0.42 * t * (ridges(x * 2.2, y * 2.2, seed) - 0.32) + 0.22 * t ** 6)];
+  }, (z, n, q) => [z > 0.22 + 0.05 * Math.sin(q) && n[2] > 0.42 - z * 0.25 ? tone([0.82, 0.85, 0.9], q) : tone([0.20, 0.21, 0.24], q), OF.matte]); });
+  all.hill = make(40, 11, (t, a) => {
+    const r = Math.cos(t * Math.PI / 2) * (1 + 0.07 * Math.sin(a * 3 + 4) + 0.04 * Math.sin(a * 5 + 1)), x = Math.cos(a) * r, y = Math.sin(a) * r;
+    return [r, Math.sin(t * Math.PI / 2) ** 1.6 * (0.86 + 0.22 * value(x * 1.7, y * 1.7, 3) + 0.10 * value(x * 4.1, y * 4.1, 8))];
+  }, () => [[0.27, 0.27, 0.27], OF.tint], true);
   all.mesa = make(22, 8, (t, a) => t < 0.45 ? [1.25 - t * 0.9 + 0.08 * wave(a, 0, 3), t * 0.8] : t < 0.9 ? [0.80 - t * 0.1 + 0.08 * wave(a, 0, 3), 0.36 + (t - 0.45) * 1.42] : [(1 - t) * 7, 1], (z, n, q) => [tone(Math.floor(z * 9) % 2 ? [0.44, 0.20, 0.10] : [0.52, 0.29, 0.15], q), OF.matte]);
   all.volcano = make(34, 12, (t, a) => t > 0.92 ? [0.10 * (1 - t) / 0.08, 0.93] : [0.12 + 0.88 * (1 - t / 0.92) ** 1.7 * (1 + 0.07 * wave(a, t, 6)), t / 0.92 * (1 + 0.03 * wave(a, t, 1))], (z, n, q) => z > 0.9 && n[2] > 0.95 ? [[2.4, 0.55, 0.10], OF.lamp] : (q % 31 === 5 || q % 31 === 17) && z > 0.35 ? [[1.5, 0.30, 0.05], OF.lamp] : [tone([0.085, 0.078, 0.078], q), OF.matte]);
   return all;
