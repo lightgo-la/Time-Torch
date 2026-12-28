@@ -233,8 +233,12 @@ static void TestMapPlan(int K)
 	Must(Low >= 24, std::to_string(Low) + " low houses, the highest has " + std::to_string(Most) + " floors");
 	const TTMap::Look& V = M.View;
 	Must(V.SunHeight >= 8 && V.SunHeight <= 60 && V.SunPower > 0.05 && V.Haze > 0.2 && V.LitTo >= V.LitFrom && V.Snow >= 0 && V.Snow <= 1 && V.Wet >= 0 && V.Wet <= 1, "light");
-	Must(std::string(M.Name).size() <= 18 && std::string(M.Note).size() <= 90 && (K == 0) == std::string(M.Voice).empty(), "texts");
-	for (const char* Text : {M.Name, M.Note, M.Voice}) for (const char* C = Text; *C; ++C) Must(*C >= 32 && *C < 127, "plain letters");
+	Must(std::string(M.Name).size() <= 18 && std::string(M.Note).size() <= 90, "texts");
+	const TTMap::Heard& H = TTMap::HeardOn(K);
+	const std::string Id = "Map" + std::to_string(std::max(K, 1));
+	Must(H.Arrival.Id == Id && H.Later.Id == Id + "Later" && std::string(H.Arrival.Speaker) == "WICK" && std::string(H.Later.Speaker) == "WICK", "the lines belong to the map");
+	for (const char* Text : {H.Arrival.Text, H.Later.Text, H.Woman, H.Man}) Must(std::string(Text).size() >= 12 && std::string(Text).size() <= 110, "length of what is said");
+	for (const char* Text : {M.Name, M.Note, H.Arrival.Text, H.Later.Text, H.Woman, H.Man}) for (const char* C = Text; *C; ++C) Must(*C >= 32 && *C < 127, "plain letters");
 	TTMap::Use(0);
 }
 static void TestMaps()
