@@ -44,7 +44,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 - **Eleven maps to choose from**: the city by the sea, a mountain town in the snow, a neon bay at night in the rain, a palm island, a desert town, a quarter with four canals, a hill of cherry blossom, towers around
   an autumn park, docks with cranes and containers, a village deep in the forest and a town below a volcano. Each has its own plan with squares, ponds, woods and streets for walkers only, its own houses, trees,
   light, weather and horizon, and its own music, air and voices made with ElevenLabs. All modes and levels work on all of them.
-- **Every house is open**: all 202 houses of the city, also the hospital and the police station, can be climbed to the last floor: more than 2,000 floors, up to 34 in one tower, with
+- **Every house is open**: all 202 houses of the first city and between 106 and 222 on every other map, also the hospital and the police station, can be climbed to the last floor: more than 2,000 floors, up to 34 in one tower, with
   doors that open by themselves and stairs from floor to floor. Shops, cafes, lobbies, offices, homes and storerooms are furnished, and ammo, medkits, clothes and cash lie inside, more of them upstairs and always some on the last floor. What you take stays away for some minutes. On harder levels there is less to find, in the battle royale more. Who is after you comes in as well.
 - **Shops, and people with something to say**: somebody stands behind every counter and sells: clothes that you try on first, coffee that makes you faster, first aid, rounds, oil for the torch, a lawyer who
   calls the police off. The money comes from vaults, stopped robberies and switched off machines; it is part of the game and cannot be bought. Guests walk about on every floor, and joggers, tourists,
@@ -63,7 +63,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
   There is room for three of each kind, and for five with the backpack on. Press I to look at them, use them or put them down, and to choose a weapon; press H to patch yourself up in the middle of a fight. A battle royale begins with an empty bag.
 - **Take a photo**: press V anywhere on foot, also in the maze or with the coin in your hands. A selfie, the whole body or the place around you, seven poses, and a stamp that proves it: vault, level, date and time. Your name is not on it.
 - **Share a result**: after a vault or a battle royale, make a picture of it and open a post on X, Threads or Facebook with the text filled in. The game posts nothing by itself.
-- **Three game modes**: the heist, and two more in the same city, each on all 25 levels.
+- **Three game modes**: the heist, and two more in the same cities, each on all 25 levels.
   - **Zombies**: the clock has stopped and the city has fallen asleep on its feet. A horde without weapons comes to noise and to the light of the torch.
   - **Battle royale**: you against 50 to 1500 rivals that also fight each other: machines, from a thousand on 500 zombies as well, and in the largest match 500 people – twelve characters with clothes, a weapon and a voice of their own. A ring of light closes, and the higher the level, the more cleverly they play. One life, no Time Torch: find better weapons, be the last one standing.
 - **Explorer mode** without weapons, guard machines or police. Younger players always get it ([age rating](docs/AGE_RATING.md)).
