@@ -23,6 +23,8 @@ for (const k of LANDS) PLACES['M_Map' + k] = 0.36;
 /** What goes on beside the music: the air of a place, the edge of the ring, the own heart. */
 const AIRS = ['A_City', 'A_Vault', 'A_Hedge', 'A_Steel', 'A_Deep', 'A_Still', 'A_Cafe', 'A_Office', 'A_Hospital', 'A_Station', ...LANDS.map(k => 'A_Map' + k), 'S_RingBurn', 'S_Heart'];
 const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Throw', 'S_Launch'];
+/** What a wall is made of, and how its recordings end: S_Hit, S_Crack and S_Crumble. */
+const MATTER = {hedge: 'Hedge', steel: 'Metal', obsidian: 'Glass', glass: 'Glass', brick: 'Brick', stone: 'Brick', plaster: 'Brick', concrete: ''};
 /** Event: recording, loudness, distance at which it has half of it (0: always at the ear). */
 const RECORDED = {blast: ['S_Blast', 1.35, 30], knock: ['S_Knock', 0.5, 7], glass: ['S_Glass', 0.7, 10], down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
   pickup: ['S_Pickup', 0.5, 0], lesson: ['S_Lesson', 0.4, 0], learned: ['S_Unlock', 0.6, 0], token: ['S_Token', 0.5, 0], unlocked: ['S_Unlock', 0.6, 0], coin: ['S_Unlock', 0.7, 0], secured: ['S_Win', 0.7, 0],
@@ -338,6 +340,10 @@ export class Sound {
     if (e.zombie && e.type === 'slash' && this.play('S_Claw', this.place(e, ear, 0.8, 7))) return;
     if (e.type === 'hurt' && e.burns) return; // the edge of the ring has a sound that goes on
     if (e.type === 'hurt') { if (e.dead) this.nextCall[2] = 0; this.call((this.man ? 'HM_' : 'H_') + (e.dead ? 'Down' : 'Hurt'), null, ear); }
+    const matter = e.material !== undefined ? MATTER[e.material] : '';
+    if (e.type === 'impact' && matter && this.play('S_Hit' + matter, this.place(e, ear, 0.34, 6))) return;
+    if (e.type === 'crack' && (this.play('S_Crack' + matter, this.place(e, ear, 0.5, 8)) || this.play('S_Crack', this.place(e, ear, 0.5, 8)))) return;
+    if (e.type === 'crumble' && (this.play('S_Crumble' + matter, this.place(e, ear, 0.8, 12)) || this.play('S_Crumble', this.place(e, ear, 0.8, 12)))) return;
     if (e.type === 'impact' && this.play(e.coat ? 'S_HitCoat' : e.machine ? 'S_HitBot' : 'S_HitWall', this.place(e, ear, 0.34, 6))) return;
     if (e.type === 'step' && e.ground && this.play(e.ground, own(0.35 * e.loud))) return;
     if (e.type === 'royale' && this.play(e.place === 1 ? 'S_Champion' : 'S_Lose', own(0.7))) return;
@@ -364,6 +370,14 @@ export class Sound {
       case 'step': this.hiss(own(0.16 * e.loud), t, 0.07, 0.8, 'lowpass', 700 + Math.random() * 300, 180); this.tone(own(0.12 * e.loud), t, 0.06, 0.8, 95, 55); break;
       case 'reload': for (const [d, f] of [[0.08, 1900], [0.42, 1300], [0.9, 2300]]) { this.hiss(own(0.2), t + d, 0.05, 0.8, 'bandpass', f, f * 0.7, 3); this.tone(own(0.1), t + d, 0.04, 0.7, f * 0.5, f * 0.3, 'square'); } break;
       case 'blast': { const to = this.place(e, ear, 1.2, 30); this.hiss(to, t, 0.9, 1, 'lowpass', 1500, 90); this.hiss(to, t, 0.05, 0.8, 'highpass', 2200, 900); this.tone(to, t, 0.7, 1, 74, 26); this.hiss(to, t + 0.2, 1.6, 0.2, 'bandpass', 700, 200); break; }
+      case 'crack': this.hiss(this.place(e, ear, 0.4, 8), t, 0.12, 0.9, 'bandpass', matter === 'Hedge' ? 3600 : 1900, 600); this.tone(this.place(e, ear, 0.3, 8), t, 0.09, 0.8, matter === 'Metal' ? 640 : 150, 60, 'triangle'); break;
+      case 'crumble': { // it breaks, falls and rolls
+        const to = this.place(e, ear, 0.75, 12), [high, low] = {Hedge: [4200, 900], Metal: [2600, 500], Glass: [5200, 1200]}[matter] || [1300, 180];
+        this.hiss(to, t, 0.3, 0.9, 'lowpass', high, low);
+        this.tone(to, t + 0.05, 0.3, 0.8, matter === 'Metal' ? 210 : 88, 38, matter === 'Metal' ? 'sawtooth' : 'sine');
+        for (let k = 0; k < 6; ++k) this.hiss(to, t + 0.2 + k * 0.09 + Math.random() * 0.07, 0.06, 0.45 - k * 0.05, 'bandpass', high * (0.5 + Math.random() * 0.7), low, 3);
+        break;
+      }
       case 'knock': this.tone(this.place(e, ear, 0.3 * e.loud, 7), t, 0.05, 0.8, 1500, 900, 'triangle'); break;
       case 'glass': for (const [d, f] of [[0, 5200], [0.05, 6900], [0.12, 4300], [0.2, 7600]]) this.hiss(this.place(e, ear, 0.3, 10), t + d, 0.09, 0.7, 'bandpass', f, f * 0.7, 6); break;
       case 'select': this.hiss(own(0.2), t, 0.06, 0.8, 'bandpass', 2000, 1200, 3); break;

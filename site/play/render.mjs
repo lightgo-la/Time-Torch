@@ -3,6 +3,7 @@ import {CELL, WALL_HEIGHT, Rng} from './rules.mjs';
 import {BLAST, LEVELS, WALLS, WEAPONS} from './data.mjs';
 import {BAZOOKA, GRENADE} from './blast.mjs';
 import {APRON} from './walls.mjs';
+import {ROWS as PANEL_ROWS, rest} from './breach.mjs';
 import {ALWAYS, floorAt, homeOf} from './indoors.mjs';
 import * as C from './city.mjs';
 import * as House from './houses.mjs';
@@ -39,16 +40,31 @@ function lightOf(map, k) {
 /** A frame that is wide times as wide and high times as high: mountains. */
 const vast = (x, y, z, yaw, wide, high) => frame(x, y, z, yaw).map((v, k) => k < 6 ? v * wide : k === 8 ? high : v);
 const SHADOW = 2048, SHADOW_HALF = 36, SHADOW_DEEP = 400, FAR_HALF = 210, FAR_STEP = 14, NEAR = 0.1, FAR = 1700;
-const KIND = {wall: 0, paving: 1, apron: 2, grass: 3, dark: 4, trim: 5, land: 6, plain: 7, street: 8, block: 9, sand: 10, sea: 11, top: 12, room: 13, floor: 14, ceiling: 15, way: 16, lawn: 17, water: 18, lava: 19};
+const KIND = {wall: 0, paving: 1, apron: 2, grass: 3, dark: 4, trim: 5, land: 6, plain: 7, street: 8, block: 9, sand: 10, sea: 11, top: 12, room: 13, floor: 14, ceiling: 15, way: 16, lawn: 17, water: 18, lava: 19, cut: 20};
 const CHUNK = CELL * 8;
 /** The light in the houses, by their kind. */
 const ROOM_LIGHT = [[1.0, 0.88, 0.70], [1.0, 0.74, 0.48], [0.95, 0.93, 0.88], [0.92, 0.84, 0.68], [0.90, 1.0, 0.98], [0.86, 0.94, 1.05]];
 /** How far the things of the street are drawn, and their radius. */
 const REACH = {doorframe: [130, 2], shelf: [38, 1.6], island: [38, 1.6], counter: [38, 1.6], table: [38, 1.4], sofa: [38, 1.4], crates: [38, 1.4], plant: [38, 1.2], bed: [38, 1.4], locker: [38, 1.6], ceilinglamp: [46, 1], lamp: [190, 8], bin: [55, 1], hydrant: [70, 1], bollard: [90, 1], busstop: [130, 3], bench: [70, 1.5], cross: [400, 2], canopy: [300, 6], band: [400, 8], hedge: [110, 1.8], planter: [120, 1.5], signal: [200, 7], billboard: [420, 8], unit: [200, 2], tank: [420, 5]};
 
+/** How the walls look where they break: the mesh along the edge of a hole, its colour, that of the pieces that fly, and how light the dust is. */
+const RUINS = {
+  hedge: ['twig', [1, 1, 1], [0.07, 0.13, 0.03], 0], brick: ['jag', [0.44, 0.20, 0.13], [0.40, 0.18, 0.12], 0.42], stone: ['jag', [0.42, 0.40, 0.36], [0.38, 0.36, 0.33], 0.48], steel: ['shard', [0.30, 0.32, 0.34], [0.24, 0.26, 0.28], 0.25],
+  obsidian: ['shard', [0.055, 0.045, 0.065], [0.05, 0.04, 0.06], 0.14], plaster: ['jag', [0.60, 0.42, 0.33], [0.62, 0.56, 0.49], 0.62], glass: ['jag', [0.40, 0.41, 0.42], [0.42, 0.44, 0.46], 0.5], concrete: ['jag', [0.44, 0.43, 0.41], [0.42, 0.41, 0.39], 0.55]
+};
+
 /** Quads of the maze and the ground, sorted into chunks. */
 class Builder {
-  constructor() { this.chunks = new Map(); }
+  constructor() { this.chunks = new Map(); this.parts = new Map(); }
+  /** Remembers under a name which quads add() puts into a chunk, so that they can be taken out of the picture later. */
+  part(name, place, add) {
+    const from = (this.chunks.get(place)?.pos.length || 0) / 12;
+    add();
+    const chunk = this.chunks.get(place), n = chunk ? chunk.pos.length / 12 - from : 0;
+    if (!n) return;
+    if (!this.parts.has(name)) this.parts.set(name, []);
+    this.parts.get(name).push({chunk, from, n});
+  }
   quad(points, n, kind, color, place) {
     const key = place || `${Math.floor(points[0][0] / CHUNK)},${Math.floor(points[0][1] / CHUNK)}`;
     let c = this.chunks.get(key);
@@ -65,17 +81,36 @@ class Builder {
     for (const [x, s] of [[x0, -1], [x1, 1]]) this.quad([[x, y0, z0], [x, y1, z0], [x, y1, z1], [x, y0, z1]], [s, 0, 0], kind, color, place);
     for (const [y, s] of [[y0, -1], [y1, 1]]) this.quad([[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], [0, s, 0], kind, color, place);
   }
+  /** A piece of a wall that looks along x (side 0) or y (1); its narrow faces are broken. style: what they are made of. */
+  piece(x0, y0, z0, x1, y1, z1, side, kind, color, style, place) {
+    const torn = [style, 0, 0, 0];
+    this.quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1], KIND.cut, torn, place);
+    this.quad([[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]], [0, 0, -1], KIND.cut, torn, place);
+    for (const [x, s] of [[x0, -1], [x1, 1]]) this.quad([[x, y0, z0], [x, y1, z0], [x, y1, z1], [x, y0, z1]], [s, 0, 0], side ? KIND.cut : kind, side ? torn : color, place);
+    for (const [y, s] of [[y0, -1], [y1, 1]]) this.quad([[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], [0, s, 0], side ? kind : KIND.cut, side ? color : torn, place);
+  }
 }
+/** The inner side of a wall of a house, w from House.walls(), around its holes; z: the height of the floor. */
+function lining(b, q, w, holes, z, color, place) {
+  const s = w.side, mid = s ? q.x : q.y, at = v => (mid + v) / 100;
+  for (const r of rest({a0: (s ? w.x0 : w.y0) - mid, a1: (s ? w.x1 : w.y1) - mid, z0: w.z0, z1: w.z1}, holes))
+    b.piece(s ? at(r.a0) : w.x0 / 100, s ? w.y0 / 100 : at(r.a0), z + r.z0 / 100, s ? at(r.a1) : w.x1 / 100, s ? w.y1 / 100 : at(r.a1), z + r.z1 / 100, s, KIND.room, color, q.style || 0, place);
+}
+/** The holes of a front on one floor, heights from that floor. */
+const holesOn = (f, level) => f.holes.filter(h => h.level === level).map(h => ({...h, z0: h.z0 - level * House.STOREY, z1: h.z1 - level * House.STOREY}));
 
 const PLAIN = dress(checkLook([], {ranks: {}}));
 /** The hands of a street musician at the guitar, as poses in PHOTO: ahead, outwards, up from the shoulder, the same for the elbow, the turn of the hand. */
 const strum = time => [[0.24, 0.24 + 0.03 * Math.sin(Math.floor(time / 1.8) * 2.1), -0.29, -0.25, 1, -0.75, -60], [0.25, -0.14, -0.33 + 0.045 * Math.sin(time * 9.5), -0.3, 1, -0.35, 30]];
 
-/** One floor of a house: walls, floor and ceiling, and the edge of the opening for the stairs that lead on. */
-function storey(b, h, level, place) {
+/** One floor of a house: walls, floor and ceiling, and the edge of the opening for the stairs that lead on. broken: its fronts with holes. */
+function storey(b, h, level, place, broken = []) {
   const q = h.plan, part = House.partOf(q, level), color = [House.lookOf(q, level), 0, 0, 0], z = floorAt(level), up = z + House.CEILING / 100, next = floorAt(level + 1) + 0.02;
   const flat = (s, z, way, kind) => b.quad([[s.x0 / 100, s.y0 / 100, z], [s.x1 / 100, s.y0 / 100, z], [s.x1 / 100, s.y1 / 100, z], [s.x0 / 100, s.y1 / 100, z]], [0, 0, way], kind, color, place);
-  for (const w of House.walls(part, 18, House.WALL, House.CEILING, level ? [] : undefined)) b.box(w.x0 / 100, w.y0 / 100, z + w.z0 / 100, w.x1 / 100, w.y1 / 100, z + w.z1 / 100, KIND.room, color, place);
+  for (const w of House.walls(part, 18, House.WALL, House.CEILING, level ? [] : undefined)) b.part(`l${h.n}:${w.side}:${w.sign}:${level}`, place, () => {
+    const holes = broken.filter(f => f.side === w.side && f.sign === w.sign).flatMap(f => holesOn(f, level));
+    if (holes.length) lining(b, q, w, holes, z, color, place); else b.box(w.x0 / 100, w.y0 / 100, z + w.z0 / 100, w.x1 / 100, w.y1 / 100, z + w.z1 / 100, KIND.room, color, place);
+  });
   for (const s of level ? House.slabs(q, level, 18) : [{x0: q.x - q.sx / 2 + House.WALL, x1: q.x + q.sx / 2 - House.WALL, y0: q.y - q.sy / 2 + House.WALL, y1: q.y + q.sy / 2 - House.WALL}]) flat(s, z + 0.02, 1, KIND.floor);
   for (const s of House.slabs(q, level + 1, 18, true)) flat(s, up, -1, KIND.ceiling);
   if (level + 1 >= q.floors) return;
@@ -133,6 +168,7 @@ export class Renderer {
     this.crowd = new Crowd();
     this.bodies = this.makeBodies(buildBodies());
     this.houses = this.makeHouses();
+    this.holed = this.makeHouses(); // what is left of fronts with holes
     this.names = this.panels = null;
     this.city = null;
 
@@ -143,7 +179,9 @@ export class Renderer {
     this.blazes = []; // light of explosions
     this.burns = []; // what they leave on the ground
     this.puffs = [];
-    this.world = null;
+    this.debris = []; // pieces of walls that fly and lie
+    this.ruins = []; // cracks, edges of holes and rubble
+    this.world = this.rest = null;
     this.maze = null;
     this.size = '';
   }
@@ -332,6 +370,7 @@ export class Renderer {
     const face = (points, n) => { const at = pos.length / 3; for (const p of points) { pos.push(...p); nrm.push(...n); } idx.push(at, at + 1, at + 2, at, at + 2, at + 3); };
     for (const s of [-1, 1]) { face([[s, -1, 0], [s, 1, 0], [s, 1, 1], [s, -1, 1]], [s, 0, 0]); face([[-1, s, 0], [1, s, 0], [1, s, 1], [-1, s, 1]], [0, s, 0]); }
     face([[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]], [0, 0, 1]);
+    face([[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], [0, 0, -1]);
     gl.bindVertexArray(vao);
     this.attribute(0, 3, new Float32Array(pos));
     this.attribute(1, 3, new Float32Array(nrm));
@@ -340,16 +379,19 @@ export class Renderer {
     gl.bindVertexArray(null);
     return {vao, buffer, count: idx.length, n: 0};
   }
-  drawHouses(n = this.houses.n) { const gl = this.gl; gl.bindVertexArray(this.houses.vao); gl.drawElementsInstanced(gl.TRIANGLES, this.houses.count, gl.UNSIGNED_SHORT, 0, n); }
+  drawHouses(n = this.houses.n) {
+    const gl = this.gl;
+    for (const [h, many] of [[this.houses, n], [this.holed, this.holed.n]]) if (many) { gl.bindVertexArray(h.vao); gl.drawElementsInstanced(gl.TRIANGLES, h.count, gl.UNSIGNED_SHORT, 0, many); }
+  }
   /** Signs, posters and billboards with their two pictures. They hang there as soon as both have arrived. */
   makePanels(old) {
-    const gl = this.gl, vao = gl.createVertexArray(), list = C.cityPlan().panels, out = {vao, n: list.length, pictures: old ? old.pictures : []};
+    const gl = this.gl, vao = gl.createVertexArray(), list = C.cityPlan().panels, out = {vao, n: list.length, slots: 12, pictures: old ? old.pictures : []};
     if (old) { gl.deleteVertexArray(old.vao); gl.deleteBuffer(old.buffer); }
     // How much of its own light: only the boxes at the bus stops are lit from inside.
     const KINDS = {shop: [shopCell, 0, 0.22], board: [boardCell, 0, 0.18], window: [posterCell, 1, 0.10], lit: [posterCell, 1, 0.75]};
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, out.buffer = this.instances(3));
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list.flatMap(p => { const [cell, picture, light] = KINDS[p.kind]; return [p.x, p.y, p.z, p.yaw, p.w / 2, p.h / 2, picture, light, ...cell(p.k)]; })), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, out.data = new Float32Array(list.flatMap(p => { const [cell, picture, light] = KINDS[p.kind]; return [p.x, p.y, p.z, p.yaw, p.w / 2, p.h / 2, picture, light, ...cell(p.k)]; })), gl.STATIC_DRAW);
     gl.bindVertexArray(null);
     if (old) return out;
     ['signs', 'posters'].forEach((name, k) => {
@@ -402,7 +444,7 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    return {texture: t, vao, buffer, n: list.length, rows};
+    return {texture: t, vao, buffer, data, slots: 8, n: list.length, rows};
   }
 
   // ---- the place -------------------------------------------------------------------------------
@@ -450,6 +492,7 @@ export class Renderer {
     this.sampling(gl.NEAREST, gl.CLAMP_TO_EDGE);
 
     for (const w of game.walls.list) {
+      if (w.maze) { const place = `${Math.floor(w.maze.x / CHUNK)},${Math.floor(w.maze.y / CHUNK)}`; b.part(`m${w.maze.c}:${w.maze.d}`, place, () => this.mazeWall(b, w, place, false)); continue; }
       if (w.kind === 'bollard') { b.box(w.x0, w.y0, 0, w.x1, w.y1, w.h, KIND.dark); b.box(w.x0 - 0.01, w.y0 - 0.01, w.h - 0.16, w.x1 + 0.01, w.y1 + 0.01, w.h - 0.1, KIND.trim); continue; }
       b.box(w.x0, w.y0, 0, w.x1, w.y1, w.h, w.kind === 'kerb' ? KIND.plain : KIND.wall);
       if (w.kind === 'kerb') { b.box(w.x0 - 0.04, w.y0 - 0.04, w.h, w.x1 + 0.04, w.y1 + 0.04, w.h + 0.07, KIND.plain); continue; }
@@ -517,13 +560,16 @@ export class Renderer {
     this.world = this.solid(b, this.world);
 
     // Houses of the city, then a ring of villages and towers in the haze.
+    this.fronts = new Map(); // the rows of the walls of every front, and the walls in cm
     const houses = [], r = new Rng(77), rand = (a, z) => a + (z - a) * r.unit(), put1 = (x, y, z, h, sx, sy, style, seed, color, share, low = [-1, -1, 0], high = [1, 1, 1]) => houses.push(x, y, z, h, sx, sy, style, seed, ...color, share, ...low, 0, ...high, 0);
     for (const h of C.cityPlan().buildings) {
       const part = (low, high) => put1(h.x, h.y, h.z, h.h, h.sx, h.sy, h.style, h.seed, h.color, h.lit, low, high);
       // They are hollow, only walls with holes for the doors, but look as if they were whole.
       const q = h.house.plan, lift = h.z - C.KERB;
-      for (const b of [...(h.top ? [] : House.walls(q, 0, 18, House.STOREY)), ...House.shell(q, 18, h.top)])
+      for (const b of [...(h.top ? [] : House.walls(q, 0, 18, House.STOREY)), ...House.shell(q, 18, h.top)]) {
+        if (b.side >= 0) { const name = `f${h.house.n}:${b.side}:${b.sign}:${h.top ? 1 : 0}`; if (!this.fronts.has(name)) this.fronts.set(name, []); this.fronts.get(name).push({row: houses.length / 20, b, h, q, lift}); }
         part([(b.x0 - q.x) / h.sx / 50, (b.y0 - q.y) / h.sy / 50, (b.z0 / 100 - lift) / h.h], [(b.x1 - q.x) / h.sx / 50, (b.y1 - q.y) / h.sy / 50, (b.z1 / 100 - lift) / h.h]);
+      }
     }
     for (const f of C.cityPlan().roofs) {
       const plate = (x0, x1, y0, y1) => put1((x0 + x1) / 2, (y0 + y1) / 2, f.z - 0.12, 0.62, x1 - x0, y1 - y0, 4, 0, [0.30, 0.29, 0.27], 0), X = f.sx / 2 + 0.17, Y = f.sy / 2 + 0.17;
@@ -548,7 +594,9 @@ export class Renderer {
       put1(x, y, h - 0.2, 0.9, sx + 0.9, sy + 0.9, 4, 0, [0.26, 0.11, 0.08], 0);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.houses.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(houses), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, this.houseRows = new Float32Array(houses), gl.STATIC_DRAW);
+    this.gone = new Set();
+    this.cut = null; // everything is whole in these meshes
     this.houses.n = houses.length / 20;
     this.houses.close = close;
 
@@ -558,6 +606,14 @@ export class Renderer {
     for (let y = -side + 1; y < side; y += 2.9) hedges.push(hedge(north - 0.6, y, 0));
     this.items = [...this.fixed, ...hedges, ...game.walls.trees.map(t => this.tree(t)), ...woods.map(t => this.tree(t)), ...vista];
     this.farPlace = null;
+  }
+
+  /** A wall of the maze, or a piece of one: with the cover on its top and the line of light where it reaches that high. */
+  mazeWall(b, w, place, torn) {
+    const none = [0, 0, 0, 0], low = w.low || 0, x = w.maze.side ? 0 : 0.03, y = w.maze.side ? 0.03 : 0;
+    b.box(w.x0, w.y0, low, w.x1, w.y1, w.h, KIND.wall, none, place);
+    if (w.h > WALL_HEIGHT - 0.01) b.box(w.x0 - (torn ? x : 0.03), w.y0 - (torn ? y : 0.03), w.h, w.x1 + (torn ? x : 0.03), w.y1 + (torn ? y : 0.03), w.h + 0.09, KIND.top, none, place);
+    if (low < 3.83 && w.h > 3.885) b.box(w.x0 - (torn ? x / 2 : 0.014), w.y0 - (torn ? y / 2 : 0.014), 3.83, w.x1 + (torn ? x / 2 : 0.014), w.y1 + (torn ? y / 2 : 0.014), 3.885, KIND.trim, none, place);
   }
 
   /** What one sees beyond the edge of another map. */
@@ -622,33 +678,134 @@ export class Renderer {
     gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 8, 4);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers[2]); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    return {vao, buffers, chunks};
+    return {vao, buffers, chunks, pos, parts: b.parts};
   }
   /** The upper floors around the player, as indoors.mjs has built them. */
   climb(game) {
-    const built = game.indoors.built;
-    if (this.upper && this.upper.built === built) return;
+    const built = game.indoors.built, broken = built ? [...game.breaches.faces.values()].filter(f => f.house === built.house && f.holes.some(h => h.level >= ALWAYS)) : [], holes = broken.length ? game.breaches.version : 0;
+    if (this.upper && this.upper.built === built && this.upper.holes === holes) return;
     if (this.upper && this.upper.world && !built) { this.gl.deleteVertexArray(this.upper.world.vao); this.upper.world.buffers.forEach(x => this.gl.deleteBuffer(x)); }
-    if (!built) { this.upper = {built, world: null, items: []}; return; }
+    if (!built) { this.upper = {built, holes, world: null, items: []}; return; }
     const b = new Builder(), items = [];
-    for (let k = built.from; k <= built.to; ++k) { storey(b, built.house, k, 'floor' + k); Object.assign(b.chunks.get('floor' + k), {house: built.house, level: k}); items.push(...furnish(built.house, k, homeOf(built.house).on(k).inside)); }
-    this.upper = {built, world: this.solid(b, this.upper && this.upper.world), items};
+    for (let k = built.from; k <= built.to; ++k) { storey(b, built.house, k, 'floor' + k, broken.filter(f => f.top === k >= House.lowFloors(built.house.plan.floors))); Object.assign(b.chunks.get('floor' + k), {house: built.house, level: k}); items.push(...furnish(built.house, k, homeOf(built.house).on(k).inside)); }
+    this.upper = {built, holes, world: this.solid(b, this.upper && this.upper.world), items};
+  }
+  /** Walls with holes are taken out of the meshes of the city; what is left of them is drawn from others, which are made again whenever a piece falls. */
+  breach(game) {
+    const B = game.breaches, gl = this.gl;
+    if (this.cut === B && this.cutVersion === B.version) return;
+    this.cut = B; this.cutVersion = B.version;
+    const b = new Builder(), gone = new Set(), rows = [], hidden = new Set();
+    this.ruins = [];
+    for (const f of B.faces.values()) {
+      this.ruin(f, B);
+      if (!f.holes.length) continue;
+      if (f.maze) {
+        gone.add(f.key);
+        for (const w of f.solids) if (w.kind !== 'bar') this.mazeWall(b, w, `${Math.floor(f.x / CHUNK)},${Math.floor(f.y / CHUNK)}`, true);
+        continue;
+      }
+      const name = `f${f.house.n}:${f.side}:${f.sign}:${f.top ? 1 : 0}`;
+      gone.add(name);
+      for (const {b: w, h, q, lift} of this.fronts.get(name)) {
+        const s = w.side, mid = s ? q.x : q.y, wide = (s ? h.sx : h.sy) * 50, x = [(w.x0 - q.x) / h.sx / 50, (w.x1 - q.x) / h.sx / 50], y = [(w.y0 - q.y) / h.sy / 50, (w.y1 - q.y) / h.sy / 50];
+        for (const r of rest({a0: (s ? w.x0 : w.y0) - mid, a1: (s ? w.x1 : w.y1) - mid, z0: w.z0, z1: w.z1}, f.holes)) {
+          const a = [r.a0 / wide, r.a1 / wide], z = [(r.z0 / 100 - lift) / h.h, (r.z1 / 100 - lift) / h.h], [X, Y] = s ? [a, y] : [x, a];
+          rows.push(h.x, h.y, h.z, h.h, h.sx, h.sy, h.style, h.seed, ...h.color, h.lit, X[0], Y[0], z[0], 1, X[1], Y[1], z[1], 0);
+        }
+      }
+      for (const level of new Set(f.holes.map(h => h.level))) {
+        if (level >= ALWAYS) continue; // climb() draws those
+        const q = f.plan, place = `l${f.house.n}:${f.side}:${f.sign}:${level}`;
+        gone.add(place);
+        for (const w of House.walls(q, 18, House.WALL, House.CEILING, level ? [] : undefined)) if (w.side === f.side && w.sign === f.sign) lining(b, q, w, holesOn(f, level), floorAt(level), [House.lookOf(q, level), 0, 0, 0], place);
+        if (b.chunks.has(place)) Object.assign(b.chunks.get(place), {house: f.house, level});
+      }
+      // Signs and posters fall with the wall they hang on.
+      for (const [k, g] of [this.panels, this.names].entries()) for (let n = 0; n < g.n; ++n) {
+        const [x, y, z, , w, h] = g.data.subarray(n * g.slots, n * g.slots + 6), out = f.side ? y - f.y : x - f.x, a = (f.side ? x - f.x : y - f.y) * 100, up = (z - C.KERB) * 100;
+        if (out * f.sign > f.out - 0.1 && out * f.sign < f.out + 0.6 && f.holes.some(q => a + w * 100 > q.a0 && a - w * 100 < q.a1 && up + h * 100 > q.z0 && up - h * 100 < q.z1)) hidden.add(k + ':' + n);
+      }
+    }
+    const change = (name, away) => {
+      const [kind, n] = name.split(':');
+      if (kind === '0' || kind === '1') { const g = kind === '0' ? this.panels : this.names, at = n * g.slots + 4; gl.bindBuffer(gl.ARRAY_BUFFER, g.buffer); gl.bufferSubData(gl.ARRAY_BUFFER, at * 4, away ? new Float32Array(2) : g.data.slice(at, at + 2)); return; }
+      if (name[0] === 'f') { gl.bindBuffer(gl.ARRAY_BUFFER, this.houses.buffer); for (const {row} of this.fronts.get(name) || []) gl.bufferSubData(gl.ARRAY_BUFFER, row * 80, away ? new Float32Array(20) : this.houseRows.slice(row * 20, row * 20 + 20)); return; }
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.world.buffers[0]);
+      for (const {chunk, from, n: many} of this.world.parts.get(name) || []) { const at = (chunk.first / 6 + from) * 12; gl.bufferSubData(gl.ARRAY_BUFFER, at * 4, away ? new Float32Array(many * 12) : this.world.pos.slice(at, at + many * 12)); }
+    };
+    for (const name of hidden) gone.add(name);
+    for (const name of this.gone) if (!gone.has(name)) change(name, false);
+    for (const name of gone) if (!this.gone.has(name)) change(name, true);
+    this.gone = gone;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.holed.buffer);
+    this.holed.n = rows.length / 20;
+    if (rows.length) gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rows), gl.DYNAMIC_DRAW);
+    if (b.chunks.size) this.rest = this.solid(b, this.rest);
+    else if (this.rest) { gl.deleteVertexArray(this.rest.vao); this.rest.buffers.forEach(x => gl.deleteBuffer(x)); this.rest = null; }
+    // The maze has other ways now: the light in its corners, and the shadows of the district.
+    const m = this.maze;
+    this.bind(2, this.mazeTexture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, m.size, m.size, gl.RED_INTEGER, gl.UNSIGNED_BYTE, m.open);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    this.farPlace = null;
+  }
+  /** Cracks in the panels of a wall, broken edges around its holes, and rubble below them. */
+  ruin(f, B) {
+    const [edge, tint] = RUINS[f.material], put = (name, m, tone) => this.ruins.push({name, row: made(m, tone), x: m[9], y: m[10], z: m[11]}), thick = f.thick;
+    const n = f.side ? [0, 1, 0] : [1, 0, 0], along = f.side ? [1, 0, 0] : [0, 1, 0], mid = f.maze ? 0 : f.sign * (f.out - thick / 2);
+    /** A place on the wall: along it and up in cm, out in metres from its middle. */
+    const at = (a, z, out = 0) => [f.x + (f.side ? a / 100 : mid + out), f.y + (f.side ? mid + out : a / 100), f.foot + z / 100];
+    const has = (level, column, row) => f.holes.some(h => h.level === level && h.column === column && h.row === row), whole = f.whole.map(b => B.rectIn(f, b)), solid = (a, z) => whole.some(r => a > r.a0 && a < r.a1 && z > r.z0 && z < r.z1);
+    for (const [id, left] of f.hurt) {
+      const [level, column, row] = id.split(':').map(Number), r = B.rectOf(f, {level, column, row}), a = (r.a0 + r.a1) / 2, z = (r.z0 + r.z1) / 2;
+      if (left <= 0 || left >= 0.67) continue;
+      const turn = (column * 2.4 + row * 1.7 + level) % 6.283, c = Math.cos(turn), s = Math.sin(turn), size = Math.min(1.12, (r.a1 - r.a0) / 124);
+      for (const face of [-1, 1]) {
+        const y = along.map(v => v * face), u = y.map((v, k) => (v * c + (k === 2 ? s : 0)) * size), w = y.map((v, k) => (-v * s + (k === 2 ? c : 0)) * size);
+        put(left < 0.34 ? 'crack2' : 'crack1', [...n.map(v => v * face), ...u, ...w, ...at(a, z, face * (thick / 2 + 0.004))]);
+      }
+    }
+    const piles = new Map();
+    for (const h of f.holes) {
+      const wide = (h.a1 - h.a0) / 100, high = (h.z1 - h.z0) / 100, up = [0, 0, 1], X = n.map(v => v * thick * 1.04), flip = v => v.map(k => -k);
+      const strip = (a, z, y, into, long) => put(edge, [...X, ...y.map(v => v * long), ...into, ...at(a, z)], tint);
+      const mid0 = (h.a0 + h.a1) / 2, mid1 = (h.z0 + h.z1) / 2;
+      if (!has(h.level, h.column - 1, h.row) && solid(h.a0 - 3, mid1)) strip(h.a0, mid1, up, along, high);
+      if (!has(h.level, h.column + 1, h.row) && solid(h.a1 + 3, mid1)) strip(h.a1, mid1, up, flip(along), high);
+      if (h.row ? !has(h.level, h.column, h.row - 1) && solid(mid0, h.z0 - 3) : false) strip(mid0, h.z0, along, up, wide);
+      if (h.row + 1 < PANEL_ROWS ? !has(h.level, h.column, h.row + 1) && solid(mid0, h.z1 + 3) : !f.maze) strip(mid0, h.z1, along, flip(up), wide);
+      const key = `${h.level}:${h.column}`, pile = piles.get(key) || {level: h.level, a: mid0, n: 0, k: h.column};
+      ++pile.n;
+      piles.set(key, pile);
+    }
+    for (const {level, a, n: many, k} of piles.values()) for (const side of [-1, 1]) {
+      const turn = k * 2.1 + side, size = 0.42 + 0.17 * many, inside = f.maze || side !== f.sign, p = at(a, level * House.STOREY + (f.maze ? 0.5 : 2.5), side * (thick / 2 + 0.28 + 0.1 * (k % 3)));
+      if (!inside && level) continue; // it fell to the street
+      if (!inside) p[2] = C.KERB + 0.005;
+      put('rubble', [...frame(0, 0, 0, turn, size * (inside === f.sign > 0 ? 0.85 : 1)).slice(0, 9), ...p], tint[0] === 1 ? [0.11, 0.17, 0.06] : tint);
+    }
   }
 
   // ---- effects ---------------------------------------------------------------------------------
 
   event(e, game) {
     if (e.type === 'impact') {
-      this.spray(e, e.machine ? 14 : 9, e.n, e.machine ? [8, 4.5, 1.4] : [5, 3.2, 1.4]);
-      if (!e.machine) { this.marks.push({x: e.x, y: e.y, z: e.z, n: e.n, hot: 0.7, turn: Math.random()}); if (this.marks.length > 70) this.marks.shift(); }
+      const soft = e.material === 'hedge', stuff = RUINS[e.material];
+      this.spray(e, e.machine ? 14 : 9, e.n, e.machine ? [8, 4.5, 1.4] : soft ? [0.05, 0.12, 0.02] : [5, 3.2, 1.4]);
+      if (stuff && stuff[3] && this.puffs.length < 90) this.puffs.push({x: e.x + e.n[0] * 0.1, y: e.y + e.n[1] * 0.1, z: e.z, vx: e.n[0] * 0.9, vy: e.n[1] * 0.9, rise: 0.15, size: 0.16, grow: 0.9, life: 0.55, full: 0.55, tone: stuff[3], thick: 0.4});
+      if (!e.machine && !soft) { this.marks.push({x: e.x, y: e.y, z: e.z, n: e.n, hot: 0.7, turn: Math.random()}); if (this.marks.length > 70) this.marks.shift(); }
     } else if (e.type === 'tracer') this.tracers.push({...e, life: 0.11});
     else if (e.type === 'shot' && !this.calm) this.flashes.push({x: e.x, y: e.y, z: e.z, life: 0.085, size: (e.weapon === 2 ? 1.6 : 1.15) * (0.85 + 0.3 * Math.random()), rays: Array.from({length: 7}, () => { const a = Math.random() * 6.283, h = Math.random() * 2 - 1, r = 0.10 + 0.13 * Math.random(), w = Math.sqrt(1 - h * h); return [Math.cos(a) * w * r, Math.sin(a) * w * r, h * r]; })});
     else if (e.type === 'blast') this.explode(e, game);
+    else if (e.type === 'crack') this.spray(e, 8, e.n, RUINS[e.material][2].map(v => v * 1.6));
+    else if (e.type === 'crumble') this.crumble(e);
     else if (e.type === 'glass') this.spray(e, 24, e.n.map(v => v * 0.5), [0.75, 0.9, 1], 0.8);
     else if (e.type === 'down') this.spray({x: e.x, y: e.y, z: 1.1 * e.size}, 26, [0, 0, 1], [8, 4, 1]);
     else if (e.type === 'crash') { this.spray(e, Math.round(16 * e.hard), [0, 0, 1], [6, 3, 1]); if (game && game.player.car && Math.hypot(e.x - game.player.car.x, e.y - game.player.car.y) < 5) this.jolt = {at: game.real, roll: (Math.random() < 0.5 ? -1 : 1) * Math.min(0.05, 0.05 * e.hard)}; }
     else if (e.type === 'sentHome') for (let k = 0; k < 30; ++k) this.spray({x: e.x + (Math.random() - 0.5) * 1.5, y: e.y + (Math.random() - 0.5) * 1.2, z: 0.2}, 1, [0, 0, 1.6], [5, 2.8, 0.7], 1.1);
-    else if (e.type === 'maze' || e.type === 'rewind') for (const list of [this.sparks, this.tracers, this.marks, this.blazes, this.burns]) list.length = 0;
+    else if (e.type === 'maze' || e.type === 'rewind') for (const list of [this.sparks, this.tracers, this.marks, this.blazes, this.burns, this.debris]) list.length = 0;
     if (this.tracers.length > 80) this.tracers.splice(0, this.tracers.length - 80);
   }
   /** Fire, smoke, sparks and light where a grenade or a rocket bursts. */
@@ -667,6 +824,18 @@ export class Renderer {
     const p = game && game.player, d = p ? Math.hypot(e.x - p.x, e.y - p.y, e.z - p.z) : 1e3;
     if (d < BLAST.shake) this.jolt = {at: game.real, roll: (Math.random() < 0.5 ? -1 : 1) * 0.045 * (1 - d / BLAST.shake)};
   }
+  /** A piece of a wall falls: stones and dust. */
+  crumble(e) {
+    const any = (a, b) => a + (b - a) * Math.random(), [, , color, dust] = RUINS[e.material], b = e.box, leaves = e.material === 'hedge';
+    for (let k = 0; k < 13; ++k) {
+      const s = any(0.05, 0.2) * (leaves ? 0.8 : 1), out = any(-0.6, 2.6);
+      this.debris.push({x: any(b.x0, b.x1), y: any(b.y0, b.y1), z: any(b.z0, b.z1), v: [0, 1, 2].map(i => -e.n[i] * out + any(-0.9, 0.9) + (i === 2 ? any(0, 1.6) : 0)), size: [s * any(0.8, 1.6), s, s * any(0.5, 1)], a: any(0, 6), spin: any(-7, 7), color: color.map(v => v * any(0.75, 1.2)), leaves, floor: e.floor, life: any(5, 9)});
+    }
+    if (this.debris.length > 170) this.debris.splice(0, this.debris.length - 170);
+    if (dust) for (let k = 0; k < 5 && this.puffs.length < 130; ++k) { const life = any(0.9, 2); this.puffs.push({x: any(b.x0, b.x1), y: any(b.y0, b.y1), z: any(b.z0, b.z1), vx: e.n[0] * any(-0.8, 1.2) + any(-0.4, 0.4), vy: e.n[1] * any(-0.8, 1.2) + any(-0.4, 0.4), rise: any(-0.1, 0.35), size: any(0.7, 1.3), grow: 1.1, life, full: life, tone: dust, thick: 0.42}); }
+    // The holes of bullets in it are gone as well.
+    this.marks = this.marks.filter(m => m.x < b.x0 - 0.05 || m.x > b.x1 + 0.05 || m.y < b.y0 - 0.05 || m.y > b.y1 + 0.05 || m.z < b.z0 || m.z > b.z1);
+  }
   spray(at, n, way, color, life = 0.5) {
     for (let k = 0; k < n && this.sparks.length < 400; ++k) {
       const v = [0, 1, 2].map(i => way[i] * (1 + Math.random() * 3) + (Math.random() - 0.5) * 5);
@@ -680,11 +849,19 @@ export class Renderer {
       s.x += s.v[0] * dt; s.y += s.v[1] * dt; s.z += s.v[2] * dt;
       if (s.z < 0.02) { s.z = 0.02; s.v[2] *= -0.4; s.v[0] *= 0.6; s.v[1] *= 0.6; }
     }
+    for (const d of this.debris) {
+      d.life -= dt;
+      const low = d.floor + d.size[2] / 2;
+      if (d.still) continue;
+      d.v[2] -= (d.leaves ? 4 : 9.8) * dt;
+      d.x += d.v[0] * dt; d.y += d.v[1] * dt; d.z += d.v[2] * dt; d.a += d.spin * dt;
+      if (d.z < low) { d.z = low; d.still = Math.abs(d.v[2]) < 1.2; d.v = [d.v[0] * 0.45, d.v[1] * 0.45, d.v[2] * -0.28]; d.spin *= 0.4; if (d.still) d.a = Math.round(d.a / Math.PI) * Math.PI; }
+    }
     for (const list of [this.tracers, this.flashes, this.blazes]) for (const t of list) t.life -= dt;
     for (const m of this.marks) m.hot -= dt;
     for (const p of this.puffs) { const slow = Math.exp(-2.5 * dt); p.life -= dt; p.x += (p.vx || 0) * dt; p.y += (p.vy || 0) * dt; p.z += p.rise * dt; p.size += (p.grow || 1.5) * dt; if (p.vx) { p.vx *= slow; p.vy *= slow; } }
     for (const f of game.blasts.flying) if (f.weapon === BAZOOKA) for (let k = 0; k < 2; ++k) this.puffs.push({x: f.x - f.vx * dt * k / 2, y: f.y - f.vy * dt * k / 2, z: f.z - f.vz * dt * k / 2, rise: 0.25, size: 0.3, grow: 0.9, life: 0.8, full: 0.8, tone: 0.5, thick: 0.3});
-    for (const k of ['sparks', 'tracers', 'flashes', 'blazes', 'puffs']) this[k] = this[k].filter(t => t.life > 0);
+    for (const k of ['sparks', 'tracers', 'flashes', 'blazes', 'puffs', 'debris']) this[k] = this[k].filter(t => t.life > 0);
     // Tyres that slide and broken engines smoke.
     for (const c of game.traffic.cars) {
       const fx = Math.cos(c.yaw), fy = Math.sin(c.yaw);
@@ -813,11 +990,15 @@ export class Renderer {
       return true;
     };
     const inReach = c => !c.house || (Math.abs(c.house.x - eye[0]) < 70 && Math.abs(c.house.y - eye[1]) < 70);
-    const drawWorld = (test, world = this.world) => {
-      gl.bindVertexArray(world.vao);
-      for (const c of world.chunks) if (inReach(c) && test(c)) gl.drawElements(gl.TRIANGLES, c.count, gl.UNSIGNED_INT, c.first * 4);
+    const drawWorld = test => {
+      for (const world of [this.world, this.rest]) {
+        if (!world) continue;
+        gl.bindVertexArray(world.vao);
+        for (const c of world.chunks) if (inReach(c) && test(c)) gl.drawElements(gl.TRIANGLES, c.count, gl.UNSIGNED_INT, c.first * 4);
+      }
     };
     this.climb(game);
+    this.breach(game);
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
@@ -919,7 +1100,7 @@ export class Renderer {
     drawWorld(c => !c.house && seen(c));
     const {p: room, u: at} = this.programs.room;
     gl.useProgram(room);
-    for (const world of [this.world, this.upper.world]) {
+    for (const world of [this.world, this.rest, this.upper.world]) {
       if (!world) continue;
       gl.bindVertexArray(world.vao);
       for (const c of world.chunks) {
@@ -1062,12 +1243,13 @@ export class Renderer {
     const k = this.low ? 0.6 : 1, deep = eye[0] > 40 && eye[2] < 5, home = game.indoors.at(eye[0], eye[1]), level = home ? Math.max(0, Math.floor((eye[2] - C.KERB) / C.FLOOR)) : 0;
     for (const list of [this.items, this.upper.items]) for (const i of list) {
       if (deep && i.x < -20 && !i.tree) continue;
-      if (i.room && (i.room === home ? Math.abs(i.floor - level) > 2 : i.floor >= ALWAYS || level > 3 || (i.floor && Math.hypot(i.x - eye[0], i.y - eye[1]) > 30))) continue; // the other floors of other houses are only painted
+      if (i.room && (i.room === home ? Math.abs(i.floor - level) > 2 : (i.floor >= ALWAYS ? list === this.items : level > 3) || (i.floor && Math.hypot(i.x - eye[0], i.y - eye[1]) > 30))) continue; // the other floors of other houses are only painted
       const d = shown(i.x, i.y, i.z, i.r, i.reach * k);
       if (!d || (i.tree && d < i.r * 0.75 && eye[2] > i.r * 0.35)) continue; // not from inside the leaves
       if (i.light) i.row[15] = C.signal(i.light.node, i.light.dir, time);
       props.add(i.simple && d > 46 * k ? i.simple : i.name, i.row);
     }
+    for (const i of this.ruins) if (shown(i.x, i.y, i.z, 1.3, 70 * k)) props.add(i.name, i.row);
     // Landmarks, containers, bridges: [shape, x, y, z, size x, y, z, turn, colour, light, solid], see TTMap::Parts.
     if (!deep) for (const [shape, x, y, z, sx, sy, sz, turn, color, glow] of this.city.parts) {
       if (!shown(x, y, z + sz / 2, Math.hypot(sx, sy, sz) / 2, Math.min(1200, (60 + 60 * Math.max(sx, sy, sz)) * k))) continue;
@@ -1215,6 +1397,7 @@ export class Renderer {
       const wide = 0.075 + 0.03 * m.turn, h = Math.max(0, m.hot) * 5, [a, b, c] = m.n.map(v => Math.abs(v) > 0.5 ? 0.012 : wide);
       s.put('ball', frame(m.x, m.y, m.z), 0, 0, 0, a, b, c, [0.05, 0.045, 0.04], 0.9, [h, h * 0.45, h * 0.1]);
     }
+    for (const q of this.debris) if (shown(q.x, q.y, q.z, 0.3, 45)) s.put('box', put.tilt(frame(q.x, q.y, q.z, q.a), q.still ? 0 : q.a * 1.3), 0, 0, 0, ...q.size.map(v => v * Math.min(1, q.life * 1.5)), q.color, 0.95);
     for (const q of this.sparks) {
       if (Math.abs(q.x - eye[0]) + Math.abs(q.y - eye[1]) + Math.abs(q.z - eye[2]) < 1.3) continue; // too near
       const l = Math.hypot(...q.v) || 1, long = Math.min(0.16, 0.03 + l * 0.016) / l, k = Math.min(1, q.life * 4);

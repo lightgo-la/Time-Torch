@@ -18,6 +18,7 @@
 #include "../../Source/TimeTorch/TTStreetLogic.h"
 #include "../../Source/TimeTorch/TTHouseLogic.h"
 #include "../../Source/TimeTorch/TTBlastLogic.h"
+#include "../../Source/TimeTorch/TTBreachLogic.h"
 #include "../../Source/TimeTorch/TTFolkLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 #include "../../Source/TimeTorch/TTLessonLogic.h"
@@ -210,7 +211,15 @@ int main(int Argc, char** Argv)
 		std::fprintf(F, "%s\n  %d: {speed: %s, lift: %s, gravity: %s, bounce: %s, slide: %s, fuse: %s, radius: %s, core: %s, edge: %s, body: %s, onTouch: %s}", W == TTWeapons::Weapon::Grenade ? "" : ",", (int)W, N(K.Speed / 100).c_str(), N(K.Lift).c_str(),
 			N(K.Gravity / 100).c_str(), N(K.Bounce).c_str(), N(K.Slide).c_str(), N(K.Fuse).c_str(), N(K.Radius / 100).c_str(), N(K.Core / 100).c_str(), N(K.Edge).c_str(), N(K.Body / 100).c_str(), K.bOnTouch ? "true" : "false");
 	}
-	std::fprintf(F, "}};\n// What lies in the dead ends of a maze, in this order.\nexport const MAZE_SUPPLIES = [");
+	const auto InBrackets = [](int Count, auto Get) { std::string Out = "["; for (int K = 0; K < Count; ++K) Out += (K ? ", " : "") + N(Get(K)); return Out + "]"; };
+	using TTWeapons::Weapon;
+	std::fprintf(F, "}};\n// Walls that break (TTBreachLogic.h). share: what a weapon does to a wall for each point of damage; pierce: what is left of its bullet behind a wall as soft as leaves; reach: of a blast.\n"
+		"export const BREACH = {share: %s, pierce: %s, reach: %s, maze: %s, outer: %s, mazeSoft: %s, house: %s, houseSoft: %s, others: %s, pane: %s};\n",
+		InBrackets((int)Weapon::Count, [](int W) { return TTBreach::WallShare((Weapon)W); }).c_str(), InBrackets((int)Weapon::Count, [](int W) { return TTBreach::Pierce((Weapon)W); }).c_str(),
+		InBrackets((int)Weapon::Count, [](int W) { return TTBreach::BlastReach((Weapon)W) / 100; }).c_str(), InBrackets(5, [](int T) { return TTBreach::MazeHealth(T, false); }).c_str(),
+		N(TTBreach::MazeHealth(0, true) / TTBreach::MazeHealth(0, false)).c_str(), InBrackets(5, [](int T) { return TTBreach::MazeSoft(T); }).c_str(), InBrackets(4, [](int T) { return TTBreach::HouseHealth(T); }).c_str(),
+		InBrackets(4, [](int T) { return TTBreach::HouseSoft(T); }).c_str(), N(TTBreach::Others).c_str(), N(TTBreach::Pane).c_str());
+	std::fprintf(F, "// What lies in the dead ends of a maze, in this order.\nexport const MAZE_SUPPLIES = [");
 	for (int K = 0; K < TTWeapons::MazeSupplies; ++K)
 	{
 		const TTWeapons::Supply& S = TTWeapons::InMaze(K);
@@ -853,9 +862,22 @@ int main(int Argc, char** Argv)
 		Errands.Add((uint32_t)Board.Now);
 		Errands.Add((uint32_t)Board.Which);
 	}
+	Hash Breaches;
+	for (int K = 0; K < 3000; ++K)
+	{
+		const double Wide = 900.0 + K * 37 % 2500, Along = (K * 71 % 997 / 997.0 - 0.5) * Wide, Up = K * 53 % 345;
+		const TTBreach::Panel P = TTBreach::HousePanelAt(Wide, Along, Up), M = TTBreach::MazePanelAt((K * 71 % 997 / 997.0 - 0.5) * 420.0, K * 53 % 430);
+		std::vector<TTBreach::Rect> Holes;
+		for (const TTBreach::Panel& Q : {P, M}) { Breaches.Add((uint32_t)Q.Column); Breaches.Add((uint32_t)Q.Row); }
+		if (P.IsValid()) Holes.push_back(TTBreach::HouseRect(Wide, P));
+		if (M.IsValid()) Holes.push_back(TTBreach::MazeRect(M));
+		for (const TTBreach::Rect& Q : TTBreach::Rest({-Wide * 0.5, Wide * 0.5, 0.0, 340.0}, Holes)) { Breaches.Add(City::Vec2(Q.A0, Q.A1)); Breaches.Add(City::Vec2(Q.Z0, Q.Z1)); }
+		for (const Weapon W : {Weapon::Grenade, Weapon::Bazooka}) Breaches.Add((uint32_t)(int32_t)std::floor(TTBreach::BlastOnWall(W, K * 0.11) * 100.0 + 0.5));
+		Breaches.Add((uint32_t)TTBreach::Stage(K / 2000.0 - 0.1));
+	}
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
-	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u, \"folk\": %u, \"errands\": %u, \"bag\": %u, \"maps\": [%s]}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H, Folk.H, Errands.H, Bag.H, MapNumbers.c_str());
+	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u, \"folk\": %u, \"errands\": %u, \"bag\": %u, \"breaches\": %u, \"maps\": [%s]}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H, Folk.H, Errands.H, Bag.H, Breaches.H, MapNumbers.c_str());
 	std::fclose(F);
 	// Whole matches: the player stands at the start or runs into the ring, and hits whoever is nearest now and then.
 	F = std::fopen(Argv[4], "wb");

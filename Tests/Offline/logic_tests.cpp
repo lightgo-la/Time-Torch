@@ -14,6 +14,7 @@
 #include "../../Source/TimeTorch/TTErrandLogic.h"
 #include "../../Source/TimeTorch/TTHouseLogic.h"
 #include "../../Source/TimeTorch/TTBlastLogic.h"
+#include "../../Source/TimeTorch/TTBreachLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 #include "../../Source/TimeTorch/TTLessonLogic.h"
@@ -1832,6 +1833,84 @@ static void TestBlast()
 	CHECK(Grenades > Rockets && Rockets > 5, "both are found in houses, rockets less often");
 }
 
+/** Walls break in panels: what they endure, what is left around a hole and what goes through. */
+static void TestBreach()
+{
+	using namespace TTBreach;
+	using TTWeapons::Weapon;
+	// The panels cover a front from corner to corner, and nothing else.
+	for (double Wide = 900.0; Wide < 3400.0; Wide += 70.0)
+	{
+		const int N = ColumnsOf(Wide);
+		double Area = 0.0;
+		for (int C = 0; C < N; ++C) for (int R = 0; R < Rows; ++R)
+		{
+			const Rect Q = HouseRect(Wide, {C, R});
+			Area += (Q.A1 - Q.A0) * (Q.Z1 - Q.Z0);
+			const Panel Back = HousePanelAt(Wide, (Q.A0 + Q.A1) * 0.5, (Q.Z0 + Q.Z1) * 0.5);
+			CHECK(Back.Column == C && Back.Row == R, "a panel is where it says");
+			CHECK(Q.A1 - Q.A0 > 90.0 && Q.A1 - Q.A0 < 170.0, "one goes through a hole one panel wide");
+		}
+		CHECK(std::fabs(Area - (Wide - 2.0 * Pillar) * TTHouse::Ceiling) < 1.0, "no gap between the panels");
+		CHECK(!HousePanelAt(Wide, Wide * 0.5 - Pillar + 1.0, 100.0).IsValid() && !HousePanelAt(Wide, 0.0, TTHouse::Ceiling + 1.0).IsValid() && !HousePanelAt(Wide, 0.0, -1.0).IsValid(), "corners and floors stay");
+	}
+	CHECK(HouseRow(WalkRows) > 200.0 && MazeRow * WalkRows > 260.0, "two rows are high enough, in the maze for a vault guard as well");
+	for (int C = 0; C < MazeColumns; ++C) for (int R = 0; R < Rows; ++R)
+	{
+		const Rect Q = MazeRect({C, R});
+		const Panel Back = MazePanelAt((Q.A0 + Q.A1) * 0.5, (Q.Z0 + Q.Z1) * 0.5);
+		CHECK(Back.Column == C && Back.Row == R, "the same in the maze");
+		CHECK(std::fabs((Q.A0 + Q.A1) * 0.5 - GapAlong(C)) < 1e-9 && Q.A1 - Q.A0 > 110.0, "the way leads through the middle of the hole");
+	}
+	CHECK(!MazePanelAt(MazeHalf + 1.0, 100.0).IsValid(), "the posts stay");
+	// Any holes in any order: what is left and the holes together are the whole wall, and nothing overlaps.
+	TTMaze::Rng R(77);
+	for (int Try = 0; Try < 300; ++Try)
+	{
+		const double Wide = 1000.0 + R.Range(2000);
+		const Rect Whole{-Wide * 0.5, Wide * 0.5, 0.0, TTHouse::Storey};
+		std::vector<Rect> Holes;
+		for (int K = 0, N = 1 + R.Range(9); K < N; ++K) Holes.push_back(HouseRect(Wide, {R.Range(ColumnsOf(Wide)), R.Range(Rows)}));
+		const std::vector<Rect> Left = Rest(Whole, Holes);
+		for (int K = 0; K < 60; ++K)
+		{
+			const double A = (R.Unit() - 0.5) * Wide * 0.999, Z = R.Unit() * TTHouse::Storey * 0.999;
+			int In = 0, Gone = 0;
+			for (const Rect& Q : Left) In += Q.Has(A, Z);
+			for (const Rect& Q : Holes) Gone += Q.Has(A, Z);
+			CHECK(In == (Gone ? 0 : 1), "a place is either wall or hole");
+		}
+	}
+	// How long it takes. Seconds of fire for a way through (two panels), with changes of the magazine.
+	auto Seconds = [](Weapon W, double Health)
+	{
+		const TTWeapons::WeaponSpec& S = TTWeapons::Spec(W);
+		int Shots = 0;
+		for (int K = 0; K < WalkRows; ++K) Shots += (int)std::ceil(Health / (S.Damage * S.Pellets * WallShare(W)));
+		return Shots * S.Interval + (Shots - 1) / S.MagSize * S.ReloadSeconds;
+	};
+	for (int Tier = 0; Tier < 5; ++Tier)
+	{
+		const double Health = MazeHealth(Tier, false);
+		CHECK(!Tier || Health > MazeHealth(Tier - 1, false), "harder tiers have harder walls");
+		CHECK(MazeHealth(Tier, true) == 2.0 * Health, "the wall around the maze is the strongest");
+		CHECK(Seconds(Weapon::Pistol, Health) > 7.0, "nobody shoots a way through the maze with a pistol while walking");
+		CHECK(Seconds(Weapon::Shotgun, Health) < 14.0 && Seconds(Weapon::Shotgun, Health) < Seconds(Weapon::Pistol, Health) * 0.5, "a shotgun opens walls");
+		CHECK(BlastOnWall(Weapon::Bazooka, 100.0) > Health, "a rocket makes a hole in every wall inside the maze");
+		CHECK(BlastOnWall(Weapon::Grenade, 60.0) > Health, "and so does a grenade beside it");
+	}
+	for (int Style = 0; Style < 4; ++Style)
+	{
+		CHECK(BlastOnWall(Weapon::Bazooka, 150.0) > HouseHealth(Style) && BlastOnWall(Weapon::Grenade, 120.0) > HouseHealth(Style), "explosives open houses");
+		CHECK(Seconds(Weapon::Pistol, HouseHealth(Style)) > 8.0 && HouseSoft(Style) <= 1.0, "a pistol needs long");
+	}
+	CHECK(BlastOnWall(Weapon::Bazooka, BlastReach(Weapon::Bazooka)) == 0.0 && BlastOnWall(Weapon::Rifle, 0.0) == 0.0 && WallShare(Weapon::Knife) == 0.0, "nothing further away, and not with a blade");
+	int Through = 0;
+	for (int W = 0; W < (int)Weapon::Count; ++W) Through += Pierce((Weapon)W) > 0.0;
+	CHECK(Through == 1 && Pierce(Weapon::Rifle) * MazeSoft(4) > 0.2 && Pierce(Weapon::Rifle) * MazeSoft(0) < 1.0, "only the rifle shoots through walls, and weaker behind them");
+	CHECK(Stage(1.0) == 0 && Stage(0.5) == 1 && Stage(0.2) == 2 && Stage(0.0) == 3, "cracks come first");
+}
+
 static void TestStreet()
 {
 	using namespace TTStreet;
@@ -2159,6 +2238,7 @@ int main(int argc, char** argv)
 		{"TestHouses", TestHouses},
 		{"TestWindows", TestWindows},
 		{"TestBlast", TestBlast},
+		{"TestBreach", TestBreach},
 		{"TestFolk", TestFolk},
 		{"TestBag", TestBag},
 		{"TestErrands", TestErrands},

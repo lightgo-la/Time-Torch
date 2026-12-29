@@ -1,5 +1,5 @@
 // Grenades and rockets: how they fly, when they burst and whom that hurts. A port of TTBlastLogic.h (first part) and of TTBlast.cpp. Metres.
-import {BLAST, WEAPONS} from './data.mjs';
+import {BLAST, BREACH, WEAPONS} from './data.mjs';
 
 export const GRENADE = 4, BAZOOKA = 5;
 const {kinds: KINDS, own: OWN, noise: NOISE} = BLAST, LONGEST = 1 / 60;
@@ -60,7 +60,7 @@ export class Blasts {
       const d = [dx / l, dy / l, dz / l], panes = quiet ? null : [], hit = quiet ? g.walls.ray(f.x, f.y, f.z, ...d, l + k.body) : g.trace(f.x, f.y, f.z, ...d, l + k.body, false, null, panes), met = hit.n || hit.machine || hit.person || hit.car;
       const way = met ? Math.max(0, hit.t - k.body) : l;
       f.x += d[0] * way; f.y += d[1] * way; f.z += d[2] * way;
-      if (panes && panes.length) g.shatter(panes);
+      if (panes && panes.length) { g.shatter(panes); if (k.onTouch) for (const q of panes) g.breaches.blast(f.weapon, q.x, q.y, q.z, BREACH.pane); } // a rocket takes the wall around the window with it
       if (met) {
         if (k.onTouch) { f.touched = true; return; }
         this.knock(f, hit.n || d.map(v => -v), quiet);
@@ -89,6 +89,7 @@ export class Blasts {
       if (damage && g.walls.sees(x, y, up, c.x, c.y, (c.z || 0) + 0.8)) g.traffic.shotAtCar(c, damage * 1.6);
     }
     if (!p.dead) { const damage = reach(p, 1.8); if (damage) g.hurtPlayer(damage * OWN * (p.car ? 0.6 : 1), {x, y}); }
+    g.breaches.blast(weapon, x, y, z); // last, so that walls have protected those behind them
     g.loud(x, y, NOISE);
   }
 }

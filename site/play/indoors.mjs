@@ -32,6 +32,7 @@ export class Indoors {
     this.state = this.houses.map(h => ({round: Math.floor(Math.random() * 1000), taken: [], things: null, left: -1e9, doors: h.doors.map(() => 0)}));
     this.wait = 0;
     this.told = false;
+    this.home = null;  // the house the player is in
     this.built = null; // the upper floors that are there now: {house, from, to, walls, solids}
   }
   /** Is this floor there? The rooms behind the windows of the others are only painted. */
@@ -120,7 +121,9 @@ export class Indoors {
     const walkers = [];
     const add = o => { if (!o.dead && !o.down && (o.z || 0) < 1.7 && Math.abs(o.x - p.x) < 60 && Math.abs(o.y - p.y) < 60) walkers.push(o); };
     const home = p.car ? null : this.at(p.x, p.y), mine = home ? this.level(home, p.foot ?? p.z) : 0;
-    this.build(home, mine);
+    this.home = home;
+    const peeked = g.breaches.peeked; // from the street one looks through a hole into a room high up
+    if (home || !peeked) this.build(home, mine); else this.build(peeked.house, peeked.level);
     if (!p.car) add(p);
     g.closeMachines.forEach(add);
     g.traffic.people.forEach(add);

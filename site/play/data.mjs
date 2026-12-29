@@ -57,6 +57,8 @@ export const GUNS = 6, BLADE = 6;
 export const BLAST = {own: 0.45, noise: 60, shake: 26, kinds: {
   4: {speed: 17, lift: 9, gravity: 9.8, bounce: 0.38, slide: 0.62, fuse: 2.2, radius: 6.2, core: 1.7, edge: 0.2, body: 0.06, onTouch: false},
   5: {speed: 46, lift: 0, gravity: 0.4, bounce: 0, slide: 0, fuse: 2.4, radius: 5.6, core: 1.9, edge: 0.25, body: 0.08, onTouch: true}}};
+// Walls that break (TTBreachLogic.h). share: what a weapon does to a wall for each point of damage; pierce: what is left of its bullet behind a wall as soft as leaves; reach: of a blast.
+export const BREACH = {share: [0.4, 0.45, 1.6, 1.1, 4.8, 4, 0], pierce: [0, 0, 0, 0.65, 0, 0, 0], reach: [0, 0, 0, 0, 2.2, 2.6, 0], maze: [130, 220, 300, 430, 560], outer: 2, mazeSoft: [1, 0.8, 0.65, 0.45, 0.35], house: [170, 140, 220, 300], houseSoft: [0.85, 1, 0.8, 0.65], others: 0.3, pane: 0.5};
 // What lies in the dead ends of a maze, in this order.
 export const MAZE_SUPPLIES = [{kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 2, amount: 12}, {kind: "ammo", weapon: 1, amount: 60}, {kind: "ammo", weapon: 3, amount: 50}, {kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 4, amount: 2}, {kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 5, amount: 1}];
 // 0 thug, 1 shotgunner, 2 rifleman, 3 rusher, 4 vault guard. Metres and metres per second.

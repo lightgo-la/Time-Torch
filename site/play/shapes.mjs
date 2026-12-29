@@ -410,6 +410,45 @@ function weapons() {
   return all;
 }
 
+/**
+ * Broken walls. jag, twig and shard are the edge of a hole: 1 m along y, as thick as the wall along x (1 m, scaled later), and z points into the hole.
+ * crack1 and crack2 lie on a wall that looks along x. rubble lies on the ground. The colour comes with the instance.
+ */
+function ruins() {
+  const all = {};
+  let seed = 7;
+  const any = (a, b) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return a + (b - a) * (seed >>> 8) / 16777216; }, grey = (a, b) => { const v = any(a, b); return [v, v * any(0.96, 1.02), v * any(0.92, 1)]; };
+  let m = all.jag = new Model();
+  for (let y = -50; y < 48;) { const w = Math.min(any(9, 19), 52 - y), h = any(3, 17), deep = any(72, 97); m.box([deep, w - 0.8, h + 6], [any(-1, 1) * (97 - deep) / 2, y + w / 2, h / 2 - 3], grey(0.75, 1.1), OF.tint, [any(-7, 7), 0, 0], 1.2); y += w; }
+  for (let k = 0; k < 6; ++k) m.box([any(20, 40), any(5, 11), any(4, 9)], [any(-26, 26), any(-46, 46), any(8, 19)], grey(0.7, 1.05), OF.tint, [any(-40, 40), any(-20, 20), any(-20, 20)], 1);
+  m = all.shard = new Model();
+  for (let y = -49; y < 49;) { const w = any(7, 15), h = any(6, 26); m.cyl(w * 0.62, h + 4, [any(-22, 22), y + w / 2, -4], grey(0.7, 1.15), OF.tint, {top: 0.3, steps: 3, rot: [any(-26, 26), any(-24, 24), any(0, 90)]}); y += w * 0.72; }
+  m = all.twig = new Model();
+  for (let k = 0; k < 17; ++k) m.cyl(any(0.5, 1.3), any(12, 34), [any(-34, 34), any(-46, 46), -4], [0.17, 0.10, 0.055], OF.bark, {top: 0.25, steps: 5, caps: false, rot: [any(-48, 48), any(-34, 34), 0]});
+  for (let k = 0; k < 11; ++k) m.ball([any(14, 26), any(8, 14), any(5, 10)], [any(-26, 26), -48 + k * 9.6, any(-1, 7)], [0.10, 0.17, 0.05], OF.leaf, {sides: 7, rings: 5, rough: 0.3, seed: k * 1.3});
+  const black = [0.018, 0.016, 0.015];
+  for (const [name, arms, far] of [['crack1', 6, 56], ['crack2', 11, 72]]) {
+    m = all[name] = new Model();
+    const line = (y0, z0, y1, z1, w) => { const l = Math.hypot(y1 - y0, z1 - z0); m.box([0.5, l + w * 0.6, w], [0, (y0 + y1) / 2, (z0 + z1) / 2], black, OF.matte, [Math.atan2(z1 - z0, y1 - y0) * 180 / Math.PI, 0, 0]); };
+    for (let k = 0; k < arms; ++k) {
+      let a = (k + any(-0.3, 0.3)) / arms * 2 * Math.PI, y = 0, z = 0;
+      const steps = 5, long = far * any(0.65, 1) / steps;
+      for (let s = 0; s < steps; ++s) {
+        a += any(-0.55, 0.55);
+        const y1 = y + Math.cos(a) * long, z1 = z + Math.sin(a) * long, w = (1 - s / steps) * (arms > 6 ? 1.3 : 0.75) + 0.22;
+        line(y, z, y1, z1, w);
+        if (s === 2 || (arms > 6 && s === 1)) { const b = a + (any(0, 1) < 0.5 ? -1 : 1) * any(0.7, 1.2), l = long * any(0.7, 1.3); line(y1, z1, y1 + Math.cos(b) * l, z1 + Math.sin(b) * l, w * 0.55); }
+        y = y1; z = z1;
+      }
+    }
+    if (arms > 6) for (let k = 0; k < 9; ++k) { const y = any(-30, 30), z = any(-30, 30); line(y, z, y + any(-9, 9), z + any(-9, 9), any(0.8, 2.2)); } // small pieces have come off
+  }
+  m = all.rubble = new Model();
+  m.ball([58, 48, 8], [0, 0, -1], grey(0.5, 0.6), OF.tint, {sides: 11, rings: 6, rough: 0.28, seed: 3});
+  for (let k = 0; k < 24; ++k) { const a = any(0, 6.283), r = Math.sqrt(any(0, 1)) * 60, s = any(5, 21) * (1.15 - r / 90); m.box([s * any(0.9, 1.7), s, s * any(0.5, 0.9)], [Math.cos(a) * r, Math.sin(a) * r * 0.85, s * 0.25 + (1 - r / 60) * any(0, 13)], grey(0.62, 1.1), OF.tint, [any(-28, 28), any(-28, 28), any(0, 180)], 1); }
+  return all;
+}
+
 /** Clothing items from wear.mjs, in the space of the resting body. */
 function wear() {
   const all = {}, white = [1, 1, 1];
@@ -433,4 +472,4 @@ export const wearSize = name => {
   return {middle: low.map((v, k) => (v + high[k]) / 200), size: Math.max(0.8, Math.min(2.2, 26 / Math.max(...low.map((v, k) => (high[k] - v) / 2))))};
 };
 
-export const buildProps = () => ({...cars(), wheel: wheel(), ...street(), ...moreTrees(), ...horizon(), ...weapons(), ...wear()});
+export const buildProps = () => ({...cars(), wheel: wheel(), ...street(), ...moreTrees(), ...horizon(), ...weapons(), ...ruins(), ...wear()});

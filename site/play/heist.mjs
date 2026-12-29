@@ -233,6 +233,6 @@ export class Heist {
     g.tell('tracer', {from: [x, y, z], to, police: true});
     if (glass.length) g.shatter(glass);
     if (hit.machine) { g.tell('impact', {x: to[0], y: to[1], z: to[2], n: d.map(v => -v), machine: true}); g.hurtMachine(hit.machine, 7, false); }
-    else if (hit.n) g.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});
+    else if (hit.n) g.wallHit(hit, to, 0, 7);
   }
 }

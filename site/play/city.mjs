@@ -236,10 +236,11 @@ function build() {
   const building = (x, y, z, sx, sy, h, style, color, lit, seed, house = null, top = false) => { city.buildings.push({x, y, z, sx, sy, h, style, color, lit, seed, house, top}); };
   /** A house that can be entered. Its first two floors are always solid, those above only around the player (indoors.mjs). h: its height. */
   const enter = (x, y, sx, sy, h, more) => {
-    const plan = {x: x * 100, y: y * 100, sx: sx * 100, sy: sy * 100, signX: 1, signY: 1, pick: 0, floors: 1, hospital: false, station: false, ...more}, house = {plan, x, y, sx, sy, n: city.houses.length, kind: House.kindOf(plan), doors: House.doors(plan), inside: House.furniture(plan), above: House.furniture(plan, 1), stairs: House.stairs(plan), home: null};
-    // glass: a front with windows, for bullets and looks (walls.mjs).
-    const wall = b => city.solids.push({x0: b.x0 / 100, x1: b.x1 / 100, y0: b.y0 / 100, y1: b.y1 / 100, low: b.z0 ? KERB + b.z0 / 100 : 0, h: KERB + b.z1 / 100, kind: 'inner', ...(b.side >= 0 ? {glass: {plan, n: house.n, side: b.side, sign: b.sign}} : {})});
-    for (const b of [...House.walls(plan, 0, House.WALL, House.STOREY), ...House.shell(plan, House.WALL), ...(House.lowFloors(plan.floors) < plan.floors ? House.shell(plan, House.WALL, true) : [])]) wall(b);
+    const plan = {x: x * 100, y: y * 100, sx: sx * 100, sy: sy * 100, signX: 1, signY: 1, pick: 0, floors: 1, hospital: false, station: false, ...more}, house = {plan, x, y, sx, sy, n: city.houses.length, kind: House.kindOf(plan), doors: House.doors(plan), inside: House.furniture(plan), above: House.furniture(plan, 1), stairs: House.stairs(plan), home: null, fronts: []};
+    // glass: a front with windows, for bullets and looks (walls.mjs), and one that breaks (breach.mjs). top: the narrow part of a tower.
+    const wall = (b, top) => { const s = {x0: b.x0 / 100, x1: b.x1 / 100, y0: b.y0 / 100, y1: b.y1 / 100, low: b.z0 ? KERB + b.z0 / 100 : 0, h: KERB + b.z1 / 100, kind: 'inner', ...(b.side >= 0 ? {glass: {plan, n: house.n, side: b.side, sign: b.sign, top}} : {})}; city.solids.push(s); if (s.glass) house.fronts.push(s); };
+    for (const b of [...House.walls(plan, 0, House.WALL, House.STOREY), ...House.shell(plan, House.WALL)]) wall(b, false);
+    if (House.lowFloors(plan.floors) < plan.floors) for (const b of House.shell(plan, House.WALL, true)) wall(b, true);
     city.solids.push(...storey(plan, 0, house.inside), ...storey(plan, 1, house.above));
     // For cars, which ask nobody about heights, the house is one box.
     city.solids.push({x0: x - sx / 2, x1: x + sx / 2, y0: y - sy / 2, y1: y + sy / 2, low: KERB + h - 0.1, h: KERB + h, kind: 'house'});

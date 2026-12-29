@@ -26,16 +26,19 @@ export class Walls {
     this.ny = Math.ceil(-2 * Y0 / CELL);
     this.grid = new Array(this.nx * this.ny).fill(NONE);
     this.list = []; // of the maze; the city has its own list
+    this.sides = new Map(); // its walls between two posts, which can break (breach.mjs)
     this.shown = (n, level) => level < 2; // which floors of a house are there; the others are only painted behind their windows (indoors.mjs)
     this.trees = parkTrees(maze);
     const half = CELL / 2, w = WALL / 2;
-    const box = (x, y, sx, sy, h = WALL_HEIGHT, kind = 'wall') => { const b = {x0: x - sx, x1: x + sx, y0: y - sy, y1: y + sy, h, kind}; this.list.push(b); this.add(b); };
+    const box = (x, y, sx, sy, h = WALL_HEIGHT, kind = 'wall') => { const b = {x0: x - sx, x1: x + sx, y0: y - sy, y1: y + sy, h, kind}; this.list.push(b); this.add(b); return b; };
+    /** d: the side of the cell; what the wall is one of and where its middle is. */
+    const side = (c, d, x, y) => { const along = d & 1, b = along ? box(x, y, half, w) : box(x, y, w, half); b.maze = {c, d, x, y, side: along, outer: maze.step(c, d) < 0}; this.sides.set(`${c}:${d}`, b); };
     for (let c = 0; c < maze.open.length; ++c) {
       const x = maze.x(c), y = maze.y(c);
-      if (!maze.isOpen(c, 0)) box(x + half, y, w, half);
-      if (!maze.isOpen(c, 1)) box(x, y + half, half, w);
-      if (maze.i(c) === 0 && !maze.isOpen(c, 2)) box(x - half, y, w, half);
-      if (maze.j(c) === 0 && !maze.isOpen(c, 3)) box(x, y - half, half, w);
+      if (!maze.isOpen(c, 0)) side(c, 0, x + half, y);
+      if (!maze.isOpen(c, 1)) side(c, 1, x, y + half);
+      if (maze.i(c) === 0 && !maze.isOpen(c, 2)) side(c, 2, x - half, y);
+      if (maze.j(c) === 0 && !maze.isOpen(c, 3)) side(c, 3, x, y - half);
     }
     for (let i = 0; i <= maze.size; ++i) for (let j = 0; j <= maze.size; ++j) box(i * CELL, maze.minY + j * CELL, w, w);
     for (const s of [-1, 1]) {
@@ -43,10 +46,10 @@ export class Walls {
       box(-0.7, s * 0.9, 0.11, 0.11, 0.95, 'bollard');
     }
     // A low wall on both sides of the ground in front of the gate.
-    const A = APRON, mid = (A.x0 + A.x1) / 2 + 0.5, long = (A.x1 - A.x0) / 2 - 0.5, side = maze.size * CELL / 2;
+    const A = APRON, mid = (A.x0 + A.x1) / 2 + 0.5, long = (A.x1 - A.x0) / 2 - 0.5, edge = maze.size * CELL / 2;
     for (const s of [-1, 1]) {
       box(mid, s * A.y, long, 0.25, 0.9, 'kerb');
-      if (side < A.y) box(0, s * (side + A.y) / 2, 0.25, (A.y - side) / 2, 0.9, 'kerb');
+      if (edge < A.y) box(0, s * (edge + A.y) / 2, 0.25, (A.y - edge) / 2, 0.9, 'kerb');
     }
     for (const b of cityPlan().solids) this.add(b);
     for (const t of this.trees) { const q = 0.18 * t.size; this.add({x0: t.x - q, x1: t.x + q, y0: t.y - q, y1: t.y + q, h: 3, kind: 'post'}); }
@@ -92,11 +95,11 @@ export class Walls {
     const c = axis ? dy : dx, end = ((c > 0 ? (axis ? b.y1 : b.x1) : (axis ? b.y0 : b.x0)) - (axis ? y : x)) / c;
     const at = t => { const up = (z + dz * t - KERB) * 100, level = Math.floor(up / STOREY); return [level, paneAt(plan, level, side, axis ? (x + dx * t) * 100 - plan.x : (y + dy * t) * 100 - plan.y, up - level * STOREY)]; };
     const [level, pane] = at(a), [other, last] = at(end);
-    return pane < 0 || pane !== last || level !== other || !this.shown(n, level) ? null : {n, side, sign: b.glass.sign, level, pane, t: a, x: x + dx * a, y: y + dy * a, z: z + dz * a};
+    return pane < 0 || pane !== last || level !== other || !this.shown(n, level) ? null : {n, side, sign: b.glass.sign, way: Math.sign(c), level, pane, t: a, x: x + dx * a, y: y + dy * a, z: z + dz * a};
   }
-  /** First wall or floor on a ray: {t, n: [x, y, z]}; t = max and n = null when nothing is hit. Windows are open for it, except for the camera (thin = false). panes: a list for those it goes through. */
+  /** First wall or floor on a ray: {t, n: [x, y, z], b: its box, if it is none of the ground}; t = max and n = null when nothing is hit. Windows are open for it, except for the camera (thin = false). panes: a list for those it goes through. */
   ray(x, y, z, dx, dy, dz, max, thin = true, panes = null) {
-    let t = max, n = null;
+    let t = max, n = null, met = null;
     if (dz < 0 && -z / dz < t) { t = -z / dz; n = [0, 0, 1]; }
     const flat = Math.hypot(dx, dy), stride = 0.5 / Math.max(flat, 1e-6);
     let last = null;
@@ -126,13 +129,13 @@ export class Walls {
         }
         if (axis >= 0 && a <= e && a < t) {
           const open = thin && b.glass ? this.window(b, x, y, z, dx, dy, dz, a, axis) : null;
-          if (!open) { t = a; n = [0, 0, 0]; n[axis] = sign; } else if (panes && !panes.some(q => q.n === open.n && q.side === open.side && q.sign === open.sign && q.pane === open.pane && q.level === open.level)) panes.push(open);
+          if (!open) { t = a; n = [0, 0, 0]; n[axis] = sign; met = b; } else if (panes && !panes.some(q => q.n === open.n && q.side === open.side && q.sign === open.sign && q.pane === open.pane && q.level === open.level)) panes.push(open);
         }
       }
       if (flat < 1e-6) break;
     }
     if (panes) for (let k = panes.length - 1; k >= 0; --k) if (panes[k].t > t) panes.splice(k, 1); // behind the wall that was hit
-    return {t, n};
+    return {t, n, b: met};
   }
   sees(ax, ay, az, bx, by, bz) {
     const dx = bx - ax, dy = by - ay, dz = bz - az, l = Math.hypot(dx, dy, dz) || 1;

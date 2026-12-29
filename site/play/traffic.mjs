@@ -628,7 +628,7 @@ export class Traffic {
     if (glass.length) g.shatter(glass);
     if (hit.player) g.hurtPlayer(7, o);
     else if (hit.car) { g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); hit.car.damage = Math.min(1, hit.car.damage + 0.014); if (hit.car.player) g.hurtPlayer(7 * 0.6, o); }
-    else if (hit.n) g.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});
+    else if (hit.n) g.wallHit(hit, to, 0, 7);
   }
 
   // ---- the player and the cars -----------------------------------------------------------------

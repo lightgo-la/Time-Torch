@@ -143,6 +143,12 @@ vec3 lit(vec3 p, vec3 n, vec3 albedo, float rough, float metal, float open) {
   }
   return c;
 }
+/** The inside of a wall where it is broken: bricks behind plaster, or concrete. n becomes rough. style as of the front. */
+vec3 torn(int style, vec3 p, inout vec3 n) {
+  float f = texture(uNoise, (p.xy + p.z * 0.7) * 0.9).g, g = texture(uNoise, vec2(p.x + p.y, p.z) * 0.4).r;
+  n = normalize(n + (vec3(f, g, f * g) - 0.4) * 0.9);
+  return (style == 0 || style == 2 ? vec3(0.44, 0.21, 0.14) : vec3(0.42, 0.41, 0.39)) * (0.40 + 0.55 * g + 0.5 * f);
+}
 vec3 haze(vec3 c, vec3 p) {
   vec3 d = p - uEye;
   float l = length(d);
@@ -331,7 +337,8 @@ void main() {
     else c = slabs(p.xy, vKind == 17 ? uPath : mix(uPath, uPavement, step(5.6, across) + step(across, 0.5)), vKind == 17 ? 0.6 : 0.42, rough);
     if (n.z > 0.5) { c = snowy(c, p.xy, 0.8, rough); rough = mix(rough, 0.18, uWeather.z * 0.7); c *= 1.0 - 0.32 * uWeather.z; }
     open = 0.94;
-  } else if (vKind == 18) c = water(p.xy, n, rough);
+  } else if (vKind == 20) { c = torn(int(vColor.r * 255.0 + 0.5), p, n); rough = 0.95; } // the edge of a hole
+  else if (vKind == 18) c = water(p.xy, n, rough);
   else if (vKind == 19) { // black stones of a volcano around the city
     c = grass(p.xy, n, rough) * 0.8;
     glow = vec3(2.6, 0.5, 0.06) * smoothstep(0.018, 0.0, abs(texture(uNoise, p.xy * 0.006 + 0.13).b - 0.5)) * smoothstep(0.42, 0.62, texture(uNoise, p.xy * 0.0031).r); // lava
@@ -440,12 +447,16 @@ uniform vec3 uEye;
 out vec3 vPos;
 flat out vec3 vNormal;
 flat out vec4 vPlace, vSize, vColor;
+flat out float vCut;
 void main() {
   vec3 part = mix(aLow.xyz, aHigh.xyz, aPos * vec3(0.5, 0.5, 1.0) + vec3(0.5, 0.5, 0.0));
   vPos = vec3(aPlace.xy + part.xy * aSize.xy * 0.5, aPlace.z + part.z * aPlace.w);
   vNormal = aNormal; vPlace = aPlace; vSize = aSize; vColor = aColor;
   // The front is only there for those outside: whoever is in the house looks out through it. (The walls are thin boxes, their inner sides look to the middle.)
-  gl_Position = dot(aNormal, uEye - vPos) < 0.0 || dot(aNormal.xy, part.xy) < -0.9 ? vec4(2.0, 2.0, 2.0, 1.0) : uView * vec4(vPos, 1.0);
+  float deep = dot(abs(aNormal.xy), (1.0 - abs(part.xy)) * aSize.xy * 0.5); // so far behind the outer face
+  // What is left of a broken wall shows its bricks at the edges.
+  vCut = aLow.w > 0.5 && (abs(aNormal.z) > 0.5 ? part.z < 0.999 : deep > 0.02) ? 1.0 : 0.0;
+  gl_Position = dot(aNormal, uEye - vPos) < 0.0 || (dot(aNormal.xy, part.xy) < 0.0 && deep < 0.3) ? vec4(2.0, 2.0, 2.0, 1.0) : uView * vec4(vPos, 1.0);
 }`;
 export const SHADOW_HOUSE_VS = HEAD + `
 layout(location = 0) in vec3 aPos; layout(location = 2) in vec4 aPlace; layout(location = 3) in vec4 aSize;
@@ -477,11 +488,13 @@ uniform float uGlass; // so far the windows are open
 in vec3 vPos;
 flat in vec3 vNormal;
 flat in vec4 vPlace, vSize, vColor;
+flat in float vCut;
 out vec4 oColor;
 float one(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main() {
   vec3 N = vNormal, C = vColor.rgb, v = normalize(uEye - vPos);
   int style = int(vSize.z + 0.5);
+  if (vCut > 0.5) { vec3 c = torn(style, vPos, N); oColor = vec4(haze(lit(vPos, N, c, 0.95, 0.0, 0.75), vPos), 1.0); return; }
   if (style == 4 || N.z > 0.5) { // roofs and the edge around them
     float f = texture(uNoise, vPos.xy * 0.05).r;
     vec3 c = style == 4 ? C : vec3(0.17, 0.165, 0.16);
@@ -561,11 +574,12 @@ uniform int uBrokenCount;
 in vec3 vPos;
 flat in vec3 vNormal;
 flat in vec4 vPlace, vSize, vColor;
+flat in float vCut;
 out vec4 oColor;
 void main() {
   vec3 N = vNormal, v = normalize(uEye - vPos), r = reflect(-v, N);
   int style = int(vSize.z + 0.5);
-  if (style == 4 || N.z > 0.5) discard;
+  if (style == 4 || N.z > 0.5 || vCut > 0.5) discard;
   ${FRONT}
   if (open < 0.02) discard;
   float a = 0.07 + 0.75 * pow(1.0 - max(dot(N, v), 0.0), 4.0), shine = 0.0;

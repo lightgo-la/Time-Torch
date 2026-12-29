@@ -9,12 +9,13 @@ import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
 import {Bag, KIT} from './bag.mjs';
 import {BAZOOKA, Blasts, GRENADE, isBlast} from './blast.mjs';
+import {Breaches} from './breach.mjs';
 import {Clothes} from './clothes.mjs';
 import {Folk, VEST, VEST_HEALTH, burnScale, checkedUpgrades, forVault, stepOf, upgraded} from './folk.mjs';
 import {Errands} from './errands.mjs';
 import {Indoors} from './indoors.mjs';
 import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
-import {BAG, BLADE, FOLK, GUNS, MAZE_SUPPLIES, ROYALE, VOICES, WARDROBE} from './data.mjs';
+import {BAG, BLADE, BREACH, FOLK, GUNS, MAZE_SUPPLIES, ROYALE, VOICES, WARDROBE} from './data.mjs';
 import {weaponIcon} from './street.mjs';
 import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt, onGrass} from './city.mjs';
 
@@ -69,6 +70,7 @@ export class Game {
     this.bag = new Bag(this, bag);
     this.indoors = new Indoors(this);
     this.blasts = new Blasts(this);
+    this.breaches = new Breaches(this);
     this.broken = new Map(); // windows without glass
     this.open();
     // The machines of a robbery in the city stand outside the maze and have no cell.
@@ -151,6 +153,7 @@ export class Game {
     this.maze = R.mazeFor(this.seed, this.level);
     this.walls = new Walls(this.maze);
     this.walls.shown = (n, level) => this.indoors.shown(n, level);
+    this.breaches.open();
     this.blasts.clear();
     this.seen = new Uint8Array(this.maze.open.length);
     this.sentHome = new Set();
@@ -313,6 +316,7 @@ export class Game {
     for (const t of this.things) if (t.until && this.time > t.until) t.gone = true;
     if (playing && !p.car) this.collect();
     this.indoors.update(dt);
+    this.breaches.update(dt);
     this.folk.update(dt);
     this.clothes.step(dt, playing && !p.car);
     if (this.things.some(t => t.gone)) this.things = this.things.filter(t => !t.gone);
@@ -475,17 +479,35 @@ export class Game {
       const glass = [];
       if (l > 0.1) { d = [ex / l, ey / l, ez / l]; hit = this.trace(mx, my, mz, ...d, l + 0.1, false, null, glass); } else { ox = sx; oy = sy; oz = sz; }
       panes.push(...glass);
-      const at = {x: ox + d[0] * hit.t, y: oy + d[1] * hit.t, z: oz + d[2] * hit.t};
-      this.tell('tracer', {from: [mx, my, mz], to: [at.x, at.y, at.z], own: true});
-      if (hit.machine) {
-        hurt.set(hit.machine, (hurt.get(hit.machine) || 0) + w.damage);
-        this.tell('impact', {...at, n: [-d[0], -d[1], -d[2]], machine: true, coat: hit.machine.zombie || hit.machine.who >= 0});
-      } else if (hit.person) hurt.set(hit.person, (hurt.get(hit.person) || 0) + w.damage);
-      else if (hit.car) { this.traffic.shotAtCar(hit.car, w.damage); this.tell('impact', {...at, n: [-d[0], -d[1], 0.3], machine: true}); }
-      else if (hit.n) this.tell('impact', {...at, n: hit.n});
+      let from = [mx, my, mz], start = [ox, oy, oz], damage = w.damage;
+      for (let walls = 0; walls < 2; ++walls) {
+        const to = start.map((v, i) => v + d[i] * hit.t), at = {x: to[0], y: to[1], z: to[2]};
+        this.tell('tracer', {from, to, own: true});
+        if (hit.machine) {
+          hurt.set(hit.machine, (hurt.get(hit.machine) || 0) + damage);
+          this.tell('impact', {...at, n: [-d[0], -d[1], -d[2]], machine: true, coat: hit.machine.zombie || hit.machine.who >= 0});
+        } else if (hit.person) hurt.set(hit.person, (hurt.get(hit.person) || 0) + damage);
+        else if (hit.car) { this.traffic.shotAtCar(hit.car, damage); this.tell('impact', {...at, n: [-d[0], -d[1], 0.3], machine: true}); }
+        else if (hit.n) {
+          this.tell('impact', {...at, n: hit.n, material: this.breaches.material(hit.b)});
+          const wall = this.breaches.shot(hit.b, to, hit.n, p.weapon, damage), out = wall && !walls && BREACH.pierce[p.weapon] ? this.breaches.behind(hit.b, to, d) : null;
+          if (wall && wall.hurt.size && !this.breaches.said && [...wall.hurt.values()].some(v => v < 0.67)) { this.breaches.said = true; this.say('WALLS BREAK - GO ON AND MAKE A WAY', 2.5, 'pale'); }
+          if (out) { // the bullet goes on behind one wall, weaker
+            if (!wall.fell) this.tell('impact', {x: out[0], y: out[1], z: out[2], n: d, material: wall.material});
+            const more = [];
+            damage *= BREACH.pierce[p.weapon] * wall.soft;
+            hit = this.trace(...out, ...d, w.range, false, null, more);
+            panes.push(...more);
+            from = start = out;
+            continue;
+          }
+        }
+        break;
+      }
     }
     for (const [m, damage] of hurt) if (m instanceof Machine) this.hurtMachine(m, damage); else this.traffic.hurt(m, damage, p.x, p.y, true, false);
     if (panes.length) this.shatter(panes);
+    for (const q of panes) this.breaches.through(q, p.weapon, w.damage);
     this.loud(p.x, p.y, 35);
   }
   /** Where a shot leaves the weapon. */
@@ -517,6 +539,11 @@ export class Game {
       this.broken.set(key, {n, side, sign, level, pane, x, y, z});
       this.tell('glass', {x, y, z, n: side ? [0, sign, 0] : [sign, 0, 0]});
     }
+  }
+  /** The shot of somebody else ends at a wall. That leaves traces, but it takes long to break it. */
+  wallHit(hit, to, weapon, damage) {
+    this.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n, material: this.breaches.material(hit.b)});
+    this.breaches.shot(hit.b, to, hit.n, weapon, damage * BREACH.others);
   }
   /** The same for a shot that is known only by its two ends. */
   glassOn([x, y, z], to) {
@@ -637,7 +664,7 @@ export class Game {
     if (!inside) to = maze.entrance; // the others hold the gate and do not follow outside
     // Many machines want to go to the same cell.
     if (this.flowTo !== to || this.flowMaze !== maze) { this.flowTo = to; this.flowMaze = maze; this.flow = maze.distances(to); }
-    m.path = from < 0 ? [DOORSTEP, ...maze.path(maze.entrance, to, this.flow).map(c => [maze.x(c), maze.y(c)])] : maze.path(from, to, this.flow).slice(1).map(c => [maze.x(c), maze.y(c)]);
+    m.path = from < 0 ? [DOORSTEP, ...this.breaches.points(maze.path(maze.entrance, to, this.flow))] : this.breaches.points(maze.path(from, to, this.flow)).slice(1);
     if (inside) m.path.push([x, y]);
   }
   /** True on arrival. */
@@ -691,15 +718,23 @@ export class Game {
     const p = this.player, run = Math.min(7.6, m.spec.speed * m.skill.speed), dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy);
     m.reach = m.zombie && d < 10;
     if (m.visible && d <= Math.max(m.spec.range, m.blade ? 4 : 0)) {
+      let around = false; // they see the player through a hole that is too high to climb through
       m.aiming = !m.blade;
       m.pitch = Math.atan2(1.2 - 1.4 * m.size, d);
       m.yaw = turn(m.yaw, Math.atan2(dy, dx), 12 * dt);
       // Blades and shotguns keep closing in; the others hold their place, on the hardest levels they come closer as well.
       if ((m.blade && d > 1) || (m.type === 1 && d > 5) || (m.skill.tactics > 1 && d > 9)) {
         // Guard machines hold the gate: they come as far as the ground in front of it.
-        if (m.zombie || m.rival !== undefined || this.maze.at(p.x, p.y) >= 0 || Math.hypot(p.x - DOORSTEP[0], p.y - DOORSTEP[1]) < 12) this.walk(m, p.x, p.y, dt, run, false);
+        if (m.zombie || m.rival !== undefined || this.maze.at(p.x, p.y) >= 0 || Math.hypot(p.x - DOORSTEP[0], p.y - DOORSTEP[1]) < 12) {
+          if (this.breaches.faces.size && this.maze.inside(m.x, m.y, 1) && !this.walls.sees(m.x, m.y, 0.7, p.x, p.y, 0.7)) around = true; else this.walk(m, p.x, p.y, dt, run, false);
+        }
       }
-      if (this.time >= m.nextShot && this.respawn <= 0 && (m.blade || this.mayShoot(m))) this.attack(m, d);
+      if (this.time >= m.nextShot && this.respawn <= 0 && (m.blade ? !around : this.mayShoot(m))) this.attack(m, d);
+      if (around) {
+        if ((m.repath -= dt) <= 0) { m.repath = 0.8; this.pathTo(m, p.x, p.y); }
+        this.follow(m, dt, run);
+        return;
+      }
       m.path = [];
       m.repath = 0;
       return;
@@ -763,7 +798,8 @@ export class Game {
       const to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
       this.tell('tracer', {from: [x, y, z], to});
       if (glass.length) this.shatter(glass);
-      if (hit.player) hurt += damage; else if (hit.person && m.street) this.traffic.hurt(hit.person, damage, m.x, m.y, false, false); else if (hit.car) { if (hit.car.player) hurt += damage * 0.6; this.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); } else if (hit.n) this.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});
+      if (hit.n) this.wallHit(hit, to, m.spec.gun, g.damage);
+      else if (hit.player) hurt += damage; else if (hit.person && m.street) this.traffic.hurt(hit.person, damage, m.x, m.y, false, false); else if (hit.car) { if (hit.car.player) hurt += damage * 0.6; this.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); }
     }
     if (hurt) this.hurtPlayer(hurt, m);
   }
@@ -813,7 +849,7 @@ export class Game {
     this.traffic.clear(false);
     Object.assign(p, {x, y, z: groundAt(x, y), yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, rise: 0, health: p.maxHealth, dead: false, quiet: 0, reloadEnd: 0, aiming: false, combat: false, zoom: 1});
     p.ammo[0] = {mag: WEAPONS[0].mag, reserve: -1};
-    if (this.state !== 'complete') this.populate();
+    if (this.state !== 'complete') { this.breaches.mendMaze(); this.populate(); }
     this.tell('turn', {yaw: 0, pitch: -0.08});
   }
   /** From the menu: the same maze from the start, or another one for a new level; the rewinds are forgotten. */
