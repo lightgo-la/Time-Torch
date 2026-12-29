@@ -165,6 +165,10 @@ void ATTRival::ShootAt(const FVector& Where, bool bHit)
 	FX->Play(ShotOf(Held), From, 0.7f, 0.92f);
 	Cry(TEXT("Fire"), static_cast<float>(0.5 * TTCalls::FireShare));
 	FX->Tracer(From, Aim, FLinearColor(3.f, 0.4f, 0.2f));
+	if (ATTHouses* Houses = ATTHouses::Get(this))
+	{
+		Houses->GlassOn(From, Aim);
+	}
 	if (bHit)
 	{
 		FX->Impact(Aim, (From - Aim).GetSafeNormal(), true);

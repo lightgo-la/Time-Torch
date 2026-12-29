@@ -24,6 +24,7 @@
 #include "TTArt.h"
 #include "TTBitcoinBox.h"
 #include "TTBlast.h"
+#include "TTBreach.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTEnvironment.h"
@@ -921,7 +922,10 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 	}
 	S->Check(TEXT("machines, zombies, people, police and passers-by have their calls"), NoCall.IsEmpty() && Calls > 300, FString::Printf(TEXT("%d calls, missing: %s"), Calls, NoCall.IsEmpty() ? TEXT("none") : *NoCall));
 	FString NoSound;
-	for (const TCHAR* Name : {TEXT("S_Claw"), TEXT("M_Still"), TEXT("S_UIMove"), TEXT("S_UIPick"), TEXT("S_Door"), TEXT("S_Horn"), TEXT("S_Horn2"), TEXT("S_HitBot"), TEXT("S_HitWall"), TEXT("S_HitCoat"), TEXT("S_Thud"), TEXT("S_Empty"), TEXT("S_Select"), TEXT("S_Alarm"), TEXT("S_Cuffs"), TEXT("S_Slide"), TEXT("S_Cloth"), TEXT("S_RingWarn"), TEXT("S_Lose"), TEXT("S_Champion"), TEXT("S_Freeze"), TEXT("S_Grass"), TEXT("S_Wood")})
+	for (const TCHAR* Name : {TEXT("S_Claw"), TEXT("M_Still"), TEXT("S_UIMove"), TEXT("S_UIPick"), TEXT("S_Door"), TEXT("S_Horn"), TEXT("S_Horn2"), TEXT("S_HitBot"), TEXT("S_HitWall"), TEXT("S_HitCoat"), TEXT("S_Thud"), TEXT("S_Empty"), TEXT("S_Select"), TEXT("S_Alarm"), TEXT("S_Cuffs"), TEXT("S_Slide"), TEXT("S_Cloth"), TEXT("S_RingWarn"), TEXT("S_Lose"), TEXT("S_Champion"), TEXT("S_Freeze"), TEXT("S_Grass"), TEXT("S_Wood"),
+		TEXT("S_HitBrick3"), TEXT("S_HitHedge3"), TEXT("S_HitMetal3"), TEXT("S_HitGlass2"), TEXT("S_Crack2"), TEXT("S_CrackBrick2"), TEXT("S_CrackMetal2"), TEXT("S_CrackGlass2"), TEXT("S_CrackHedge2"), TEXT("S_Crumble2"), TEXT("S_CrumbleBrick3"), TEXT("S_CrumbleMetal2"), TEXT("S_CrumbleGlass2"), TEXT("S_CrumbleHedge2"),
+		TEXT("S_ReloadSMG"), TEXT("S_ReloadShotgun"), TEXT("S_ReloadRifle"), TEXT("S_ReloadGrenade"), TEXT("S_ReloadBazooka"), TEXT("S_Shell3"), TEXT("S_ShellShot"), TEXT("S_Ricochet3"), TEXT("S_Whizz3"), TEXT("S_Slash2"), TEXT("S_Jump2"), TEXT("S_Land2"),
+		TEXT("S_Tile3"), TEXT("S_Steel3"), TEXT("S_Snow3"), TEXT("S_Sand3"), TEXT("S_Rubble3"), TEXT("S_CarDoor"), TEXT("S_CarStart"), TEXT("S_City1"), TEXT("S_City5")})
 	{
 		if (!ATTEffects::Sound(Name)) NoSound += FString(Name) + TEXT(" ");
 	}
@@ -4935,6 +4939,595 @@ bool FTTBlastTest::RunTest(const FString& Parameters)
 			Shot(FString::Printf(TEXT("b_up%d.png"), K));
 		}
 	}
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---- walls that break ------------------------------------------------------------------------------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTBreachTest, "TimeTorch.Breach.World",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTBreachTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	FPlay* S = P.Get();
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	ATTBreach* B = S->GM->Breach;
+	ATTHouses* H = S->GM->Houses;
+	ATTMazeMission* M = S->GM->Mission;
+	if (!TestNotNull(TEXT("walls that break"), B)) return false;
+	const std::vector<TTHouse::House>& All = S->GM->City->GetHouses();
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(TTBreachTest), false);
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [S, Folder](const FString& Name)
+	{
+		if (Folder.IsEmpty()) return;
+		S->Steps.Add({TEXT("picture"), [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); }, 0.05f, nullptr});
+	};
+	struct FNotes
+	{
+		TTMaze::Cell Cell;
+		int32 Dir = 0;
+		FVector Me = FVector::ZeroVector, Wall = FVector::ZeroVector, You = FVector::ZeroVector, Way = FVector::ZeroVector;
+		TWeakObjectPtr<ATTPedestrian> One;
+		TWeakObjectPtr<ATTRobber> Bot;
+		float Health = 0.f;
+		int32 Before = 0, House = INDEX_NONE, High = INDEX_NONE, Shots = 0, Stones = 0;
+		double Left = 1.0;
+	};
+	TSharedPtr<FNotes> N = MakeShared<FNotes>();
+	const auto Aim = [S](const FVector& Where)
+	{
+		APlayerController* PC = S->World->GetFirstPlayerController();
+		PC->SetControlRotation((Where - PC->PlayerCameraManager->GetCameraLocation()).Rotation());
+	};
+	const auto AimAt = [S, Aim](TFunction<FVector()> Where)
+	{
+		for (int32 K = 0; K < 8; ++K) S->Steps.Add({TEXT("aim"), [=]() { Aim(Where()); }, 0.05f, nullptr});
+	};
+	const auto Tap = [S](const FKey& K) { S->Key(K, IE_Pressed); S->Key(K, IE_Released); };
+	const auto Stand = [S](const FVector& Where)
+	{
+		FActorSpawnParameters How;
+		How.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ATTPedestrian* One = S->World->SpawnActor<ATTPedestrian>(ATTPedestrian::StaticClass(), Where, FRotator::ZeroRotator, How);
+		One->SetActorTickEnabled(false);
+		One->GetCharacterMovement()->DisableMovement();
+		return One;
+	};
+	/** The machines stand still, out of the way. */
+	const auto Still = [S]() { for (TActorIterator<ATTRobber> It(S->World); It; ++It) { It->SetActorTickEnabled(false); It->SetActorLocation(It->GetActorLocation() + FVector(0, 0, 3000), false, nullptr, ETeleportType::TeleportPhysics); It->GetCharacterMovement()->DisableMovement(); } };
+	/** A wall between two cells of the maze with nothing else before or behind it. */
+	const auto FindWall = [S, M, N, Params](int32 Skip)
+	{
+		const TTMaze::Maze& Z = M->GetMaze();
+		for (int32 K = 0; K < Z.W * Z.H * 2; ++K)
+		{
+			const TTMaze::Cell C(K / 2 % Z.W, K / 2 / Z.W);
+			const TTMaze::Cell Next = TTMaze::Maze::Step(C, K % 2);
+			if (!Z.InBounds(Next) || Z.IsOpen(C, K % 2) || C == Z.Entrance) continue;
+			const FVector Me = M->CellWorld(C), You = M->CellWorld(Next);
+			FHitResult Hit, Back;
+			const FCollisionShape Body = FCollisionShape::MakeCapsule(40.f, 88.f);
+			if (!S->World->LineTraceSingleByObjectType(Hit, Me, You, TT::StaticObjects(), Params) || !S->World->LineTraceSingleByObjectType(Back, You, Me, TT::StaticObjects(), Params) || !M->IsWall(Hit.GetComponent(), Hit.Item)
+				|| FMath::Abs(Hit.Distance + Back.Distance + TTMaze::WallThickness - TTMaze::CellSize) > 3.0 || S->World->OverlapAnyTestByObjectType(Me, FQuat::Identity, TT::StaticObjects(), Body) || S->World->OverlapAnyTestByObjectType(You, FQuat::Identity, TT::StaticObjects(), Body) || Skip-- > 0) continue;
+			N->Cell = C;
+			N->Dir = K % 2;
+			N->Me = Me;
+			N->You = You;
+			N->Wall = (Me + You) * 0.5;
+			N->Way = (You - Me).GetSafeNormal();
+			return true;
+		}
+		return false;
+	};
+	/** So many bullets of a weapon straight into a place, as a player fires them. */
+	const auto Pound = [S, B](const FVector& From, const FVector& To, TTWeapons::Weapon Gun, int32 Count, double Share)
+	{
+		int32 Met = 0;
+		const FCollisionQueryParams Params(SCENE_QUERY_STAT(TTBreachTest), false, S->Player());
+		for (int32 K = 0; K < Count; ++K)
+		{
+			FHitResult Hit;
+			const FVector Dir = (To - From).GetSafeNormal();
+			if (TTGlass::Shot(S->World, Hit, From, To + Dir * 60.0, Params)) Met += B->Struck(Hit, Dir, Gun, TTWeapons::Spec(Gun).Damage, Share).bWall ? 1 : 0;
+		}
+		return Met;
+	};
+
+	// Every wall of all houses takes damage where a bullet meets it, from both sides; corners do not.
+	{
+		int32 Walls = 0, Wrong = 0, Corners = 0, WrongCorners = 0;
+		FRandomStream Dice(11);
+		for (int32 K = 0; K < H->Num(); ++K)
+		{
+			const TTHouse::House& Home = All[K];
+			if (K % 40 == 0) H->Open(K);
+			const int32 Built = H->GetFloorsBuilt(K);
+			for (int32 Level = 0; Level < FMath::Min(Home.Floors, Built); ++Level) for (int32 Side = 0; Side < 2; ++Side) for (const int32 Sign : {-1, 1}) for (const bool bInside : {false, true}) for (int32 Try = 0; Try < 3; ++Try)
+			{
+				const TTHouse::House Part = TTHouse::PartOf(Home, Level);
+				const double Half = (Side ? Part.SizeY : Part.SizeX) * 0.5, Wide = (Side ? Part.SizeX : Part.SizeY) * 0.5, Edge = Wide - TTBreach::Pillar;
+				const bool bCorner = Try == 2;
+				const double Along = bCorner ? (Dice.FRand() < 0.5f ? -1.0 : 1.0) * Dice.FRandRange(Edge + 2.0, Wide - 32.0) : Dice.FRandRange(-Edge + 1.0, Edge - 1.0), Up = Dice.FRandRange(12.0, TTHouse::Ceiling - 1.0), Z = TTLogic::SidewalkHeight + Level * TTHouse::Storey + Up;
+				const auto At = [&](double Off) { return FVector(Home.At.X + (Side ? Along : Sign * (Half + Off)), Home.At.Y + (Side ? Sign * (Half + Off) : Along), Z); };
+				FHitResult Hit;
+				const FVector From = At(bInside ? -TTHouse::Wall - 18.0 : 18.0), To = At(bInside ? -TTHouse::Wall + 3.0 : -3.0);
+				if (!TTGlass::Trace(S->World, Hit, From, To, TT::StaticObjects(), Params) || !S->GM->City->IsFront(Hit.GetComponent())) continue; // glass, a door, or a thing before it
+				const bool bWall = B->Struck(Hit, (To - From).GetSafeNormal(), TTWeapons::Weapon::Pistol, 0.001).bWall;
+				(bCorner ? Corners : Walls) += 1;
+				(bCorner ? WrongCorners : Wrong) += bWall == bCorner;
+				if (bWall == bCorner && Wrong + WrongCorners < 12) UE_LOG(LogTemp, Display, TEXT("PLAYTEST wall: house %d style %d floor %d of %d side %d %d along %.0f of %.0f up %.0f inside %d: %d"), K, Home.Style, Level, Home.Floors, Side, Sign, Along, Wide, Up, bInside, bWall);
+			}
+		}
+		S->Check(TEXT("the walls of all houses can be damaged, from both sides"), Walls > 1500 && Wrong == 0, FString::Printf(TEXT("%d places, %d wrong"), Walls, Wrong));
+		S->Check(TEXT("their corners can not"), Corners > 500 && WrongCorners == 0, FString::Printf(TEXT("%d places, %d wrong"), Corners, WrongCorners));
+		S->Check(TEXT("a scratch makes no hole"), B->CountHurt() > 1000 && B->CountHoles() == 0, FString::Printf(TEXT("%d panels, %d holes"), B->CountHurt(), B->CountHoles()));
+		H->Clear();
+		S->Check(TEXT("a new game has new walls"), B->CountHurt() == 0, FString::FromInt(B->CountHurt()));
+	}
+
+	// The maze on every tier: all of its walls, and how long they last.
+	for (int32 Tier = 0; Tier < TTStory::TierCount; ++Tier)
+	{
+		Do(TEXT("maze"), 2.5f, [=]()
+		{
+			S->GM->Story->GetProfile()->Level = static_cast<uint8>(Tier * TTStory::StepsPerTier);
+			S->GM->RestartVault();
+			Still();
+		}, [=]()
+		{
+			Still();
+			int32 Walls = 0, Wrong = 0, Ways = 0, Outer = 0;
+			const TTMaze::Maze& Z = M->GetMaze();
+			for (int32 J = 0; J < Z.H; ++J) for (int32 I = 0; I < Z.W; ++I) for (int32 D = 0; D < 4; ++D)
+			{
+				const TTMaze::Cell C(I, J);
+				const FVector From = M->CellWorld(C) + FVector(0, 0, 215), Dir = TT::ToVector(TTLogic::DirVec(D));
+				const FVector Across(-Dir.Y, Dir.X, 0.0);
+				FHitResult Hit;
+				const bool bHit = S->World->LineTraceSingleByObjectType(Hit, From + Across * 70.0, From + Across * 70.0 + Dir * 200.0, TT::StaticObjects(), Params) && M->IsWall(Hit.GetComponent(), Hit.Item);
+				if (Z.IsOpen(C, D)) { Ways += 1; Wrong += bHit; continue; }
+				const bool bWall = bHit && B->Struck(Hit, Dir, TTWeapons::Weapon::Pistol, 0.001).bWall;
+				Walls += 1;
+				Outer += !Z.InBounds(TTMaze::Maze::Step(C, D));
+				Wrong += !bWall;
+			}
+			S->Check(TEXT("all walls of the maze can be damaged"), Walls > 30 && Ways > 20 && Outer > 10 && Wrong == 0, FString::Printf(TEXT("tier %d: %d walls, %d of them around it, %d ways, %d wrong"), Tier, Walls, Outer, Ways, Wrong));
+			const bool bFound = FindWall(0);
+			S->Check(TEXT("there is a wall to break"), bFound, FString());
+			if (!bFound) return;
+			// Pistol, SMG, shotgun, rifle: shots until one panel falls.
+			FString Text;
+			int32 Needs[4] = {};
+			for (int32 G = 0; G < 4; ++G)
+			{
+				B->MendMaze();
+				const TTWeapons::Weapon Gun = static_cast<TTWeapons::Weapon>(G);
+				const FVector Eye = N->Me + FVector(0, 0, 40);
+				while (B->CountHoles() == 0 && Needs[G] < 500 && Pound(Eye, Eye + N->Way * (TTMaze::CellSize * 0.5), Gun, TTWeapons::Spec(Gun).Pellets, 1.0) > 0) ++Needs[G];
+				Text += FString::Printf(TEXT(" %hs %d"), TTWeapons::Spec(Gun).Name, Needs[G]);
+			}
+			S->Check(TEXT("shotgun and rifle open a wall much faster than pistol and SMG"), Needs[2] >= 1 && Needs[2] <= 5 && Needs[3] <= 16 && Needs[0] >= Needs[3] * 3 && Needs[1] >= Needs[3] * 3 && B->CountHoles() == 1, FString::Printf(TEXT("tier %d:%s"), Tier, *Text));
+			B->MendMaze();
+			S->Teleport(N->Me - N->Way * 40.0, static_cast<float>(N->Way.Rotation().Yaw) + 20.f);
+		});
+		Shot(FString::Printf(TEXT("m%d_whole.png"), Tier));
+		Do(TEXT("cracks"), 0.5f, [=]()
+		{
+			const FVector Along(-N->Way.Y, N->Way.X, 0.0);
+			const double Full = TTBreach::MazeHealth(Tier, false);
+			for (const double Z : {-40.0, 90.0}) for (const int32 Q : {0, 1})
+			{
+				const FVector Eye = N->Me + Along * (Q ? 126.0 : 0.0) + FVector(0, 0, Z);
+				const int32 Count = FMath::CeilToInt32(Full * (Q ? 0.4 : 0.75) / (36.0 * TTBreach::WallShare(TTWeapons::Weapon::Rifle)));
+				Pound(Eye, Eye + N->Way * (TTMaze::CellSize * 0.5), TTWeapons::Weapon::Rifle, Count, 1.0);
+			}
+		}, [=]() { S->Check(TEXT("cracks show how it is"), B->CountRuins() >= 8 && B->CountHoles() == 0, FString::Printf(TEXT("%d pieces"), B->CountRuins())); });
+		Shot(FString::Printf(TEXT("m%d_cracks.png"), Tier));
+		Do(TEXT("rocket"), 0.12f, [=]() { B->Blast(TTWeapons::Weapon::Bazooka, N->Wall - N->Way * 24.0); N->Stones = S->GM->Effects->GetStones(); }, nullptr);
+		Shot(FString::Printf(TEXT("m%d_fall.png"), Tier));
+		Do(TEXT("rocket"), 1.6f, nullptr, [=]()
+		{
+			S->Check(TEXT("a rocket makes a hole at once"), B->CountHoles() >= 2 && B->GetLeft(N->Wall) <= 0.0 && B->GetLeft(N->Wall + FVector(0, 0, 90)) <= 0.0 && N->Stones > 10, FString::Printf(TEXT("tier %d: %d panels, %d stones, %d pieces"), Tier, B->CountHoles(), N->Stones, B->CountRuins()));
+			S->Check(TEXT("one looks and shoots through it"), !S->World->LineTraceTestByObjectType(N->Me, N->You, TT::StaticObjects(), Params), FString());
+			S->Check(TEXT("it is a way now"), M->GetMaze().IsOpen(N->Cell, N->Dir), FString());
+		});
+		Shot(FString::Printf(TEXT("m%d_hole.png"), Tier));
+		Do(TEXT("through"), 1.5f, [=]() { S->Teleport(N->Me, static_cast<float>(N->Way.Rotation().Yaw)); S->Key(EKeys::W, IE_Pressed); }, [=]()
+		{
+			S->Key(EKeys::W, IE_Released);
+			const double Gone = FVector::DotProduct(S->Player()->GetActorLocation() - N->Wall, N->Way);
+			S->Check(TEXT("one walks through it"), Gone > 60.0, FString::Printf(TEXT("%.0f cm behind the wall"), Gone));
+		});
+		Shot(FString::Printf(TEXT("m%d_behind.png"), Tier));
+		Do(TEXT("rewind"), 0.3f, [=]() { M->ResetRun(); Still(); }, [=]()
+		{
+			S->Check(TEXT("time rewinds: the wall stands again"), B->CountHoles() == 0 && B->CountRuins() == 0 && !M->GetMaze().IsOpen(N->Cell, N->Dir) && S->World->LineTraceTestByObjectType(N->Me, N->You, TT::StaticObjects(), Params), FString::Printf(TEXT("%d pieces"), B->CountRuins()));
+		});
+	}
+
+	// With the keys, on the second tier: the shotgun, a machine that comes through, and the rifle.
+	Do(TEXT("shotgun"), 2.5f, [=]()
+	{
+		S->GM->Story->GetProfile()->Level = static_cast<uint8>(TTStory::StepsPerTier);
+		S->GM->RestartVault();
+	}, [=]()
+	{
+		Still();
+		S->Check(TEXT("there is another wall"), FindWall(1), FString());
+		S->Player()->GiveAmmo(TTWeapons::Weapon::Shotgun, 18);
+		S->Player()->GiveAmmo(TTWeapons::Weapon::Rifle, 50);
+		S->Teleport(N->Me, static_cast<float>(N->Way.Rotation().Yaw));
+		Tap(EKeys::Three);
+		S->Key(EKeys::RightMouseButton, IE_Pressed);
+	});
+	for (int32 Row = 0; Row < 2; ++Row)
+	{
+		AimAt([N, Row]() { return N->Wall + FVector(0, 0, Row ? 100.0 : -45.0); });
+		for (int32 K = 0; K < 4; ++K) Do(TEXT("fire"), 0.95f, [=]() { if (B->CountHoles() < Row + 1) { ++N->Shots; Tap(EKeys::LeftMouseButton); } }, nullptr);
+		Shot(FString::Printf(TEXT("k_shotgun%d.png"), Row));
+	}
+	Do(TEXT("fire"), 0.4f, nullptr, [=]()
+	{
+		S->Check(TEXT("some shots with the shotgun make a way through a brick wall"), B->CountHoles() >= 2 && M->GetMaze().IsOpen(N->Cell, N->Dir) && N->Shots <= 7, FString::Printf(TEXT("%d shots, %d holes"), N->Shots, B->CountHoles()));
+		// A machine from the other side.
+		// One with a knife if there is one: those with guns stand still as soon as they see somebody, and that is in the hole.
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It) if (!It->IsDead() && (!N->Bot.IsValid() || It->GetType() == TTWeapons::RobberType::Rusher)) N->Bot = *It;
+		S->Check(TEXT("there is a machine"), N->Bot.IsValid(), FString());
+		if (!N->Bot.IsValid()) return;
+		TArray<FVector> Points;
+		B->AddGap(N->Cell, TTMaze::Maze::Step(N->Cell, N->Dir), 0.0, Points);
+		N->Bot->SetActorLocation(N->You, false, nullptr, ETeleportType::TeleportPhysics);
+		N->Bot->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		N->Bot->SetActorTickEnabled(true);
+		// In the corner, where one does not see it through the hole.
+		S->Teleport(N->Me + N->Way * 140.0 - FVector(-N->Way.Y, N->Way.X, 0.0) * 145.0, static_cast<float>(N->Way.Rotation().Yaw));
+		N->Bot->Alert(S->Player()->GetActorLocation(), false);
+		N->Left = 1.0e6;
+	});
+	for (int32 K = 0; K < 24; ++K) Do(TEXT("machine"), 0.25f, nullptr, [=]() { if (N->Bot.IsValid()) N->Left = FMath::Min(N->Left, FVector::DotProduct(N->Bot->GetActorLocation() - N->Wall, N->Way)); });
+	Shot(TEXT("k_machine.png"));
+	Do(TEXT("machine"), 0.1f, nullptr, [=]()
+	{
+		// A wall that stands keeps a machine more than half its thickness and the width of a body away.
+		const bool bKnife = N->Bot.IsValid() && N->Bot->GetType() == TTWeapons::RobberType::Rusher;
+		S->Check(TEXT("a machine comes through the hole"), N->Left < (bKnife ? -10.0 : TTMaze::WallThickness * 0.5), FString::Printf(TEXT("up to %.0f cm before the wall, kind %d"), N->Left, N->Bot.IsValid() ? static_cast<int32>(N->Bot->GetType()) : -1));
+		if (N->Bot.IsValid()) { N->Bot->SetActorTickEnabled(false); N->Bot->SetActorLocation(N->Bot->GetActorLocation() + FVector(0, 0, 3000), false, nullptr, ETeleportType::TeleportPhysics); N->Bot->GetCharacterMovement()->DisableMovement(); }
+		B->MendMaze();
+		S->Teleport(N->Me, static_cast<float>(N->Way.Rotation().Yaw));
+		N->One = Stand(N->You + N->Way * 20.0);
+	});
+	for (int32 Turn = 0; Turn < 2; ++Turn)
+	{
+		Do(TEXT("behind the wall"), 1.0f, [=]() { Tap(Turn ? EKeys::Four : EKeys::One); }, nullptr);
+		AimAt([N]() { return N->One.IsValid() ? N->One->GetActorLocation() + FVector(0, 0, 20) : N->You; });
+		Do(TEXT("behind the wall"), 0.35f, [=]() { N->Health = N->One.IsValid() ? N->One->GetHealth() : 0.f; Tap(EKeys::LeftMouseButton); }, [=]()
+		{
+			const float Now = N->One.IsValid() ? N->One->GetHealth() : 0.f;
+			const double Goes = 36.0 * TTBreach::Pierce(TTWeapons::Weapon::Rifle) * TTBreach::MazeSoft(1);
+			S->Check(Turn ? TEXT("a rifle bullet goes through the wall and hits who is behind it, weaker") : TEXT("a pistol bullet stays in the wall"), Turn ? Now < N->Health && N->Health - Now < 36.f * 2.5f && Now > 0.f : Now == N->Health, FString::Printf(TEXT("%.0f of %.0f, %.1f go through"), Now, N->Health, Goes));
+		});
+		Shot(Turn ? TEXT("k_rifle.png") : TEXT("k_pistol.png"));
+	}
+	Do(TEXT("others"), 0.2f, [=]()
+	{
+		if (N->One.IsValid()) N->One->Destroy();
+		S->Key(EKeys::RightMouseButton, IE_Released);
+		B->MendMaze();
+		const FVector Eye = N->Me + FVector(0, 0, 40);
+		Pound(Eye, Eye + N->Way * (TTMaze::CellSize * 0.5), TTWeapons::Weapon::Rifle, 3, 1.0);
+		const double Mine = 1.0 - B->GetLeft(Eye + N->Way * (TTMaze::CellSize * 0.5));
+		B->MendMaze();
+		Pound(Eye, Eye + N->Way * (TTMaze::CellSize * 0.5), TTWeapons::Weapon::Rifle, 3, TTBreach::Others);
+		const double Theirs = 1.0 - B->GetLeft(Eye + N->Way * (TTMaze::CellSize * 0.5));
+		S->Check(TEXT("the shots of others wear a wall slowly"), Theirs > 0.0 && FMath::IsNearlyEqual(Theirs / Mine, TTBreach::Others, 0.01), FString::Printf(TEXT("%.2f and %.2f"), Mine, Theirs));
+		B->MendMaze();
+	}, nullptr);
+
+	// Fronts of houses, one of each style: a wall with room on both sides.
+	for (int32 Style = 0; Style < 4; ++Style)
+	{
+		Do(TEXT("front"), 1.6f, [=]()
+		{
+			S->GM->Wanted->Clear(false);
+			N->House = INDEX_NONE;
+			for (int32 K = 0; K < H->Num() && N->House == INDEX_NONE; ++K)
+			{
+				const TTHouse::House& Home = All[K];
+				if (Home.Style != Style) continue;
+				for (int32 Side = 0; Side < 2 && N->House == INDEX_NONE; ++Side) for (const int32 Sign : {-1, 1}) for (int32 Column = 1; Column + 1 < TTBreach::ColumnsOf(Side ? Home.SizeX : Home.SizeY) && N->House == INDEX_NONE; ++Column)
+				{
+					if (!TTHouse::ToStreet(Home, Side, Sign)) continue;
+					TTBreach::Panel Q;
+					Q.Column = Column;
+					Q.Row = 0;
+					const TTBreach::Rect R = TTBreach::HouseRect(Side ? Home.SizeX : Home.SizeY, Q);
+					const double Half = (Side ? Home.SizeY : Home.SizeX) * 0.5;
+					double Along = 1.0e6; // between two windows
+					for (double A = R.A0 + 12.0; A < R.A1 - 12.0; A += 3.0) if (FMath::Abs(A - (R.A0 + R.A1) * 0.5) < FMath::Abs(Along - (R.A0 + R.A1) * 0.5) && TTHouse::PaneAt(Home, 0, Side, A, 68.0) < 0 && TTHouse::PaneAt(Home, 0, Side, A, 178.0) < 0) Along = A;
+					if (Along > 1.0e5) continue;
+					const auto At = [&](double Off, double Z) { return FVector(Home.At.X + (Side ? Along : Sign * (Half + Off)), Home.At.Y + (Side ? Sign * (Half + Off) : Along), Z); };
+					bool bDoor = false;
+					for (const TTHouse::Door& D : TTHouse::Doors(Home)) bDoor |= FVector::Dist2D(TT::ToVector(D.At), At(0.0, 0.0)) < 260.0;
+					FHitResult Hit;
+					const FCollisionShape Body = FCollisionShape::MakeCapsule(40.f, 88.f);
+					bool bFree = !bDoor && TTGlass::Trace(S->World, Hit, At(150.0, 60.0), At(-10.0, 60.0), TT::StaticObjects(), Params) && S->GM->City->IsFront(Hit.GetComponent());
+					for (const double Off : {420.0, 250.0, 90.0, -100.0, -190.0}) bFree = bFree && !S->World->OverlapAnyTestByObjectType(At(Off, 120.0), FQuat::Identity, TT::StaticObjects(), Body);
+					if (!bFree) continue;
+					N->House = K;
+					N->Me = At(420.0, 118.0);
+					N->Wall = At(-TTHouse::Wall * 0.5, 118.0);
+					N->You = At(-190.0, 118.0);
+					N->Way = (N->You - N->Me).GetSafeNormal();
+				}
+			}
+			S->Check(TEXT("there is a front to break"), N->House != INDEX_NONE, FString::Printf(TEXT("style %d: house %d"), Style, N->House));
+			S->Teleport(N->Me, static_cast<float>(N->Way.Rotation().Yaw) + 18.f);
+			for (int32 K = 0; K < 2; ++K)
+			{
+				const FVector Eye = N->Me + FVector(0, 0, K ? 60.0 : -50.0);
+				Pound(Eye, Eye + N->Way * 420.0, TTWeapons::Weapon::Rifle, FMath::CeilToInt32(TTBreach::HouseHealth(Style) * (K ? 0.4 : 0.75) / (36.0 * TTBreach::WallShare(TTWeapons::Weapon::Rifle))), 1.0);
+			}
+		}, nullptr);
+		Shot(FString::Printf(TEXT("h%d_cracks.png"), Style));
+		Do(TEXT("front"), 0.12f, [=]() { ATTBlast::Launch(S->Player(), TTWeapons::Weapon::Bazooka, N->Me + N->Way * 60.0 + FVector(0, 0, 10), N->Way); }, nullptr);
+		for (int32 K = 0; K < 4; ++K) Shot(FString::Printf(TEXT("h%d_fall%d.png"), Style, K));
+		Do(TEXT("front"), 1.6f, nullptr, [=]()
+		{
+			S->Check(TEXT("a rocket opens the front of a house"), B->CountHoles() >= 2 && !TTGlass::Trace(S->World, *MakeUnique<FHitResult>(), N->Me, N->You, TT::StaticObjects(), Params), FString::Printf(TEXT("style %d: %d panels, %d windows, %d pieces"), Style, B->CountHoles(), H->GetBroken(), B->CountRuins()));
+		});
+		Shot(FString::Printf(TEXT("h%d_hole.png"), Style));
+		Do(TEXT("front"), 1.6f, [=]() { S->Teleport(N->Me + N->Way * 60.0, static_cast<float>(N->Way.Rotation().Yaw)); S->Key(EKeys::W, IE_Pressed); }, [=]()
+		{
+			S->Key(EKeys::W, IE_Released);
+			S->Check(TEXT("one walks into the house through the hole"), H->At(S->Player()->GetActorLocation()) == N->House, FString::Printf(TEXT("%.0f cm behind the wall"), FVector::DotProduct(S->Player()->GetActorLocation() - N->Wall, N->Way)));
+			S->World->GetFirstPlayerController()->SetControlRotation(FRotator(-4.f, static_cast<float>((-N->Way).Rotation().Yaw), 0.f));
+		});
+		Do(TEXT("front"), 0.6f, nullptr, nullptr);
+		Shot(FString::Printf(TEXT("h%d_inside.png"), Style));
+	}
+	Do(TEXT("away"), 10.5f, [=]() { N->Before = B->CountHoles(); S->Teleport(FVector(-(TTLogic::HalfExtent + TTLogic::RoadWidth * 0.5 + 300.0), -29000.0, 120.0), 90.f); }, [=]()
+	{
+		S->Check(TEXT("far away the houses are whole again"), N->Before >= 4 && B->CountHoles() == 0 && B->CountRuins() == 0 && H->GetBroken() == 0, FString::Printf(TEXT("%d panels were open, %d are, %d windows"), N->Before, B->CountHoles(), H->GetBroken()));
+	});
+
+	// High up in a tower: the rooms are built before the wall falls, and it closes when they go.
+	Do(TEXT("high up"), 0.6f, [=]()
+	{
+		H->Clear();
+		for (int32 K = 0; K < H->Num() && N->High == INDEX_NONE; ++K) if (All[K].Floors >= 7 && H->GetFloorsBuilt(K) < 5) N->High = K;
+		if (N->High == INDEX_NONE) return;
+		const TTHouse::House Part = TTHouse::PartOf(All[N->High], 4);
+		N->Wall = FVector(All[N->High].At.X + Part.SizeX * 0.5, All[N->High].At.Y + 70.0, TTLogic::SidewalkHeight + 4 * TTHouse::Storey + 150.0);
+		N->Way = FVector(-1, 0, 0);
+		S->Teleport(FVector(N->Wall.X + 900.0, N->Wall.Y, 120.0), 180.f);
+		B->Blast(TTWeapons::Weapon::Bazooka, N->Wall + FVector(30, 0, 0));
+		N->Before = B->CountHoles();
+	}, nullptr);
+	Do(TEXT("high up"), 2.5f, nullptr, [=]()
+	{
+		S->Check(TEXT("high up a wall falls when the rooms behind it are there"), N->High != INDEX_NONE && N->Before == 0 && B->CountHoles() > 0 && H->GetFloorsBuilt(N->High) > 4, FString::Printf(TEXT("house %d: %d at first, %d then, %d floors"), N->High, N->Before, B->CountHoles(), N->High == INDEX_NONE ? 0 : H->GetFloorsBuilt(N->High)));
+	});
+	Do(TEXT("high up"), 3.f, [=]()
+	{
+		// The same from the street, only for the picture.
+		for (int32 Side = 0; Side < 2; ++Side) for (const int32 Sign : {-1, 1})
+		{
+			const TTHouse::House& Home = All[N->High];
+			if (!TTHouse::ToStreet(Home, Side, Sign)) continue;
+			const TTHouse::House Part = TTHouse::PartOf(Home, 4);
+			const double Half = (Side ? Part.SizeY : Part.SizeX) * 0.5;
+			const auto At = [&](double Off, double Z) { return FVector(Home.At.X + (Side ? 70.0 : Sign * (Half + Off)), Home.At.Y + (Side ? Sign * (Half + Off) : 70.0), Z); };
+			N->Wall = At(0.0, TTLogic::SidewalkHeight + 4 * TTHouse::Storey + 150.0);
+			S->Teleport(At(1500.0, 120.0), 0.f);
+			B->Blast(TTWeapons::Weapon::Bazooka, At(30.0, N->Wall.Z));
+			return;
+		}
+	}, [=]() { S->World->GetFirstPlayerController()->SetControlRotation((N->Wall - S->Player()->GetActorLocation()).Rotation()); });
+	Do(TEXT("high up"), 0.5f, nullptr, nullptr);
+	Shot(TEXT("t_high.png"));
+	Do(TEXT("high up"), 0.6f, [=]()
+	{
+		// Two other tall houses take the place of its floors.
+		for (int32 K = 0, Count = 0; K < H->Num() && Count < 2; ++K) if (K != N->High && All[K].Floors >= 7) { H->Open(K); ++Count; }
+	}, [=]() { S->Check(TEXT("no hole leads into a house without floors"), H->GetFloorsBuilt(N->High) == ATTCityGenerator::AlwaysBuilt && B->CountLost() == 0, FString::Printf(TEXT("%d floors, %d holes, %d lost"), H->GetFloorsBuilt(N->High), B->CountHoles(), B->CountLost())); });
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---- voices of everybody, steps and weapons --------------------------------------------------------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTShoutsTest, "TimeTorch.Shouts.World",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTShoutsTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	FPlay* S = P.Get();
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	ATTEffects* FX = S->GM->Effects;
+	ATTHouses* H = S->GM->Houses;
+	ATTMazeMission* M = S->GM->Mission;
+	if (!TestNotNull(TEXT("effects"), FX)) return false;
+	FX->bOverRadio = true;
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	struct FNotes
+	{
+		TArray<TWeakObjectPtr<ATTPedestrian>> People;
+		FVector Street = FVector::ZeroVector;
+		int32 House = INDEX_NONE;
+	};
+	TSharedPtr<FNotes> N = MakeShared<FNotes>();
+	const auto Put = [S, N](UClass* Kind, const FVector& Where, TTFolk::Role Job, float Yaw = 180.f)
+	{
+		FActorSpawnParameters How;
+		How.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ATTPedestrian* One = S->World->SpawnActor<ATTPedestrian>(Kind, Where, FRotator(0.f, Yaw, 0.f), How);
+		if (!One->IsA<ATTPoliceOfficer>()) One->Become(Job, TTFolk::CharacterOf(Job).Look);
+		One->SetActorTickEnabled(false);
+		One->GetCharacterMovement()->DisableMovement();
+		N->People.Add(One);
+		return One;
+	};
+	const auto Sweep = [S, N]() { for (TWeakObjectPtr<ATTPedestrian>& One : N->People) if (One.IsValid()) One->Destroy(); N->People.Reset(); };
+	/** The street belongs to the test. */
+	const auto Alone = [S]() { TArray<ATTPedestrian*> All; for (TActorIterator<ATTPedestrian> It(S->World); It; ++It) All.Add(*It); for (ATTPedestrian* One : All) One->Destroy(); };
+	const auto VoiceOf = [](const ATTPedestrian* One) { return FString(UTF8_TO_TCHAR(TTCalls::StreetVoice(One->GetJob(), One->IsWoman()).c_str())); };
+
+	Do(TEXT("street"), 0.3f, [=]() { N->Street = S->Player()->GetActorLocation(); Alone(); }, nullptr);
+	Do(TEXT("roles"), 0.2f, [=]()
+	{
+		FString Wrong;
+		int32 General = 0, Asked = 0;
+		for (int32 R = 0; R < TTFolk::Roles; ++R) for (int32 Try = 0; Try < 6; ++Try)
+		{
+			Alone();
+			ATTPedestrian* One = Put(ATTPedestrian::StaticClass(), N->Street + FVector(500, 0, 0), static_cast<TTFolk::Role>(R));
+			if (One->IsWoman() && !TTFolk::CharacterOf(One->GetJob()).Woman[0][0]) continue; // the musicians in the streets are men
+			const FString Own = VoiceOf(One), Any = FString(TEXT("C_Fear")) + (One->IsWoman() ? TEXT("W") : TEXT("M"));
+			FX->Forget();
+			One->Panic(N->Street, 8.f);
+			++Asked;
+			General += FX->WasHeard(Any);
+			if (!FX->WasHeard(Own + TEXT("Fear")) && !FX->WasHeard(Any)) Wrong += Own + TEXT("Fear ");
+			FX->Forget();
+			UGameplayStatics::ApplyDamage(One, 5.f, nullptr, nullptr, UDamageType::StaticClass());
+			if (!FX->WasHeard(Own + TEXT("Hurt"))) Wrong += FString::Printf(TEXT("%sHurt (health %.0f) "), *Own, One->GetHealth());
+			FX->Forget();
+			UGameplayStatics::ApplyDamage(One, 1.0e4f, nullptr, nullptr, UDamageType::StaticClass());
+			if (!FX->WasHeard(Own + TEXT("Down"))) Wrong += Own + TEXT("Down ");
+		}
+		S->Check(TEXT("everybody cries out with a voice of their own: afraid, hit, out of it"), Wrong.IsEmpty() && General > 5 && General < Asked - 10, FString::Printf(TEXT("%d asked, %d with words for all, wrong: %s"), Asked, General, *Wrong));
+	}, Sweep);
+	Do(TEXT("blast"), 0.2f, [=]()
+	{
+		Alone();
+		ATTPedestrian* One = Put(ATTPedestrian::StaticClass(), N->Street + FVector(900, 0, 0), TTFolk::Role::Tourist);
+		FX->Blast(N->Street + FVector(2000, 0, 0), 300.f);
+		FX->Forget();
+		One->Panic(N->Street + FVector(2000, 0, 0), 8.f);
+		S->Check(TEXT("after a blast people shout about it"), FX->WasHeard(VoiceOf(One) + TEXT("Boom")), VoiceOf(One));
+	}, Sweep);
+	Do(TEXT("police"), 0.6f, [=]()
+	{
+		Alone();
+		int32 Women = 0, Said = 0, Boom = 0;
+		for (int32 K = 0; K < 30; ++K)
+		{
+			ATTPedestrian* One = Put(ATTPoliceOfficer::StaticClass(), N->Street + FVector(260 + K / 6 * 90, (K % 6 - 2.5) * 70, 0), TTFolk::Role::Citizen);
+			Women += One->IsWoman();
+			FX->Forget();
+			One->Shout(TEXT("Halt"));
+			Said += FX->WasHeard(One->IsWoman() ? TEXT("P_HaltW") : TEXT("P_HaltM"));
+			FX->Forget();
+			One->Panic(N->Street, 8.f);
+			Boom += FX->WasHeard(One->IsWoman() ? TEXT("P_BoomW") : TEXT("P_BoomM"));
+		}
+		S->Check(TEXT("officers are women and men, each with a voice"), Women > 4 && Women < 22 && Said == 30 && Boom > 5 && Boom < 25, FString::Printf(TEXT("%d of 30 women, %d called, %d about the blast"), Women, Said, Boom));
+		S->Teleport(N->Street, 0.f);
+	}, nullptr);
+	if (!Folder.IsEmpty()) S->Steps.Add({TEXT("picture"), [Folder]() { FScreenshotRequest::RequestScreenshot(Folder / TEXT("police.png"), true, false); }, 0.2f, nullptr});
+	Do(TEXT("passing"), static_cast<float>(TTCalls::PassMost) + 1.5f, [=]() // an officer may have had a word just before
+	{
+		Sweep();
+		Alone();
+		FX->Forget();
+		Put(ATTPedestrian::StaticClass(), S->Player()->GetActorLocation() + FVector(220, 0, 0), TTFolk::Role::Elder);
+	}, [=]() { S->Check(TEXT("who the player passes has a word"), N->People[0].IsValid() && FX->WasHeard(VoiceOf(N->People[0].Get()) + TEXT("Pass")), N->People[0].IsValid() ? VoiceOf(N->People[0].Get()) : TEXT("gone")); Sweep(); });
+	Do(TEXT("sounds"), 1.2f, [=]()
+	{
+		FX->Forget();
+		const FVector Head = S->Player()->GetActorLocation() + FVector(0, 0, 65);
+		FX->Tracer(Head + FVector(-60, 0, 0), Head + FVector(3000, 0, 0), FLinearColor::White);
+		FX->Tracer(Head + FVector(-2000, 600, 0), Head + FVector(2000, 600, 0), FLinearColor::White);
+		S->Check(TEXT("shots of the own gun and far ones do not whizz"), !FX->WasPlayed(TEXT("S_Whizz")), TEXT(""));
+		FX->Tracer(Head + FVector(-2000, 90, 0), Head + FVector(2000, 90, 0), FLinearColor::White);
+		S->Check(TEXT("a bullet close to the head does"), FX->WasPlayed(TEXT("S_Whizz")), TEXT(""));
+		S->Player()->Jump();
+	}, [=]() { S->Player()->StopJumping(); S->Check(TEXT("a jump and the landing are heard"), FX->WasPlayed(TEXT("S_Jump")) && FX->WasPlayed(TEXT("S_Land")), TEXT("")); });
+	Do(TEXT("load"), 0.8f, [=]()
+	{
+		FX->Forget();
+		S->Player()->GiveAmmo(TTWeapons::Weapon::Rifle, 90);
+		S->Player()->SelectWeapon(TTWeapons::Weapon::Rifle);
+	}, nullptr);
+	Do(TEXT("load"), 0.7f, [=]() { S->Key(EKeys::LeftMouseButton, IE_Pressed); S->Key(EKeys::LeftMouseButton, IE_Released); S->Key(EKeys::LeftMouseButton, IE_Pressed); }, [=]() { S->Key(EKeys::LeftMouseButton, IE_Released); }); // the first click after a rest only takes control
+	Do(TEXT("load"), 1.f, [=]() { S->Key(EKeys::R, IE_Pressed); S->Key(EKeys::R, IE_Released); }, [=]()
+	{
+		S->Check(TEXT("a rifle has its own way to be loaded, and its shells ring"), FX->WasPlayed(TEXT("S_ReloadRifle")) && FX->WasPlayed(TEXT("S_Shell")), FString::Printf(TEXT("load %d shell %d"), FX->WasPlayed(TEXT("S_ReloadRifle")), FX->WasPlayed(TEXT("S_Shell"))));
+	});
+	Do(TEXT("car"), 1.6f, [=]()
+	{
+		FX->Forget();
+		for (TActorIterator<ATTVehicle> It(S->World); It; ++It) if (!It->IsPolice() && !It->HasPlayerDriver()) { S->Car = *It; break; }
+		if (S->Car.IsValid()) S->Player()->EnterVehicle(S->Car.Get());
+	}, [=]()
+	{
+		S->Check(TEXT("a car door and the engine"), S->Car.IsValid() && FX->WasPlayed(TEXT("S_CarDoor")) && FX->WasPlayed(TEXT("S_CarStart")), TEXT(""));
+		S->Player()->ExitVehicle();
+	});
+	Do(TEXT("steps"), 2.5f, [=]()
+	{
+		for (int32 K = 0; K < H->Num() && N->House == INDEX_NONE; ++K) if (TTHouse::KindOf(H->GetHouse(K)) == TTHouse::Kind::Hospital) N->House = K;
+		S->Teleport(TT::ToVector(TTHouse::KeeperAt(H->GetHouse(N->House)).Front, TTLogic::SidewalkHeight + 95.0), 0.f);
+		FX->Forget();
+	}, nullptr);
+	Do(TEXT("steps"), 1.4f, [=]() { S->Key(EKeys::W, IE_Pressed); }, [=]()
+	{
+		S->Key(EKeys::W, IE_Released);
+		S->Check(TEXT("tiles in the hospital"), FX->WasPlayed(TEXT("S_Tile")) && !FX->WasPlayed(TEXT("S_Wood")), TEXT(""));
+	});
+	Do(TEXT("keeper"), 0.4f, [=]()
+	{
+		FX->Forget();
+		S->GM->Folk->WallFell(N->House);
+		S->Check(TEXT("a keeper minds the wall of the house"), FX->WasHeard(TEXT("K_HospitalWall")), TEXT(""));
+		FX->Forget();
+		for (const TWeakObjectPtr<ATTGuest>& G : S->GM->Folk->GetPeople()) if (G.IsValid() && G->GetTask() == ETTTask::Keeper && G->GetHouse() == N->House) G->Panic(S->Player()->GetActorLocation(), 2.f);
+		S->Check(TEXT("and is afraid with the same voice"), FX->WasHeard(TEXT("K_HospitalFear")), TEXT(""));
+	}, nullptr);
+	Do(TEXT("maze"), 0.6f, [=]()
+	{
+		const TTMaze::Maze& Z = M->GetMaze();
+		ATTRobber* Bot = nullptr;
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It) { It->SetActorTickEnabled(false); if (!Bot && !It->IsDead() && M->IsInMaze(It->GetActorLocation())) Bot = *It; }
+		int32 Heard = 0, Broken = 0;
+		if (Bot)
+		{
+			S->Teleport(M->CellWorld(Z.Entrance), 0.f);
+			for (int32 K = 0; K < Z.W * Z.H * 2 && Broken < 3; ++K)
+			{
+				const TTMaze::Cell C(K / 2 % Z.W, K / 2 / Z.W);
+				const TTMaze::Cell Next = TTMaze::Maze::Step(C, K % 2);
+				if (!Z.InBounds(Next) || Z.IsOpen(C, K % 2) || FVector::Dist2D(M->CellWorld(C), Bot->GetActorLocation()) > 1000.0) continue;
+				S->Teleport(M->CellWorld(C), 0.f);
+				FX->Forget();
+				const int32 Was = S->GM->Breach->CountHoles();
+				S->GM->Breach->Blast(TTWeapons::Weapon::Bazooka, (M->CellWorld(C) * 0.55 + M->CellWorld(Next) * 0.45));
+				if (S->GM->Breach->CountHoles() == Was) continue;
+				++Broken;
+				for (int32 T = 0; T < TTCalls::BotVoices; ++T) Heard += FX->WasHeard(FString(UTF8_TO_TCHAR(TTCalls::BotVoice(T))) + TEXT("Wall"));
+				Heard += FX->WasHeard(TEXT("BM_Wall"));
+			}
+		}
+		S->Check(TEXT("machines mind the walls of the maze"), Broken == 3 && Heard == 3, FString::Printf(TEXT("%d walls, %d heard"), Broken, Heard));
+	}, nullptr);
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;
 }

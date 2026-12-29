@@ -5,6 +5,7 @@
 #include "GameFramework/PlayerStart.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimeTorch.h"
+#include "TTBreach.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTEnvironment.h"
@@ -57,6 +58,7 @@ void ATTGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 		Environment->SetMap(City);
 		Houses = World->SpawnActor<ATTHouses>(ATTHouses::StaticClass(), FTransform::Identity, Params);
 		Houses->Begin(City);
+		Breach = World->SpawnActor<ATTBreach>(ATTBreach::StaticClass(), FTransform::Identity, Params);
 		StartSpot = World->SpawnActor<APlayerStart>(APlayerStart::StaticClass(), City->GetPlayerStart(), Params);
 	}
 }

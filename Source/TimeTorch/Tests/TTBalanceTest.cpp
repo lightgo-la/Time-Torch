@@ -12,6 +12,7 @@
 #include "InputKeyEventArgs.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "TTBreach.h"
 #include "TTGameMode.h"
 #include "TTMazeMission.h"
 #include "TTPickup.h"
@@ -220,7 +221,16 @@ namespace
 				if (!bInside) At = 0;
 			}
 			while (At < Path.size() && FVector::Dist2D(Here, Mission->CellWorld(Path[At])) < (At + 1 == Path.size() ? 60.f : 130.f)) ++At;
-			const FVector Goal = At < Path.size() ? Mission->CellWorld(Path[At]) : Mission->IsCarryingBox() ? Mission->GetEntranceLocation() : Mission->CellWorld(LastTo);
+			FVector Goal = At < Path.size() ? Mission->CellWorld(Path[At]) : Mission->IsCarryingBox() ? Mission->GetEntranceLocation() : Mission->CellWorld(LastTo);
+			// Where a wall fell, straight through the gap.
+			TArray<FVector> Gap;
+			if (At > 0 && At < Path.size() && GM->Breach) GM->Breach->AddGap(Path[At - 1], Path[At], Here.Z, Gap);
+			if (Gap.Num() == 2)
+			{
+				const FVector Way = (Gap[1] - Gap[0]).GetSafeNormal2D(), Off = Here - Gap[0];
+				const double Done = FVector::DotProduct(Off, Way), Aside = (Off - Way * Done).Size2D();
+				if (Done < 150.0) Goal = Aside > 35.0 && Done < 20.0 ? Gap[0] : Gap[1] + Way * 20.0;
+			}
 			const FRotator Want(-4.f, (Goal - Here).Rotation().Yaw, 0.f);
 			Turn(Want, Dt, 9.f);
 			const float Off = FMath::Abs(FRotator::NormalizeAxis(PC->GetControlRotation().Yaw - Want.Yaw));

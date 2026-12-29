@@ -10,6 +10,7 @@
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "TTArt.h"
+#include "TTBreach.h"
 #include "TTBlastLogic.h"
 #include "TTCallLogic.h"
 #include "TTGameMode.h"
@@ -69,8 +70,10 @@ void ATTEffects::BeginPlay()
 	{
 		DotLayer->SetCustomDataValue(K, 0, 0.5f, false);
 	}
+	StoneLayer = MakePool(TEXT("Stones"), TTArt::Material(TEXT("M_Ruin")), MaxStones, TT::CubePath(), 4);
 	PieceLayer->SetVisibility(false);
 	DotLayer->SetVisibility(false);
+	StoneLayer->SetVisibility(false);
 
 	Attenuation = NewObject<USoundAttenuation>(this);
 	FSoundAttenuationSettings& S = Attenuation->Attenuation;
@@ -123,10 +126,40 @@ void ATTEffects::Tracer(const FVector& From, const FVector& To, const FLinearCol
 	{
 		return;
 	}
+	Whizz(From, To);
 	// A streak that flies along the shot instead of a solid beam.
 	const float Length = FMath::Min(420.f, Distance * 0.6f);
 	const float Speed = 24000.f;
 	AddSpark(From + Delta / Distance * Length * 0.5f, Delta / Distance * Speed, FMath::Max(0.02f, (Distance - Length) / Speed), 1.5f, Length, 0.f);
+}
+
+void ATTEffects::Whizz(const FVector& From, const FVector& To)
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	const double Time = GetWorld()->GetRealTimeSeconds();
+	if (!Player || Player->IsDead() || Player->IsInVehicle() || Time < NextWhizz)
+	{
+		return;
+	}
+	const FVector Head = Player->GetActorLocation() + FVector(0.0, 0.0, 65.0);
+	const FVector Near = FMath::ClosestPointOnSegment(Head, From, To);
+	// Not the own shots, which begin here, and not those that have met the player.
+	if (FVector::Dist(Near, Head) < 170.0 && FVector::Dist(Near, From) > 350.0 && FVector::Dist(Near, To) > 120.0)
+	{
+		NextWhizz = Time + 0.14;
+		Play(TEXT("S_Whizz"), Near, 0.8f);
+	}
+}
+
+void ATTEffects::Glance(const FVector& Where)
+{
+	const double Time = GetWorld()->GetRealTimeSeconds();
+	if (Time >= NextGlance && FMath::FRand() < TTCalls::GlanceShare)
+	{
+		NextGlance = Time + 0.25;
+		Play(TEXT("S_Ricochet"), Where, 0.4f);
+	}
 }
 
 bool ATTEffects::IsCalm() const
@@ -181,8 +214,177 @@ void ATTEffects::Impact(const FVector& Where, const FVector& Normal, bool bPerso
 	}
 }
 
+void ATTEffects::Hit(const FHitResult& Met, bool bSilent)
+{
+	const AActor* What = Met.GetActor();
+	const ATTBreach* Breach = ATTBreach::Get(this);
+	const ETTMatter Matter = Breach ? Breach->MatterOf(Met) : ETTMatter::None;
+	if (Matter != ETTMatter::None)
+	{
+		Chips(Met.ImpactPoint, Met.ImpactNormal, Matter, bSilent);
+		return;
+	}
+	const TCHAR* Sound = HitSound(What);
+	Impact(Met.ImpactPoint, Met.ImpactNormal, What && What->IsA<ATTHumanBase>(), bSilent ? nullptr : Sound);
+	if (!bSilent && FCString::Strcmp(Sound, TEXT("S_HitBot")) == 0)
+	{
+		Glance(Met.ImpactPoint);
+	}
+}
+
+bool ATTEffects::PlayOf(const TCHAR* Name, ETTMatter Matter, const FVector& Where, float Volume)
+{
+	const FString Own = FString(Name) + ATTBreach::SoundOf(Matter);
+	const TCHAR* Found = Take(*Own) ? *Own : Take(Name) ? Name : nullptr;
+	if (Found)
+	{
+		Play(Found, Where, Volume);
+	}
+	return Found != nullptr;
+}
+
+void ATTEffects::Chips(const FVector& Where, const FVector& Normal, ETTMatter Matter, bool bSilent)
+{
+	const FVector Out = Normal.IsNearlyZero() ? FVector::UpVector : Normal;
+	if (const double Time = GetWorld()->GetRealTimeSeconds(); !bSilent && Time >= NextHit)
+	{
+		NextHit = Time + 0.05;
+		if (!PlayOf(TEXT("S_Hit"), Matter, Where, 0.45f))
+		{
+			Play(TEXT("S_HitWall"), Where, 0.45f);
+		}
+		if (Matter == ETTMatter::Steel || Matter == ETTMatter::Obsidian || Matter == ETTMatter::Glass)
+		{
+			Glance(Where);
+		}
+	}
+	const bool bLeaves = Matter == ETTMatter::Hedge;
+	if (!bLeaves)
+	{
+		Impact(Where, Out, false);
+	}
+	const float Dust = ATTBreach::DustOf(Matter);
+	for (int32 K = 0; K < (bLeaves ? 5 : 3); ++K)
+	{
+		AddStone(Where + Out * 3.f, FMath::VRandCone(Out, 0.9f) * FMath::FRandRange(90.f, 330.f), FMath::FRandRange(1.2f, 3.4f), Matter, -1.0e6f, FMath::FRandRange(0.6f, 1.1f));
+	}
+	if (Dust > 0.f)
+	{
+		Smoke(Where + Out * 8.f, Out * 80.f + FVector(0.f, 0.f, 15.f), 15.f, 0.7f, 0.3f);
+		Puffs.Last().Tone = FMath::Clamp(1.f - Dust / 0.55f, 0.02f, 0.8f);
+	}
+}
+
+void ATTEffects::AddStone(const FVector& At, const FVector& Speed, float Size, ETTMatter Matter, float Floor, float Life)
+{
+	if (Stones.Num() >= MaxStones)
+	{
+		Stones.RemoveAt(0); // the oldest one
+	}
+	FStone& S = Stones.AddDefaulted_GetRef();
+	S.At = At;
+	S.Speed = Speed;
+	const bool bLeaf = Matter == ETTMatter::Hedge;
+	S.Size = FVector(Size * FMath::FRandRange(0.8f, 1.6f), Size * (bLeaf ? 0.55f : 1.f), Size * (bLeaf ? 0.12f : FMath::FRandRange(0.5f, 1.f)));
+	S.Color = ATTBreach::ColorOf(Matter) * FMath::FRandRange(0.75f, 1.2f);
+	S.Color.A = ATTBreach::RoughOf(Matter);
+	S.Turn = FRotator(FMath::FRandRange(0.f, 360.f), FMath::FRandRange(0.f, 360.f), 0.f);
+	S.Spin = FRotator(FMath::FRandRange(-420.f, 420.f), FMath::FRandRange(-420.f, 420.f), 0.f);
+	S.Floor = Floor;
+	S.Life = Life;
+	S.bLight = bLeaf;
+}
+
+void ATTEffects::Crack(const FVector& Where, const FVector& Normal, ETTMatter Matter, bool bDeep)
+{
+	for (int32 K = 0; K < (bDeep ? 7 : 4); ++K)
+	{
+		AddStone(Where + Normal * 4.f, FMath::VRandCone(Normal, 1.f) * FMath::FRandRange(80.f, 260.f), FMath::FRandRange(2.f, 6.f), Matter, static_cast<float>(Where.Z) - 160.f, FMath::FRandRange(0.8f, 1.4f));
+	}
+	PlayOf(TEXT("S_Crack"), Matter, Where, bDeep ? 0.9f : 0.7f);
+}
+
+void ATTEffects::Crumble(const FBox& Space, const FVector& Normal, ETTMatter Matter, float Floor)
+{
+	const float Dust = ATTBreach::DustOf(Matter);
+	const bool bLeaves = Matter == ETTMatter::Hedge;
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(TTStone), false);
+	for (int32 K = 0; K < (bLeaves ? 18 : 13); ++K)
+	{
+		const FVector At = FMath::RandPointInBox(Space);
+		// Away from the blow, a few to where it came from.
+		const FVector Speed = Normal * -FMath::FRandRange(-60.f, 260.f) + FVector(FMath::FRandRange(-90.f, 90.f), FMath::FRandRange(-90.f, 90.f), FMath::FRandRange(-40.f, 160.f));
+		const FVector Below = At + FVector(Speed.X, Speed.Y, 0.0) * 0.5;
+		FHitResult Ground;
+		const bool bFound = GetWorld()->LineTraceSingleByObjectType(Ground, Below, Below - FVector(0.0, 0.0, 6000.0), TT::StaticObjects(), Params) && !Ground.bStartPenetrating;
+		AddStone(At, Speed, FMath::FRandRange(5.f, 20.f) * (bLeaves ? 0.6f : 1.f), Matter, bFound ? static_cast<float>(Ground.ImpactPoint.Z) : Floor, FMath::FRandRange(5.f, 9.f));
+	}
+	for (int32 K = 0; Dust > 0.f && K < 6; ++K)
+	{
+		Smoke(FMath::RandPointInBox(Space), Normal * FMath::FRandRange(-80.f, 120.f) + FVector(FMath::FRandRange(-40.f, 40.f), FMath::FRandRange(-40.f, 40.f), FMath::FRandRange(-10.f, 35.f)), FMath::FRandRange(35.f, 65.f), FMath::FRandRange(0.9f, 2.f), 0.42f);
+		FParticle& P = Puffs.Last();
+		P.Growth = 60.f;
+		P.Tone = FMath::Clamp(1.f - Dust / 0.55f, 0.02f, 0.8f);
+	}
+	BurstAt = GetWorld()->GetRealTimeSeconds();
+	BurstWhere = Space.GetCenter();
+	// A blast opens many at once.
+	if (const double Time = GetWorld()->GetRealTimeSeconds(); Time >= NextCrumble)
+	{
+		NextCrumble = Time + 0.07;
+		if (!PlayOf(TEXT("S_Crumble"), Matter, Space.GetCenter(), 1.f))
+		{
+			Play(TEXT("S_HitWall"), Space.GetCenter(), 0.9f, 0.6f);
+		}
+	}
+}
+
+void ATTEffects::UpdateStones(float Dt)
+{
+	if (!StoneLayer || (Stones.IsEmpty() && !StoneLayer->IsVisible()))
+	{
+		return;
+	}
+	Stones.RemoveAll([Dt](FStone& S) { return (S.Life -= Dt) <= 0.f; });
+	TArray<FTransform> Where;
+	Where.Init(FTransform(FQuat::Identity, FVector(0.f, 0.f, -5000.f), FVector(0.0001f)), MaxStones);
+	for (int32 K = 0; K < Stones.Num(); ++K)
+	{
+		FStone& S = Stones[K];
+		if (!S.bLies)
+		{
+			S.Speed.Z -= (S.bLight ? 400.f : 980.f) * Dt;
+			S.At += S.Speed * Dt;
+			S.Turn += S.Spin * Dt;
+			if (const float Low = S.Floor + static_cast<float>(S.Size.Z) * 0.5f; S.At.Z < Low)
+			{
+				S.At.Z = Low;
+				S.bLies = FMath::Abs(S.Speed.Z) < 130.0;
+				S.Speed *= FVector(0.45, 0.45, -0.28);
+				S.Spin *= 0.4f;
+				if (S.bLies)
+				{
+					S.Turn.Pitch = FMath::RoundToDouble(S.Turn.Pitch / 180.0) * 180.0;
+				}
+			}
+		}
+		Where[K] = FTransform(S.Turn, S.At, S.Size * FMath::Min(1.f, S.Life * 2.5f) / 100.0);
+	}
+	StoneLayer->SetVisibility(!Stones.IsEmpty());
+	StoneLayer->BatchUpdateInstancesTransforms(0, Where, true, false, true);
+	for (int32 K = 0; K < Stones.Num(); ++K)
+	{
+		const FLinearColor& C = Stones[K].Color;
+		const float Data[4] = {C.R, C.G, C.B, C.A};
+		StoneLayer->SetCustomData(K, MakeArrayView(Data), false);
+	}
+	StoneLayer->MarkRenderStateDirty();
+}
+
 void ATTEffects::Blast(const FVector& Where, float Radius)
 {
+	BurstAt = GetWorld()->GetRealTimeSeconds();
+	BurstWhere = Where;
 	const float R = Radius / 100.f;
 	auto Puff = [this](const FVector& At, const FVector& Velocity, float Size, float Growth, float Life, float Alpha, float Tone, float Wait)
 	{
@@ -371,6 +573,16 @@ void ATTEffects::Tick(float DeltaSeconds)
 	Update(Sparks, SparkLayer, MaxSparks, DeltaSeconds);
 	Update(Puffs, SmokeLayer, MaxPuffs, DeltaSeconds);
 	Update(Pieces, PieceLayer, MaxPieces, DeltaSeconds);
+	UpdateStones(DeltaSeconds);
+	for (int32 K = Waiting.Num() - 1; K >= 0; --K)
+	{
+		if ((Waiting[K].Wait -= DeltaSeconds) <= 0.f)
+		{
+			const FLater L = Waiting[K];
+			Waiting.RemoveAt(K);
+			Play(*L.Name, L.Where, L.Volume);
+		}
+	}
 	if (BurstTime > 0.f)
 	{
 		BurstTime -= DeltaSeconds;
@@ -424,7 +636,7 @@ USoundBase* ATTEffects::Take(const TCHAR* Name)
 	{
 		Known->Y = (Known->Y + FMath::RandRange(1, Known->X - 1)) % Known->X;
 	}
-	return Known->Y ? Kept(*FString::Printf(TEXT("%s%d"), Name, Known->Y + 1)) : Kept(Name);
+	return Kept(Name) && Known->Y ? Kept(*FString::Printf(TEXT("%s%d"), Name, Known->Y + 1)) : Kept(Name);
 }
 
 void ATTEffects::Play(const TCHAR* Name, const FVector& Where, float Volume, float Pitch, bool bFar)
@@ -433,6 +645,48 @@ void ATTEffects::Play(const TCHAR* Name, const FVector& Where, float Volume, flo
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, S, Where, Volume, Pitch * FMath::FRandRange(0.96f, 1.04f), 0.f, bFar ? FarAttenuation : Attenuation);
 	}
+}
+
+void ATTEffects::PlayLater(const TCHAR* Name, const FVector& Where, float Wait, float Volume) { Waiting.Add({Name, Where, Wait, Volume}); }
+
+void ATTEffects::Shell(const FVector& Ground, TTWeapons::Weapon Weapon)
+{
+	const double Time = GetWorld()->GetRealTimeSeconds();
+	if (TTBlast::Is(Weapon) || Time < NextShell)
+	{
+		return;
+	}
+	NextShell = Time + 0.14;
+	const bool bShotgun = Weapon == TTWeapons::Weapon::Shotgun;
+	PlayLater(bShotgun ? TEXT("S_ShellShot") : TEXT("S_Shell"), Ground, bShotgun ? 0.75f : 0.45f, 0.3f);
+}
+
+const TCHAR* ATTEffects::ReloadOf(TTWeapons::Weapon Weapon)
+{
+	static const TCHAR* All[TTWeapons::PlayerWeaponCount] = {TEXT("S_Reload"), TEXT("S_ReloadSMG"), TEXT("S_ReloadShotgun"), TEXT("S_ReloadRifle"), TEXT("S_ReloadGrenade"), TEXT("S_ReloadBazooka")};
+	return All[FMath::Clamp(static_cast<int32>(Weapon), 0, TTWeapons::PlayerWeaponCount - 1)];
+}
+
+bool ATTEffects::IsRadioBusy() const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	return !bOverRadio && GM && GM->Story && GM->Story->GetLine();
+}
+
+void ATTEffects::Forget()
+{
+	LastOfGroup.Reset();
+	NextOfGroup.Reset();
+	Takes.Reset();
+	for (double& Next : NextCall)
+	{
+		Next = 0.0;
+	}
+}
+
+bool ATTEffects::HasJustBurst(const FVector& Where) const
+{
+	return GetWorld()->GetRealTimeSeconds() - BurstAt < TTCalls::BoomFor && FVector::Dist2D(Where, BurstWhere) < TTCalls::BoomReach;
 }
 
 void ATTEffects::Call(const FString& Group, const FVector& Where, float Pitch) { SayOne(Group, &Where, Pitch); }
@@ -452,7 +706,7 @@ void ATTEffects::SayOne(const FString& Group, const FVector* Where, float Pitch)
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	const APawn* Pawn = GM ? GM->GetPlayerPawn() : nullptr;
-	if (!Pawn || (Where && FVector::DistSquared(Pawn->GetActorLocation(), *Where) > FMath::Square(TTCalls::Ears)) || (GM->Story && GM->Story->GetLine()))
+	if (!Pawn || (Where && FVector::DistSquared(Pawn->GetActorLocation(), *Where) > FMath::Square(TTCalls::Ears)) || IsRadioBusy())
 	{
 		return;
 	}

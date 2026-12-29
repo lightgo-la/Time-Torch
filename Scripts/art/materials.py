@@ -169,6 +169,19 @@ return C;""", {'C': v, 'A': (v, 'A'), 'E': b.num('Emissive', 6)}, [('Rough', 1),
     return b.done()
 
 
+def ruin():
+    """Pieces of broken walls. Custom data per instance: colour and roughness; the vertex colour makes each stone a little different."""
+    b = Builder('M_Ruin')
+    tint = b.node('PerInstanceCustomData3Vector', data_index=0, const_default_value=unreal.LinearColor(.5, .5, .5, 1))
+    rough = b.node('PerInstanceCustomData', data_index=3, const_default_value=.95)
+    c = b.custom("""
+float n = N_.fbm(P.xy * .06 + P.z * .05), g = N_.vn(float2(P.x + P.y, P.z) * .5);
+Rough = saturate(R + (n - .5) * .2);
+return C * T * (.72 + .42 * n + .14 * g);""", {'P': b.position(), 'C': b.node('VertexColor'), 'T': tint, 'R': rough}, [('Rough', 1)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough')
+    return b.done()
+
+
 def paint():
     """Glossy car paint (the clear coat model renders black in 5.9 with Lumen); Livery > 0 paints the doors in a second colour (police cars)."""
     b = Builder('M_Paint')
@@ -1056,7 +1069,7 @@ return col;""", inputs, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
 
 
 def build_all(textures):
-    for f in (look, solid, prop, paint, glass, road, marking, paving, grass, sand, water, pond, lava, part, far, weather, field, concrete, walls, drawn, facade, house_glass, interior, leaf, face, signal):
+    for f in (look, solid, prop, ruin, paint, glass, road, marking, paving, grass, sand, water, pond, lava, part, far, weather, field, concrete, walls, drawn, facade, house_glass, interior, leaf, face, signal):
         f()
         unreal.log(f'TTART material {f.__name__}')
     particles()

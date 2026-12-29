@@ -25,7 +25,7 @@ public:
 
 	void ReportCrime(TTLogic::Crime Crime, const FVector& Where);
 	/** The nearest officer says something. */
-	void OfficerSays(const TCHAR* Group) const;
+	void OfficerSays(const TCHAR* Moment) const;
 	void Clear(bool bAnnounce);
 
 	int32 GetWantedLevel() const { return Level; }

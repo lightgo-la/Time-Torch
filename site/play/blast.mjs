@@ -77,6 +77,7 @@ export class Blasts {
   /** Everybody around is hurt, unless a wall is between. Through windows it reaches as well. */
   burst(weapon, x, y, z) {
     const g = this.game, k = KINDS[weapon], p = g.player, up = z + 0.25; // a little above the floor it lies on
+    g.boom = {x, y, at: g.real};
     g.tell('blast', {x, y, z, weapon, r: k.radius});
     const reach = (o, high) => {
       const low = o.z || 0, d = Math.max(0, Math.hypot(o.x - x, o.y - y, Math.max(0, low - z, z - low - high)) - (o.radius || 0.34)), damage = damageAt(weapon, d);

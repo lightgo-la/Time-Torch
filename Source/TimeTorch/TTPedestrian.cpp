@@ -4,6 +4,7 @@
 #include "AIController.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "TTCallLogic.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
 #include "TTShared.h"
@@ -58,6 +59,21 @@ void ATTPedestrian::Speaks(float Seconds)
 	SetTalking(1.f);
 	FTimerHandle Handle;
 	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this]() { SetTalking(0.f); }), FMath::Max(0.1f, Seconds), false);
+}
+
+FString ATTPedestrian::CallOf(const FString& Moment) const
+{
+	// In a fright some use words that anybody could shout.
+	const std::string Voice = Moment == TEXT("Fear") && FMath::FRand() > TTCalls::OwnFear ? TTCalls::BySex("C_Fear", IsWoman()) : std::string();
+	return Voice.empty() ? UTF8_TO_TCHAR(TTCalls::StreetVoice(Job, IsWoman()).c_str()) + Moment : FString(UTF8_TO_TCHAR(Voice.c_str()));
+}
+
+void ATTPedestrian::Shout(const TCHAR* Moment) const
+{
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Call(CallOf(Moment), GetActorLocation());
+	}
 }
 
 void ATTPedestrian::TickTalk(float DeltaSeconds)
@@ -141,9 +157,9 @@ void ATTPedestrian::Panic(const FVector& Source, float Seconds)
 	{
 		return;
 	}
-	if (ATTEffects* FX = State != ETTPedState::Flee ? ATTEffects::Get(this) : nullptr)
+	if (const ATTEffects* FX = State != ETTPedState::Flee ? ATTEffects::Get(this) : nullptr)
 	{
-		FX->Call(TEXT("C_Fear"), GetActorLocation());
+		Shout(FX->HasJustBurst(GetActorLocation()) ? TEXT("Boom") : TEXT("Fear"));
 	}
 	FleeFrom = Source;
 	TalkLeft = 0.f;
@@ -199,6 +215,7 @@ void ATTPedestrian::OnDamaged(float Amount, AController* EventInstigator, AActor
 		}
 	}
 	FleeFrom = DamageCauser ? DamageCauser->GetActorLocation() : GetActorLocation();
+	Shout(bKilled ? TEXT("Down") : TEXT("Hurt"));
 	if (!bKilled)
 	{
 		Panic(DamageCauser ? DamageCauser->GetActorLocation() : GetActorLocation(), 10.f);

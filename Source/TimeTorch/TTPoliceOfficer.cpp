@@ -1,10 +1,12 @@
 #include "TTPoliceOfficer.h"
+#include "TTBreach.h"
 #include "TTGlass.h"
 
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DamageType.h"
 #include "Kismet/GameplayStatics.h"
+#include "TTCallLogic.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
@@ -23,13 +25,15 @@ ATTPoliceOfficer::ATTPoliceOfficer()
 	PantsColor = FLinearColor(0.02f, 0.03f, 0.08f);
 	GunLook = ETTGunLook::Pistol;
 	ShortSleeves = 1.f;
-	// Hair that fits under the cap.
-	BodyType = 0;
-	HeadName = TEXT("M2");
 }
+
+FString ATTPoliceOfficer::CallOf(const FString& Moment) const { return UTF8_TO_TCHAR(TTCalls::BySex(TCHAR_TO_UTF8(*(TEXT("P_") + Moment)), IsWoman()).c_str()); }
 
 void ATTPoliceOfficer::BeginPlay()
 {
+	// Hair that fits under the cap.
+	BodyType = FMath::FRand() < 0.4f ? 1 : 0;
+	HeadName = IsWoman() ? TEXT("F2") : TEXT("M2");
 	Super::BeginPlay();
 	SetCap(FLinearColor(0.015f, 0.025f, 0.09f));
 }
@@ -76,6 +80,10 @@ void ATTPoliceOfficer::SetEngaged(bool bInEngaged)
 
 void ATTPoliceOfficer::Panic(const FVector& Source, float Seconds)
 {
+	if (const ATTEffects* FX = ATTEffects::Get(this); FX && !bDead && !IsDown() && FX->HasJustBurst(GetActorLocation()) && FMath::RandBool())
+	{
+		Shout(TEXT("Boom"));
+	}
 	// Police never flee; gunfire nearby only makes them alert if there is a wanted level.
 	ATTGameMode* GM = ATTGameMode::Get(this);
 	if (GM && GM->Wanted && GM->Wanted->GetWantedLevel() > 0)
@@ -167,9 +175,9 @@ void ATTPoliceOfficer::TickChase(float DeltaSeconds)
 	const bool bMayShoot = TTLogic::PoliceMayShoot(Level);
 	const bool bSees = CanSee(Target, ShootRange);
 	bWantsAimPose = bMayShoot && bSees;
-	if (ATTEffects* FX = bSees ? ATTEffects::Get(this) : nullptr)
+	if (bSees)
 	{
-		FX->Call(TEXT("P_Halt"), GetActorLocation());
+		Shout(TEXT("Halt"));
 	}
 	AimPitch = static_cast<float>((Target->GetActorLocation() - GetActorLocation()).Rotation().Pitch);
 
@@ -222,12 +230,16 @@ void ATTPoliceOfficer::ShootAt(APawn* Target, float Accuracy)
 		FX->Play(TEXT("S_Pistol"), Muzzle, 0.7f, 0.94f);
 		if (FMath::FRand() < 0.25f)
 		{
-			FX->Call(TEXT("P_Fire"), GetActorLocation());
+			Shout(TEXT("Fire"));
 		}
 		if (bHit)
 		{
-			FX->Impact(Hit.ImpactPoint, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>(), ATTEffects::HitSound(Hit.GetActor()));
+			FX->Hit(Hit);
 		}
+	}
+	if (ATTBreach* Breach = bHit ? ATTBreach::Get(this) : nullptr)
+	{
+		Breach->Struck(Hit, Dir, TTWeapons::Weapon::Pistol, ShotDamage, TTBreach::Others);
 	}
 	// At a robbery only the machines are hurt.
 	if (bHit && Hit.GetActor() && (bEngaged || Hit.GetActor()->IsA<ATTRobber>()))

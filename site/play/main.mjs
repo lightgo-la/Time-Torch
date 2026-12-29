@@ -701,11 +701,13 @@ function start(run, place = 'city', part = -1) {
 }
 let matches = 0, matchEnds = 0, spoken = {since: 0, far: 12};
 const remarks = new Set();
+const CITY_FAR = 5; // recordings S_City1 to 5
 /** What belongs to the map: a sound from far away now and then, and after a while in the streets a second line of Wick. */
 function hearMap(dt, outside, busy) {
   const k = C.mapNumber();
-  if (!k || !outside) return;
-  if ((spoken.far -= dt) < 0) { spoken.far = MAP_FAR[0] + (MAP_FAR[1] - MAP_FAR[0]) * Math.random(); sound.far('S_Map' + k); }
+  if (!outside) return;
+  if ((spoken.far -= dt) < 0) { spoken.far = MAP_FAR[0] + (MAP_FAR[1] - MAP_FAR[0]) * Math.random(); sound.far(k ? 'S_Map' + k : 'S_City' + (1 + Math.floor(CITY_FAR * Math.random()))); }
+  if (!k) return;
   if (game.royale || busy || remarks.has(k) || (spoken.since += dt) < MAP_LATER || radio.queue.length || game.real < radio.until) return;
   remarks.add(k);
   say([C.mapNow().say[1]]);

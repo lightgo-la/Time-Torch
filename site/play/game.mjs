@@ -15,9 +15,9 @@ import {Folk, VEST, VEST_HEALTH, burnScale, checkedUpgrades, forVault, stepOf, u
 import {Errands} from './errands.mjs';
 import {Indoors} from './indoors.mjs';
 import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
-import {BAG, BLADE, BREACH, FOLK, GUNS, MAZE_SUPPLIES, ROYALE, VOICES, WARDROBE} from './data.mjs';
+import {BAG, BLADE, BREACH, FOLK, GUNS, MAZE_SUPPLIES, ROYALE, SHOUTS, STEPS, VOICES, WARDROBE} from './data.mjs';
 import {weaponIcon} from './street.mjs';
-import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt, onGrass} from './city.mjs';
+import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt, mapNumber, onGrass} from './city.mjs';
 
 const {WEAPONS, ROBBERS, ZOMBIES} = R;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -131,12 +131,12 @@ export class Game {
       if (one) this.cry(one, 'Idle');
     }
   }
-  /** What the player walks on, by the name of its step; nothing: stone. */
+  /** What the player walks on, by the name of its step (TTStepLogic.h). */
   get ground() {
-    const p = this.player;
-    if (this.inMaze()) return this.level < 5 ? 'S_Grass' : '';
-    if (this.indoors.at(p.x, p.y)) return 'S_Wood';
-    return onGrass(p.x, p.y) ? 'S_Grass' : '';
+    const p = this.player, home = this.indoors.at(p.x, p.y);
+    if (this.breaches.rubble(p.x, p.y, p.z || 0)) return 'S_Rubble';
+    if (this.inMaze()) return STEPS.maze[this.breaches.tier];
+    return home ? STEPS.house[home.kind] : (onGrass(p.x, p.y) ? STEPS.lawn : STEPS.street)[mapNumber()];
   }
   /** The vault guard sees the player, or is switched off: speaks once per vault. */
   guard(down) {
@@ -376,12 +376,12 @@ export class Game {
     p.steps = steps;
     if (p.ready) p.face = turn(p.face, p.yaw, 18 * dt); else if (moved > 0.2 * dt) p.face = turn(p.face, Math.atan2(p.vy, p.vx), 11 * dt);
     const floor = p.foot = this.indoors.floor(p.x, p.y, p.foot);
-    if (input.brake && !p.jumped && !p.rise) p.rise = 4.2;
+    if (input.brake && !p.jumped && !p.rise) { p.rise = 4.2; this.tell('jump'); }
     p.jumped = !!input.brake;
     if (p.rise) {
       p.z += p.rise * dt;
       p.rise = (p.rise - 9.8 * dt) || -0.01;
-      if (p.z <= floor && p.rise < 0) { p.z = floor; p.rise = 0; this.tell('step', {loud: 1, ground: this.ground}); }
+      if (p.z <= floor && p.rise < 0) { p.z = floor; p.rise = 0; this.tell('land'); this.tell('step', {loud: 0.8, ground: this.ground}); }
     } else this.indoors.stand(p, dt, 14);
     const here = this.maze.at(p.x, p.y);
     if (here >= 0) this.seen[here] = 1;
@@ -437,7 +437,8 @@ export class Game {
     if (a.mag >= w.mag || a.reserve === 0) return false;
     p.reloadEnd = p.own + w.reload;
     this.learn.note('reloads');
-    this.tell('reload');
+    this.tell('reload', {weapon: p.weapon});
+    if (!isBlast(p.weapon) && Math.random() < SHOUTS.reload) this.tell('call', {group: 'Reload', own: true});
     return true;
   }
   select(k) {
@@ -458,7 +459,8 @@ export class Game {
     p.shotAt = this.real;
     p.face = p.yaw;
     const [mx, my, mz] = this.muzzle();
-    this.tell('shot', {weapon: p.weapon, x: mx, y: my, z: mz, own: true});
+    this.tell('shot', {weapon: p.weapon, x: mx, y: my, z: mz, own: true, hard: !STEPS.soft.includes(this.ground)});
+    if (p.weapon === GRENADE && Math.random() < SHOUTS.thrown) this.tell('call', {group: 'Throw', own: true});
     // The ray starts beside the player, so that nothing behind is hit.
     const skip = Math.max(0, (p.x - cam.x) * f[0] + (p.y - cam.y) * f[1] + (PIVOT + p.z - cam.z) * f[2]);
     const sx = cam.x + f[0] * skip, sy = cam.y + f[1] * skip, sz = cam.z + f[2] * skip;
@@ -514,6 +516,14 @@ export class Game {
   muzzle() {
     const p = this.player, c = Math.cos(p.yaw), s = Math.sin(p.yaw), out = p.weapon ? 0.25 : 0.22;
     return [p.x + c * 0.78 - s * out, p.y + s * 0.78 + c * out, 1.36 + p.z + Math.sin(p.pitch) * 0.5];
+  }
+  /** The way of somebody else's bullet. Close to the head of the player it is heard. */
+  streak(from, to, more) {
+    this.tell('tracer', {from, to, ...more});
+    const p = this.player, d = to.map((v, i) => v - from[i]), l = Math.hypot(...d);
+    if (p.car || p.dead || l < 4.7) return;
+    const head = [p.x, p.y, 1.6 + (p.z || 0)], t = head.reduce((sum, v, i) => sum + (v - from[i]) * d[i] / l, 0), at = from.map((v, i) => v + d[i] / l * t);
+    if (t > 3.5 && t < l - 1.2 && Math.hypot(...at.map((v, i) => v - head[i])) < 1.7) this.tell('whizz', {x: at[0], y: at[1]});
   }
   /** Points on the way a grenade would take if it was thrown now, or null. */
   throwWay() {
@@ -783,7 +793,7 @@ export class Game {
       if (p === this.player) this.hurtPlayer(damage, m); else this.traffic.hurt(p, damage, m.x, m.y, false, false);
       return;
     }
-    if (m.mag <= 0) { m.mag = g.mag; m.nextShot = m.loadEnd = this.time + g.reload * Math.max(0.6, m.skill.cadence); m.loadAt = this.time; return; }
+    if (m.mag <= 0) { this.tell('reload', {weapon: m.spec.gun, x: m.x, y: m.y, far: true}); m.mag = g.mag; m.nextShot = m.loadEnd = this.time + g.reload * Math.max(0.6, m.skill.cadence); m.loadAt = this.time; return; }
     --m.mag;
     m.nextShot = this.time + g.interval * m.skill.cadence * 2.5 * rand(0.8, 1.3);
     m.shotAt = this.time;
@@ -796,7 +806,7 @@ export class Game {
     for (let k = 0; k < g.pellets; ++k) {
       const d = Math.random() < chance ? aim : cone(...aim, 7), glass = [], hit = this.trace(x, y, z, ...d, g.range, true, m, glass);
       const to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
-      this.tell('tracer', {from: [x, y, z], to});
+      this.streak([x, y, z], to);
       if (glass.length) this.shatter(glass);
       if (hit.n) this.wallHit(hit, to, m.spec.gun, g.damage);
       else if (hit.player) hurt += damage; else if (hit.person && m.street) this.traffic.hurt(hit.person, damage, m.x, m.y, false, false); else if (hit.car) { if (hit.car.player) hurt += damage * 0.6; this.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); }

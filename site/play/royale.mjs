@@ -407,7 +407,7 @@ export class Royale {
         if (m.blade) { if (far < 40) g.tell('slash', {x: m.x, y: m.y, zombie: m.zombie}); if (e.hit) o.hitAt = g.time; return; }
         const a = Math.atan2(o.y - m.y, o.x - m.x), from = [m.x + Math.cos(a) * 0.6, m.y + Math.sin(a) * 0.6, 1.35 * m.size + m.z], off = () => e.hit ? 0 : (Math.random() - 0.5) * 2.4;
         g.tell('shot', {weapon: m.spec.gun, x: from[0], y: from[1], z: from[2]});
-        if (far < 110) { const to = [o.x + off(), o.y + off(), 1.2 + o.z + off() / 2]; g.tell('tracer', {from, to}); if (far < 45) g.glassOn(from, to); if (e.hit) { o.hitAt = g.time; g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-Math.cos(a), -Math.sin(a), 0.2], machine: true, coat: o.zombie || o.who >= 0}); } }
+        if (far < 110) { const to = [o.x + off(), o.y + off(), 1.2 + o.z + off() / 2]; g.streak(from, to); if (far < 45) g.glassOn(from, to); if (e.hit) { o.hitAt = g.time; g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-Math.cos(a), -Math.sin(a), 0.2], machine: true, coat: o.zombie || o.who >= 0}); } }
         break;
       }
       case 'down': {

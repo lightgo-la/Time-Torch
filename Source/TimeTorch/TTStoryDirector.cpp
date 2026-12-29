@@ -1242,7 +1242,7 @@ void ATTStoryDirector::HearMap(float RealSeconds)
 {
 	const ATTGameMode* GM = GameMode();
 	const int32 Map = TTMap::Chosen();
-	if (Map == 0 || !bStarted || GetWorld()->IsPaused() || VaultMix > 0.1f || (GM && GM->Folk && GM->Folk->GetInside() != INDEX_NONE))
+	if (!bStarted || GetWorld()->IsPaused() || VaultMix > 0.1f || (GM && GM->Folk && GM->Folk->GetInside() != INDEX_NONE))
 	{
 		return;
 	}
@@ -1251,10 +1251,11 @@ void ATTStoryDirector::HearMap(float RealSeconds)
 		FarIn = FMath::FRandRange(static_cast<float>(TTMap::FarLeast), static_cast<float>(TTMap::FarMost));
 		if (GM && GM->Effects)
 		{
-			GM->Effects->Play2D(*FString::Printf(TEXT("S_Map%d"), Map), FMath::FRandRange(0.3f, 0.5f));
+			// The first city has five of them.
+			GM->Effects->Play2D(*(Map ? FString::Printf(TEXT("S_Map%d"), Map) : FString::Printf(TEXT("S_City%d"), FMath::RandRange(1, 5))), FMath::FRandRange(0.3f, 0.5f));
 		}
 	}
-	if (bMapTold || IsRoyale() || IsHunted() || IsWanted() || (SinceArrival += RealSeconds) < TTMap::LaterSeconds || !Queue.IsEmpty() || LineLeft > 0.f)
+	if (Map == 0 || bMapTold || IsRoyale() || IsHunted() || IsWanted() || (SinceArrival += RealSeconds) < TTMap::LaterSeconds || !Queue.IsEmpty() || LineLeft > 0.f)
 	{
 		return;
 	}

@@ -6,6 +6,7 @@
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "TTArt.h"
+#include "TTBreach.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
 #include "TTGlass.h"
@@ -78,6 +79,14 @@ bool ATTBlast::Move(const UObject* WorldContext, TTBlast::Flight& F, TTWeapons::
 			if (ATTHouses* Houses = bQuiet ? nullptr : ATTHouses::Get(WorldContext))
 			{
 				Houses->Shatter(Panes);
+			}
+			// A rocket takes the wall around the window with it.
+			if (ATTBreach* Breach = bQuiet || !K.bOnTouch ? nullptr : ATTBreach::Get(WorldContext))
+			{
+				for (const TTGlass::FPane& Pane : Panes)
+				{
+					Breach->Blast(Weapon, Pane.At, TTBreach::Pane);
+				}
 			}
 		}
 		F.At = ToVec3(From + Dir * Far);
@@ -226,6 +235,11 @@ void ATTBlast::Burst()
 		{
 			Hurt(Who, Pair.Value);
 		}
+	}
+	// Last, so that walls have protected who was behind them.
+	if (ATTBreach* Breach = ATTBreach::Get(this))
+	{
+		Breach->Blast(Weapon, Middle);
 	}
 	if (By)
 	{

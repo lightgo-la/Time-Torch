@@ -160,9 +160,54 @@ EFFECTS = {
     'A_Cafe': (20.0, 0, .35, True, 'Inside a small quiet coffee shop: soft murmur of a few guests far away, cups and spoons now and then, a gentle espresso machine, no music, no clear words'),
     'A_Vault': (20.0, 0, .4, True, 'Inside a huge concrete maze: low airy room tone, faint distant ventilation, very soft electric hum, no voices, no music, no footsteps'),
     'A_City': (20.0, 0, .5, True, 'Calm city ambience by day: distant traffic, light wind, a few birds, no voices, no horns, no music'),
+    # Walls that break, by what they are made of (TTBreachLogic.h).
+    'S_HitBrick': (.8, .45, .6, False, 'One bullet hits a brick wall: sharp crack, a bit of brick chips off and crumbs trickle down, close, starts at once'),
+    'S_HitHedge': (.7, .35, .5, False, 'One bullet tears through a dense hedge: short rustle and a snapping twig, close, dry, starts at once'),
+    'S_HitMetal': (.8, .5, .6, False, 'One bullet hits a thick rusty steel plate: hard ringing clang with a short tail, close, starts at once'),
+    'S_HitGlass': (.8, .5, .6, False, 'One bullet hits thick volcanic glass: hard bright crack and a few tiny splinters, close, starts at once'),
+    'S_Crack': (.9, .6, .7, False, 'A concrete wall cracks: one deep dry crack that runs through stone, a little dust trickles, close, starts at once, no music'),
+    'S_CrackBrick': (.9, .6, .7, False, 'A brick wall cracks: dry snapping of mortar, two bricks grind against each other, crumbs fall, close, starts at once'),
+    'S_CrackMetal': (1.0, .7, .7, False, 'A steel wall bends: short groaning creak of metal and one popping rivet, close, starts at once'),
+    'S_CrackGlass': (.9, .6, .7, False, 'Thick glass cracks: a fast branching crackle through a big pane that still holds, close, starts at once'),
+    'S_CrackHedge': (.9, .6, .6, False, 'Thick branches of a hedge break one after the other, leaves rustle, close, dry, starts at once'),
+    'S_Crumble': (2.2, 1.9, .85, False, 'A piece of a concrete wall collapses: heavy chunks fall on the ground, rubble rolls, dust settles, close, starts at once, no voices'),
+    'S_CrumbleBrick': (2.2, 1.9, .85, False, 'A piece of a brick wall collapses: many bricks tumble down on stone, clatter, and the last ones roll, close, starts at once, no voices'),
+    'S_CrumbleMetal': (2.2, 1.9, .85, False, 'A steel plate tears off a wall and crashes on the ground, ringing, small metal pieces rattle after it, close, starts at once, no voices'),
+    'S_CrumbleGlass': (2.2, 1.9, .85, False, 'A wall of thick black glass shatters: deep burst, then heavy shards fall and ring on stone, close, starts at once, no voices'),
+    'S_CrumbleHedge': (1.8, 1.5, .75, False, 'A big piece of a hedge is ripped out: loud rustling, breaking branches, leaves and twigs fall on the ground, close, starts at once, no voices'),
+    # Every weapon is loaded in its own way; casings, bullets that pass or glance off, a blade.
+    'S_ReloadSMG': (1.6, 1.3, .6, False, 'Submachine gun reload: magazine out, new magazine clicks in, short bolt snaps forward, three clear mechanical sounds, close microphone, dry'),
+    'S_ReloadShotgun': (2.0, 1.8, .6, False, 'Pump-action shotgun reload: three shells pushed into the tube one after the other, then one firm pump, close microphone, dry'),
+    'S_ReloadRifle': (1.8, 1.5, .6, False, 'Assault rifle reload: heavy magazine out, new one slaps in, charging handle pulled and released, close microphone, dry'),
+    'S_ReloadGrenade': (.8, .6, .5, False, 'A hand takes a small metal grenade out of a cloth bag, light clink of the ring, close, dry'),
+    'S_ReloadBazooka': (2.2, 2.0, .65, False, 'A rocket slides into a metal launcher tube, scraping, locks with a heavy clunk and one click, close microphone, dry'),
+    'S_Shell': (.8, .5, .4, False, 'One small brass bullet casing falls on concrete, two bright tiny bounces, close, dry'),
+    'S_ShellShot': (.8, .5, .4, False, 'One empty plastic shotgun shell falls on concrete, hollow light bounce and a short roll, close, dry'),
+    'S_Ricochet': (.9, .7, .5, False, 'One bullet glances off steel: classic short ricochet whine that flies away, starts at once'),
+    'S_Whizz': (.7, .4, .6, False, 'One bullet flies past the ear very close: short sharp whizz with a snap, from left to right, starts at once'),
+    'S_Slash': (.7, .35, .6, False, 'One fast swing of a long knife through the air, sharp short whoosh, close, no hit'),
+    # The ground, and cars.
+    'S_Jump': (.7, .35, .4, False, 'Somebody jumps up from stone: short push of a rubber sole and rustling clothes, close, dry, no voice'),
+    'S_Land': (.7, .35, .5, False, 'Somebody lands on both feet on stone after a jump, one firm soft thump of rubber soles, close, dry, no voice'),
+    'S_Tile': (.7, .2, .42, False, 'One single footstep of a shoe on smooth tiles in a quiet hall, clean short tap with a hint of echo, then silence'),
+    'S_Steel': (.7, .28, .42, False, 'One single footstep of a boot on a steel floor plate, short dull metallic knock, then silence'),
+    'S_Snow': (.7, .3, .42, False, 'One single footstep in fresh snow, soft dry crunch, close, then silence'),
+    'S_Sand': (.7, .28, .4, False, 'One single footstep in dry sand, soft grainy swish, close, then silence'),
+    'S_Rubble': (.7, .32, .45, False, 'One single footstep on broken bricks and rubble, small stones shift and click, close, then silence'),
+    'S_CarDoor': (1.0, .8, .6, False, 'One car door is opened and shut firmly, solid clunk, close, outside, no engine, no voices'),
+    'S_CarStart': (1.8, 1.6, .6, False, 'A car engine is started with the key: short starter motor, then the engine catches and settles, close, no voices'),
+    # Now and then something is heard from far away in the city.
+    'S_City1': (6.0, 6.0, .5, False, 'A dog barks four times a few streets away in a big city, echo between tall houses, quiet afternoon, far away, no traffic, no voices'),
+    'S_City2': (7.0, 7.0, .5, False, 'The bell of an old clock tower strikes three times far away over the roofs of a city, soft echo, no voices, no music'),
+    'S_City3': (7.0, 7.0, .5, False, 'An elevated train passes far away in a big city, wheels rattle over the rails and fade, no voices, no horn'),
+    'S_City4': (7.0, 7.0, .5, False, 'A small plane flies high over a city, its engine hums and fades away, far away, no voices'),
+    'S_City5': (6.0, 6.0, .5, False, 'Pigeons take off from a roof, many wings flap and fade between tall houses, a little echo, no voices, no traffic'),
 }
 # More takes of what is heard most often: S_Step2, S_Step3... The game chooses one and never the same twice in a row.
-TAKES = {'S_Blast': 2, 'S_Glass': 3, 'S_Knock': 2, 'S_Step': 4, 'S_Pistol': 3, 'S_SMG': 3, 'S_Shotgun': 3, 'S_Rifle': 3, 'S_Horn': 2, 'S_HitBot': 3, 'S_HitWall': 3, 'S_HitCoat': 2, 'S_Thud': 2, 'S_Grass': 3, 'S_Wood': 3}
+TAKES = {'S_Blast': 2, 'S_Glass': 3, 'S_Knock': 2, 'S_Step': 4, 'S_Pistol': 3, 'S_SMG': 3, 'S_Shotgun': 3, 'S_Rifle': 3, 'S_Horn': 2, 'S_HitBot': 3, 'S_HitWall': 3, 'S_HitCoat': 2, 'S_Thud': 2, 'S_Grass': 3, 'S_Wood': 3,
+         'S_HitBrick': 3, 'S_HitHedge': 3, 'S_HitMetal': 3, 'S_HitGlass': 2, 'S_Crack': 2, 'S_CrackBrick': 2, 'S_CrackMetal': 2, 'S_CrackGlass': 2, 'S_CrackHedge': 2,
+         'S_Crumble': 2, 'S_CrumbleBrick': 3, 'S_CrumbleMetal': 2, 'S_CrumbleGlass': 2, 'S_CrumbleHedge': 2, 'S_Shell': 3, 'S_Ricochet': 3, 'S_Whizz': 3, 'S_Slash': 2,
+         'S_Jump': 2, 'S_Land': 2, 'S_Tile': 3, 'S_Steel': 3, 'S_Snow': 3, 'S_Sand': 3, 'S_Rubble': 3}
 EFFECTS.update({f'{name}{k}': EFFECTS[name] for name, count in TAKES.items() for k in range(2, count + 1)})
 for k in (2, 3):
     EFFECTS[f'S_SMG{k}'] = (.8, .4, .89, False, 'Single gunshot of a small calibre gun, close and loud, sharp punchy crack with a very short tail, one shot only, starts at once')
@@ -256,20 +301,20 @@ SPEECH = {
     'B_Seen3': (EMBER, MACHINE, '[flat, cold] All units, converge.'), 'B_Seen4': (EMBER, MACHINE, '[flat, cold] You are out of time.'),
     'B_Lost1': (EMBER, MACHINE, '[flat, cold] Target lost.'), 'B_Lost2': (EMBER, MACHINE, '[flat, cold] Returning to patrol.'),
     'B_Down1': (EMBER, MACHINE, '[flat, slowing down] Shutting down.'), 'B_Down2': (EMBER, MACHINE, '[flat, cold] System failure.'),
-    'P_Halt1': (ADAM, PERSON, '[shouting] Police! Stop right there!'), 'P_Halt2': (ADAM, PERSON, '[shouting] Hands where I can see them!'),
-    'P_Halt3': (ADAM, PERSON, "[shouting] Don't move!"),
-    'C_Fear1': (JESSICA, PERSON, '[scared, shouting] Look out!'), 'C_Fear2': (ERIC, PERSON, '[scared, shouting] Somebody call the police!'),
-    'C_Fear3': (JESSICA, PERSON, '[scared, shouting] Run!'), 'C_Fear4': (ERIC, PERSON, '[scared, shouting] Hey! Watch out!'),
-    'P_Halt4': (MATILDA, PERSON, '[shouting] Police! Get down on the ground!'), 'P_Halt5': (MATILDA, PERSON, '[shouting] Stay where you are!'),
-    'P_Halt6': (MATILDA, PERSON, '[shouting] Suspect in sight!'), 'P_Halt7': (ADAM, PERSON, '[shouting] Drop it! Now!'),
-    'P_Halt8': (ADAM, PERSON, '[shouting] We need backup over here!'), 'P_Halt9': (MATILDA, PERSON, "[shouting] There's nowhere to run!"),
-    'P_Halt10': (ADAM, PERSON, "[shouting] You're under arrest!"),
-    'C_Fear5': (LAURA, PERSON, '[scared, shouting] What is happening?'), 'C_Fear6': (LAURA, PERSON, '[scared, shouting] Get away from me!'),
-    'C_Fear7': (LAURA, PERSON, '[scared, shouting] Oh no, oh no!'), 'C_Fear8': (LIAM, PERSON, '[scared, shouting] Get inside, quick!'),
-    'C_Fear9': (LIAM, PERSON, "[scared, shouting] They're shooting!"), 'C_Fear10': (LIAM, PERSON, '[scared, shouting] Go, go, go!'),
-    'C_Fear11': (GEORGE, PERSON, '[scared, shouting] Good heavens!'), 'C_Fear12': (GEORGE, PERSON, '[scared, shouting] Somebody do something!'),
-    'C_Fear13': (MATILDA, PERSON, '[scared, shouting] Help! Over here!'), 'C_Fear14': (JESSICA, PERSON, '[scared, shouting] I want to go home!'),
-    'C_Fear15': (ERIC, PERSON, '[scared, shouting] Is that a robot?'), 'C_Fear16': (GEORGE, PERSON, '[scared, shouting] Mind the road!'),
+    'P_HaltM1': (ADAM, PERSON, '[shouting] Police! Stop right there!'), 'P_HaltM2': (ADAM, PERSON, '[shouting] Hands where I can see them!'),
+    'P_HaltM3': (ADAM, PERSON, "[shouting] Don't move!"),
+    'C_FearW1': (JESSICA, PERSON, '[scared, shouting] Look out!'), 'C_FearM1': (ERIC, PERSON, '[scared, shouting] Somebody call the police!'),
+    'C_FearW2': (JESSICA, PERSON, '[scared, shouting] Run!'), 'C_FearM2': (ERIC, PERSON, '[scared, shouting] Hey! Watch out!'),
+    'P_HaltW1': (MATILDA, PERSON, '[shouting] Police! Get down on the ground!'), 'P_HaltW2': (MATILDA, PERSON, '[shouting] Stay where you are!'),
+    'P_HaltW3': (MATILDA, PERSON, '[shouting] Suspect in sight!'), 'P_HaltM4': (ADAM, PERSON, '[shouting] Drop it! Now!'),
+    'P_HaltM5': (ADAM, PERSON, '[shouting] We need backup over here!'), 'P_HaltW4': (MATILDA, PERSON, "[shouting] There's nowhere to run!"),
+    'P_HaltM6': (ADAM, PERSON, "[shouting] You're under arrest!"),
+    'C_FearW3': (LAURA, PERSON, '[scared, shouting] What is happening?'), 'C_FearW4': (LAURA, PERSON, '[scared, shouting] Get away from me!'),
+    'C_FearW5': (LAURA, PERSON, '[scared, shouting] Oh no, oh no!'), 'C_FearM3': (LIAM, PERSON, '[scared, shouting] Get inside, quick!'),
+    'C_FearM4': (LIAM, PERSON, "[scared, shouting] They're shooting!"), 'C_FearM5': (LIAM, PERSON, '[scared, shouting] Go, go, go!'),
+    'C_FearM6': (GEORGE, PERSON, '[scared, shouting] Good heavens!'), 'C_FearM7': (GEORGE, PERSON, '[scared, shouting] Somebody do something!'),
+    'C_FearW6': (MATILDA, PERSON, '[scared, shouting] Help! Over here!'), 'C_FearW7': (JESSICA, PERSON, '[scared, shouting] I want to go home!'),
+    'C_FearM8': (ERIC, PERSON, '[scared, shouting] Is that a robot?'), 'C_FearM9': (GEORGE, PERSON, '[scared, shouting] Mind the road!'),
 }
 BELLA, CHRIS, ALICE, SEAN = 'hpp4J3VqNfWAUOO0d1Us', 'iP95p4xoKVk53GoZ742B', 'Xb7hH8MSUJpSbSDYk0k2', 'DwwuoY7Uz8AP8zrY5TAo'
 LILY, BRIAN, ROGER, LAUREN = 'pFZP5JQG7iQjIQuC4Bku', 'nPczCjzI2devNBz1zQrb', 'CwhRBWXzGAHq8TQ4Fs17', 'DODLEQrClDo8wCz460ld'
@@ -369,23 +414,28 @@ GIANT = ('asetrate=44100*0.66,aresample=44100,atempo=1.32,highpass=f=55,lowpass=
 BOTS = {
     'B': (EMBER, MACHINE, '[flat, cold]', dict(
         Hurt=('Armour damaged.', 'Impact registered.', 'Minor damage. Continuing.'), Fire=('Opening fire.', 'Do not run.', 'Aim corrected.'),
-        Idle=('Sector clear.', 'Patrol on schedule.', 'The coin is safe.'), Kin=('Unit lost. Adapting.', 'One of us is down.'))),
+        Idle=('Sector clear.', 'Patrol on schedule.', 'The coin is safe.'), Kin=('Unit lost. Adapting.', 'One of us is down.'),
+        Wall=('Wall breached. Closing in.', 'Structure damaged. Thief located.'))),
     'BS': (BRIAN, HEAVY, '[deep, slow, menacing]', dict(
         Seen=('There you are.', 'Wrong turn, thief.', 'Come closer.', 'Found something small.'), Lost=('Hiding. How cute.', 'I can wait.'),
         Down=('Heavy unit... down.', 'So... slow...'), Hurt=('That tickles.', 'Is that all?', 'Dent detected.'), Fire=('Step back!', 'Hold still.', 'Boom.'),
-        Idle=('My turn to guard.', 'Nobody passes me.', 'These halls are mine.'), Kin=('You will pay for that one.', 'Broken. I will fix it later.'))),
+        Idle=('My turn to guard.', 'Nobody passes me.', 'These halls are mine.'), Kin=('You will pay for that one.', 'Broken. I will fix it later.'),
+        Wall=('You break my walls? I break you.', 'Walls cost extra.'))),
     'BR': (ALICE, SHARP, '[cool, precise, quiet]', dict(
         Seen=('Contact. Distance measured.', 'I have a clear line.', 'Target marked.', 'Visual confirmed.'), Lost=('Line of sight broken.', 'Recalculating position.'),
         Down=('Optics... failing.', 'Signal... lost.'), Hurt=('Calibration off.', 'I am hit.', 'Shifting position.'), Fire=('Taking the shot.', 'Wind, zero. Firing.', 'Correcting two degrees.'),
-        Idle=('Corridor empty.', 'I hear a clock.', 'Watching the long line.'), Kin=('We are one less.', 'Partner offline. I take over.'))),
+        Idle=('Corridor empty.', 'I hear a clock.', 'Watching the long line.'), Kin=('We are one less.', 'Partner offline. I take over.'),
+        Wall=('New opening detected.', 'Breach. Angle recalculated.'))),
     'BK': (HARRY, QUICK, '[giddy, fast, excited]', dict(
         Seen=('Run! Run, run, run!', 'I am faster than you!', 'Got you, got you!', 'Oh, a new one!'), Lost=('Where, where, where?', 'Come out and play!'),
         Down=('No fair...', 'Too fast... too...'), Hurt=('Ow! Rude!', 'Missed the good part!', 'Again, again!'), Fire=('Slice!', 'Catch me!', 'Tick, tock, chop!'),
-        Idle=('Bored, bored, bored.', 'Left, right, left, right.', 'Anybody here?'), Kin=('He was slow anyway!', 'My turn now!'))),
+        Idle=('Bored, bored, bored.', 'Left, right, left, right.', 'Anybody here?'), Kin=('He was slow anyway!', 'My turn now!'),
+        Wall=('Ooh, a shortcut!', 'Boom! Do it again!'))),
     'BG': (CALLUM, GIANT, '[very deep, slow, commanding]', dict(
         Seen=('You stand in front of my vault.', 'No one leaves with the coin.', 'I am the last door.', 'Your time ends here.'), Lost=('I guard. You wait.', 'You will come back.'),
         Down=('The vault... is open.', 'My watch... is over.'), Hurt=('I do not feel that.', 'Stronger ones have tried.', 'Scratches.'), Fire=('Kneel.', 'Burn.', 'Every second costs you.'),
-        Idle=('One coin. One guard.', 'I count the seconds.', 'Silence in my hall.'), Kin=('Then I do it alone.', 'They were only the first.'))),
+        Idle=('One coin. One guard.', 'I count the seconds.', 'Silence in my hall.'), Kin=('Then I do it alone.', 'They were only the first.'),
+        Wall=('These walls are older than you.', 'Stone falls. I do not.'))),
 }
 SPEECH.update({f'{who}_{moment}{k}': (voice, sound, f'{how} {text}') for who, (voice, sound, how, moments) in BOTS.items() for moment, texts in moments.items() for k, text in enumerate(texts, 1)})
 # Zombies are people whose time has stopped. Some still talk in their sleep, everybody with another voice.
@@ -407,10 +457,10 @@ SPEECH.update({f'{who}_{moment}{k}': (voice, PERSON, text) for who, voice in (('
     Down=('[pained, falling, breathless] Oh no...', '[weak, fading] Not... yet...'),
     Breath=('[panting, out of breath] Hah... hah... hah...', '[catching breath] Phew... okay...')).items() for k, text in enumerate(texts, 1)})
 SPEECH.update({name: (voice, PERSON, text) for name, voice, text in (
-    ('P_Lost1', ADAM, '[into the radio, out of breath] We lost them.'), ('P_Lost2', MATILDA, '[into the radio] No visual. Search the block.'),
-    ('P_Lost3', ADAM, '[annoyed] Where did they go?'), ('P_Lost4', MATILDA, '[calm, into the radio] Suspect is gone. Stand down.'),
-    ('P_Got1', ADAM, "[firm] That's it. You're coming with us."), ('P_Got2', MATILDA, '[firm] You have the right to remain silent.'), ('P_Got3', ADAM, '[into the radio, satisfied] Suspect in custody.'),
-    ('P_Fire1', MATILDA, '[shouting] Shots fired! Shots fired!'), ('P_Fire2', ADAM, '[shouting] Cover me!'), ('P_Fire3', MATILDA, '[shouting] Return fire!'))})
+    ('P_LostM1', ADAM, '[into the radio, out of breath] We lost them.'), ('P_LostW1', MATILDA, '[into the radio] No visual. Search the block.'),
+    ('P_LostM2', ADAM, '[annoyed] Where did they go?'), ('P_LostW2', MATILDA, '[calm, into the radio] Suspect is gone. Stand down.'),
+    ('P_GotM1', ADAM, "[firm] That's it. You're coming with us."), ('P_GotW1', MATILDA, '[firm] You have the right to remain silent.'), ('P_GotM2', ADAM, '[into the radio, satisfied] Suspect in custody.'),
+    ('P_FireW1', MATILDA, '[shouting] Shots fired! Shots fired!'), ('P_FireM1', ADAM, '[shouting] Cover me!'), ('P_FireW2', MATILDA, '[shouting] Return fire!'))})
 # The people among the 1500 of a battle royale (TTRoyaleLogic.h, Characters): twelve characters, each with a voice of their own.
 PEOPLE = (
     (LIAM, '[young, nervous]', ('Whoa, somebody is here!', 'Please be a bad shot.'), ('Ow! Not fair!', 'Okay, okay, that hurt!'), ('I almost had it...', 'Mom will laugh at me.'), 'Did I hit something?', 'Wait, I won that?'),
@@ -428,16 +478,64 @@ PEOPLE = (
 )
 SPEECH.update({f'R{who}_{moment}{k}': (voice, PERSON, f'{how} {text}') for who, (voice, how, seen, hurt, down, fire, won) in enumerate(PEOPLE)
                for moment, texts in (('Seen', seen), ('Hurt', hurt), ('Down', down), ('Fire', (fire,)), ('Won', (won,))) for k, text in enumerate(texts, 1)})
+# Everybody in the streets reacts with a voice of their own: a fright (Fear), hit (Hurt), out of it (Down), something burst or a wall fell (Boom), and a word when
+# the player passes (Pass). The groups are <Voice><W or M><Moment>, the voices those of FOLK.
+STREET = {
+    'N_CitizenW': (LAUREN, '', ('Not here! Please, not here!', 'Everybody, get down!'), ('Ow! What was that for?', 'Ah! My arm!'), 'I think... I need to sit down.', 'Did that wall just fall down?', ('Morning!', 'Nice jacket.')),
+    'N_CitizenM': (ERIC, '', ('Not again! I just moved here!', 'Take cover!'), ('Agh! Are you crazy?', 'Ow! Easy!'), 'Oh... that is not good.', 'What was that? An earthquake?', ('Hey there.', 'Busy day, huh?')),
+    'N_JoggerW': (JESSICA, 'out of breath, ', ('Okay, now I really run!', 'New record! New record!'), ('Ow! My knee!', 'Hey! I am in training!'), 'Out... of breath...', 'Whoa! Was that the starting gun?', ('On your left!', 'Good pace!')),
+    'N_JoggerM': (LIAM, 'out of breath, ', ('Sprint! Sprint! Sprint!', 'Wrong street, wrong street!'), ('Argh! Cramp! No, worse!', 'Dude! Ow!'), 'Cooling down... now.', 'That was loud!', ('Morning, champ!', 'Coming by!')),
+    'N_TouristW': (LAURA, '', ('This was not in the travel guide!', 'Where is the exit of this city?'), ('Ouch! I am only visiting!', 'Ah! My photo arm!'), 'Tell them... I saw the towers.', 'Is that part of the show?', ('What a lovely city!', 'Hello! Are you from here?')),
+    'N_TouristM': (ROGER, '', ('Back to the bus! Back to the bus!', 'Which way is the hotel?'), ('Ow! I want my money back!', 'Agh! Who does that?'), 'One star... only one star.', 'Good grief, the building!', ('Good day to you!', 'Left at the clock, they said.')),
+    'N_WorkerW': (LAUREN, 'rough, ', ('Everybody off the site!', 'Drop the tools and run!'), ('Ow! That is why we wear helmets!', 'Ah! Safety first, please!'), 'That is it... break time.', 'I painted that wall yesterday!', ('Watch your head.', 'Long day, huh?')),
+    'N_WorkerM': (ADAM, 'rough, ', ('Clear the area! Move!', 'They do not pay me for this!'), ('Argh! My good shoulder!', 'Hey! Watch it!'), 'I am... on the clock.', 'Who is going to fix that? Me. Of course.', ('Mind the gap.', 'Morning, boss.')),
+    'N_ElderW': (MATILDA, 'elderly woman, frail, ', ('Oh my goodness! Help!', 'Young people and their noise!'), ('Ow! Shame on you!', 'Oh! My poor hip!'), 'Oh dear... oh dear.', 'Heavens! My ears!', ('Good day, dear.', 'Stand up straight, dear.')),
+    'N_ElderM': (GEORGE, 'elderly man, ', ('Run? At my age?', 'This is an outrage!'), ('Ow! I say!', 'Oof! My back!'), 'Ah... just a little nap.', 'That took me back forty years.', ('Good day.', 'Fine weather for a walk.')),
+    'N_CourierW': (RIVER, 'hurried, ', ('Nope! Not paid enough!', 'New route! New route!'), ('Ow! Mind the parcels!', 'Hey! That is my delivery arm!'), 'Parcel... undeliverable.', 'Please tell me that was not my bike!', ('Beep beep!', 'Behind schedule, sorry!')),
+    'N_CourierM': (HARRY, 'hurried, ', ('Abort delivery! Abort!', 'Go, go, other street!'), ('Argh! Fragile goods here!', 'Ow! Seriously?'), 'Leave it... at the door.', 'What was in that parcel?', ('Make way, make way!', 'Cheers, mate.')),
+    'N_OfficeW': (MATILDA, 'businesslike, ', ('I am calling security!', 'Cancel my two o\'clock!'), ('Ow! You will hear from my lawyer!', 'Ah! This blouse is new!'), 'Put me... on hold.', 'That is going to cost somebody.', ('Excuse me.', 'I am late, sorry.')),
+    'N_OfficeM': (DANIEL, 'businesslike, ', ('Meeting is over! Run!', 'I do not have time for this!'), ('Argh! Do you know who I am?', 'Ow! My suit!'), 'Clear... my calendar.', 'There goes the property value.', ('Good morning.', 'Yes, yes, I am on my way.')),
+    'N_BuskerM': (CALLUM, '', ('Concert is over, folks!', 'Save the guitar!'), ('Ow! Everybody is a critic!', 'Agh! Not the hands!'), 'Last song... of the night.', 'That was not in the rhythm!', ('Evening, friend.', 'Sing along if you know it!')),
+}
+SPEECH.update({f'{who}{moment}{k}': (voice, PERSON, f'[{how}{mood}] {text}') for who, (voice, how, fear, hurt, down, boom, passing) in STREET.items() for moment, mood, texts in (
+    ('Fear', 'scared, shouting', fear), ('Hurt', 'in pain, shocked', hurt), ('Down', 'weak, dazed', (down,)), ('Boom', 'shocked, shouting', (boom,)), ('Pass', 'friendly, in passing', passing)) for k, text in enumerate(texts, 1)})
+# The keepers: the same, and what they say when a wall of their own house falls (Wall).
+COUNTER = {
+    'K_Shop': (BELLA, ('Please! Take the jackets, take them all!', 'Not in my shop! Please!'), ('Ow! I just fold shirts!', 'Ah! What did I do?'), 'We are... closed.', 'My shop window! My wall! Who pays for that?'),
+    'K_Cafe': (CHRIS, ('Everybody behind the counter!', 'Easy! The coffee is on the house!'), ('Ow! Hot, hot!', 'Hey! I make your coffee!'), 'Somebody... turn off the machine.', 'I wanted a bigger window, but not like this!'),
+    'K_Lobby': (ALICE, ('Security! Security, please!', 'This is highly irregular!'), ('Ah! That will be in the report.', 'Ow! How dare you!'), 'Please... leave a message.', 'That wall was under contract!'),
+    'K_Store': (SEAN, ('Whoa! Put that thing down!', 'Not in my store, friend!'), ('Argh! That comes out of your change!', 'Ow! You will pay for that!'), 'Should have... retired.', 'My wall! I have bricks in aisle three, you know!'),
+    'K_Hospital': (LILY, ('This is a hospital! Please!', 'Stay away from the patients!'), ('Ow! I am the one who helps you!', 'Ah! Careful!'), 'Nurse... I need a nurse.', 'We have patients behind that wall!'),
+    'K_Station': (BRIAN, ('Officer needs assistance! At the desk!', 'You do this here? In a police station?'), ('Argh! That is another charge!', 'Ow! You are making it worse!'), 'Write... that down.', 'That wall belongs to the city!'),
+}
+SPEECH.update({f'{who}{moment}{k}': (voice, PERSON, f'[{mood}] {text}') for who, (voice, fear, hurt, down, wall) in COUNTER.items() for moment, mood, texts in (
+    ('Fear', 'scared, shouting', fear), ('Hurt', 'in pain, shocked', hurt), ('Down', 'weak, dazed', (down,)), ('Wall', 'shocked, upset', (wall,))) for k, text in enumerate(texts, 1)})
+SPEECH.update({name: (voice, PERSON, text) for name, voice, text in (
+    ('P_GotW2', MATILDA, '[firm] It is over. Hands behind your back.'), ('P_FireM2', ADAM, '[shouting] Shots fired! Take cover!'),
+    ('P_HurtM1', ADAM, '[in pain, shouting] I am hit!'), ('P_HurtM2', ADAM, '[in pain, through the teeth] Argh! Keep going!'),
+    ('P_HurtW1', MATILDA, '[in pain] Agh! I am okay!'), ('P_HurtW2', MATILDA, '[in pain, shouting] They got my vest!'),
+    ('P_DownM1', ADAM, '[weak, into the radio] Officer... down.'), ('P_DownW1', MATILDA, '[weak, into the radio] Need... a medic.'),
+    ('P_BoomM1', ADAM, '[shouting, shocked] Explosives! Fall back!'), ('P_BoomW1', MATILDA, '[shouting] They are blowing up walls! Stay sharp!'),
+    ('P_ChatM1', ADAM, '[calm, into the radio] All quiet on this block.'), ('P_ChatM2', ADAM, '[calm, a warning] Evening. Stay out of trouble.'), ('P_ChatM3', ADAM, '[bored] Twelve hours, and not one donut.'),
+    ('P_ChatW1', MATILDA, '[calm, into the radio] Unit seven, nothing to report.'), ('P_ChatW2', MATILDA, '[friendly, firm] Keep that torch where I can see it.'), ('P_ChatW3', MATILDA, '[calm] Move along, please.'))})
+SPEECH.update({f'{who}_{moment}{k}': (voice, PERSON, text) for who, voice in (('H', EMBER), ('HM', MAN)) for moment, texts in dict(
+    Throw=('[shouting] Grenade out!', '[shouting] Heads down!', '[cocky] Catch!'), Break=('[satisfied] New door.', '[amused] Sorry, Wick. That was a wall.', '[determined] Straight through.'),
+    Reload=('[under the breath] Reloading.', '[under the breath, tense] Come on, come on.')).items() for k, text in enumerate(texts, 1)})
 SPEECH['B_Found'] = (EMBER, MACHINE, '[flat, cold] Disguise rejected. Engage.')
 SPEECH.update({f'{group}{k}': (voice, PERSON, text) for group, (voice, *texts) in FOLK.items() for k, text in enumerate(texts, 1)})
 # The machines have the voice of the player: with a man as the player it is the voice of a man (BM_).
 SPEECH.update({'BM' + name[1:]: (MAN, *line[1:]) for name, line in [*SPEECH.items()] if name.startswith('B_')})
 
 
+# With the usual seed the model says some words of these twice.
+SEEDS = {'N_JoggerMPass1': 7, 'BR_Wall1': 11, 'BR_Wall2': 11, 'N_JoggerMHurt2': 11, 'P_DownM1': 11, 'P_DownW1': 11, 'N_ElderMFear1': 42, 'N_ElderWHurt1': 42, 'N_ElderWPass1': 42,
+         'N_ElderMHurt1': 314, 'N_ElderMHurt2': 314, 'N_ElderMPass2': 314, 'N_ElderWBoom1': 314, 'N_ElderWFear2': 314}
+
+
 def order(name):
     if name in SPEECH:
         voice, _, text = SPEECH[name]
-        path, body = f'text-to-speech/{voice}?output_format=mp3_44100_128', {'text': text, 'model_id': 'eleven_v4', 'seed': 2026}
+        path, body = f'text-to-speech/{voice}?output_format=mp3_44100_128', {'text': text, 'model_id': 'eleven_v4', 'seed': SEEDS.get(name, 2026)}
     elif name in MUSIC:
         length, _, text = MUSIC[name]
         path, body = 'music?output_format=mp3_44100_192', {'prompt': text, 'music_length_ms': length, 'model_id': 'music_v2', 'force_instrumental': True}

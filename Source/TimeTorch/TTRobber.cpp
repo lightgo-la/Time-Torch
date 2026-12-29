@@ -1,4 +1,5 @@
 #include "TTRobber.h"
+#include "TTBreach.h"
 #include "TTGlass.h"
 
 #include "AIController.h"
@@ -425,8 +426,13 @@ void ATTRobber::SetPathTo(const FVector& Goal)
 		To = M->GetMaze().Entrance;
 	}
 	const std::vector<TTMaze::Cell> Cells = TTMaze::Path(M->GetMaze(), From, To);
+	const ATTBreach* Breach = ATTBreach::Get(this);
 	for (size_t K = 1; K < Cells.size(); ++K)
 	{
+		if (Breach)
+		{
+			Breach->AddGap(Cells[K - 1], Cells[K], M->CellWorld(Cells[K]).Z, PathPoints);
+		}
 		PathPoints.Add(M->CellWorld(Cells[K]));
 	}
 	if (bToInside)
@@ -518,17 +524,38 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 		FaceTowards(Target->GetActorLocation(), DeltaSeconds);
 		// Shotgunners and rushers keep closing in; shooters hold position, on the hardest levels they come closer as well.
 		const FVector There = Target->GetActorLocation();
+		bool bAround = false;
 		const bool bMayFollow = !HoldsGate() || !Mission.IsValid() || Mission->IsInMaze(There) || FVector::Dist2D(There, Mission->GetEntranceLocation()) < GateGround;
 		if (bMayFollow && (Type == TTWeapons::RobberType::Rusher || (Type == TTWeapons::RobberType::Shotgunner && TargetDistance > 500.f) || (Skill.Tactics > 1 && TargetDistance > 900.f)))
 		{
-			MoveTowards(Target->GetActorLocation(), DeltaSeconds);
+			// Through a hole high up one sees somebody, but nobody walks through it.
+			const ATTBreach* Breach = ATTBreach::Get(this);
+			const FVector Here = GetActorLocation();
+			bAround = Breach && Breach->HasMazeHoles() && Mission.IsValid() && Mission->IsInMaze(Here, 100.f)
+				&& GetWorld()->LineTraceTestByObjectType(FVector(Here.X, Here.Y, TTMaze::FloorTop + 70.0), FVector(There.X, There.Y, TTMaze::FloorTop + 70.0), TT::StaticObjects(), FCollisionQueryParams(SCENE_QUERY_STAT(TTSill), false, this));
+			if (bAround)
+			{
+				if ((RepathTimer -= DeltaSeconds) <= 0.f)
+				{
+					RepathTimer = 0.8f;
+					SetPathTo(There);
+				}
+				FollowPath(DeltaSeconds);
+			}
+			else
+			{
+				MoveTowards(There, DeltaSeconds);
+			}
 		}
 		if (Now() >= NextShotTime && (Spec.Gun == TTWeapons::Weapon::Knife || !Mission.IsValid() || Mission->ClaimShot(this, Skill.Shooters)))
 		{
 			Attack(Target, Reach);
 		}
-		PathPoints.Reset();
-		RepathTimer = 0.f;
+		if (!bAround)
+		{
+			PathPoints.Reset();
+			RepathTimer = 0.f;
+		}
 		return;
 	}
 
@@ -553,6 +580,14 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 		OnLost();
 		StopHunting();
 		PatrolWait = 1.f;
+	}
+}
+
+void ATTRobber::OnStrike()
+{
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(TEXT("S_Slash"), GetActorLocation(), 0.8f);
 	}
 }
 
@@ -584,6 +619,10 @@ void ATTRobber::Attack(APawn* Target, float Distance)
 		const float Seconds = static_cast<float>(WSpec.ReloadSeconds * FMath::Max(0.6, Skill.Cadence));
 		NextShotTime = Now() + Seconds;
 		PlayAction(ETTAction::Reload, Seconds);
+		if (ATTEffects* FX = ATTEffects::Get(this))
+		{
+			FX->Play(ATTEffects::ReloadOf(RSpec.Gun), GetActorLocation(), 0.5f);
+		}
 		return;
 	}
 	--RoundsInMag;
@@ -615,8 +654,12 @@ void ATTRobber::Attack(APawn* Target, float Distance)
 			FX->Tracer(GetMuzzleLocation(), bHit ? FVector(Hit.ImpactPoint) : End, FLinearColor(3.f, 0.4f, 0.2f));
 			if (bHit)
 			{
-				FX->Impact(Hit.ImpactPoint, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>(), Hit.GetActor() && Hit.GetActor()->IsA<ATTPlayerCharacter>() ? nullptr : ATTEffects::HitSound(Hit.GetActor()));
+				FX->Hit(Hit, Hit.GetActor() && Hit.GetActor()->IsA<ATTPlayerCharacter>());
 			}
+		}
+		if (ATTBreach* Breach = bHit ? ATTBreach::Get(this) : nullptr)
+		{
+			Breach->Struck(Hit, Dir, RSpec.Gun, Damage, TTBreach::Others);
 		}
 		if (bHit && Hit.GetActor() && !Hit.GetActor()->IsA<ATTRobber>())
 		{

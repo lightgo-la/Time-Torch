@@ -26,6 +26,7 @@ public:
 
 	void SetEngaged(bool bInEngaged);
 	bool IsEngaged() const { return bEngaged; }
+	bool IsOnPatrol() const { return !bEngaged && !Heist.IsValid(); }
 
 	/** True if this officer currently has a clear view of the given actor. */
 	bool CanSee(const AActor* Target, float MaxDistance) const;
@@ -38,6 +39,7 @@ protected:
 	void TickChase(float DeltaSeconds);
 	void TickHeist(float DeltaSeconds);
 	void ShootAt(APawn* Target, float Accuracy);
+	virtual FString CallOf(const FString& Moment) const override;
 
 	TWeakObjectPtr<class ATTHeistQuest> Heist;
 

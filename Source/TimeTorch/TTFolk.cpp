@@ -3,9 +3,11 @@
 #include "Components/AudioComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/WorldSettings.h"
 #include "Kismet/GameplayStatics.h"
+#include "TTCallLogic.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTErrands.h"
@@ -14,8 +16,10 @@
 #include "TTHumanAnim.h"
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
+#include "TTPoliceOfficer.h"
 #include "TTProfile.h"
 #include "TTShared.h"
+#include "TTStoryDirector.h"
 #include "TTTrafficManager.h"
 #include "TTWantedSystem.h"
 
@@ -235,6 +239,16 @@ void ATTGuest::Release()
 	}
 }
 
+FString ATTGuest::CallOf(const FString& Moment) const
+{
+	const ATTHouses* Houses = Task == ETTTask::Keeper && House != INDEX_NONE ? ATTHouses::Get(this) : nullptr;
+	if (!Houses)
+	{
+		return Super::CallOf(Moment);
+	}
+	return UTF8_TO_TCHAR(TTFolk::KeeperOf(TTHouse::KindOf(Houses->GetHouse(House))).Voice) + (Moment == TEXT("Boom") ? FString(TEXT("Fear")) : Moment);
+}
+
 void ATTGuest::Panic(const FVector& Source, float Seconds)
 {
 	const bool bNew = State != ETTPedState::Flee;
@@ -450,7 +464,58 @@ void ATTFolk::Tick(float DeltaSeconds)
 		Fill();
 	}
 	Greet(RealSeconds);
+	Remark(RealSeconds);
 	PlayGuitar();
+}
+
+void ATTFolk::Remark(float RealSeconds)
+{
+	if ((Quiet -= RealSeconds) > 0.f)
+	{
+		return;
+	}
+	Quiet = 0.4f;
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	if (!Player || !IsOpen() || Player->IsDead() || Player->IsInVehicle() || GetLine() || !GM->Effects || GM->Effects->IsRadioBusy() || (GM->Wanted && GM->Wanted->GetWantedLevel() > 0))
+	{
+		return;
+	}
+	const FVector Here = Player->GetActorLocation();
+	ATTPedestrian* Best = nullptr;
+	double Least = 1.0e9;
+	for (TActorIterator<ATTPedestrian> It(GetWorld()); It; ++It)
+	{
+		const ATTPoliceOfficer* Officer = Cast<ATTPoliceOfficer>(*It);
+		const ATTGuest* Guest = Cast<ATTGuest>(*It);
+		const double Far = FVector::Dist2D(It->GetActorLocation(), Here);
+		if (Far > (Officer ? TTCalls::ChatReach : TTCalls::PassReach) || Far >= Least || FMath::Abs(It->GetActorLocation().Z - Here.Z) > 170.0 || It->IsDead() || It->IsDown() || It->GetState() == ETTPedState::Flee || It->IsTalking()
+			|| Clock - It->PassedAt < TTCalls::PassAgain || (Officer && !Officer->IsOnPatrol()) || (Guest && (Guest->GetTask() == ETTTask::Keeper || Guest->GetTask() == ETTTask::Errand)))
+		{
+			continue;
+		}
+		Least = Far;
+		Best = *It;
+	}
+	if (Best)
+	{
+		Best->PassedAt = Clock;
+		Quiet = FMath::FRandRange(static_cast<float>(TTCalls::PassLeast), static_cast<float>(TTCalls::PassMost));
+		Best->Shout(Best->IsA<ATTPoliceOfficer>() ? TEXT("Chat") : TEXT("Pass"));
+		Best->Speaks(1.4f);
+	}
+}
+
+void ATTFolk::WallFell(int32 House) const
+{
+	for (const TWeakObjectPtr<ATTGuest>& G : People)
+	{
+		if (G.IsValid() && G->GetTask() == ETTTask::Keeper && G->GetHouse() == House && !G->IsDead() && !G->IsDown())
+		{
+			G->Shout(TEXT("Wall"));
+			return;
+		}
+	}
 }
 
 void ATTFolk::Greet(float RealSeconds)

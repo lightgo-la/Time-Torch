@@ -1,6 +1,6 @@
 // People with a task: keepers behind the counters, guests in the houses and characters in the streets; what the shops sell, and money.
 // The rules are a port of Source/TimeTorch/TTFolkLogic.h (metres here, centimetres there); the tables come from data.mjs.
-import {FOLK, ITEMS} from './data.mjs';
+import {FOLK, ITEMS, SHOUTS} from './data.mjs';
 import {BLOCKS, KERB, blockLoop, blockOf, isOpenGround, mapNow, mapNumber} from './city.mjs';
 import {keeperAt, lookOf} from './houses.mjs';
 import {floorAt, homeOf} from './indoors.mjs';
@@ -267,11 +267,25 @@ export class Folk {
     if (h !== this.inside) { if (h && this.open) g.tell('bell', {x: p.x, y: p.y}); this.inside = h; this.enteredAt = g.real; }
     if (!this.open) return;
     if (p.x < 30 && (this.wait -= dt) <= 0) { this.wait = 0.5; this.fill(); }
+    this.remark(dt);
     // The keeper says hello, once for each visit.
     if (h && this.greeted !== h && g.real - this.enteredAt > 0.6 && !g.traffic.level) {
       const k = this.here.find(o => o.keeper && o.house === h && !o.down && o.state !== 'flee');
       if (k && Math.hypot(k.x - p.x, k.y - p.y) < 9) { this.greeted = h; this.keeper(k, 'Hi'); }
     } else if (!h && this.greeted && Math.hypot(this.greeted.x - p.x, this.greeted.y - p.y) > 25) this.greeted = null;
+  }
+  /** Somebody has a word for the player who passes by; an officer on patrol talks into the radio. */
+  remark(dt) {
+    const g = this.game, p = g.player, [least, most] = SHOUTS.pass;
+    if ((this.quiet = (this.quiet ?? least) - dt) > 0) return;
+    this.quiet = 0.4;
+    if (p.car || p.dead || g.respawn > 0 || g.traffic.level || g.real - this.heard < 4 || g.inMaze()) return;
+    const far = o => Math.hypot(o.x - p.x, o.y - p.y), free = o => !o.down && !o.keeper && !o.errand && !o.heist && !o.engaged && o.state !== 'flee' && !(o.talk > 0) && !(g.real - o.passed < SHOUTS.again);
+    const one = this.here.filter(o => free(o) && Math.abs((o.z || 0) - (p.z || 0)) < 1.7 && far(o) < (o.cop ? SHOUTS.chatReach : SHOUTS.passReach)).sort((a, b) => far(a) - far(b))[0];
+    if (!one) return;
+    one.passed = one.spokeAt = g.real;
+    this.quiet = least + (most - least) * Math.random();
+    g.traffic.shout(one, one.cop ? 'Chat' : 'Pass');
   }
   /** The nearest musician who plays, for the sound: {x, y} or null. */
   get music() {

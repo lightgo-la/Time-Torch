@@ -71,11 +71,16 @@ the city, so that every parcel can be delivered in time. `ATTErrands` is the onl
 music from `ATTStoryDirector`. The lost song is one recording taken apart into its instruments; four mixes of it run in step, and with every page another one is heard. `errands.mjs` is the port.
 
 **Who calls out what.** `TTCalls` (`TTCallLogic.h`) lists the groups of recordings: whose voice, at which moment, how many takes and how many seconds until the next one. `ATTRobber::Cry` asks for a moment,
-`ATTEffects::Call` chooses a take that was not the last one. Machines, people and police speak one at a time, zombies and the player beside them, and nobody speaks over the radio.
-`ATTStoryDirector::UpdateMusic` chooses the piece of music and, beside it, the air of the place: a room, the stopped city, the walls of a level, the edge of the ring, the own heart. The browser reads the same list from `data.mjs`.
+`ATTEffects::Call` chooses a take that was not the last one. Passers-by, keepers and officers say through `CallOf` which voice is theirs, and `ATTFolk::Remark` lets whom the player passes have a word. Machines, people and police speak one at a time, zombies and the player beside them, and nobody speaks over the radio.
+`ATTStoryDirector::UpdateMusic` chooses the piece of music and, beside it, the air of the place: a room, the stopped city, the walls of a level, the edge of the ring, the own heart. `TTStepLogic.h` knows the ground under the feet. The browser reads the same list from `data.mjs`.
 
 **The city behind the windows.** From the second floor on the walls of a room are drawn with `M_InteriorWall`: the same code as `M_Interior`, but the panes are holes. Behind them would stand the inner side of the
 front, so `M_Facade` draws the inner sides of all fronts together into one point. What one sees is the real street with its cars. On the ground floor the windows are shop windows with a picture of the street, as before.
+
+**Walls that break.** `TTBreachLogic.h` divides every front and every wall of the maze into panels, three rows high, and says how much each endures and what each weapon does to it. `ATTBreach` keeps only the walls
+that were hit. The city and the maze leave a hole in their own instances where a panel is gone (`M_Facade` cuts it out of the picture, the boxes of the collision become smaller ones around it); `ATTBreach` adds the broken edges, the cracks and the
+rubble. A hole of two rows is a way: machines take it into account when they look for the shortest one (`AddGap`). Upper floors exist only while somebody is there, so a panel up there falls when the rooms behind it have been built, and closes when they go.
+`breach.mjs` is the port, `Tests/Web` compares both.
 
 **Two clocks.** The torch sets the global time dilation to 0.32 and gives the player a time of their own, so they run at 0.8.
 Weapons, reloads and recovery of the player use their own clock (`OwnTime()`), the vault clock uses the world's.

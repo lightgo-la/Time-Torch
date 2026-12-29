@@ -47,6 +47,10 @@ public:
 	bool IsTalking() const { return TalkLeft > 0.f; }
 	/** The mouth moves so long. */
 	void Speaks(float Seconds);
+	/** Calls out one of the recordings of this voice for a moment of TTCallLogic.h: Fear, Hurt, Down, Boom, Pass... */
+	void Shout(const TCHAR* Moment) const;
+	/** Real time of the last word for a player who passed. */
+	double PassedAt = -1000.0;
 
 protected:
 	virtual void OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled) override;
@@ -56,6 +60,9 @@ protected:
 
 	/** Crime the player commits by hurting (or killing) this person. */
 	virtual TTLogic::Crime CrimeFor(bool bKilled) const { return bKilled ? TTLogic::Crime::Murder : TTLogic::Crime::Assault; }
+
+	/** The name of the recordings of this person for a moment. */
+	virtual FString CallOf(const FString& Moment) const;
 
 	void TickWalk(float DeltaSeconds);
 	void TickFlee(float DeltaSeconds);

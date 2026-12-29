@@ -14,6 +14,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "TimeTorch.h"
+#include "TTBreach.h"
+#include "TTCallLogic.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTFolk.h"
@@ -29,6 +31,7 @@
 #include "TTRoyale.h"
 #include "TTHumanAnim.h"
 #include "TTShared.h"
+#include "TTStepLogic.h"
 #include "TTStoryDirector.h"
 #include "TTTrafficManager.h"
 #include "TTVehicle.h"
@@ -295,7 +298,11 @@ void ATTPlayerCharacter::StartReload()
 	}
 	if (ATTEffects* FX = ATTEffects::Get(this))
 	{
-		FX->Play(TEXT("S_Reload"), GetActorLocation(), 0.8f);
+		FX->Play(ATTEffects::ReloadOf(CurrentWeapon), GetActorLocation(), 0.8f);
+		if (!TTBlast::Is(CurrentWeapon) && FMath::FRand() < TTCalls::ReloadShare)
+		{
+			FX->CallOwn(TEXT("Reload"));
+		}
 	}
 	ReloadDuration = static_cast<float>(TTWeapons::Spec(CurrentWeapon).ReloadSeconds);
 	ReloadEndTime = OwnTime() + ReloadDuration;
@@ -629,6 +636,14 @@ void ATTPlayerCharacter::FireOnce()
 	{
 		static const TCHAR* Shots[TTWeapons::PlayerWeaponCount] = {TEXT("S_Pistol"), TEXT("S_SMG"), TEXT("S_Shotgun"), TEXT("S_Rifle"), TEXT("S_Throw"), TEXT("S_Launch")};
 		FX->Play(Shots[SlotOf(CurrentWeapon)], Muzzle);
+		if (TTSteps::IsHard(Ground()))
+		{
+			FX->Shell(Feet(), CurrentWeapon);
+		}
+		if (CurrentWeapon == TTWeapons::Weapon::Grenade && FMath::FRand() < TTCalls::ThrowShare)
+		{
+			FX->CallOwn(TEXT("Throw"));
+		}
 	}
 
 	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
@@ -641,6 +656,8 @@ void ATTPlayerCharacter::FireOnce()
 		StartReload(); // there is only one in the hand
 		return;
 	}
+	ATTBreach* Breach = ATTBreach::Get(this);
+	TArray<TTGlass::FPane> Panes;
 	for (int32 Pellet = 0; Pellet < Spec.Pellets; ++Pellet)
 	{
 		const FVector Dir = Spread > 0.f ? FMath::VRandCone(AimDir, Spread) : AimDir;
@@ -650,24 +667,31 @@ void ATTPlayerCharacter::FireOnce()
 
 		// The bullet really leaves from the gun: anything between gun and aim point is hit first.
 		FHitResult MuzzleHit;
-		if (TTGlass::Shot(this, MuzzleHit, Muzzle, Impact + Dir * 5.f, Params))
+		if (TTGlass::Shot(this, MuzzleHit, Muzzle, Impact + Dir * 5.f, Params, &Panes))
 		{
 			Hit = MuzzleHit;
 			bHit = true;
 			Impact = MuzzleHit.ImpactPoint;
 		}
 
-		if (FX)
+		// Some bullets go through one wall and on behind it, weaker.
+		FVector From = GetMuzzleLocation();
+		double Damage = Spec.Damage;
+		for (int32 Walls = 0; Walls < 2; ++Walls)
 		{
-			FX->Tracer(GetMuzzleLocation(), Impact, FLinearColor(3.f, 2.2f, 0.9f));
-			if (bHit)
+			if (FX)
 			{
-				FX->Impact(Impact, Hit.ImpactNormal, Hit.GetActor() && Hit.GetActor()->IsA<ATTHumanBase>(), ATTEffects::HitSound(Hit.GetActor()));
+				FX->Tracer(From, Impact, FLinearColor(3.f, 2.2f, 0.9f));
+				if (bHit)
+				{
+					FX->Hit(Hit);
+				}
 			}
-		}
-		if (bHit && Hit.GetActor())
-		{
-			UGameplayStatics::ApplyPointDamage(Hit.GetActor(), static_cast<float>(Spec.Damage), Dir, Hit, PC, this, UDamageType::StaticClass());
+			if (!bHit || !Hit.GetActor())
+			{
+				break;
+			}
+			UGameplayStatics::ApplyPointDamage(Hit.GetActor(), static_cast<float>(Damage), Dir, Hit, PC, this, UDamageType::StaticClass());
 			if (UPrimitiveComponent* Comp = Hit.GetComponent())
 			{
 				if (Comp->IsSimulatingPhysics())
@@ -675,7 +699,26 @@ void ATTPlayerCharacter::FireOnce()
 					Comp->AddImpulseAtLocation(Dir * 40000.f, Impact);
 				}
 			}
+			const ETTMatter Matter = Breach ? Breach->MatterOf(Hit) : ETTMatter::None;
+			const ATTBreach::FStruck Wall = Matter != ETTMatter::None ? Breach->Struck(Hit, Dir, CurrentWeapon, Damage) : ATTBreach::FStruck();
+			FVector Out;
+			if (!Wall.bWall || Walls || TTBreach::Pierce(CurrentWeapon) <= 0.0 || !Breach->Behind(Hit, Dir, Out))
+			{
+				break;
+			}
+			if (FX && !Wall.bFell)
+			{
+				FX->Chips(Out, Dir, Matter, true);
+			}
+			Damage *= TTBreach::Pierce(CurrentWeapon) * Wall.Soft;
+			From = Out;
+			bHit = TTGlass::Shot(this, Hit, Out, Out + Dir * Range, Params, &Panes);
+			Impact = bHit ? FVector(Hit.ImpactPoint) : Out + Dir * Range;
 		}
+	}
+	if (Breach && !Panes.IsEmpty())
+	{
+		Breach->Beside(Panes, CurrentWeapon, Spec.Damage);
 	}
 
 	Loud(GetActorLocation(), 3500.f);
@@ -748,7 +791,7 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 			StepTravel = 0.f;
 			if (FX)
 			{
-				FX->Play(StepSound(), GetActorLocation() - FVector(0.f, 0.f, 80.f), bSprinting ? 0.5f : 0.3f);
+				FX->Play(UTF8_TO_TCHAR(Ground()), Feet(), bSprinting ? 0.5f : 0.3f);
 			}
 		}
 	}
@@ -846,19 +889,43 @@ void ATTPlayerCharacter::OnDamaged(float Amount, AController* EventInstigator, A
 	Jolt((From.Y >= 0.0 ? -1.f : 1.f) * FMath::Clamp(Amount * 0.07f, 0.4f, 2.2f), 1.f);
 }
 
-const TCHAR* ATTPlayerCharacter::StepSound() const
+const char* ATTPlayerCharacter::Ground() const
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	const FVector Here = GetActorLocation();
+	if (const ATTBreach* Breach = ATTBreach::Get(this); Breach && Breach->IsOnRubble(Feet()))
+	{
+		return TTSteps::Rubble;
+	}
 	if (GM && GM->Mission && GM->Mission->IsInMaze(Here))
 	{
-		return GetLevel() < TTStory::StepsPerTier ? TEXT("S_Grass") : TEXT("S_Step");
+		return TTSteps::InMaze(GetLevel() / TTStory::StepsPerTier);
 	}
-	if (GM && GM->Houses && GM->Houses->At(Here) != INDEX_NONE)
+	if (const int32 House = GM && GM->Houses ? GM->Houses->At(Here) : INDEX_NONE; House != INDEX_NONE)
 	{
-		return TEXT("S_Wood");
+		return TTSteps::InHouse(TTHouse::KindOf(GM->Houses->GetHouse(House)));
 	}
-	return ATTCityGenerator::IsOnGrass(TT::ToVec2(Here)) ? TEXT("S_Grass") : TEXT("S_Step");
+	return TTSteps::Outside(TTMap::Now(), ATTCityGenerator::IsOnGrass(TT::ToVec2(Here)));
+}
+
+void ATTPlayerCharacter::OnJumped_Implementation()
+{
+	Super::OnJumped_Implementation();
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(TEXT("S_Jump"), Feet(), 0.35f);
+	}
+}
+
+void ATTPlayerCharacter::Landed(const FHitResult& Hit)
+{
+	const float Hard = FMath::Clamp(static_cast<float>(-GetVelocity().Z) / 520.f, 0.f, 1.6f);
+	Super::Landed(Hit);
+	if (ATTEffects* FX = Hard > 0.35f ? ATTEffects::Get(this) : nullptr)
+	{
+		FX->Play(TEXT("S_Land"), Feet(), 0.5f * Hard);
+		FX->Play(UTF8_TO_TCHAR(Ground()), Feet(), 0.4f);
+	}
 }
 
 void ATTPlayerCharacter::EnterVehicle(ATTVehicle* Vehicle)
@@ -886,7 +953,8 @@ void ATTPlayerCharacter::EnterVehicle(ATTVehicle* Vehicle)
 	Vehicle->SetPlayerDriver(this);
 	if (ATTEffects* FX = ATTEffects::Get(this))
 	{
-		FX->Play(TEXT("S_Door"), Vehicle->GetActorLocation(), 0.7f);
+		FX->Play(TEXT("S_CarDoor"), Vehicle->GetActorLocation(), 0.7f);
+		FX->PlayLater(TEXT("S_CarStart"), Vehicle->GetActorLocation(), 0.7f, 0.5f);
 	}
 	PC->Possess(Vehicle);
 	PC->SetControlRotation(FRotator(-12.f, Vehicle->GetActorRotation().Yaw, 0.f));

@@ -6,6 +6,7 @@
 #include "TTGameMode.generated.h"
 
 class APlayerStart;
+class ATTBreach;
 class ATTCityGenerator;
 class ATTFolk;
 class ATTHouses;
@@ -45,6 +46,10 @@ public:
 	/** Doors, upper floors and things in the houses. */
 	UPROPERTY(Transient)
 	TObjectPtr<ATTHouses> Houses;
+
+	/** Walls that were hit, and their holes. */
+	UPROPERTY(Transient)
+	TObjectPtr<ATTBreach> Breach;
 
 	/** Keepers, guests and musicians, the shops and the money. */
 	UPROPERTY(Transient)

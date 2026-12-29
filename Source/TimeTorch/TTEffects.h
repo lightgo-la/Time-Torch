@@ -2,12 +2,14 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TTMazeLogic.h"
 #include "TTEffects.generated.h"
 
 class UInstancedStaticMeshComponent;
 class UPointLightComponent;
 class USoundAttenuation;
 class USoundBase;
+enum class ETTMatter : uint8;
 
 /**
  * All short-lived effects of the game: sparks, dust, tracers, muzzle flashes and one-shot sounds.
@@ -33,6 +35,14 @@ public:
 	/** Bullet on a surface: sparks and a puff of dust. */
 	/** bPerson: amber sparks, no dust. What was hit gives the sound; without it there is none. */
 	void Impact(const FVector& Where, const FVector& Normal, bool bPerson, const TCHAR* Sound = nullptr);
+	/** The same for whatever a ray has met, a wall by what it is made of. bSilent: something else is heard. */
+	void Hit(const FHitResult& Met, bool bSilent = false);
+	/** Something that comes out of a wall, or goes into one: its pieces and its dust. */
+	void Chips(const FVector& Where, const FVector& Normal, ETTMatter Matter, bool bSilent = false);
+	/** A wall is cracked. bDeep: soon it falls. */
+	void Crack(const FVector& Where, const FVector& Normal, ETTMatter Matter, bool bDeep);
+	/** A piece of a wall falls. Normal: to where the blow came from. Floor: the one behind the wall. */
+	void Crumble(const FBox& Space, const FVector& Normal, ETTMatter Matter, float Floor);
 	/** What a bullet sounds like on this: iron, a coat or a wall. */
 	static const TCHAR* HitSound(const AActor* What);
 	/** Sparks in the colour of the torch rising from a person who is sent home. */
@@ -53,6 +63,21 @@ public:
 	/** bFar: heard over many streets. */
 	void Play(const TCHAR* Name, const FVector& Where, float Volume = 1.f, float Pitch = 1.f, bool bFar = false);
 	void Play2D(const TCHAR* Name, float Volume = 1.f, float Pitch = 1.f);
+	/** The same after some seconds. */
+	void PlayLater(const TCHAR* Name, const FVector& Where, float Wait, float Volume);
+	/** The empty shell of a shot falls on hard ground. */
+	void Shell(const FVector& Ground, TTWeapons::Weapon Weapon);
+	/** How a weapon is loaded. */
+	static const TCHAR* ReloadOf(TTWeapons::Weapon Weapon);
+	/** Wick or somebody at a counter speaks: then nobody calls out. */
+	bool IsRadioBusy() const;
+	/** For tests: whether a group of calls or a sound was heard since Forget(). bOverRadio: calls do not wait for the radio. */
+	bool WasHeard(const FString& Group) const { return LastOfGroup.Contains(Group); }
+	bool WasPlayed(const FString& Name) const { return Takes.Contains(Name) && KnownSounds.FindRef(Name); }
+	void Forget();
+	bool bOverRadio = false;
+	/** Something burst near this place, or a wall fell, a moment ago. */
+	bool HasJustBurst(const FVector& Where) const;
 	/** Somebody near the player calls out one of the recordings of a group of TTCallLogic.h; unknown groups are silent.
 	 * Machines, people and police one at a time; zombies and the player beside them. Never over the radio, slower in torch light. */
 	void Call(const FString& Group, const FVector& Where, float Pitch = 1.f);
@@ -70,6 +95,7 @@ public:
 	USoundAttenuation* GetAttenuation() const { return Attenuation; }
 
 	int32 GetParticleCount() const { return Sparks.Num() + Puffs.Num(); }
+	int32 GetStones() const { return Stones.Num(); }
 
 protected:
 	virtual void BeginPlay() override;
@@ -102,6 +128,21 @@ private:
 	static constexpr int32 MaxPuffs = 200;
 	static constexpr int32 MaxPieces = 160;
 	static constexpr int32 MaxDots = 48;
+	static constexpr int32 MaxStones = 180;
+
+	/** A piece of a wall: it falls, jumps once or twice and lies there for a while. */
+	struct FStone
+	{
+		FVector At = FVector::ZeroVector, Speed = FVector::ZeroVector, Size = FVector::OneVector;
+		FLinearColor Color = FLinearColor::Gray;
+		FRotator Turn = FRotator::ZeroRotator, Spin = FRotator::ZeroRotator;
+		float Floor = 0.f, Life = 1.f;
+		bool bLight = false, bLies = false; // leaves; it moves no more
+	};
+	void AddStone(const FVector& At, const FVector& Speed, float Size, ETTMatter Matter, float Floor, float Life);
+	void UpdateStones(float DeltaSeconds);
+	/** Sounds of a material, or the general one while those are missing. */
+	bool PlayOf(const TCHAR* Name, ETTMatter Matter, const FVector& Where, float Volume);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> SparkLayer;
@@ -115,6 +156,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> DotLayer;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> StoneLayer;
 
 	UPROPERTY(VisibleAnywhere, Category = "Effects")
 	TObjectPtr<UPointLightComponent> Burst;
@@ -136,6 +180,7 @@ private:
 	TArray<FParticle> Sparks;
 	TArray<FParticle> Puffs;
 	TArray<FParticle> Pieces;
+	TArray<FStone> Stones;
 	float FlashTime = 0.f;
 	float BurstTime = 0.f;
 	double NextGlass = 0.0, NextKnock = 0.0;
@@ -145,5 +190,18 @@ private:
 	TMap<FString, double> NextOfGroup;
 	TMap<FString, FIntPoint> Takes;
 	TMap<FString, int32> LastOfGroup;
-	double NextHit = 0.0;
+	double NextHit = 0.0, NextCrumble = 0.0, NextShell = 0.0, NextWhizz = 0.0, NextGlance = 0.0;
+	double BurstAt = -100.0;
+	FVector BurstWhere = FVector::ZeroVector;
+	struct FLater
+	{
+		FString Name;
+		FVector Where;
+		float Wait, Volume;
+	};
+	TArray<FLater> Waiting;
+	/** A bullet flies past the head of the player. */
+	void Whizz(const FVector& From, const FVector& To);
+	/** Now and then a bullet whines away from iron or thick glass. */
+	void Glance(const FVector& Where);
 };

@@ -25,8 +25,8 @@ namespace TTGlass
 
 	/** As LineTraceSingleByObjectType, but windows are open. Panes: those the ray has gone through. */
 	bool Trace(const UObject* WorldContext, FHitResult& Hit, const FVector& From, const FVector& To, const FCollisionObjectQueryParams& Objects, const FCollisionQueryParams& Params, TArray<FPane>* Panes = nullptr);
-	/** A bullet on its way: the glass breaks. */
-	bool Shot(const UObject* WorldContext, FHitResult& Hit, const FVector& From, const FVector& To, const FCollisionQueryParams& Params);
+	/** A bullet on its way: the glass breaks. Through: the windows it has gone through, added to what is in there. */
+	bool Shot(const UObject* WorldContext, FHitResult& Hit, const FVector& From, const FVector& To, const FCollisionQueryParams& Params, TArray<FPane>* Through = nullptr);
 	/** Nothing of the city is between two places. */
 	bool Sees(const UObject* WorldContext, const FVector& From, const FVector& To, const FCollisionQueryParams& Params);
 }

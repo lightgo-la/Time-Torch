@@ -41,13 +41,17 @@ bool TTGlass::Trace(const UObject* WorldContext, FHitResult& Hit, const FVector&
 	return true;
 }
 
-bool TTGlass::Shot(const UObject* WorldContext, FHitResult& Hit, const FVector& From, const FVector& To, const FCollisionQueryParams& Params)
+bool TTGlass::Shot(const UObject* WorldContext, FHitResult& Hit, const FVector& From, const FVector& To, const FCollisionQueryParams& Params, TArray<FPane>* Through)
 {
 	TArray<FPane> Panes;
 	const bool bHit = Trace(WorldContext, Hit, From, To, TT::ShotObjects(), Params, &Panes);
 	if (ATTHouses* Houses = Panes.IsEmpty() ? nullptr : ATTHouses::Get(WorldContext))
 	{
 		Houses->Shatter(Panes);
+	}
+	if (Through)
+	{
+		Through->Append(Panes);
 	}
 	return bHit;
 }

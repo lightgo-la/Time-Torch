@@ -2,7 +2,7 @@
 // TTWantedSystem (Source/TimeTorch) without a physics engine: a car is four tyres and a box on flat ground.
 // Nobody dies here: who is hit too hard lies down for some seconds and gets up again.
 import * as C from './city.mjs';
-import {CROWD, FOLK} from './data.mjs';
+import {CALLS, CROWD, FOLK, SHOUTS} from './data.mjs';
 import {clothe, roleOf} from './folk.mjs';
 import {rayBody, cone} from './walls.mjs';
 
@@ -103,7 +103,7 @@ export class Person {
   constructor(x, y, cop = false) {
     const skin = Math.random(), tone = (h, s, v) => { const f = n => { const k = (n + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); }; return [f(5), f(3), f(1)].map(c => c * c); };
     Object.assign(this, {x, y, cop, yaw: rand(-3, 3), radius: 0.3, height: 1.8, health: cop ? 120 : 100, down: 0, downAt: -9, state: 'walk', clock: 0, block: [0, 0], corner: 0, way: 1, pace: 1.6 * rand(0.85, 1.15), speed: 0, walked: rand(0, 2), fromX: 0, fromY: 0,
-      woman: !cop && Math.random() < 0.5, phone: !cop && Math.random() < 0.2, engaged: false, aiming: false, pitch: 0, nextShot: 0, shotAt: -9, via: null, viaAt: 0, z: C.groundAt(x, y), tall: rand(0.94, 1.06),
+      woman: Math.random() < (cop ? 0.4 : 0.5), phone: !cop && Math.random() < 0.2, engaged: false, aiming: false, pitch: 0, nextShot: 0, shotAt: -9, via: null, viaAt: 0, z: C.groundAt(x, y), tall: rand(0.94, 1.06),
       shirt: cop ? [0.018, 0.035, 0.105] : tone(Math.random(), rand(0.08, 0.5), rand(0.3, 0.8)), pants: cop ? [0.012, 0.016, 0.034] : tone(Math.random(), rand(0.05, 0.3), rand(0.12, 0.42)),
       hair: pick([[0.03, 0.02, 0.015], [0.09, 0.045, 0.02], [0.2, 0.11, 0.04], [0.28, 0.2, 0.12], [0.25, 0.25, 0.25]]), skin: [0.68, 0.46, 0.34].map((v, k) => v + ([0.17, 0.09, 0.05][k] - v) * skin), open: !cop && Math.random() < 0.3});
   }
@@ -493,15 +493,28 @@ export class Traffic {
   }
   panic(o, x, y, seconds) {
     if (o.cop) { if (this.level) o.engaged = true; return; }
-    if (o.state !== 'flee') this.game.tell('call', {group: 'C_Fear', x: o.x, y: o.y});
+    if (o.state !== 'flee') this.shout(o, this.boomed(o) && !o.keeper ? 'Boom' : 'Fear');
     Object.assign(o, {fromX: x, fromY: y, state: 'flee', clock: Math.max(0, 8 - seconds), phone: false, talk: 0, goal: null, run: 4.8 * rand(0.85, 1.1)});
   }
-  panicAround(x, y, radius) { for (const o of this.people) if (!o.down && !o.cop && Math.hypot(o.x - x, o.y - y) < radius) this.panic(o, x, y, 8); }
+  /** Something burst close by, or a wall fell, a moment ago. */
+  boomed(o) { const b = this.game.boom; return !!b && this.game.real - b.at < SHOUTS.boomFor && Math.hypot(o.x - b.x, o.y - b.y) < SHOUTS.boomReach; }
+  /** Somebody in the streets, a keeper or an officer calls out, with the voice of the role (TTCallLogic.h). */
+  shout(o, what) {
+    const sex = o.woman ? 'W' : 'M', own = o.keeper ? FOLK.keepers[o.house.kind].voice : FOLK.roles[o.role ?? 0].voice + sex;
+    const group = o.cop ? `P_${what}${sex}` : what === 'Fear' && !o.keeper && Math.random() > SHOUTS.own ? 'C_Fear' + sex : own + what;
+    if (CALLS[group]) this.game.tell('call', {group, x: o.x, y: o.y});
+  }
+  panicAround(x, y, radius) {
+    const cop = Math.random() < 0.5 && this.people.find(o => o.cop && !o.down && this.boomed(o));
+    if (cop) this.shout(cop, 'Boom');
+    for (const o of this.people) if (!o.down && !o.cop && Math.hypot(o.x - x, o.y - y) < radius) this.panic(o, x, y, 8);
+  }
   hurt(o, damage, x, y, byPlayer, byCar) {
     if (o.down || (byPlayer && !byCar && o.cop && !o.engaged && (o.heist || this.game.heist.excuses('copAssault', o.x, o.y)))) return; // a stray bullet at a robbery does not hit the officers
     if (this.game.explorer) { this.panic(o, x, y, 6); return; }
     o.health -= damage;
     const out = o.health <= 0;
+    this.shout(o, out ? 'Down' : 'Hurt');
     if (byPlayer) {
       this.game.tell('hit', {killed: out});
       this.report(o.cop ? out ? 'copKilled' : 'copAssault' : out ? byCar ? 'hitPerson' : 'murder' : 'assault', o.x, o.y);
@@ -536,12 +549,12 @@ export class Traffic {
     for (const c of this.cars) if (c.police && c.driver) this.setMode(c, 'patrol');
     if (!announce || !had) return;
     this.game.say('YOU LOST THE POLICE', 2.5, 'good');
-    this.officer('P_Lost');
+    this.officer('Lost');
   }
   /** The nearest officer says something. */
-  officer(group) {
+  officer(what) {
     const p = this.game.player, far = o => Math.hypot(o.x - p.x, o.y - p.y), one = this.people.filter(o => o.cop && !o.down).sort((a, b) => far(a) - far(b))[0];
-    if (one) this.game.tell('call', {group, x: one.x, y: one.y});
+    if (one) this.shout(one, what);
   }
   police(dt) {
     const g = this.game, p = g.player;
@@ -568,7 +581,7 @@ export class Traffic {
     if (slow && this.people.some(o => o.cop && o.engaged && !o.down && Math.abs(o.z - p.z) < 1.7 && Math.hypot(o.x - p.x, o.y - p.y) < reach)) {
       if ((this.arrest += dt) < C.ARREST_SECONDS) return;
       this.arrest = 0;
-      this.officer('P_Got');
+      this.officer('Got');
       g.arrested();
     } else this.arrest = Math.max(0, this.arrest - 2 * dt);
   }
@@ -590,7 +603,7 @@ export class Traffic {
     if (!this.level || g.respawn > 0) { o.engaged = o.aiming = false; this.settle(o); return; }
     const d = Math.hypot(p.x - o.x, p.y - o.y), free = g.walls.sees(o.x, o.y, 1.55 + o.z, p.x, p.y, 1.2 + p.z), armed = this.level >= 2, sees = free && d < 22;
     o.aiming = armed && sees;
-    if (sees && this.time >= (o.callAt || 0)) { o.callAt = this.time + 3; g.tell('call', {group: 'P_Halt', x: o.x, y: o.y}); }
+    if (sees && this.time >= (o.callAt || 0)) { o.callAt = this.time + 3; this.shout(o, 'Halt'); }
     o.pitch = Math.atan2(-0.25, d);
     if (o.aiming) {
       if (d > 9) this.step(o, p.x, p.y, dt, 5.4, p.z);
@@ -622,9 +635,9 @@ export class Traffic {
     const g = this.game, p = g.player, c = Math.cos(o.yaw), s = Math.sin(o.yaw), x = o.x + c * 0.6 - s * 0.12, y = o.y + s * 0.6 + c * 0.12, z = 1.42;
     o.shotAt = this.time;
     g.tell('shot', {weapon: 0, x, y, z});
-    if (Math.random() < 0.25) g.tell('call', {group: 'P_Fire', x, y});
+    if (Math.random() < 0.25) this.shout(o, 'Fire');
     const ex = p.x - x, ey = p.y - y, ez = (p.car ? 1 : 1.2) + p.z - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l], d = Math.random() < 0.45 ? aim : cone(...aim, 6), glass = [], hit = g.trace(x, y, z, ...d, 25, true, o, glass), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
-    g.tell('tracer', {from: [x, y, z], to, police: true});
+    g.streak([x, y, z], to, {police: true});
     if (glass.length) g.shatter(glass);
     if (hit.player) g.hurtPlayer(7, o);
     else if (hit.car) { g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); hit.car.damage = Math.min(1, hit.car.damage + 0.014); if (hit.car.player) g.hurtPlayer(7 * 0.6, o); }
@@ -656,7 +669,7 @@ export class Traffic {
       o.block = C.blockOf(o.x, o.y);
       if (o.cop) o.engaged = this.level > 0; else this.panic(o, p.x, p.y, 10);
     }
-    g.tell('door', {x: c.x, y: c.y});
+    g.tell('drive', {x: c.x, y: c.y});
     g.tell('turn', {yaw: c.yaw, pitch: -0.21});
     if (c.police) this.report('copAssault', p.x, p.y); else if (had) this.report('carjack', p.x, p.y);
   }

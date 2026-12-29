@@ -333,6 +333,8 @@ namespace TTMaze
 		Vec2 Center;
 		double SizeX = 0.0;
 		double SizeY = 0.0;
+		Cell C{-1, -1}; // it stands on this side of this cell; posts belong to none
+		int Side = -1;
 	};
 
 	/** Axis-aligned wall boxes for every closed side, plus corner posts. */
@@ -344,10 +346,10 @@ namespace TTMaze
 			{
 				const Cell C(I, J);
 				const Vec2 Ctr = CellCenter(M, C);
-				if (!M.IsOpen(C, 0)) Out.push_back({Vec2(Ctr.X + CellSize * 0.5, Ctr.Y), WallThickness, CellSize});
-				if (!M.IsOpen(C, 1)) Out.push_back({Vec2(Ctr.X, Ctr.Y + CellSize * 0.5), CellSize, WallThickness});
-				if (I == 0 && !M.IsOpen(C, 2)) Out.push_back({Vec2(Ctr.X - CellSize * 0.5, Ctr.Y), WallThickness, CellSize});
-				if (J == 0 && !M.IsOpen(C, 3)) Out.push_back({Vec2(Ctr.X, Ctr.Y - CellSize * 0.5), CellSize, WallThickness});
+				if (!M.IsOpen(C, 0)) Out.push_back({Vec2(Ctr.X + CellSize * 0.5, Ctr.Y), WallThickness, CellSize, C, 0});
+				if (!M.IsOpen(C, 1)) Out.push_back({Vec2(Ctr.X, Ctr.Y + CellSize * 0.5), CellSize, WallThickness, C, 1});
+				if (I == 0 && !M.IsOpen(C, 2)) Out.push_back({Vec2(Ctr.X - CellSize * 0.5, Ctr.Y), WallThickness, CellSize, C, 2});
+				if (J == 0 && !M.IsOpen(C, 3)) Out.push_back({Vec2(Ctr.X, Ctr.Y - CellSize * 0.5), CellSize, WallThickness, C, 3});
 			}
 		for (int I = 0; I <= M.W; ++I)
 			for (int J = 0; J <= M.H; ++J)

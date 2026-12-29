@@ -1,6 +1,6 @@
 // Walls that break: the fronts of all houses and the walls of the maze. The first part is a port of TTBreachLogic.h (cm), the second
 // one is TTBreach.cpp: which walls have holes, who goes through them and when they are whole again. Metres there.
-import {BREACH, LEVELS, WALLS, WEAPONS} from './data.mjs';
+import {BREACH, LEVELS, SHOUTS, STEPS, WALLS, WEAPONS} from './data.mjs';
 import {ALWAYS, floorAt} from './indoors.mjs';
 import {KERB, cityPlan, groundAt} from './city.mjs';
 import {CEILING, STOREY, WALL as THICK, glassOf, lowFloors, partOf} from './houses.mjs';
@@ -142,7 +142,30 @@ export class Breaches {
     if (f.house) this.panes(f, hole);
     const mid = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, (box.z0 + box.z1) / 2];
     g.tell('crumble', {x: mid[0], y: mid[1], z: mid[2], n, box, material: f.material, floor: f.maze ? 0 : p.level ? floorAt(p.level) : groundAt(mid[0], mid[1])});
+    this.remark(f, mid);
     return true;
+  }
+  /** Who says something about a wall that has just fallen: the keeper of the house or the nearest machine, and the player. */
+  remark(f, [x, y]) {
+    const g = this.game, p = g.player, near = o => Math.hypot(o.x - x, o.y - y);
+    g.boom = {x, y, at: g.real};
+    if (f.maze) {
+      const m = g.closeMachines.filter(m => !m.dead && !m.zombie && m.who < 0 && m.rival === undefined && near(m) < SHOUTS.wallRange).sort((a, b) => near(a) - near(b))[0];
+      if (m) g.cry(m, 'Wall');
+    } else {
+      const keeper = g.traffic.people.find(o => o.keeper && o.house.n === f.house.n && !o.down);
+      if (keeper) g.traffic.shout(keeper, 'Wall');
+    }
+    if (!p.dead && !p.car && near(p) < SHOUTS.breakRange && Math.random() < SHOUTS.broke) g.tell('call', {group: 'Break', own: true});
+  }
+  /** Pieces of a wall lie where somebody walks: below and beside a hole. Leaves make no noise of their own. */
+  rubble(x, y, z) {
+    for (const f of this.faces.values()) {
+      if (!f.holes.length || f.material === 'hedge' || Math.abs(x - f.x) > 20 || Math.abs(y - f.y) > 20) continue;
+      const along = (f.side ? x - f.x : y - f.y) * 100, off = f.side ? y - f.y : x - f.x, up = (z - f.foot) * 100, mid = f.maze ? 0 : f.sign * (f.out - f.thick / 2);
+      if (Math.abs(off - mid) < STEPS.rubble && f.holes.some(h => along > h.a0 - 60 && along < h.a1 + 60 && Math.abs(up - (f.maze ? 0 : h.level * STOREY)) < 80)) return true;
+    }
+    return false;
   }
   /** A grenade or a rocket has burst: every panel close by that the blast can reach. People were hurt before, behind walls that still stood. */
   blast(weapon, x, y, z, share = 1) {

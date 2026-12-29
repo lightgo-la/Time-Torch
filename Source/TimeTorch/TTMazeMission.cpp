@@ -11,6 +11,7 @@
 #include "TimeTorch.h"
 #include "TTArt.h"
 #include "TTBitcoinBox.h"
+#include "TTBreach.h"
 #include "TTCityGenerator.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
@@ -84,6 +85,13 @@ void ATTMazeMission::BuildStaticGeometry()
 	CapLayer = TTArt::Layer(this, TEXT("MazeCaps"), Cube, TTArt::Make(this, TEXT("M_Solid"), FLinearColor(0.06f, 0.055f, 0.05f), {0.45f, 0.6f}), false);
 	BollardLayer = TTArt::Layer(this, TEXT("MazeBollards"), TTArt::Mesh(TEXT("SM_Bollard"), TT::CylinderPath()), nullptr, true);
 	TrimLayer->SetCastShadow(false);
+	RestLayers = {TTArt::Layer(this, TEXT("MazeWallRest"), Cube, WallLayer->GetMaterial(0), true), TTArt::Layer(this, TEXT("MazeCapRest"), Cube, CapLayer->GetMaterial(0), false),
+		TTArt::Layer(this, TEXT("MazeTrimRest"), Cube, TrimLayer->GetMaterial(0), false), TTArt::Layer(this, TEXT("MazeCarStops"), Cube, nullptr, true)};
+	RestLayers[2]->SetCastShadow(false);
+	RestLayers[3]->SetVisibility(false);
+	RestLayers[3]->SetCollisionObjectType(ECC_WorldDynamic); // as the car stops of the city
+	RestLayers[3]->SetCollisionResponseToAllChannels(ECR_Ignore);
+	RestLayers[3]->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Block);
 	for (int32 K = 0; K < 4; ++K)
 	{
 		GardenLayers.Add(TTArt::Layer(this, *FString::Printf(TEXT("Garden%d"), K), TTArt::Mesh(K < 3 ? ATTCityGenerator::TreeName(K) : TEXT("SM_Grass")), nullptr, false));
@@ -124,6 +132,9 @@ void ATTMazeMission::DressWalls()
 	TrimLayer->SetMaterial(0, TTArt::Make(this, TEXT("M_Solid"), Color(Walls.Light), Light));
 	// A hedge has leaves on top as well.
 	CapLayer->SetMaterial(0, Tier == 0 ? Surface : TTArt::Make(this, TEXT("M_Solid"), Color(Walls.Top), {Tier < 3 ? 0.85f : 0.4f, Tier < 3 ? 0.f : 0.6f}));
+	RestLayers[0]->SetMaterial(0, Surface);
+	RestLayers[1]->SetMaterial(0, CapLayer->GetMaterial(0));
+	RestLayers[2]->SetMaterial(0, TrimLayer->GetMaterial(0));
 }
 
 void ATTMazeMission::UpdateShutter()
@@ -152,6 +163,12 @@ void ATTMazeMission::BuildWalls()
 	{
 		L->ClearInstances();
 	}
+	for (UInstancedStaticMeshComponent* L : RestLayers)
+	{
+		L->ClearInstances();
+	}
+	HiddenWalls.Reset();
+	Built = Maze.Open;
 
 	using namespace TTMaze;
 	auto AddBox = [](UInstancedStaticMeshComponent* L, const FVector& C, const FVector& S)
@@ -175,8 +192,14 @@ void ATTMazeMission::BuildWalls()
 
 	// The largest maze has more than 7000 pieces, so they are added in one go.
 	TArray<FTransform> Walls, Caps, Trims;
-	for (const WallBox& W : WallBoxes(Maze))
+	WallNumbers.Init(INDEX_NONE, Maze.W * Maze.H * 4);
+	Boxes = WallBoxes(Maze);
+	for (const WallBox& W : Boxes)
 	{
+		if (W.Side >= 0)
+		{
+			WallNumbers[Maze.Index(W.C) * 4 + W.Side] = Walls.Num();
+		}
 		auto Piece = [&W](double Z, double Wider, double Height) { return FTransform(FRotator::ZeroRotator, FVector(W.Center.X, W.Center.Y, Z), FVector(W.SizeX + Wider, W.SizeY + Wider, Height) / 100.0); };
 		Walls.Add(Piece(FloorTop + WallHeight * 0.5, 0.0, WallHeight));
 		// Dark coping and a thin amber light line below it, so corridors stay readable in the shade.
@@ -187,6 +210,120 @@ void ATTMazeMission::BuildWalls()
 	CapLayer->AddInstances(Caps, false, true);
 	TrimLayer->AddInstances(Trims, false, true);
 	UE_LOG(LogTimeTorch, Log, TEXT("Maze seed %u: %d wall pieces, box at (%d,%d)"), CurrentSeed, WallLayer->GetInstanceCount(), Maze.Box.I, Maze.Box.J);
+}
+
+bool ATTMazeMission::IsWall(const UPrimitiveComponent* Part, int32 Item) const
+{
+	return Part && ((Part == WallLayer && Item >= 2) || (!RestLayers.IsEmpty() && Part == RestLayers[0]));
+}
+
+bool ATTMazeMission::FindWall(TTMaze::Cell& Cell, int32& Dir) const
+{
+	if (Dir > 1)
+	{
+		// Every wall inside belongs to the cell before it.
+		if (const TTMaze::Cell Next = TTMaze::Maze::Step(Cell, Dir); Maze.InBounds(Next))
+		{
+			Cell = Next;
+			Dir -= 2;
+		}
+	}
+	return Maze.InBounds(Cell) && WallNumbers.IsValidIndex(Maze.Index(Cell) * 4 + Dir) && WallNumbers[Maze.Index(Cell) * 4 + Dir] != INDEX_NONE;
+}
+
+void ATTMazeMission::ShowHoles(const TArray<FHoled>& Walls)
+{
+	if (RestLayers.Num() < 4)
+	{
+		return;
+	}
+	using namespace TTMaze;
+	TArray<FTransform> Rest[4];
+	TArray<int32> Now;
+	for (const FHoled& W : Walls)
+	{
+		const int32 Number = W.Holes.empty() ? INDEX_NONE : WallNumbers[Maze.Index(W.Cell) * 4 + W.Dir];
+		if (Number == INDEX_NONE)
+		{
+			continue;
+		}
+		Now.Add(Number);
+		const bool bAlongY = W.Dir % 2 == 0;
+		const FVector Foot = TT::ToVector(CellCenter(Maze, W.Cell) + TTLogic::DirVec(W.Dir) * (CellSize * 0.5), FloorTop);
+		const auto Add = [&](int32 Kind, const TTBreach::Rect& R, double Thick)
+		{
+			const double A = (R.A0 + R.A1) * 0.5, Long = R.A1 - R.A0;
+			Rest[Kind].Add(FTransform(FRotator::ZeroRotator, Foot + FVector(bAlongY ? 0.0 : A, bAlongY ? A : 0.0, (R.Z0 + R.Z1) * 0.5), FVector(bAlongY ? Thick : Long, bAlongY ? Long : Thick, R.Z1 - R.Z0) / 100.0));
+		};
+		for (const TTBreach::Rect& R : TTBreach::Rest({-CellSize * 0.5, CellSize * 0.5, 0.0, WallHeight}, W.Holes))
+		{
+			Add(0, R, WallThickness);
+		}
+		// The coping and the light go with the upper row.
+		std::vector<TTBreach::Rect> Above;
+		for (const TTBreach::Rect& H : W.Holes)
+		{
+			if (H.Z1 > WallHeight - 1.0)
+			{
+				Above.push_back({H.A0, H.A1, 0.0, 2.0 * WallHeight});
+			}
+		}
+		for (const TTBreach::Rect& R : TTBreach::Rest({-CellSize * 0.5 - 4.0, CellSize * 0.5 + 4.0, WallHeight - 3.0, WallHeight + 11.0}, Above))
+		{
+			Add(1, R, WallThickness + 8.0);
+		}
+		for (const TTBreach::Rect& R : TTBreach::Rest({-CellSize * 0.5 - 1.5, CellSize * 0.5 + 1.5, WallHeight - 36.5, WallHeight - 31.5}, Above))
+		{
+			Add(2, R, WallThickness + 3.0);
+		}
+		if (W.bWay)
+		{
+			Add(3, {-CellSize * 0.5, CellSize * 0.5, 0.0, WallHeight}, WallThickness);
+		}
+	}
+	// The whole ones are built after two pillars, a beam and its light.
+	const TPair<UInstancedStaticMeshComponent*, int32> Whole[3] = {{WallLayer.Get(), 2}, {CapLayer.Get(), 1}, {TrimLayer.Get(), 1}};
+	const auto Set = [&](int32 Number, bool bShow)
+	{
+		const WallBox& W = Boxes[Number];
+		const double Middle[3] = {FloorTop + WallHeight * 0.5, FloorTop + WallHeight + 4.0, FloorTop + WallHeight - 34.0}, Wider[3] = {0.0, 8.0, 3.0}, High[3] = {WallHeight, 14.0, 5.0};
+		for (int32 K = 0; K < 3; ++K)
+		{
+			const FVector Size = FVector(W.SizeX + Wider[K], W.SizeY + Wider[K], High[K]) / 100.0;
+			Whole[K].Key->UpdateInstanceTransform(Number + Whole[K].Value, FTransform(FRotator::ZeroRotator, FVector(W.Center.X, W.Center.Y, Middle[K]), bShow ? Size : FVector(1.0e-5)), true, false, true);
+		}
+	};
+	for (const int32 Number : HiddenWalls)
+	{
+		if (!Now.Contains(Number))
+		{
+			Set(Number, true);
+		}
+	}
+	for (const int32 Number : Now)
+	{
+		if (!HiddenWalls.Contains(Number))
+		{
+			Set(Number, false);
+		}
+	}
+	if (Now != HiddenWalls)
+	{
+		for (const TPair<UInstancedStaticMeshComponent*, int32>& Layer : Whole)
+		{
+			Layer.Key->MarkRenderInstancesDirty();
+		}
+	}
+	HiddenWalls = Now;
+	for (int32 K = 0; K < 4; ++K)
+	{
+		if (!Rest[K].IsEmpty() || RestLayers[K]->GetInstanceCount())
+		{
+			RestLayers[K]->ClearInstances();
+			RestLayers[K]->AddInstances(Rest[K], false, true);
+			RestLayers[K]->MarkRenderStateDirty();
+		}
+	}
 }
 
 void ATTMazeMission::BuildGarden()
@@ -406,6 +543,10 @@ void ATTMazeMission::StartRun(uint32 Seed)
 	}
 	DressWalls();
 	BuildWalls();
+	if (ATTBreach* Breach = ATTBreach::Get(this))
+	{
+		Breach->NewMaze();
+	}
 	BuildGarden();
 	Populate();
 	UE_LOG(LogTimeTorch, Log, TEXT("%s: %d x %d cells and %d machines in %.0f ms"), UTF8_TO_TCHAR(TTStory::LevelFor(Level).Name), Maze.W, Maze.H, RobbersTotal, (FPlatformTime::Seconds() - Start) * 1000.0);
@@ -425,6 +566,10 @@ void ATTMazeMission::RestartRun()
 
 void ATTMazeMission::ResetRun()
 {
+	if (ATTBreach* Breach = ATTBreach::Get(this))
+	{
+		Breach->MendMaze();
+	}
 	Populate();
 }
 

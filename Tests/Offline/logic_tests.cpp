@@ -18,6 +18,8 @@
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 #include "../../Source/TimeTorch/TTLessonLogic.h"
+#include "../../Source/TimeTorch/TTCallLogic.h"
+#include "../../Source/TimeTorch/TTStepLogic.h"
 
 #include <atomic>
 #include <chrono>
@@ -1911,6 +1913,42 @@ static void TestBreach()
 	CHECK(Stage(1.0) == 0 && Stage(0.5) == 1 && Stage(0.2) == 2 && Stage(0.0) == 3, "cracks come first");
 }
 
+/** Everybody in the streets has a voice for every moment, everything that can be said was recorded, and every ground has a step. */
+static void TestCalls()
+{
+	namespace fs = std::filesystem;
+	const fs::path Sounds = fs::path(__FILE__).parent_path() / ".." / ".." / "Sounds";
+	const auto Has = [&](const std::string& Name) { return fs::exists(Sounds / (Name + ".wav")); };
+	std::set<std::string> Names;
+	int Lines = 0;
+	for (const TTCalls::Group& G : TTCalls::All())
+	{
+		CHECK(Names.insert(G.Name).second && G.Count > 0 && G.Gap >= 0.0, "each group once");
+		for (int K = 1; K <= G.Count; ++K, ++Lines) CHECK(Has(G.Name + std::to_string(K)), (G.Name + std::to_string(K) + " was recorded").c_str());
+		CHECK(!Has(G.Name + std::to_string(G.Count + 1)), "nothing was recorded that is never heard");
+	}
+	CHECK(Lines > 480, "there is a lot to hear");
+	for (int R = 0; R < TTFolk::Roles; ++R) for (const bool bWoman : {false, true})
+	{
+		const TTFolk::Role Who = static_cast<TTFolk::Role>(R);
+		if (bWoman && Who == TTFolk::Role::Busker) continue; // the musicians are men
+		for (const char* What : {"Fear", "Hurt", "Down", "Boom", "Pass"}) CHECK(TTCalls::Find(TTCalls::StreetVoice(Who, bWoman) + What), "everybody has words for every moment");
+	}
+	for (int K = 0; K < TTHouse::Kinds; ++K) for (const char* What : {"Fear", "Hurt", "Down", "Wall"}) CHECK(TTCalls::Find(std::string(TTFolk::KeeperOf(static_cast<TTHouse::Kind>(K)).Voice) + What), "and every keeper");
+	for (const char* What : {"P_Halt", "P_Lost", "P_Got", "P_Fire", "P_Hurt", "P_Down", "P_Boom", "P_Chat", "C_Fear"}) for (const bool bWoman : {false, true}) CHECK(TTCalls::Find(TTCalls::BySex(What, bWoman)), "officers are women and men");
+	for (int T = 0; T < TTCalls::BotVoices; ++T) CHECK(TTCalls::Find(std::string(TTCalls::BotVoice(T)) + "Wall"), "machines mind their walls");
+	for (const char* Voice : {"H_", "HM_"}) for (const char* What : {"Throw", "Break", "Reload"}) CHECK(TTCalls::Find(std::string(Voice) + What) && TTCalls::ChannelOf(std::string(Voice) + What) == 2, "the player speaks beside the others");
+
+	std::set<std::string> Steps = {TTSteps::Rubble};
+	for (int T = 0; T < TTStory::TierCount; ++T) Steps.insert(TTSteps::InMaze(T));
+	for (int K = 0; K < TTHouse::Kinds; ++K) Steps.insert(TTSteps::InHouse(static_cast<TTHouse::Kind>(K)));
+	for (int K = 0; K < TTMap::Count; ++K) for (const bool bGrass : {false, true}) Steps.insert(TTSteps::Outside(TTMap::At(K), bGrass));
+	CHECK(Steps.size() == 8, "eight grounds");
+	for (const std::string& Step : Steps) CHECK(Has(Step) && Has(Step + "2") && Has(Step + "3"), "and three steps for each");
+	CHECK(TTSteps::IsHard("S_Tile") && TTSteps::IsHard("S_Rubble") && !TTSteps::IsHard("S_Snow"), "shells ring where it is hard");
+	CHECK(std::string(TTSteps::Outside(TTMap::At(1), false)) == "S_Snow" && std::string(TTSteps::Outside(TTMap::At(4), true)) == "S_Sand" && std::string(TTSteps::Outside(TTMap::At(0), true)) == "S_Grass", "winter, desert and lawn");
+}
+
 static void TestStreet()
 {
 	using namespace TTStreet;
@@ -2239,6 +2277,7 @@ int main(int argc, char** argv)
 		{"TestWindows", TestWindows},
 		{"TestBlast", TestBlast},
 		{"TestBreach", TestBreach},
+		{"TestCalls", TestCalls},
 		{"TestFolk", TestFolk},
 		{"TestBag", TestBag},
 		{"TestErrands", TestErrands},

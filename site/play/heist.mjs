@@ -230,7 +230,7 @@ export class Heist {
     const d = Math.random() < HEIST.accuracy ? aim : cone(...aim, 6), glass = [], hit = g.trace(x, y, z, ...d, 25, false, o, glass), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
     o.shotAt = g.time;
     g.tell('shot', {weapon: 0, x, y, z});
-    g.tell('tracer', {from: [x, y, z], to, police: true});
+    g.streak([x, y, z], to, {police: true});
     if (glass.length) g.shatter(glass);
     if (hit.machine) { g.tell('impact', {x: to[0], y: to[1], z: to[2], n: d.map(v => -v), machine: true}); g.hurtMachine(hit.machine, 7, false); }
     else if (hit.n) g.wallHit(hit, to, 0, 7);

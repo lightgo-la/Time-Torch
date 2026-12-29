@@ -990,6 +990,70 @@ def blasts():
     m.save('SM_Rocket', ('M_GunPlain',))
 
 
+def ruins():
+    """What is left where a wall broke, as in the browser edition (site/play/shapes.mjs): edges of 100 x 100 cm with X through the wall, Y along the edge and Z into the hole;
+    cracks on a wall that looks along +X; and what lies below. The colour comes from the instances (M_Ruin)."""
+    rnd = random.Random(7)
+    any_ = rnd.uniform
+
+    def grey(a, b):
+        v = any_(a, b)
+        return v, v * any_(.96, 1.02), v * any_(.92, 1)
+
+    m, y = Model(), -50.0                                          # stones and mortar
+    m.box((99, 100, 3), (0, 0, 0), grey(.72, .8))                  # hides the cut through the wall
+    while y < 48:
+        w, h, deep = min(any_(9, 19), 52 - y), any_(3, 17), any_(72, 97)
+        m.box((deep, w - .8, h + 6), (any_(-1, 1) * (97 - deep) / 2, y + w / 2, h / 2 - 3), grey(.75, 1.1), rot=(any_(-7, 7), 0, 0), bevel=1.2)
+        y += w
+    for _ in range(6):
+        m.box((any_(20, 40), any_(5, 11), any_(4, 9)), (any_(-26, 26), any_(-46, 46), any_(8, 19)), grey(.7, 1.05), rot=(any_(-40, 40), any_(-20, 20), any_(-20, 20)), bevel=1)
+    m.save('SM_RuinJag', ('M_Ruin',))
+
+    m, y = Model(), -49.0                                          # splinters of steel and obsidian
+    while y < 49:
+        w, h = any_(7, 15), any_(6, 26)
+        m.cyl(w * .62, h + 4, (any_(-22, 22), y + w / 2, -4), grey(.7, 1.15), top=.3, steps=3, rot=(any_(-26, 26), any_(-24, 24), any_(0, 90)))
+        y += w * .72
+    m.save('SM_RuinShard', ('M_Ruin',))
+
+    m = Model()                                                    # twigs and leaves
+    for _ in range(17):
+        m.cyl(any_(.5, 1.3), any_(12, 34), (any_(-34, 34), any_(-46, 46), -4), (.17, .10, .055), top=.25, steps=5, rot=(any_(-48, 48), any_(-34, 34), 0))
+    for k in range(11):
+        m.ball(1, (any_(-26, 26), -48 + k * 9.6, any_(-1, 7)), (.10, .17, .05), scale=(any_(14, 26), any_(8, 14), any_(5, 10)), steps=4)
+    m.save('SM_RuinTwig', ('M_Ruin',))
+
+    for name, arms, far in (('SM_RuinCrack1', 6, 56), ('SM_RuinCrack2', 11, 72)):
+        m = Model()
+
+        def line(y0, z0, y1, z1, w):
+            m.box((.5, math.hypot(y1 - y0, z1 - z0) + w * .6, w), (0, (y0 + y1) / 2, (z0 + z1) / 2), (.018, .016, .015), rot=(-math.degrees(math.atan2(z1 - z0, y1 - y0)), 0, 0))
+        for k in range(arms):
+            a, y, z, steps = (k + any_(-.3, .3)) / arms * 2 * math.pi, 0, 0, 5
+            step = far * any_(.65, 1) / steps
+            for s in range(steps):
+                a += any_(-.55, .55)
+                y1, z1, w = y + math.cos(a) * step, z + math.sin(a) * step, (1 - s / steps) * (1.3 if arms > 6 else .75) + .22
+                line(y, z, y1, z1, w)
+                if s == 2 or (arms > 6 and s == 1):
+                    b, n = a + rnd.choice((-1, 1)) * any_(.7, 1.2), step * any_(.7, 1.3)
+                    line(y1, z1, y1 + math.cos(b) * n, z1 + math.sin(b) * n, w * .55)
+                y, z = y1, z1
+        for _ in range(9 if arms > 6 else 0):                      # small pieces have come off
+            y, z = any_(-30, 30), any_(-30, 30)
+            line(y, z, y + any_(-9, 9), z + any_(-9, 9), any_(.8, 2.2))
+        m.save(name, ('M_Ruin',))
+
+    m = Model()
+    m.ball(1, (0, 0, -1), grey(.5, .6), scale=(58, 48, 8), steps=6)
+    for _ in range(24):
+        a, r = any_(0, 6.283), math.sqrt(any_(0, 1)) * 60
+        s = any_(5, 21) * (1.15 - r / 90)
+        m.box((s * any_(.9, 1.7), s, s * any_(.5, .9)), (math.cos(a) * r, math.sin(a) * r * .85, s * .25 + (1 - r / 60) * any_(0, 13)), grey(.62, 1.1), rot=(any_(-28, 28), any_(-28, 28), any_(0, 180)), bevel=1)
+    m.save('SM_RuinRubble', ('M_Ruin',))
+
+
 def wear():
     """Clothing items. The shapes are shared with the browser edition (site/play/wear.mjs, x to the front); here in the space of the reference pose, y to the front."""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -1085,7 +1149,7 @@ def build_all():
     tree('SM_Tree2', 11, 600, 215, 6, 4200)
     tree('SM_Tree3', 29, 840, 235, 8, 5600)
     more_trees(); horizon(); landmarks(); weather()
-    grass_tuft(); hedge(); street(); interior(); cars(); wheel(); people_props(); people_heads(); smg(); blasts(); wear(); machines()
+    grass_tuft(); hedge(); street(); interior(); cars(); wheel(); people_props(); people_heads(); smg(); blasts(); ruins(); wear(); machines()
     house('SM_House1', (.62, .57, .48), (.24, .07, .045), (1000, 800), 1, True)
     house('SM_House2', (.50, .20, .13), (.09, .09, .10), (900, 760), 2, False)
     house('SM_House3', (.68, .68, .66), (.13, .15, .19), (1150, 820), 2, True)

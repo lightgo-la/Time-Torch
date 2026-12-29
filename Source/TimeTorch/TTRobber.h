@@ -51,6 +51,8 @@ public:
 	void Wear(float Share) { Health = MaxHealth * FMath::Clamp(Share, 0.05f, 1.f); }
 	/** Says something (TTCallLogic.h) with its own voice; Share: how often it does. */
 	void Cry(const TCHAR* What, float Share = 1.f) const;
+	/** When one falls, another machine that saw it may say something. */
+	virtual bool HasKin() const { return !IsRival() && bAndroid; }
 	/** The beginning of the names of its recordings: every kind of machine has a voice of its own. */
 	virtual FString GetVoice() const;
 	/** Hand to body: from skin to skin on the ground, so that a giant reaches as far as the others. */
@@ -70,13 +72,11 @@ protected:
 	bool IsAsleep() const;
 	virtual bool IsGuard() const { return Type == TTWeapons::RobberType::Boss; }
 	virtual float GetPatrolSpeed() const { return 170.f; }
-	/** When one falls, another machine that saw it may say something. */
-	virtual bool HasKin() const { return !IsRival() && bAndroid; }
 	virtual bool IsRival() const { return false; }
 	/** What is heard and what is left behind. */
 	virtual void OnSeen();
 	virtual void OnLost();
-	virtual void OnStrike() {}
+	virtual void OnStrike();
 	virtual void OnSwitchedOff();
 	virtual void DropLoot();
 

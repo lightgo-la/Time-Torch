@@ -148,7 +148,7 @@ void ATTWantedSystem::SetLevel(int32 NewLevel)
 	}
 }
 
-void ATTWantedSystem::OfficerSays(const TCHAR* Group) const
+void ATTWantedSystem::OfficerSays(const TCHAR* Moment) const
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	const APawn* Player = GM ? GM->GetPlayerPawn() : nullptr;
@@ -169,7 +169,7 @@ void ATTWantedSystem::OfficerSays(const TCHAR* Group) const
 	}
 	if (Best)
 	{
-		GM->Effects->Call(Group, Best->GetActorLocation());
+		Best->Shout(Moment);
 	}
 }
 
@@ -201,7 +201,7 @@ void ATTWantedSystem::Clear(bool bAnnounce)
 		if (ATTGameMode* GM = ATTGameMode::Get(this))
 		{
 			GM->ShowMessage(TEXT("You lost the police"), 2.5f, FLinearColor(0.5f, 1.f, 0.5f));
-			OfficerSays(TEXT("P_Lost"));
+			OfficerSays(TEXT("Lost"));
 		}
 	}
 }
@@ -334,7 +334,7 @@ void ATTWantedSystem::UpdateArrest(float DeltaSeconds)
 		if (ArrestTimer >= TTLogic::ArrestSeconds)
 		{
 			ArrestTimer = 0.0;
-			OfficerSays(TEXT("P_Got"));
+			OfficerSays(TEXT("Got"));
 			if (GM->Effects)
 			{
 				GM->Effects->Play2D(TEXT("S_Cuffs"), 0.8f);

@@ -45,6 +45,12 @@ public:
 	/** All windows closer than this to a blast. */
 	void ShatterAround(const FVector& Where, double Reach);
 	int32 GetBroken() const { return Broken.Num(); }
+	/** Somebody looks through a hole into a floor high up: it will be built. True when it is there already. */
+	bool Peek(int32 House, int32 Level);
+	/** The glass in a part of a front falls out: along it from its middle, up from the pavement. */
+	void BreakPanes(int32 House, int32 Level, int32 Side, int32 Sign, double A0, double A1, double Z0, double Z1);
+	/** These windows have glass again: those of one side for which it is true. */
+	void NewPanes(int32 House, int32 Side, int32 Sign, TFunctionRef<bool(int32)> OnFloor);
 	/** All houses are full again. */
 	void Clear();
 
@@ -90,8 +96,8 @@ private:
 	/** The same for one of its floors. */
 	void FillFloor(FState& S, int32 Level);
 	void EmptyFloor(FState& S, int32 Level);
-	/** Builds the floors of the house the player is in, a few in every picture. */
-	void BuildFloors(int32 Inside);
+	/** Builds the floors of the house the player is in, or looks into, a few in every picture. */
+	void BuildFloors(int32 House, int32 UpTo = MAX_int32);
 	/** Who is still up there in a house that loses its upper floors goes on at the foot of the stairs. */
 	void SendDown(int32 House) const;
 	void NoteTaken(FState& S) const;
@@ -116,6 +122,7 @@ private:
 		double Used = 0.0;
 	};
 	FOpen OpenNow[2];
+	int32 PeekHouse = INDEX_NONE, PeekFloors = 0;
 	/** Windows without glass. */
 	TArray<TTGlass::FPane> Broken;
 	bool bBrokenShown = false;

@@ -20,6 +20,7 @@
 #include "../../Source/TimeTorch/TTBlastLogic.h"
 #include "../../Source/TimeTorch/TTBreachLogic.h"
 #include "../../Source/TimeTorch/TTFolkLogic.h"
+#include "../../Source/TimeTorch/TTStepLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 #include "../../Source/TimeTorch/TTLessonLogic.h"
 #include "../../Source/TimeTorch/TTErrandLogic.h"
@@ -385,6 +386,24 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "};\nexport const VOICES = {bots: [");
 	for (int T = 0; T < TTCalls::BotVoices; ++T) std::fprintf(F, "%s%s", T ? ", " : "", Q(TTCalls::BotVoice(T)).c_str());
 	std::fprintf(F, "], fire: %g, hurt: %g, say: %g, kin: %g, idle: [%g, %g], moan: [%g, %g], kinRange: %g, ears: %g};\n", TTCalls::FireShare, TTCalls::HurtShare, TTCalls::SayShare, TTCalls::KinShare, TTCalls::IdleLeast, TTCalls::IdleMost, TTCalls::MoanLeast, TTCalls::MoanMost, TTCalls::KinRange / 100.0, TTCalls::Ears / 100.0);
+	// The people in the streets
+	std::fprintf(F, "// Seconds, metres and shares: who shouts what in the streets (TTCallLogic.h).\nexport const SHOUTS = {own: %s, boomFor: %s, boomReach: %s, pass: [%s, %s], passReach: %s, chatReach: %s, again: %s, broke: %s, thrown: %s, reload: %s, wallRange: %s, breakRange: %s, glance: %s};\n",
+		N(TTCalls::OwnFear).c_str(), N(TTCalls::BoomFor).c_str(), N(TTCalls::BoomReach / 100.0).c_str(), N(TTCalls::PassLeast).c_str(), N(TTCalls::PassMost).c_str(), N(TTCalls::PassReach / 100.0).c_str(), N(TTCalls::ChatReach / 100.0).c_str(), N(TTCalls::PassAgain).c_str(),
+		N(TTCalls::BreakShare).c_str(), N(TTCalls::ThrowShare).c_str(), N(TTCalls::ReloadShare).c_str(), N(TTCalls::WallRange / 100.0).c_str(), N(TTCalls::BreakRange / 100.0).c_str(), N(TTCalls::GlanceShare).c_str());
+	// The ground
+	std::fprintf(F, "// What the player walks on, by the name of its step (TTStepLogic.h): in the five mazes, in the six kinds of houses, on the streets and on the lawns of every map.\nexport const STEPS = {maze: [");
+	for (int T = 0; T < TTStory::TierCount; ++T) std::fprintf(F, "%s%s", T ? ", " : "", Q(TTSteps::InMaze(T)).c_str());
+	std::fprintf(F, "], house: [");
+	for (int K = 0; K < TTHouse::Kinds; ++K) std::fprintf(F, "%s%s", K ? ", " : "", Q(TTSteps::InHouse(static_cast<TTHouse::Kind>(K))).c_str());
+	for (const bool bGrass : {false, true})
+	{
+		std::fprintf(F, "], %s: [", bGrass ? "lawn" : "street");
+		for (int K = 0; K < TTMap::Count; ++K) std::fprintf(F, "%s%s", K ? ", " : "", Q(TTSteps::Outside(TTMap::At(K), bGrass)).c_str());
+	}
+	std::fprintf(F, "], soft: [");
+	bool bSoft = false;
+	for (const char* Step : {"S_Grass", "S_Snow", "S_Sand", "S_Step", "S_Steel", "S_Tile", "S_Wood", "S_Rubble"}) if (!TTSteps::IsHard(Step)) { std::fprintf(F, "%s%s", bSoft ? ", " : "", Q(Step).c_str()); bSoft = true; }
+	std::fprintf(F, "], rubble: %s};\n", N(TTSteps::RubbleReach / 100.0).c_str());
 	// The mode BATTLE ROYALE
 	auto Each = [](auto Of) { std::string Out; for (int Crowd : TTRoyale::Crowds) Out += (Out.empty() ? "" : ", ") + Of(Crowd); return Out; };
 	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, dead are the zombies, characters the people of the largest crowd, supplies come in this order, loot goes by kind.\nexport const ROYALE = {crowds: [%s], longer: [%s], corners: %d, beat: %s, first: %s, body: %s, bodies: [%s], zombies: [%s], people: [%s], stroll: %s, ears: %s, blade: %s,\n  stages: [",

@@ -170,7 +170,11 @@ protected:
 	/** Seconds of the run that is going on. */
 	float RanFor = 0.f;
 	/** Stone, grass or wood. */
-	const TCHAR* StepSound() const;
+	/** What the player walks on (TTStepLogic.h). */
+	const char* Ground() const;
+	FVector Feet() const { return GetActorLocation() - FVector(0.0, 0.0, 88.0); }
+	virtual void OnJumped_Implementation() override;
+	virtual void Landed(const FHitResult& Hit) override;
 	bool bAiming = false;
 	bool bSprinting = false;
 	float NextShotTime = 0.f;

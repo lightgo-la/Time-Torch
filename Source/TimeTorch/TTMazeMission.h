@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TTBreachLogic.h"
 #include "TTMazeLogic.h"
 #include "TTStoryLogic.h"
 #include "TTMazeMission.generated.h"
@@ -61,6 +62,22 @@ public:
 
 	const TTMaze::Maze& GetMaze() const { return Maze; }
 	const UInstancedStaticMeshComponent* GetWalls() const { return WallLayer; }
+	/** A wall of the maze, also what is left of a broken one; not the pillars of the gate. */
+	bool IsWall(const UPrimitiveComponent* Part, int32 Item) const;
+	/** The wall between a cell and the next one, or the one around the maze, was built closed. Cell and Dir become those of its box (TTMaze::WallBoxes). */
+	bool FindWall(TTMaze::Cell& Cell, int32& Dir) const;
+	/** The holes in one wall. bWay: one can walk through, but no car can drive. */
+	struct FHoled
+	{
+		TTMaze::Cell Cell;
+		int32 Dir = 0;
+		std::vector<TTBreach::Rect> Holes;
+		bool bWay = false;
+	};
+	void ShowHoles(const TArray<FHoled>& Walls);
+	/** The maze has one more way, until CloseWays. */
+	void OpenWay(const TTMaze::Cell& Cell, int32 Dir) { Maze.Carve(Cell, Dir); }
+	void CloseWays() { Maze.Open = Built; }
 	bool IsInMaze(const FVector& Where, float Margin = 0.f) const;
 	bool CellAt(const FVector& Where, TTMaze::Cell& OutCell) const;
 	FVector CellWorld(const TTMaze::Cell& Cell) const;
@@ -104,6 +121,15 @@ private:
 	/** Gives the walls the look of the tier: hedge, brick, stone, steel or obsidian. */
 	void DressWalls();
 	void BuildWalls();
+	/** What is left of broken walls, with their coping and their light; and what keeps cars out of the holes. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> RestLayers;
+	/** By cell and side: its number among the walls, -1 where there is a passage. */
+	TArray<int32> WallNumbers;
+	std::vector<TTMaze::WallBox> Boxes;
+	TArray<int32> HiddenWalls;
+	/** The passages the maze was built with. */
+	std::vector<uint8_t> Built;
 	int32 WallTier = INDEX_NONE;
 	void Populate();
 	void BuildGarden();

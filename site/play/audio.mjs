@@ -1,14 +1,18 @@
 // Recordings: the radio voices (voice/*.mp3, Scripts/voices.py), sounds, calls and music (sound/*.mp3, Scripts/sounds.py).
 // Until a recording is loaded, and without it, the sound is calculated while the game runs.
 
-import {CALLS, VOICES} from './data.mjs';
+import {CALLS, SHOUTS, VOICES} from './data.mjs';
 
 const FILES = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Throw', 'S_Launch', 'S_Blast', 'S_Knock', 'S_Glass', 'S_Reload', 'S_Pickup', 'S_SendHome', 'S_Skid', 'S_Crash', 'S_Step', 'S_Lesson', 'S_Win', 'S_TorchOn', 'S_TorchOff',
   'S_Rewind', 'S_Token', 'S_Unlock', 'S_BotAlert', 'S_BotDown', 'S_Engine', 'S_Siren', 'A_City', 'M_City', 'M_Vault', 'M_Chase', 'M_Escape',
   'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault', 'S_Claw', 'S_Cash', 'S_Coins', 'S_Bell', 'S_Drink', 'S_Bag', 'S_Eat', 'S_Bandage', 'S_Pills', 'S_Pour', 'S_Beep', 'S_Paper', 'S_HitBot', 'S_HitWall', 'S_HitCoat', 'S_Thud', 'S_Empty', 'S_Select', 'S_Alarm', 'S_Cuffs', 'S_Slide', 'S_Cloth',
-  'S_RingWarn', 'S_Lose', 'S_Champion', 'S_Freeze', 'S_Grass', 'S_Wood', 'M_Still'];
+  'S_RingWarn', 'S_Lose', 'S_Champion', 'S_Freeze', 'S_Grass', 'S_Wood', 'M_Still',
+  'S_HitBrick', 'S_HitHedge', 'S_HitMetal', 'S_HitGlass', 'S_Crack', 'S_CrackBrick', 'S_CrackMetal', 'S_CrackGlass', 'S_CrackHedge', 'S_Crumble', 'S_CrumbleBrick', 'S_CrumbleMetal', 'S_CrumbleGlass', 'S_CrumbleHedge',
+  'S_ReloadSMG', 'S_ReloadShotgun', 'S_ReloadRifle', 'S_ReloadGrenade', 'S_ReloadBazooka', 'S_Shell', 'S_ShellShot', 'S_Ricochet', 'S_Whizz', 'S_Slash', 'S_Jump', 'S_Land', 'S_Tile', 'S_Steel', 'S_Snow', 'S_Sand', 'S_Rubble', 'S_CarDoor', 'S_CarStart'];
 /** More takes of what is heard most often. */
-const TAKES = {S_Blast: 2, S_Glass: 3, S_Knock: 2, S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3, S_Horn: 2, S_HitBot: 3, S_HitWall: 3, S_HitCoat: 2, S_Thud: 2, S_Grass: 3, S_Wood: 3};
+const TAKES = {S_Blast: 2, S_Glass: 3, S_Knock: 2, S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3, S_Horn: 2, S_HitBot: 3, S_HitWall: 3, S_HitCoat: 2, S_Thud: 2, S_Grass: 3, S_Wood: 3,
+  S_HitBrick: 3, S_HitHedge: 3, S_HitMetal: 3, S_HitGlass: 2, S_Crack: 2, S_CrackBrick: 2, S_CrackMetal: 2, S_CrackGlass: 2, S_CrackHedge: 2, S_Crumble: 2, S_CrumbleBrick: 3, S_CrumbleMetal: 2, S_CrumbleGlass: 2, S_CrumbleHedge: 2,
+  S_Shell: 3, S_Ricochet: 3, S_Whizz: 3, S_Slash: 2, S_Jump: 2, S_Land: 2, S_Tile: 3, S_Steel: 3, S_Snow: 3, S_Sand: 3, S_Rubble: 3};
 for (const [name, count] of Object.entries(TAKES)) for (let k = 2; k <= count; ++k) FILES.push(name + k);
 /** The three pieces of the vault have one tempo and one length and play together: a change is only a change of volume. Name: loudness. */
 const TOGETHER = {vault: ['M_Vault', 0.34], chase: ['M_Chase', 0.52], escape: ['M_Escape', 0.52]};
@@ -22,13 +26,13 @@ const LANDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 for (const k of LANDS) PLACES['M_Map' + k] = 0.36;
 /** What goes on beside the music: the air of a place, the edge of the ring, the own heart. */
 const AIRS = ['A_City', 'A_Vault', 'A_Hedge', 'A_Steel', 'A_Deep', 'A_Still', 'A_Cafe', 'A_Office', 'A_Hospital', 'A_Station', ...LANDS.map(k => 'A_Map' + k), 'S_RingBurn', 'S_Heart'];
-const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Throw', 'S_Launch'];
+const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Throw', 'S_Launch'], RELOADS = ['S_Reload', 'S_ReloadSMG', 'S_ReloadShotgun', 'S_ReloadRifle', 'S_ReloadGrenade', 'S_ReloadBazooka'];
 /** What a wall is made of, and how its recordings end: S_Hit, S_Crack and S_Crumble. */
 const MATTER = {hedge: 'Hedge', steel: 'Metal', obsidian: 'Glass', glass: 'Glass', brick: 'Brick', stone: 'Brick', plaster: 'Brick', concrete: ''};
 /** Event: recording, loudness, distance at which it has half of it (0: always at the ear). */
 const RECORDED = {blast: ['S_Blast', 1.35, 30], knock: ['S_Knock', 0.5, 7], glass: ['S_Glass', 0.7, 10], down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
   pickup: ['S_Pickup', 0.5, 0], lesson: ['S_Lesson', 0.4, 0], learned: ['S_Unlock', 0.6, 0], token: ['S_Token', 0.5, 0], unlocked: ['S_Unlock', 0.6, 0], coin: ['S_Unlock', 0.7, 0], secured: ['S_Win', 0.7, 0],
-  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], horn: ['S_Horn', 0.6, 14], cash: ['S_Cash', 0.5, 0], coins: ['S_Coins', 0.5, 0], bell: ['S_Bell', 0.35, 0], bag: ['S_Bag', 0.5, 0], eat: ['S_Eat', 0.6, 0], bandage: ['S_Bandage', 0.6, 0], pills: ['S_Pills', 0.6, 0], pour: ['S_Pour', 0.6, 0], beep: ['S_Beep', 0.8, 1e4], paper: ['S_Paper', 0.6, 0], hurt: ['S_HitCoat', 0.5, 0], empty: ['S_Empty', 0.45, 0], select: ['S_Select', 0.35, 0], wanted: ['S_Alarm', 0.35, 0], arrested: ['S_Cuffs', 0.7, 0], shopDoor: ['S_Slide', 0.4, 6], clothes: ['S_Cloth', 0.5, 0], ringCloses: ['S_RingWarn', 0.7, 0], errand: ['S_Lesson', 0.35, 0], errandWon: ['S_Win', 0.45, 0], drink: ['S_Drink', 0.5, 0], click: ['S_UIPick', 0.35, 0]};
+  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], slash: ['S_Slash', 0.7, 7], horn: ['S_Horn', 0.6, 14], cash: ['S_Cash', 0.5, 0], coins: ['S_Coins', 0.5, 0], bell: ['S_Bell', 0.35, 0], bag: ['S_Bag', 0.5, 0], eat: ['S_Eat', 0.6, 0], bandage: ['S_Bandage', 0.6, 0], pills: ['S_Pills', 0.6, 0], pour: ['S_Pour', 0.6, 0], beep: ['S_Beep', 0.8, 1e4], paper: ['S_Paper', 0.6, 0], hurt: ['S_HitCoat', 0.5, 0], empty: ['S_Empty', 0.45, 0], select: ['S_Select', 0.35, 0], wanted: ['S_Alarm', 0.35, 0], arrested: ['S_Cuffs', 0.7, 0], shopDoor: ['S_Slide', 0.4, 6], clothes: ['S_Cloth', 0.5, 0], ringCloses: ['S_RingWarn', 0.7, 0], errand: ['S_Lesson', 0.35, 0], errandWon: ['S_Win', 0.45, 0], drink: ['S_Drink', 0.5, 0], click: ['S_UIPick', 0.35, 0]};
 
 export class Sound {
   constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); this.files = new Map(); this.loops = new Map(); this.lastTake = {}; this.nextCall = [0, 0, 0]; this.nextOf = {}; this.lastOf = {}; this.glow = 0; this.asked = new Map(); this.stays = false; }
@@ -180,7 +184,7 @@ export class Sound {
     return this.files.get(k ? name + (k + 1) : name) || this.files.get(name);
   }
   /** Plays a recording once; false when there is none. */
-  play(name, to, rate = 1) {
+  play(name, to, rate = 1, wait = 0) {
     const buffer = this.take(name);
     if (!buffer) return false;
     if (!to) return true; // too far away
@@ -188,7 +192,7 @@ export class Sound {
     s.buffer = buffer;
     s.playbackRate.value = rate * (0.96 + Math.random() * 0.08);
     s.connect(to);
-    s.start();
+    s.start(wait ? this.context.currentTime + wait : 0);
     return true;
   }
   /** A recording that goes on: its volume and speed, or null when there is none. */
@@ -209,6 +213,7 @@ export class Sound {
   async call(group, at, ear, pitch = 1) {
     // Machines with a pistol have the voice of the player.
     if (this.man && group.startsWith('B_')) group = 'BM' + group.slice(1);
+    if (!CALLS[group]) return;
     const c = this.context, now = c.currentTime, [count, gap, channel] = CALLS[group];
     if (this.voice || now < this.nextCall[channel] || now < (this.nextOf[group] || 0) || (at && Math.hypot(at.x - ear.x, at.y - ear.y) > VOICES.ears)) return;
     const k = this.lastOf[group] = ((this.lastOf[group] ?? Math.floor(Math.random() * count)) + 1 + Math.floor(Math.random() * Math.max(1, count - 1))) % count, name = group + (k + 1);
@@ -341,6 +346,14 @@ export class Sound {
     if (e.type === 'hurt' && e.burns) return; // the edge of the ring has a sound that goes on
     if (e.type === 'hurt') { if (e.dead) this.nextCall[2] = 0; this.call((this.man ? 'HM_' : 'H_') + (e.dead ? 'Down' : 'Hurt'), null, ear); }
     const matter = e.material !== undefined ? MATTER[e.material] : '';
+    // Now and then a bullet glances off iron or thick glass.
+    if (e.type === 'impact' && (matter === 'Metal' || matter === 'Glass' || (e.machine && !e.coat)) && Math.random() < SHOUTS.glance && t > (this.glanced || 0)) { this.glanced = t + 0.25; this.play('S_Ricochet', this.place(e, ear, 0.3, 8)); }
+    if (e.type === 'whizz') { if (t > (this.whizzed || 0)) { this.whizzed = t + 0.14; this.play('S_Whizz', this.place(e, ear, 0.5, 8)); } return; }
+    if (e.type === 'shot' && e.own && e.weapon < 4 && e.hard && t > (this.shell || 0)) { this.shell = t + 0.14; this.play(e.weapon === 2 ? 'S_ShellShot' : 'S_Shell', own(0.13), 1, e.weapon === 2 ? 0.75 : 0.45); }
+    if (e.type === 'reload' && this.play(RELOADS[e.weapon || 0], this.place(e.far ? e : null, ear, e.far ? 0.4 : 0.6, 6))) return;
+    if (e.type === 'reload' && e.far) return;
+    if (e.type === 'jump' || e.type === 'land') { this.play(e.type === 'jump' ? 'S_Jump' : 'S_Land', own(e.type === 'jump' ? 0.22 : 0.34)); return; }
+    if (e.type === 'drive') { this.play('S_CarStart', this.place(e, ear, 0.4, 9), 1, 0.7); if (this.play('S_CarDoor', this.place(e, ear, 0.6, 7))) return; e = {...e, type: 'door'}; }
     if (e.type === 'impact' && matter && this.play('S_Hit' + matter, this.place(e, ear, 0.34, 6))) return;
     if (e.type === 'crack' && (this.play('S_Crack' + matter, this.place(e, ear, 0.5, 8)) || this.play('S_Crack', this.place(e, ear, 0.5, 8)))) return;
     if (e.type === 'crumble' && (this.play('S_Crumble' + matter, this.place(e, ear, 0.8, 12)) || this.play('S_Crumble', this.place(e, ear, 0.8, 12)))) return;

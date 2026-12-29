@@ -49,6 +49,9 @@ public:
 	/** The job is over: in the street they walk on like everybody else. */
 	void Release();
 
+protected:
+	virtual FString CallOf(const FString& Moment) const override;
+
 private:
 	void Live(float DeltaSeconds);
 	void Flee(float DeltaSeconds);
@@ -140,6 +143,8 @@ public:
 	FString GetAir() const;
 
 	void PanicAround(const FVector& Location, float Radius);
+	/** A wall of this house fell: the keeper minds. */
+	void WallFell(int32 House) const;
 	int32 CountWitnesses(const FVector& Location, float Radius) const;
 	/** For tests. */
 	int32 Num() const { return People.Num(); }
@@ -155,6 +160,8 @@ public:
 private:
 	void Fill();
 	void Greet(float RealSeconds);
+	/** Somebody has a word for the player who passes by; an officer on patrol talks into the radio. */
+	void Remark(float RealSeconds);
 	void PlayGuitar();
 	/** Lines of one kind never come twice in a row. */
 	int32 NextLine(const FString& Key, int32 Count);
@@ -174,6 +181,7 @@ private:
 	double Clock = 0.0;
 	double LineUntil = 0.0, FirstUntil = 0.0, QuickUntil = 0.0, ToughUntil = 0.0, EnteredAt = 0.0;
 	float FillTimer = 0.f;
+	float Quiet = 9.f; // until the next remark
 	int32 Inside = INDEX_NONE;
 	int32 Greeted = INDEX_NONE;
 	int32 Number = 0;

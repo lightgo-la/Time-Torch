@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TTBreachLogic.h"
 #include "TTCoreLogic.h"
 #include "TTHouseLogic.h"
 #include "TTMazeLogic.h"
@@ -65,6 +66,15 @@ public:
 	void SetRoomLight(float Share);
 	/** Is this a wall of a house that may have a window? */
 	bool IsFront(const UPrimitiveComponent* Part) const;
+	/** The holes in one side of a house: along it from its middle, up from the pavement. bTop: in the narrower part of a tower. */
+	struct FHoled
+	{
+		int32 House = INDEX_NONE, Side = 0, Sign = 1;
+		bool bTop = false;
+		std::vector<TTBreach::Rect> Holes;
+	};
+	/** Shows what is left of these fronts, the walls of the rooms behind them, their glass and their signs. All others are whole. */
+	void ShowHoles(const TArray<FHoled>& Holed);
 	/** Where shots went through the glass: the nearest ones are drawn as broken windows. */
 	static constexpr int32 MostBroken = 16;
 	void ShowBroken(const TArray<FVector>& Where);
@@ -102,6 +112,7 @@ private:
 		UInstancedStaticMeshComponent* Blocker = nullptr;
 		FRoomLayers Low;               // the first two floors of all houses
 		FRoomLayers High[OpenHouses]; // the others of the houses that are open now
+		UInstancedStaticMeshComponent* Rest[3] = {}; // what is left of broken walls: the front, the wall of the room, the glass
 		UInstancedStaticMeshComponent* CarStops = nullptr;
 		UInstancedStaticMeshComponent* DoorFrames = nullptr;
 		UInstancedStaticMeshComponent* Cross = nullptr;
@@ -171,7 +182,9 @@ private:
 	/** One floor of a house: inner walls, floor, ceiling, furniture, lamps and the stairs that lead on from it. */
 	void AddFloor(const FRoomLayers& To, int32 House, int32 Level);
 	/** The glass of the windows on the floors From to To - 1. */
-	void AddGlass(UInstancedStaticMeshComponent* Layer, const TTHouse::House& H, int32 From, int32 To) const;
+	void AddGlass(UInstancedStaticMeshComponent* Layer, int32 House, int32 From, int32 To);
+	/** Remembers which box belongs to which side of a house. */
+	void NoteFront(UInstancedStaticMeshComponent* Layer, int32 Index, int32 House, const FVector& Around, bool bTop);
 	/** Tells the materials up to which floor the rooms of an open house are there. */
 	void NoteOpen(int32 Slot, const TTHouse::House* H, int32 Floors);
 	/** bUnits: with machinery; not where a tower goes on. */
@@ -180,7 +193,7 @@ private:
 	void AddTree(const FVector& Where, float Scale, FRandomStream& Rng, bool bGreen = false);
 	void AddSign(const FVector& Where, float Yaw, const TCHAR* Text, float Size, const FColor& Color, float VisibleTo = 0.f);
 	/** A drawing on a flat board that looks to Yaw. Glow: how much light of its own it has. */
-	void AddPanel(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, double Width, double Height, const TTStreet::Cell& Cell, float Glow) const;
+	int32 AddPanel(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, double Width, double Height, const TTStreet::Cell& Cell, float Glow) const;
 	/** Signs and posters at the shop windows of the two sides to the street, and on some low houses a billboard. */
 	void AddShops(const FVector& Base, const TTHouse::House& H);
 	static void Place(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, float Scale);
@@ -191,6 +204,20 @@ private:
 	TArray<FVector> Towers;
 	FLayers L;
 	std::vector<TTHouse::House> Homes;
+	/** An instance that is a part of one side of a house, or hangs on it. */
+	struct FPart
+	{
+		UInstancedStaticMeshComponent* Layer = nullptr;
+		int32 Index = 0;
+		FTransform At;
+		TTBreach::Rect Space; // as in FHoled
+		bool bHangs = false;
+	};
+	/** By house, side, sign and part of the tower. */
+	std::vector<std::vector<FPart>> Fronts;
+	static size_t FrontOf(int32 House, int32 Side, int32 Sign, bool bTop) { return static_cast<size_t>(House * 8 + Side * 4 + (Sign > 0 ? 2 : 0) + (bTop ? 1 : 0)); }
+	/** The parts that are not shown because a hole is in them. */
+	std::vector<FPart> Hidden;
 	/** Buildings so far: the number decides which of its windows are lit. */
 	int32 Facades = 0;
 	/** So much of the grass of the first city grows on this map. */

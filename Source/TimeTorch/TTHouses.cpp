@@ -4,6 +4,7 @@
 #include "EngineUtils.h"
 #include "TimeTorch.h"
 #include "TTArt.h"
+#include "TTBreach.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
@@ -176,7 +177,18 @@ void ATTHouses::SendDown(int32 House) const
 	}
 }
 
-void ATTHouses::BuildFloors(int32 Inside)
+bool ATTHouses::Peek(int32 House, int32 Level)
+{
+	if (GetFloorsBuilt(House) > Level)
+	{
+		return true;
+	}
+	PeekFloors = FMath::Min(States[House].H.Floors, FMath::Max(Level + 2, House == PeekHouse ? PeekFloors : 0));
+	PeekHouse = House;
+	return false;
+}
+
+void ATTHouses::BuildFloors(int32 Inside, int32 UpTo)
 {
 	if (Inside == INDEX_NONE || States[Inside].H.Floors <= ATTCityGenerator::AlwaysBuilt)
 	{
@@ -204,6 +216,10 @@ void ATTHouses::BuildFloors(int32 Inside)
 		}
 		if (OpenNow[Slot].House != INDEX_NONE)
 		{
+			if (ATTBreach* Breach = ATTBreach::Get(this))
+			{
+				Breach->Leave(OpenNow[Slot].House);
+			}
 			SendDown(OpenNow[Slot].House);
 			City->ClearFloors(Slot);
 		}
@@ -212,7 +228,7 @@ void ATTHouses::BuildFloors(int32 Inside)
 	}
 	FOpen& O = OpenNow[Slot];
 	O.Used = FPlatformTime::Seconds();
-	for (int32 K = 0; K < FloorsAtOnce && O.Built < States[Inside].H.Floors; ++K)
+	for (int32 K = 0; K < FloorsAtOnce && O.Built < FMath::Min(UpTo, States[Inside].H.Floors); ++K)
 	{
 		City->BuildFloor(Slot, Inside, O.Built++);
 	}
@@ -284,6 +300,31 @@ void ATTHouses::Shatter(const TArray<TTGlass::FPane>& Panes)
 			const TTHouse::Glass G = TTHouse::GlassOf(States[P.House].H, P.Level, P.Side);
 			FX->Glass(P.At, P.Out(), static_cast<float>(FMath::Min(G.Half, 120.0)), static_cast<float>((G.Z1 - G.Z0) * 0.5));
 		}
+	}
+}
+
+void ATTHouses::BreakPanes(int32 House, int32 Level, int32 Side, int32 Sign, double A0, double A1, double Z0, double Z1)
+{
+	TArray<TTGlass::FPane> Panes;
+	const TTHouse::House Part = TTHouse::PartOf(States[House].H, Level);
+	const TTHouse::Glass G = TTHouse::GlassOf(States[House].H, Level, Side);
+	const double Out = Sign * (Side ? Part.SizeY : Part.SizeX) * 0.5, Up = Level * TTHouse::Storey;
+	for (int32 Pane = 0; Pane < G.Bays; ++Pane)
+	{
+		const double Along = (Pane + 0.5) * G.Bay - G.Width * 0.5;
+		if (Along + G.Half > A0 && Along - G.Half < A1 && Up + G.Z1 > Z0 && Up + G.Z0 < Z1 && TTHouse::PaneAt(States[House].H, Level, Side, Along + G.Half * 0.5, (G.Z0 + G.Z1) * 0.5) == Pane)
+		{
+			Panes.Add({House, Level, Side, Sign, Pane, FVector(Part.At.X + (Side ? Along : Out), Part.At.Y + (Side ? Out : Along), TTLogic::SidewalkHeight + Up + (G.Z0 + G.Z1) * 0.5)});
+		}
+	}
+	Shatter(Panes);
+}
+
+void ATTHouses::NewPanes(int32 House, int32 Side, int32 Sign, TFunctionRef<bool(int32)> OnFloor)
+{
+	if (Broken.RemoveAll([&](const TTGlass::FPane& P) { return P.House == House && P.Side == Side && P.Sign == Sign && OnFloor(P.Level); }) > 0)
+	{
+		bBrokenShown = false;
 	}
 }
 
@@ -478,6 +519,10 @@ void ATTHouses::Clear()
 	Broken.Reset();
 	bBrokenShown = false;
 	FillTimer = 0.f;
+	if (ATTBreach* Breach = ATTBreach::Get(this))
+	{
+		Breach->Clear();
+	}
 }
 
 void ATTHouses::Fill(FState& S)
@@ -566,6 +611,17 @@ void ATTHouses::Tick(float DeltaSeconds)
 	const FVector Here = Pawn->GetActorLocation();
 	const int32 Inside = At(Here);
 	BuildFloors(Inside);
+	if (PeekHouse != INDEX_NONE)
+	{
+		if (GetFloorsBuilt(PeekHouse) < PeekFloors)
+		{
+			BuildFloors(PeekHouse, PeekFloors);
+		}
+		else
+		{
+			PeekHouse = INDEX_NONE;
+		}
+	}
 	if (!bBrokenShown)
 	{
 		ShowBroken();
