@@ -394,7 +394,18 @@ function weapons() {
   const pale = [0.42, 0.43, 0.43];
   m.box([32, 4.6, 8], [4, 0, 5.4], pale, M, ZERO, 1).box([27, 4.6, 5.8], [32, 0, 6], gun, M, ZERO, 1).box([4.6, 3.2, 12], [-2, 0, -3], grip, 0, [0, 12, 0], 0.8).box([6, 2.8, 17], [9, 0, -6], gun, M, [0, -8, 0], 0.6).box([24, 3.8, 5], [-23, 0, 5.6], gun, M, ZERO, 1).box([4, 4.2, 12], [-34.5, 0, 2.8], pale, M, ZERO, 1).box([16, 3, 4], [5, 0, 12.4], gun, M, ZERO, 1).box([3, 2.2, 2.4], [13.6, 0, 12.4], [0.3, 0.02, 0.01], OF.glass);
   bar(24, 1.3, 45, 6.6, m); bar(7, 1.9, 64, 6.6, m);
-  m = all.gun4 = new Model();
+  const olive = [0.075, 0.095, 0.035], band = [0.62, 0.45, 0.05];
+  m = all.gun4 = new Model(); // a grenade in the palm
+  m.ball([3.3, 3.3, 4.2], [0, 0, 0], olive, OF.matte, {sides: 16, rings: 10}).cyl(1.5, 2.2, [0, 0, 3.4], mid, M).cyl(1.9, 0.9, [0, 0, 5.2], mid, M).box([1.5, 1.2, 6.4], [2.7, 0, 3.0], mid, M, [0, 24, 0], 0.4).cyl(3.38, 0.7, [0, 0, 0.6], band);
+  for (const k of [-1, 0, 1]) m.cyl(3.36 - Math.abs(k) * 0.22, 0.25, [0, 0, k * 1.7 - 0.3], gun, OF.matte);
+  m = all.gun5 = new Model(); // a bazooka: its tube lies on the shoulder
+  bar(116, 5.4, -62, 11, m, olive); bar(5, 6.3, 50, 11, m); bar(4, 6.1, 14, 11, m); bar(4, 6.1, -30, 11, m);
+  m.cyl(8.6, 15, [-77, 0, 11], gun, M, {top: 5.4, rot: [0, -90, 0], steps: 16}).box([4.6, 3.2, 12], [-1, 0, -1], grip, 0, [0, 12, 0], 0.8).box([4.6, 3.2, 11], [23, 0, 0], grip, 0, [0, -8, 0], 0.8).box([10, 2, 1], [5, 0, 1], gun, M).box([14, 4.4, 3.4], [-22, 0, 4.4], grip, 0, ZERO, 1);
+  m.box([12, 3, 4.6], [10, -5.4, 18.4], gun, M, ZERO, 0.8).box([2, 2.2, 5], [10, -4.4, 15], gun, M).box([0.6, 2, 3], [16.4, -5.4, 18.4], [0.1, 0.35, 0.5], OF.glass).box([9, 0.4, 2.6], [36, 5.3, 11], band, 0);
+  m = all.rocket = new Model(); // flies along x, its warhead looks out of the tube
+  bar(44, 3.4, -30, 0, m, olive); bar(12, 5.0, 14, 0, m, olive); bar(1.6, 5.1, 17, 0, m, band); m.cyl(5.0, 15, [26, 0, 0], [0.42, 0.06, 0.035], M, {top: 0.6, rot: [0, -90, 0], steps: 14}); bar(3, 2.4, -33, 0, m);
+  for (const a of [0, 90, 180, 270]) m.box([11, 0.5, 4.4], [-24, Math.sin(a * Math.PI / 180) * -4.6, Math.cos(a * Math.PI / 180) * 4.6], gun, M, [0, 0, 0].map((v, k) => k === 2 ? 0 : k === 0 ? a : 0), 0.1);
+  m = all.gun6 = new Model();
   m.box([13, 3, 3.6], [0, 0, 0], grip, 0, ZERO, 0.9).box([2, 5, 6.4], [7, 0, 0], gun, M, ZERO, 0.5).box([40, 0.8, 4.6], [28, 0, 0.6], [0.75, 0.78, 0.8], OF.blade, ZERO, 0.3).box([7, 0.7, 2.4], [51, 0, 1.4], [0.75, 0.78, 0.8], OF.blade, [0, 14, 0], 0.2);
   return all;
 }

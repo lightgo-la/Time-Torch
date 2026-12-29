@@ -276,6 +276,8 @@ void UTTHumanAnim::Advance(float Dt, FTTHumanAnimProxy& Proxy)
 	Proxy.FootRight = Pose.FootRight * Upright * Ground;
 	Proxy.Arms[0] = Pose.Arms[0];
 	Proxy.Arms[1] = Pose.Arms[1];
+	Proxy.ArmBlend[0] = Pose.ArmBlend[0];
+	Proxy.ArmBlend[1] = Pose.ArmBlend[1];
 	Proxy.HeadTilt = Pose.HeadTilt;
 	Proxy.HeadTurn = Pose.HeadTurn;
 	Proxy.HeadLift = Pose.HeadLift;
@@ -440,7 +442,7 @@ void FTTHumanAnimProxy::PlaceArms(FPoseContext& Output) const
 		LowerArm.SetRotation(FQuat(Along, Twist * 0.5) * LowerArm.GetRotation());
 		Hand.SetRotation(FQuat(Along, Twist * 0.5) * LowerArm.GetRotation() * Held);
 		const FBoneTransform Changes[3] = {FBoneTransform(Limbs[Side][0], UpperArm), FBoneTransform(Limbs[Side][1], LowerArm), FBoneTransform(Limbs[Side][2], Hand)};
-		Component.LocalBlendCSBoneTransforms(MakeArrayView(Changes, 3), 1.f);
+		Component.LocalBlendCSBoneTransforms(MakeArrayView(Changes, 3), ArmBlend[Side]);
 	}
 	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Component), Output.Pose);
 }

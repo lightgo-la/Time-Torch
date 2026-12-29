@@ -17,6 +17,7 @@
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 #include "../../Source/TimeTorch/TTStreetLogic.h"
 #include "../../Source/TimeTorch/TTHouseLogic.h"
+#include "../../Source/TimeTorch/TTBlastLogic.h"
 #include "../../Source/TimeTorch/TTFolkLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 #include "../../Source/TimeTorch/TTLessonLogic.h"
@@ -194,12 +195,26 @@ int main(int Argc, char** Argv)
 		const Job& J = JobFor(V);
 		std::fprintf(F, "  {name: %s, brief: %s, keys: %d, pieces: %d, gateCloses: %s},\n", Q(J.Name).c_str(), Q(J.Brief).c_str(), J.Keys, J.Pieces, J.bGateCloses ? "true" : "false");
 	}
-	std::fprintf(F, "];\n// 0 pistol, 1 SMG, 2 shotgun, 3 rifle, 4 knife. Distances in metres.\nexport const WEAPONS = [\n");
+	std::fprintf(F, "];\n// 0 pistol, 1 SMG, 2 shotgun, 3 rifle, 4 grenades, 5 bazooka, 6 knife. rounds: what is found for it. Distances in metres.\nexport const WEAPONS = [\n");
 	for (int W = 0; W < (int)TTWeapons::Weapon::Count; ++W)
 	{
 		const TTWeapons::WeaponSpec& S = TTWeapons::Spec((TTWeapons::Weapon)W);
-		std::fprintf(F, "  {name: %s, damage: %s, interval: %s, pellets: %d, spread: %s, range: %s, mag: %d, reload: %s, automatic: %s, reserve: %d},\n", Q(S.Name).c_str(), N(S.Damage).c_str(),
-			N(S.Interval).c_str(), S.Pellets, N(S.SpreadDeg).c_str(), N(S.Range / 100).c_str(), S.MagSize, N(S.ReloadSeconds).c_str(), S.bAutomatic ? "true" : "false", S.StartReserve);
+		std::fprintf(F, "  {name: %s, damage: %s, interval: %s, pellets: %d, spread: %s, range: %s, mag: %d, reload: %s, automatic: %s, reserve: %d, rounds: %s},\n", Q(S.Name).c_str(), N(S.Damage).c_str(),
+			N(S.Interval).c_str(), S.Pellets, N(S.SpreadDeg).c_str(), N(S.Range / 100).c_str(), S.MagSize, N(S.ReloadSeconds).c_str(), S.bAutomatic ? "true" : "false", S.StartReserve, Q(TTWeapons::RoundsOf((TTWeapons::Weapon)W)).c_str());
+	}
+	std::fprintf(F, "];\n// The player has the first ones; the last is a blade.\nexport const GUNS = %d, BLADE = %d;\n// How grenades and rockets fly and burst (TTBlastLogic.h), by the number of the weapon. lift in degrees, edge: share of the damage at the end of the radius.\nexport const BLAST = {own: %s, noise: %s, shake: %s, kinds: {", TTWeapons::PlayerWeaponCount, (int)TTWeapons::Weapon::Knife,
+		N(TTBlast::Own).c_str(), N(TTBlast::Noise / 100).c_str(), N(TTBlast::Shake / 100).c_str());
+	for (const TTWeapons::Weapon W : {TTWeapons::Weapon::Grenade, TTWeapons::Weapon::Bazooka})
+	{
+		const TTBlast::Kind& K = TTBlast::Of(W);
+		std::fprintf(F, "%s\n  %d: {speed: %s, lift: %s, gravity: %s, bounce: %s, slide: %s, fuse: %s, radius: %s, core: %s, edge: %s, body: %s, onTouch: %s}", W == TTWeapons::Weapon::Grenade ? "" : ",", (int)W, N(K.Speed / 100).c_str(), N(K.Lift).c_str(),
+			N(K.Gravity / 100).c_str(), N(K.Bounce).c_str(), N(K.Slide).c_str(), N(K.Fuse).c_str(), N(K.Radius / 100).c_str(), N(K.Core / 100).c_str(), N(K.Edge).c_str(), N(K.Body / 100).c_str(), K.bOnTouch ? "true" : "false");
+	}
+	std::fprintf(F, "}};\n// What lies in the dead ends of a maze, in this order.\nexport const MAZE_SUPPLIES = [");
+	for (int K = 0; K < TTWeapons::MazeSupplies; ++K)
+	{
+		const TTWeapons::Supply& S = TTWeapons::InMaze(K);
+		std::fprintf(F, "%s{kind: %s, weapon: %d, amount: %d}", K ? ", " : "", S.bHealth ? "\"health\"" : "\"ammo\"", (int)S.Gun, S.Amount);
 	}
 	std::fprintf(F, "];\n// 0 thug, 1 shotgunner, 2 rifleman, 3 rusher, 4 vault guard. Metres and metres per second.\nexport const ROBBERS = [\n");
 	for (int R = 0; R < (int)TTWeapons::RobberType::Count; ++R)
@@ -331,9 +346,9 @@ int main(int Argc, char** Argv)
 			N(S.RunSpeed / 100).c_str(), N(S.SightRange / 100).c_str(), N(S.FireRange / 100).c_str(), N(S.Accuracy).c_str(), N(S.ReactionSeconds).c_str(), N(S.DamageScale).c_str());
 	}
 	std::fprintf(F, "],\n  loot: [");
-	for (int K = 0; K < 5; ++K)
+	for (int K = 0; K < 9; ++K) // the last one is that of a giant
 	{
-		const TTZombie::Loot L = TTZombie::LootOf(K, K == 4 ? TTWeapons::RobberType::Boss : TTWeapons::RobberType::Thug);
+		const TTZombie::Loot L = TTZombie::LootOf(K, K == 8 ? TTWeapons::RobberType::Boss : TTWeapons::RobberType::Thug);
 		std::fprintf(F, "%s{kind: %s, weapon: %d, amount: %d}", K ? ", " : "", L.bHealth ? "\"health\"" : "\"ammo\"", (int)L.Gun, L.Amount);
 	}
 	std::fprintf(F, "]};\n// Its own words: [moment][vault 1 to 17], after that the last twelve again\nexport const ZOMBIE_LINES = {\n");
@@ -383,7 +398,7 @@ int main(int Argc, char** Argv)
 	}
 	const auto Item = [&F](const TTRoyale::Supply& S, bool bFirst) { std::fprintf(F, "%s{kind: %s, weapon: %d, amount: %d}", bFirst ? "" : ", ", S.bHealth ? "\"health\"" : "\"ammo\"", (int)S.Gun, S.Amount); };
 	std::fprintf(F, "],\n  supplies: [");
-	for (int K = 0; K < 5; ++K) Item(TTRoyale::KindFor(K), K == 0);
+	for (int K = 0; K < 15; ++K) Item(TTRoyale::KindFor(K), K == 0);
 	std::fprintf(F, "],\n  loot: [");
 	for (int R = 0; R < (int)TTWeapons::RobberType::Count; ++R) Item(TTRoyale::LootOf((TTWeapons::RobberType)R), R == 0);
 	std::fprintf(F, "],\n  characters: [");
@@ -623,6 +638,9 @@ int main(int Argc, char** Argv)
 			H.Floors = 2 + (I * J) % 30;
 			H.bHospital = I == 3 && J == 5;
 			H.bStation = I == 5 && J == 3;
+			H.Style = (I + J) % 4;
+			for (int Level : {0, 1, TTHouse::LowFloors(H.Floors), H.Floors - 1}) for (int Side = 0; Side < 2; ++Side) for (int K = 0; K < 40; ++K)
+				Houses.Add((uint32_t)(TTHouse::PaneAt(H, Level, Side, (K - 20) * 47.0, K * 97 % 340) + 1));
 			TTHouse::Room R(H);
 			for (const TTHouse::Piece& P : R.Inside) { Houses.Add((uint32_t)P.What); Houses.Add((uint32_t)P.Turn); Houses.Add(P.At); }
 			for (const TTHouse::Box& B : TTHouse::Walls(H, 18.0, TTHouse::Wall, TTHouse::Ceiling)) { Houses.Add(City::Vec2(B.X0, B.Y0)); Houses.Add(City::Vec2(B.X1, B.Y1)); Houses.Add((uint32_t)B.Z1); }
@@ -635,6 +653,7 @@ int main(int Argc, char** Argv)
 						const TTHouse::Loot L = TTHouse::LootAt(H, S, Round, Way > 0, Way > 1, Round * 25);
 						Houses.Add((uint32_t)L.What);
 						Houses.Add((uint32_t)L.Amount);
+						Houses.Add(L.What == TTHouse::Find::Rounds ? (uint32_t)L.Gun : 0u);
 						Houses.Add((uint32_t)L.Which);
 					}
 				// The first steps from the street and back.

@@ -51,7 +51,7 @@ public:
 	void OnRobberHurt(const ATTRobber* Robber);
 	void OnRobberKilled(ATTRobber* Robber);
 	/** Gunfire anywhere: robbers within earshot come to investigate. */
-	void OnPlayerShot(const FVector& Where);
+	void OnPlayerShot(const FVector& Where, float Far = 2600.f);
 	/** A machine sees the player: the others within Radius that are already hunting learn where. */
 	void ShareSighting(const FVector& Where, float Radius, const ATTRobber* From);
 	/** A crossing on the way the player has to go next (gate, key, box), Steps cells ahead. False = too close. */

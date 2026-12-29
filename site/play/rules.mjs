@@ -223,7 +223,7 @@ export function zombieSkill(vault, level) {
   return {...d, tactics: 0, radio: d.radio * 0.5, robbers: Math.max(d.robbers, Math.min(ZOMBIES.most, Math.trunc(d.robbers * 8 / 5) + 2))};
 }
 export const hordeFor = (vault, level) => Array.from({length: zombieSkill(vault, level).robbers}, (_, k) => k % 8 === 0 && k / 8 < LEVELS[level].elites ? 4 : k % 4 === 3 ? 3 : 0);
-export const zombieLoot = (number, type) => ZOMBIES.loot[type === 4 ? 4 : number % 4];
+export const zombieLoot = (number, type) => ZOMBIES.loot[type === 4 ? 8 : number % 8];
 
 export const jobFor = vault => JOBS[vault <= CHAPTERS ? Math.max(1, vault) - 1 : 1 + (vault - CHAPTERS - 1) % 4];
 export const suppliesFor = level => Math.max(4, Math.trunc((LEVELS[level].cells - 9) / 2));

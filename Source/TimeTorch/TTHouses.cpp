@@ -13,6 +13,8 @@
 #include "TTRoyale.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerController.h"
 #include <algorithm>
 
 namespace
@@ -230,6 +232,116 @@ double ATTHouses::EyeShare(const FVector& Where, const FVector& Eye) const
 	return House == INDEX_NONE ? 1.0 : TTHouse::EyeShare(TTHouse::PartOf(States[House].H, LevelAt(House, Where)), TT::ToVec2(Where), TT::ToVec2(Eye));
 }
 
+bool ATTHouses::Through(const FHitResult& Hit, const FVector& Dir, FVector& Beyond, TTGlass::FPane& Pane) const
+{
+	const FVector& Meets = Hit.ImpactPoint;
+	const int32 Side = FMath::Abs(Hit.ImpactNormal.X) > 0.9 ? 0 : FMath::Abs(Hit.ImpactNormal.Y) > 0.9 ? 1 : INDEX_NONE;
+	const int32 House = Side == INDEX_NONE || !City || !City->IsFront(Hit.GetComponent()) ? INDEX_NONE : At(Meets, 5.0);
+	if (House == INDEX_NONE)
+	{
+		return false;
+	}
+	const TTHouse::House& H = States[House].H;
+	const int32 Level = FMath::FloorToInt32((Meets.Z - TTLogic::SidewalkHeight) / TTHouse::Storey);
+	if (Level < 0 || Level >= GetFloorsBuilt(House)) // the rooms behind the windows of the others are only painted
+	{
+		return false;
+	}
+	const TTHouse::House Part = TTHouse::PartOf(H, Level);
+	const double From = Side ? Meets.Y - H.At.Y : Meets.X - H.At.X, Half = (Side ? Part.SizeY : Part.SizeX) * 0.5, Along = Side ? Dir.Y : Dir.X;
+	const int32 Sign = From > 0.0 ? 1 : -1;
+	if (FMath::Abs(Along) < 1.0e-3 || FMath::Abs(From) > Half + 2.0 || FMath::Abs(From) < Half - TTHouse::Wall - 2.0)
+	{
+		return false; // the frame of a door, or a wall of the narrower part of a tower
+	}
+	const double Way = (Sign * (Along * Sign < 0.0 ? Half - TTHouse::Wall : Half) - From) / Along;
+	Beyond = Meets + Dir * (FMath::Max(0.0, Way) + 0.5);
+	const auto PaneOf = [&](const FVector& Where)
+	{
+		return TTHouse::PaneAt(H, Level, Side, Side ? Where.X - H.At.X : Where.Y - H.At.Y, Where.Z - TTLogic::SidewalkHeight - Level * TTHouse::Storey);
+	};
+	const int32 Number = PaneOf(Meets);
+	if (Number < 0 || PaneOf(Beyond) != Number)
+	{
+		return false;
+	}
+	Pane = {House, Level, Side, Sign, Number, Meets};
+	return true;
+}
+
+void ATTHouses::Shatter(const TArray<TTGlass::FPane>& Panes)
+{
+	for (const TTGlass::FPane& P : Panes)
+	{
+		if (Broken.ContainsByPredicate([&P](const TTGlass::FPane& O) { return O.IsSame(P); }))
+		{
+			continue;
+		}
+		Broken.Add(P);
+		bBrokenShown = false;
+		if (ATTEffects* FX = ATTEffects::Get(this))
+		{
+			const TTHouse::Glass G = TTHouse::GlassOf(States[P.House].H, P.Level, P.Side);
+			FX->Glass(P.At, P.Out(), static_cast<float>(FMath::Min(G.Half, 120.0)), static_cast<float>((G.Z1 - G.Z0) * 0.5));
+		}
+	}
+}
+
+void ATTHouses::GlassOn(const FVector& From, const FVector& To)
+{
+	FHitResult Hit;
+	TArray<TTGlass::FPane> Panes;
+	TTGlass::Trace(this, Hit, From, To, TT::StaticObjects(), FCollisionQueryParams(SCENE_QUERY_STAT(TTGlass), false), &Panes);
+	Shatter(Panes);
+}
+
+void ATTHouses::ShatterAround(const FVector& Where, double Reach)
+{
+	TArray<TTGlass::FPane> Panes;
+	for (int32 K = 0; K < Num(); ++K)
+	{
+		const TTHouse::House& H = States[K].H;
+		if (!TTHouse::Contains(H, TT::ToVec2(Where), Reach))
+		{
+			continue;
+		}
+		for (int32 Level = 0; Level < GetFloorsBuilt(K); ++Level) for (int32 Side = 0; Side < 2; ++Side) for (const int32 Sign : {-1, 1})
+		{
+			const TTHouse::House Part = TTHouse::PartOf(H, Level);
+			const TTHouse::Glass G = TTHouse::GlassOf(H, Level, Side);
+			const double Out = Sign * (Side ? Part.SizeY : Part.SizeX) * 0.5, Z = TTLogic::SidewalkHeight + Level * TTHouse::Storey + (G.Z0 + G.Z1) * 0.5;
+			for (int32 Pane = 0; Pane < G.Bays; ++Pane)
+			{
+				const double Along = (Pane + 0.5) * G.Bay - G.Width * 0.5;
+				const FVector At(H.At.X + (Side ? Along : Out), H.At.Y + (Side ? Out : Along), Z);
+				if (FVector::DistSquared(At, Where) < Reach * Reach && TTHouse::PaneAt(H, Level, Side, Along + G.Half * 0.5, (G.Z0 + G.Z1) * 0.5) == Pane)
+				{
+					Panes.Add({K, Level, Side, Sign, Pane, At});
+				}
+			}
+		}
+	}
+	Shatter(Panes);
+}
+
+void ATTHouses::ShowBroken()
+{
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (!City || !PC || !PC->PlayerCameraManager || (Broken.IsEmpty() && bBrokenShown))
+	{
+		return;
+	}
+	const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();
+	TArray<FVector> Near;
+	for (const TTGlass::FPane& P : Broken)
+	{
+		Near.Add(P.At);
+	}
+	Near.Sort([&Eye](const FVector& A, const FVector& B) { return FVector::DistSquared(A, Eye) < FVector::DistSquared(B, Eye); });
+	City->ShowBroken(Near);
+	bBrokenShown = true;
+}
+
 void ATTHouses::HangDoor(const FState& S, int32 Door)
 {
 	// Two leaves that slide into the walls beside the door. The mesh reaches from 0 to -80 along Y.
@@ -344,6 +456,12 @@ void ATTHouses::Empty(FState& S)
 	}
 	S.bFilled = false;
 	S.Left = GetWorld()->GetTimeSeconds();
+	// New glass as well.
+	const int32 House = static_cast<int32>(&S - States.data());
+	if (Broken.RemoveAll([House](const TTGlass::FPane& P) { return P.House == House; }) > 0)
+	{
+		bBrokenShown = false;
+	}
 }
 
 void ATTHouses::Clear()
@@ -357,6 +475,8 @@ void ATTHouses::Clear()
 		std::fill(S.Taken.begin(), S.Taken.end(), static_cast<uint8>(0));
 		S.Round += 7;
 	}
+	Broken.Reset();
+	bBrokenShown = false;
 	FillTimer = 0.f;
 }
 
@@ -446,6 +566,10 @@ void ATTHouses::Tick(float DeltaSeconds)
 	const FVector Here = Pawn->GetActorLocation();
 	const int32 Inside = At(Here);
 	BuildFloors(Inside);
+	if (!bBrokenShown)
+	{
+		ShowBroken();
+	}
 	if ((FillTimer -= DeltaSeconds) > 0.f)
 	{
 		return;
@@ -457,6 +581,7 @@ void ATTHouses::Tick(float DeltaSeconds)
 		Rules = Now;
 		Clear();
 	}
+	ShowBroken(); // others may be the nearest now
 	City->SetRoomLight(GM->Story->IsZombies() ? 0.62f : 1.f);
 	for (FState& S : States)
 	{

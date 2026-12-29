@@ -1670,7 +1670,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		if (!GM->Story->IsExplorer())
 		{
 			Row(TEXT("Aim, fire"), TEXT("Right, left mouse button"), TEXT("LT, RT"));
-			Row(TEXT("Reload, weapon"), TEXT("R, 1-4 or mouse wheel"), TEXT("X, LB / RB"));
+			Row(TEXT("Reload, weapon"), TEXT("R, 1-6 or mouse wheel"), TEXT("X, LB / RB"));
 		}
 		Row(TEXT("Character: clothes and bags"), TEXT("C"), TEXT("View"));
 		Row(TEXT("Your items"), TEXT("I"), TEXT("View, then RB"));

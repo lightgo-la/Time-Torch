@@ -118,6 +118,11 @@ EFFECTS = {
     'S_SMG': (1.0, .4, .89, False, 'One single 9 mm gunshot in a dry studio, short crisp crack, silence afterwards, not automatic fire'),
     'S_Shotgun': (1.5, 1.0, .89, False, 'One single 12 gauge gunshot, one deep heavy boom that fades quickly, silence afterwards, no pump, no second shot'),
     'S_Rifle': (1.0, .8, .89, False, 'One single assault rifle gunshot, close, hard crack and low thump, short tail, starts at once'),
+    'S_Blast': (3.0, 2.6, .92, False, 'One single big explosion outdoors in a city street, very close, deep heavy boom with a hard crack at the start, debris falls on asphalt afterwards, starts at once, no voices, no music'),
+    'S_Launch': (1.5, 1.2, .85, False, 'A rocket leaves a shoulder launcher: one short hard thump and a loud hissing whoosh that flies away quickly, starts at once, no explosion, no voices'),
+    'S_Throw': (.8, .5, .5, False, 'A small metal safety pin is pulled with a tiny click and an arm throws something, short quick cloth swoosh, close, starts at once, no voices'),
+    'S_Knock': (.6, .3, .6, False, 'One small heavy metal ball drops on concrete, a single short hard clink, close, dry, starts at once, then silence'),
+    'S_Glass': (1.5, 1.2, .75, False, 'A window pane breaks at once, bright crash and many small pieces of glass fall on the floor, close, starts at once, no voices'),
     'S_Reload': (1.5, 1.0, .6, False, 'Loud clear pistol magazine change: click, metal slide and firm clack, three distinct mechanical sounds right after each other, close microphone'),
     'S_Pickup': (.7, .5, .6, False, 'Picking up a small gear pouch: soft cloth and metal click with a short bright confirming note, game item pickup'),
     'S_SendHome': (1.6, 1.5, .7, False, 'Magical shimmer: a person dissolves into rising golden sparks, soft bells and airy whoosh, gentle'),
@@ -157,7 +162,7 @@ EFFECTS = {
     'A_City': (20.0, 0, .5, True, 'Calm city ambience by day: distant traffic, light wind, a few birds, no voices, no horns, no music'),
 }
 # More takes of what is heard most often: S_Step2, S_Step3... The game chooses one and never the same twice in a row.
-TAKES = {'S_Step': 4, 'S_Pistol': 3, 'S_SMG': 3, 'S_Shotgun': 3, 'S_Rifle': 3, 'S_Horn': 2, 'S_HitBot': 3, 'S_HitWall': 3, 'S_HitCoat': 2, 'S_Thud': 2, 'S_Grass': 3, 'S_Wood': 3}
+TAKES = {'S_Blast': 2, 'S_Glass': 3, 'S_Knock': 2, 'S_Step': 4, 'S_Pistol': 3, 'S_SMG': 3, 'S_Shotgun': 3, 'S_Rifle': 3, 'S_Horn': 2, 'S_HitBot': 3, 'S_HitWall': 3, 'S_HitCoat': 2, 'S_Thud': 2, 'S_Grass': 3, 'S_Wood': 3}
 EFFECTS.update({f'{name}{k}': EFFECTS[name] for name, count in TAKES.items() for k in range(2, count + 1)})
 for k in (2, 3):
     EFFECTS[f'S_SMG{k}'] = (.8, .4, .89, False, 'Single gunshot of a small calibre gun, close and loud, sharp punchy crack with a very short tail, one shot only, starts at once')

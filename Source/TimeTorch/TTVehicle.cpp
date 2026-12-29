@@ -1,4 +1,5 @@
 #include "TTVehicle.h"
+#include "TTGlass.h"
 
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
@@ -769,11 +770,9 @@ bool ATTVehicle::HasLineOfSightTo(const AActor* Target) const
 	{
 		return false;
 	}
-	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTCarSight), false, this);
 	Params.AddIgnoredActor(Target);
-	return !GetWorld()->LineTraceSingleByObjectType(Hit, GetActorLocation() + FVector(0, 0, 80), Target->GetActorLocation() + FVector(0, 0, 40),
-		TT::StaticObjects(), Params);
+	return TTGlass::Sees(this, GetActorLocation() + FVector(0, 0, 80), Target->GetActorLocation() + FVector(0, 0, 40), Params);
 }
 
 void ATTVehicle::GetRouteLine(FVector& OutStart, FVector& OutDir, float& OutLength) const

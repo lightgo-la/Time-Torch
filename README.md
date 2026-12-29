@@ -66,6 +66,8 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 - **Three game modes**: the heist, and two more in the same cities, each on all 25 levels.
   - **Zombies**: the clock has stopped and the city has fallen asleep on its feet. A horde without weapons comes to noise and to the light of the torch.
   - **Battle royale**: you against 50 to 1500 rivals that also fight each other: machines, from a thousand on 500 zombies as well, and in the largest match 500 people – twelve characters with clothes, a weapon and a voice of their own. A ring of light closes, and the higher the level, the more cleverly they play. One life, no Time Torch: find better weapons, be the last one standing.
+- **Windows are open to both sides**: you can shoot from the street into a room and out of a room into the street, and so can everybody else. The glass breaks.
+- **Grenades and a bazooka** lie in houses, mazes and the battle royale. Hold the aim button and dots show the way of a grenade; it bounces, lies there for a moment and bursts. A rocket bursts where it hits. Walls protect from both, windows do not, and your own ones hurt you as well.
 - **Explorer mode** without weapons, guard machines or police. Younger players always get it ([age rating](docs/AGE_RATING.md)).
 
 > **Flashing lights:** muzzle flashes and police lights can trigger seizures in people with photosensitive epilepsy.
@@ -81,7 +83,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 | Get in / out of a car | F | Y |
 | Drive | W S A D, Space: handbrake | RT, LT, left stick, A |
 | Aim, fire | Right, left mouse button | LT, RT |
-| Reload, weapon | R, 1-4 or mouse wheel | X, LB / RB |
+| Reload, weapon | R, 1-6 or mouse wheel | X, LB / RB |
 | Side quest: yes, no | Y, N | D-pad up, down |
 | Character: clothes and bags | C | View |
 | Your items | I | View, then RB |
@@ -130,7 +132,7 @@ There is no Content folder in this repository. The build generates it, see below
 | Claude Code | Claude Opus 5.5 and 5.6 (Anthropic) | Wrote the C++ code, the shaders, the Python that models every mesh and synthesises sounds, the story, the texts, the tests and these documents, following the author's directions. It ran the game without a window, looked at the screenshots and fixed what it saw. |
 | ElevenLabs | Eleven v4 (`eleven_v4`), voices Bill, Sarah and Will | Spoke the 134 lines of the story, the tutorial and the two other modes, once, before the build: Wick, the player and the vault guard, who is the player forty years older and has the same voice. 31 more takes are for a man as the player and for names other than Ember. The game plays the recordings and never calls ElevenLabs. |
 | ElevenLabs | Eleven v4, twenty voices | 285 short calls in the world. Every kind of guard machine has a voice and a speaker of its own; the ones with pistols speak like the player, who built them: a woman or a man. They call out what they see, complain when they are hit, talk to themselves on patrol and notice when another one falls. Zombies moan and talk in their sleep, the player groans and pants, the police use the radio, and the twelve characters of the largest battle royale each have a voice and a manner of speaking. 81 more lines belong to the people in shops and streets and 31 to the side jobs. |
-| ElevenLabs | Music v2 (`music_v2`) and the sound effects model | Twenty-eight pieces of music, one of them for each of the ten new maps. Three for the vaults (calm, chase, escape) play in step, so the music changes with what happens; others belong to the title, the city, the city with stopped clocks, a police chase, a horde, a battle royale and its last ten, to every kind of house and to the guitar of the street musicians. The lost song was taken apart into its instruments, so that they can join in one by one. 74 recordings of effects, from the clicks of the menu to car doors, steps on stone, grass and wood, and bullets that sound different on iron, coats and walls; ten airs of places from the hedge maze to the hospital; 39 sounds of the zombies. Steps, shots and hits have several takes. |
+| ElevenLabs | Music v2 (`music_v2`) and the sound effects model | Twenty-eight pieces of music, one of them for each of the ten new maps. Three for the vaults (calm, chase, escape) play in step, so the music changes with what happens; others belong to the title, the city, the city with stopped clocks, a police chase, a horde, a battle royale and its last ten, to every kind of house and to the guitar of the street musicians. The lost song was taken apart into its instruments, so that they can join in one by one. 83 recordings of effects, from the clicks of the menu to car doors, steps on stone, grass and wood, and bullets that sound different on iron, coats and walls; ten airs of places from the hedge maze to the hospital; 39 sounds of the zombies. Steps, shots and hits have several takes. |
 
 No image or 3D generator was used for the game. (The demo video is narrated by a synthetic Microsoft voice, en-US-BrianNeural.) Nothing was trained on or copied from another game.
 
@@ -168,7 +170,7 @@ node --test Web/gate.test.mjs                                              # acc
 - Code, scripts, texts and everything they generate: [Apache License 2.0](LICENSE).
 - The voices, sound effects and music in `Voices/`, `Sounds/`, `site/play/voice/` and `site/play/sound/` were made with ElevenLabs. They are not under the Apache licence; the [terms of ElevenLabs](https://elevenlabs.io/terms-of-use) apply.
 - The **Windows download** contains parts with other owners. Its `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt` name them; only the part made here is under the Apache licence.
-- The body, its animations and the weapons (except the SMG) come from the templates of Unreal Engine. The build copies them from *your*
+- The body, its animations and the weapons (except the SMG, the grenade and the bazooka) come from the templates of Unreal Engine. The build copies them from *your*
   engine installation. They are covered by the [Unreal Engine EULA](https://www.unrealengine.com/eula/unreal) and are not part of this repository.
 - The complete list with sources: [docs/ASSETS.md](docs/ASSETS.md).
 

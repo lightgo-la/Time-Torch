@@ -107,7 +107,7 @@ export class Match {
     const i = nearestLine(sx), j = nearestLine(sy);
     for (let k = 0; k < suppliesFor(this.level, this.crowd); ++k) {
       const a = k === 0 ? other(i) : k === 1 ? i : r.range(CORNERS), b = k === 0 ? j : k === 1 ? other(j) : r.range(CORNERS);
-      this.supplies.push({...SUPPLIES[k % 5], x: cornerLine(a), y: cornerLine(b)});
+      this.supplies.push({...SUPPLIES[k % SUPPLIES.length], x: cornerLine(a), y: cornerLine(b)});
     }
   }
   spot(n, i, j) { return [cornerLine(i) + (n % 5 - 2) * 45, cornerLine(j) + (Math.trunc(n / 5) % 5 - 2) * 45]; }
@@ -407,7 +407,7 @@ export class Royale {
         if (m.blade) { if (far < 40) g.tell('slash', {x: m.x, y: m.y, zombie: m.zombie}); if (e.hit) o.hitAt = g.time; return; }
         const a = Math.atan2(o.y - m.y, o.x - m.x), from = [m.x + Math.cos(a) * 0.6, m.y + Math.sin(a) * 0.6, 1.35 * m.size + m.z], off = () => e.hit ? 0 : (Math.random() - 0.5) * 2.4;
         g.tell('shot', {weapon: m.spec.gun, x: from[0], y: from[1], z: from[2]});
-        if (far < 110) { const to = [o.x + off(), o.y + off(), 1.2 + o.z + off() / 2]; g.tell('tracer', {from, to}); if (e.hit) { o.hitAt = g.time; g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-Math.cos(a), -Math.sin(a), 0.2], machine: true, coat: o.zombie || o.who >= 0}); } }
+        if (far < 110) { const to = [o.x + off(), o.y + off(), 1.2 + o.z + off() / 2]; g.tell('tracer', {from, to}); if (far < 45) g.glassOn(from, to); if (e.hit) { o.hitAt = g.time; g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-Math.cos(a), -Math.sin(a), 0.2], machine: true, coat: o.zombie || o.who >= 0}); } }
         break;
       }
       case 'down': {

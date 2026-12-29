@@ -1,4 +1,5 @@
 #include "TTRobber.h"
+#include "TTGlass.h"
 
 #include "AIController.h"
 #include "Components/CapsuleComponent.h"
@@ -289,10 +290,9 @@ bool ATTRobber::CanSeeTarget(const APawn* Target, float& OutDistance) const
 			return false;
 		}
 	}
-	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTRobberSight), false, this);
 	Params.AddIgnoredActor(Target);
-	return !GetWorld()->LineTraceSingleByObjectType(Hit, Eye, Aim, TT::StaticObjects(), Params);
+	return TTGlass::Sees(this, Eye, Aim, Params);
 }
 
 void ATTRobber::UpdatePerception()
@@ -609,7 +609,7 @@ void ATTRobber::Attack(APawn* Target, float Distance)
 		const FVector Dir = bOnTarget ? AimDir : FMath::VRandCone(AimDir, FMath::DegreesToRadians(7.f));
 		const FVector End = Muzzle + Dir * static_cast<float>(WSpec.Range);
 		FHitResult Hit;
-		const bool bHit = World->LineTraceSingleByObjectType(Hit, Muzzle, End, TT::ShotObjects(), Params);
+		const bool bHit = TTGlass::Shot(this, Hit, Muzzle, End, Params);
 		if (FX)
 		{
 			FX->Tracer(GetMuzzleLocation(), bHit ? FVector(Hit.ImpactPoint) : End, FLinearColor(3.f, 0.4f, 0.2f));
@@ -768,6 +768,7 @@ void ATTRobber::DropLoot()
 		if (Type == TTWeapons::RobberType::Boss)
 		{
 			ATTPickup::SpawnPickup(GetWorld(), Drop + FVector(90.f, 0.f, 0.f), ETTPickupKind::Health, W, 60, 120.f);
+			ATTPickup::SpawnPickup(GetWorld(), Drop + FVector(0.f, -90.f, 0.f), ETTPickupKind::Ammo, TTWeapons::Weapon::Bazooka, 1, 120.f);
 		}
 	}
 }

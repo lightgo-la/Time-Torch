@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "TTPhotoLogic.h"
 #include "TTHumanBase.generated.h"
 
 class UMaterialInstanceDynamic;
@@ -19,6 +20,8 @@ enum class ETTGunLook : uint8
 	Shotgun,
 	Rifle,
 	Knife,
+	Grenade,
+	Bazooka,
 };
 
 /**
@@ -92,6 +95,8 @@ protected:
 	void DressBody();
 	void ApplyColors();
 	void SetGun(ETTGunLook Look);
+	/** Is there still a grenade in the hand, a rocket in the tube? */
+	void ShowLoaded(bool bLoaded);
 	void PaintGun();
 	/** Puts a clothing item (SM_Wear_<Shape>) on, or takes off what is there when Shape is empty. Follows the head or the chest. */
 	void SetWorn(int32 Slot, const FString& Shape, bool bOnHead, const FLinearColor& Color);
@@ -101,7 +106,7 @@ protected:
 	void SetCap(const FLinearColor& Color);
 	/** A blow or a bullet from there, not more often than the eye can follow. */
 	void Flinch(const FVector& From);
-	bool IsLongGun() const { return GunLook == ETTGunLook::Rifle || GunLook == ETTGunLook::Shotgun || GunLook == ETTGunLook::SMG; }
+	bool IsLongGun() const { return GunLook == ETTGunLook::Rifle || GunLook == ETTGunLook::Shotgun || GunLook == ETTGunLook::SMG || GunLook == ETTGunLook::Bazooka; }
 	/** Muzzle flash, recoil of the arms. */
 	void ShowShot();
 	virtual float GetAimPitch() const { return 0.f; }
@@ -124,6 +129,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, Category = "Body")
 	TObjectPtr<UStaticMeshComponent> Gun;
+
+	/** The rocket that looks out of the bazooka. */
+	UPROPERTY(VisibleAnywhere, Category = "Body")
+	TObjectPtr<UStaticMeshComponent> Rocket;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> BodyMIDs;
@@ -177,6 +186,15 @@ protected:
 	float RiseTimer = 0.f;
 	int32 DownVariant = 0;
 	float Recoil = 0.f;
+	bool bLoaded = true;
+	/** Arms that do not follow the movement: the right one of a throw, and both at a bazooka, whose tube lies on the shoulder. */
+	TTPhoto::Arm HoldArms[2] = {TTPhoto::Hangs, TTPhoto::Hangs};
+	float HoldBlend[2] = {0.f, 0.f};
+	float ThrowTime = 10.f, CarryPitch = 0.f;
+	void MoveArms(float DeltaSeconds);
+	void PlaceTube();
+	/** Tells the animation about them. */
+	void PoseArms(struct FTTHumanPose& Pose) const;
 	ETTGunLook GunLook = ETTGunLook::None;
 	/** Negative alpha = no cap. */
 	FLinearColor CapColor = FLinearColor(0.f, 0.f, 0.f, -1.f);

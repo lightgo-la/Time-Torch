@@ -1,4 +1,5 @@
 #include "TTWantedSystem.h"
+#include "TTGlass.h"
 
 #include "Engine/World.h"
 #include "TimeTorch.h"
@@ -270,11 +271,9 @@ bool ATTWantedSystem::CarCanSee(const ATTVehicle* Car, const AActor* Target) con
 	{
 		return false;
 	}
-	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPoliceCarSight), false, Car);
 	Params.AddIgnoredActor(Target);
-	return !GetWorld()->LineTraceSingleByObjectType(Hit, Car->GetActorLocation() + FVector(0, 0, 90),
-		Target->GetActorLocation() + FVector(0, 0, 40), TT::StaticObjects(), Params);
+	return TTGlass::Sees(this, Car->GetActorLocation() + FVector(0, 0, 90), Target->GetActorLocation() + FVector(0, 0, 40), Params);
 }
 
 void ATTWantedSystem::UpdateSight()

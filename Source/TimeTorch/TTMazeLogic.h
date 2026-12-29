@@ -364,11 +364,13 @@ namespace TTWeapons
 		SMG,
 		Shotgun,
 		Rifle,
+		Grenade, // thrown; TTBlastLogic.h says how these two fly and burst
+		Bazooka,
 		Knife, // robbers only
 		Count
 	};
 
-	constexpr int PlayerWeaponCount = 4; // Pistol..Rifle
+	constexpr int PlayerWeaponCount = 6; // Pistol..Bazooka
 
 	struct WeaponSpec
 	{
@@ -391,16 +393,35 @@ namespace TTWeapons
 			{"SMG", 14.0, 0.075, 1, 3.5, 4000.0, 30, 1.8, true, 90},
 			{"SHOTGUN", 13.0, 0.85, 8, 6.5, 1800.0, 6, 2.4, false, 18},
 			{"RIFLE", 36.0, 0.13, 1, 0.7, 9000.0, 25, 2.2, true, 50},
+			{"GRENADES", 130.0, 0.9, 1, 0.0, 3000.0, 1, 0.7, false, 0},
+			{"BAZOOKA", 170.0, 1.0, 1, 0.3, 9000.0, 1, 2.4, false, 0},
 			{"KNIFE", 22.0, 0.7, 1, 0.0, 170.0, 0, 0.0, false, -1},
 		};
 		const int I = (int)W;
 		return Table[(I >= 0 && I < (int)Weapon::Count) ? I : 0];
 	}
 
+	/** What is found for a weapon. */
+	inline const char* RoundsOf(Weapon W)
+	{
+		static const char* const All[(int)Weapon::Count] = {"PISTOL AMMO", "SMG AMMO", "SHOTGUN AMMO", "RIFLE AMMO", "GRENADES", "ROCKETS", ""};
+		return All[(int)W];
+	}
+
 	inline double DamagePerSecond(Weapon W)
 	{
 		const WeaponSpec& S = Spec(W);
 		return S.Damage * S.Pellets / S.Interval;
+	}
+
+	/** What lies in the dead ends of a maze, in this order. */
+	struct Supply { bool bHealth; Weapon Gun; int Amount; };
+	constexpr int MazeSupplies = 8;
+	inline const Supply& InMaze(int K)
+	{
+		static const Supply All[MazeSupplies] = {{true, Weapon::Pistol, 50}, {false, Weapon::Shotgun, 12}, {false, Weapon::SMG, 60}, {false, Weapon::Rifle, 50}, {true, Weapon::Pistol, 50},
+			{false, Weapon::Grenade, 2}, {true, Weapon::Pistol, 50}, {false, Weapon::Bazooka, 1}};
+		return All[K % MazeSupplies];
 	}
 
 	struct Ammo

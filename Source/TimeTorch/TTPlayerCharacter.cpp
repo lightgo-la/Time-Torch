@@ -21,6 +21,8 @@
 #include "TTHouses.h"
 #include "TTMazeMission.h"
 #include "TTArt.h"
+#include "TTBlast.h"
+#include "TTGlass.h"
 #include "TTPhotoLogic.h"
 #include "TTPlayerController.h"
 #include "TTProfile.h"
@@ -177,6 +179,8 @@ void ATTPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	Input->BindAction(PC->Weapon2Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon2);
 	Input->BindAction(PC->Weapon3Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon3);
 	Input->BindAction(PC->Weapon4Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon4);
+	Input->BindAction(PC->Weapon5Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon5);
+	Input->BindAction(PC->Weapon6Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon6);
 	Input->BindAction(PC->NextWeaponAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnNextWeapon);
 	Input->BindAction(PC->PrevWeaponAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnPrevWeapon);
 	Input->BindAction(PC->InteractAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnInteract);
@@ -316,6 +320,8 @@ void ATTPlayerCharacter::OnWeapon1(const FInputActionValue& Value) { SelectWeapo
 void ATTPlayerCharacter::OnWeapon2(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::SMG); }
 void ATTPlayerCharacter::OnWeapon3(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::Shotgun); }
 void ATTPlayerCharacter::OnWeapon4(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::Rifle); }
+void ATTPlayerCharacter::OnWeapon5(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::Grenade); }
+void ATTPlayerCharacter::OnWeapon6(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::Bazooka); }
 void ATTPlayerCharacter::OnNextWeapon(const FInputActionValue& Value) { CycleWeapon(1); }
 void ATTPlayerCharacter::OnPrevWeapon(const FInputActionValue& Value) { CycleWeapon(-1); }
 
@@ -338,6 +344,10 @@ void ATTPlayerCharacter::SelectWeapon(TTWeapons::Weapon W)
 		}
 		GM->Story->Note(&TTLesson::Deeds::Changes);
 	}
+	if (AmmoState[SlotOf(W)].Mag <= 0)
+	{
+		StartReload(); // the next grenade, or a rocket that was found meanwhile
+	}
 }
 
 void ATTPlayerCharacter::CycleWeapon(int32 Step)
@@ -356,7 +366,7 @@ void ATTPlayerCharacter::CycleWeapon(int32 Step)
 
 void ATTPlayerCharacter::UpdateGunVisual()
 {
-	static const ETTGunLook Looks[TTWeapons::PlayerWeaponCount] = {ETTGunLook::Pistol, ETTGunLook::SMG, ETTGunLook::Shotgun, ETTGunLook::Rifle};
+	static const ETTGunLook Looks[TTWeapons::PlayerWeaponCount] = {ETTGunLook::Pistol, ETTGunLook::SMG, ETTGunLook::Shotgun, ETTGunLook::Rifle, ETTGunLook::Grenade, ETTGunLook::Bazooka};
 	SetGun(IsUnarmed() ? ETTGunLook::None : Looks[SlotOf(CurrentWeapon)]);
 }
 
@@ -420,11 +430,12 @@ bool ATTPlayerCharacter::GiveAmmo(TTWeapons::Weapon W, int32 Rounds)
 		return false; // it never runs out
 	}
 	bOwned[Slot] = true;
-	TTWeapons::AddReserve(AmmoState[Slot], Rounds);
+	const bool bBlast = TTBlast::Is(W);
+	TTWeapons::AddReserve(AmmoState[Slot], bNew && bBlast ? Rounds - 1 : Rounds); // the first one is in the hand already
 	if (ATTGameMode* GM = ATTGameMode::Get(this))
 	{
-		const FString Name = UTF8_TO_TCHAR(TTWeapons::Spec(W).Name);
-		GM->ShowFound(bNew ? FString::Printf(TEXT("NEW WEAPON: %s  [%d]"), *Name, Slot + 1) : FString::Printf(TEXT("+%d %s AMMO"), Rounds, *Name),
+		const FString Name = UTF8_TO_TCHAR(TTWeapons::Spec(W).Name), Found = UTF8_TO_TCHAR(TTWeapons::RoundsOf(W));
+		GM->ShowFound(bNew ? FString::Printf(TEXT("NEW WEAPON: %s  [%d]"), *Name, Slot + 1) : FString::Printf(TEXT("+%d %s"), Rounds, bBlast && Rounds == 1 ? *Found.LeftChop(1) : *Found),
 			1.5f, FLinearColor(0.8f, 0.9f, 1.f), INDEX_NONE, Slot);
 	}
 	if (bNew)
@@ -507,6 +518,87 @@ void ATTPlayerCharacter::OnInteract(const FInputActionValue& Value)
 	}
 }
 
+FVector ATTPlayerCharacter::AimFrom(FVector& AimDir) const
+{
+	FVector CamLoc = GetActorLocation();
+	FRotator CamRot = GetActorRotation();
+	if (const APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		PC->GetPlayerViewPoint(CamLoc, CamRot);
+	}
+	AimDir = CamRot.Vector();
+	return CamLoc + AimDir * FMath::Max(0.0, FVector::DotProduct(GetActorLocation() - CamLoc, AimDir));
+}
+
+FVector ATTPlayerCharacter::HandAt() const
+{
+	const FRotator Yaw(0.f, GetControlRotation().Yaw, 0.f);
+	return GetActorLocation() + Yaw.RotateVector(FVector(60.f, 18.f, 46.f));
+}
+
+void ATTPlayerCharacter::LaunchOne(const FVector& Start, const FVector& AimDir, const FVector& Muzzle)
+{
+	// From the shoulder when a wall is closer than the hand.
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPlayerThrow), false, this);
+	const bool bClose = !TTGlass::Sees(this, Start, Muzzle, Params);
+	FVector Aim = AimDir;
+	if (CurrentWeapon == TTWeapons::Weapon::Bazooka && !bClose)
+	{
+		const FVector End = Start + AimDir * TTWeapons::Spec(CurrentWeapon).Range;
+		FHitResult Hit;
+		const FVector To = (TTGlass::Trace(this, Hit, Start, End, TT::ShotObjects(), Params) ? FVector(Hit.ImpactPoint) : End) - Muzzle;
+		if (To.Size() > 150.0)
+		{
+			Aim = To.GetSafeNormal();
+		}
+	}
+	ATTBlast::Launch(this, CurrentWeapon, bClose ? GetActorLocation() + FVector(0.f, 0.f, 50.f) : Muzzle, Aim);
+	Loud(GetActorLocation(), CurrentWeapon == TTWeapons::Weapon::Bazooka ? 3500.f : 900.f);
+}
+
+void ATTPlayerCharacter::ShowThrow()
+{
+	ATTEffects* FX = ATTEffects::Get(this);
+	if (!FX)
+	{
+		return;
+	}
+	TArray<FVector> Way;
+	if (CurrentWeapon == TTWeapons::Weapon::Grenade && bAiming && !bDead && !IsInVehicle() && !IsUnarmed() && AmmoState[SlotOf(CurrentWeapon)].Mag > 0 && OwnTime() >= NextShotTime)
+	{
+		FVector AimDir;
+		const FVector Start = AimFrom(AimDir), Hand = HandAt();
+		ATTBlast::FindWay(this, TTGlass::Sees(this, Start, Hand, FCollisionQueryParams(SCENE_QUERY_STAT(TTPlayerThrow), false, this)) ? Hand : GetActorLocation() + FVector(0.f, 0.f, 50.f), AimDir, Way);
+	}
+	FX->ShowWay(Way);
+}
+
+void ATTPlayerCharacter::Loud(const FVector& Where, float Far) const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	if (!GM)
+	{
+		return;
+	}
+	const bool bShot = Far > 1000.f; // a throw is only heard close by
+	if (GM->Mission)
+	{
+		GM->Mission->OnPlayerShot(Where, FMath::Min(Far, 4500.f) * 0.75f);
+	}
+	if (GM->Wanted && bShot)
+	{
+		GM->Wanted->ReportCrime(TTLogic::Crime::ShotsFired, Where);
+	}
+	if (GM->Traffic)
+	{
+		GM->Traffic->PanicAround(Where, Far);
+	}
+	if (GM->Royale && bShot)
+	{
+		GM->Royale->Noise(Where);
+	}
+}
+
 void ATTPlayerCharacter::FireOnce()
 {
 	APlayerController* PC = Cast<APlayerController>(GetController());
@@ -522,39 +614,43 @@ void ATTPlayerCharacter::FireOnce()
 	LastShotTime = Now;
 	const float Range = static_cast<float>(Spec.Range);
 
-	FVector CamLoc;
-	FRotator CamRot;
-	PC->GetPlayerViewPoint(CamLoc, CamRot);
-	const FVector AimDir = CamRot.Vector();
-	SetActorRotation(FRotator(0.f, CamRot.Yaw, 0.f));
-
-	// Start the camera ray level with the character so nothing behind the player is hit.
-	const float Skip = FMath::Max(0.f, static_cast<float>(FVector::DotProduct(GetActorLocation() - CamLoc, AimDir)));
-	const FVector Start = CamLoc + AimDir * Skip;
+	FVector AimDir;
+	const FVector Start = AimFrom(AimDir);
+	SetActorRotation(FRotator(0.f, AimDir.Rotation().Yaw, 0.f));
 	const FVector Muzzle = GetActorLocation() + GetActorForwardVector() * 60.f + FVector(0.f, 0.f, 40.f);
 	const float Spread = FMath::DegreesToRadians(static_cast<float>(Spec.SpreadDeg) * (bAiming ? 0.5f : 1.f));
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPlayerShot), false, this);
 	ATTEffects* FX = ATTEffects::Get(this);
 	bWantsAimPose = true;
 	ShowShot();
-	static const float Kicks[TTWeapons::PlayerWeaponCount] = {0.35f, 0.22f, 1.f, 0.4f};
+	static const float Kicks[TTWeapons::PlayerWeaponCount] = {0.35f, 0.22f, 1.f, 0.4f, 0.15f, 1.5f};
 	Jolt((FMath::RandBool() ? 1.f : -1.f) * Kicks[SlotOf(CurrentWeapon)], -1.6f * Kicks[SlotOf(CurrentWeapon)]);
 	if (FX)
 	{
-		static const TCHAR* Shots[TTWeapons::PlayerWeaponCount] = {TEXT("S_Pistol"), TEXT("S_SMG"), TEXT("S_Shotgun"), TEXT("S_Rifle")};
+		static const TCHAR* Shots[TTWeapons::PlayerWeaponCount] = {TEXT("S_Pistol"), TEXT("S_SMG"), TEXT("S_Shotgun"), TEXT("S_Rifle"), TEXT("S_Throw"), TEXT("S_Launch")};
 		FX->Play(Shots[SlotOf(CurrentWeapon)], Muzzle);
 	}
 
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
+	{
+		GM->Story->Note(&TTLesson::Deeds::Fired);
+	}
+	if (TTBlast::Is(CurrentWeapon))
+	{
+		LaunchOne(Start, Spread > 0.f ? FMath::VRandCone(AimDir, Spread) : AimDir, HandAt());
+		StartReload(); // there is only one in the hand
+		return;
+	}
 	for (int32 Pellet = 0; Pellet < Spec.Pellets; ++Pellet)
 	{
 		const FVector Dir = Spread > 0.f ? FMath::VRandCone(AimDir, Spread) : AimDir;
 		FHitResult Hit;
-		bool bHit = World->LineTraceSingleByObjectType(Hit, Start, Start + Dir * Range, TT::ShotObjects(), Params);
+		bool bHit = TTGlass::Trace(this, Hit, Start, Start + Dir * Range, TT::ShotObjects(), Params);
 		FVector Impact = bHit ? FVector(Hit.ImpactPoint) : Start + Dir * Range;
 
 		// The bullet really leaves from the gun: anything between gun and aim point is hit first.
 		FHitResult MuzzleHit;
-		if (World->LineTraceSingleByObjectType(MuzzleHit, Muzzle, Impact + Dir * 5.f, TT::ShotObjects(), Params))
+		if (TTGlass::Shot(this, MuzzleHit, Muzzle, Impact + Dir * 5.f, Params))
 		{
 			Hit = MuzzleHit;
 			bHit = true;
@@ -582,29 +678,7 @@ void ATTPlayerCharacter::FireOnce()
 		}
 	}
 
-	if (ATTGameMode* GM = ATTGameMode::Get(this))
-	{
-		if (GM->Mission)
-		{
-			GM->Mission->OnPlayerShot(GetActorLocation());
-		}
-		if (GM->Story)
-		{
-			GM->Story->Note(&TTLesson::Deeds::Fired);
-		}
-		if (GM->Wanted)
-		{
-			GM->Wanted->ReportCrime(TTLogic::Crime::ShotsFired, GetActorLocation());
-		}
-		if (GM->Traffic)
-		{
-			GM->Traffic->PanicAround(GetActorLocation(), 3500.f);
-		}
-		if (GM->Royale)
-		{
-			GM->Royale->Noise(GetActorLocation());
-		}
-	}
+	Loud(GetActorLocation(), 3500.f);
 }
 
 ATTVehicle* ATTPlayerCharacter::FindNearbyVehicle() const
@@ -648,6 +722,7 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 	if (bDead || IsInVehicle())
 	{
 		NearbyVehicle.Reset();
+		ShowThrow(); // nothing
 		return;
 	}
 	NearbyVehicle = FindNearbyVehicle();
@@ -683,6 +758,8 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 		TTWeapons::Reload(AmmoState[SlotOf(CurrentWeapon)], CurrentWeapon);
 		ReloadEndTime = 0.f;
 	}
+	ShowLoaded(AmmoState[SlotOf(CurrentWeapon)].Mag > 0);
+	ShowThrow();
 
 	// Slow regeneration after a few quiet seconds; how far depends on the level.
 	const float RegenTo = MaxHealth * static_cast<float>(TTStory::LevelFor(GetLevel()).Regen);
@@ -720,6 +797,11 @@ void ATTPlayerCharacter::Jolt(float Roll, float Zoom)
 	JoltTime = 0.f;
 }
 
+void ATTPlayerCharacter::Shake(float Strength)
+{
+	ShakeLeft = FMath::Max(ShakeLeft, Strength);
+}
+
 void ATTPlayerCharacter::MoveCamera(float DeltaSeconds)
 {
 	const ATTEffects* FX = ATTEffects::Get(this);
@@ -729,7 +811,9 @@ void ATTPlayerCharacter::MoveCamera(float DeltaSeconds)
 	RunView = FMath::FInterpTo(RunView, !bCalm && bSprinting && Speed > WalkSpeed ? 1.f : 0.f, DeltaSeconds, 5.f);
 	const float Left = bCalm ? 0.f : FMath::Exp(-JoltTime * 9.f);
 	FollowCamera->SetFieldOfView(90.f + 6.f * RunView + JoltZoom * Left);
-	FollowCamera->SetRelativeRotation(FRotator(0.f, 0.f, JoltRoll * Left * FMath::Cos(JoltTime * 34.f)));
+	ShakeLeft = bCalm ? 0.f : FMath::Max(0.f, ShakeLeft - DeltaSeconds * 1.7f);
+	const float Tremble = ShakeLeft * ShakeLeft * 3.5f;
+	FollowCamera->SetRelativeRotation(FRotator(Tremble * FMath::Sin(Clock * 41.f), Tremble * 0.7f * FMath::Sin(Clock * 53.f + 1.f), JoltRoll * Left * FMath::Cos(JoltTime * 34.f) + Tremble * FMath::Sin(Clock * 47.f + 2.f)));
 }
 
 void ATTPlayerCharacter::UpdateMovementMode()

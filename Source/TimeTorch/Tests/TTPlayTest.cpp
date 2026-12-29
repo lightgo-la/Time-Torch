@@ -23,12 +23,14 @@
 #include "Sound/SoundBase.h"
 #include "TTArt.h"
 #include "TTBitcoinBox.h"
+#include "TTBlast.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
 #include "TTEnvironment.h"
 #include "TTErrands.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
+#include "TTGlass.h"
 #include "TTHeistQuest.h"
 #include "TTHouses.h"
 #include "TTHumanAnim.h"
@@ -3747,11 +3749,11 @@ bool FTTMotionTest::RunTest(const FString& Parameters)
 	Do(TEXT("jump"), 0.93f, nullptr, [=]() { Shot(TEXT("m_land.png")); });
 	Do(TEXT("jump"), 1.f, nullptr, [=]() { S->Check(TEXT("back on both feet after a jump"), !S->Player()->GetCharacterMovement()->IsFalling(), FString()); Back(); S->Teleport(FVector(Strip, -22000.0, 120.0), 0.f); });
 	// Weapons in every colour, held up beside the camera.
-	for (int32 K = 0; K < 8; ++K)
+	for (int32 K = 0; K < 11; ++K)
 	{
-		static const FKey Keys[4] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four};
-		static const int32 Colors[8] = {0, 0, 0, 0, 5, 5, 6, 6};
-		static const int32 Guns[8] = {0, 1, 2, 3, 0, 1, 1, 3};
+		static const FKey Keys[TTWeapons::PlayerWeaponCount] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six};
+		static const int32 Colors[11] = {0, 0, 0, 0, 5, 5, 6, 6, 0, 0, 5};
+		static const int32 Guns[11] = {0, 1, 2, 3, 0, 1, 1, 3, 4, 5, 5};
 		Do(TEXT("weapons"), 0.5f, [=]()
 		{
 			for (int32 G = 0; G < TTWeapons::PlayerWeaponCount; ++G) S->Player()->GiveAmmo(static_cast<TTWeapons::Weapon>(G), 10);
@@ -3764,7 +3766,8 @@ bool FTTMotionTest::RunTest(const FString& Parameters)
 		}, [=]()
 		{
 			const FVector Tip = S->Player()->GetMuzzleLocation() - S->Player()->GetActorLocation();
-			S->Check(TEXT("the barrel ends in front of the player"), Tip.Size2D() > 35.0 && Tip.Size2D() < 130.0, Tip.ToString());
+			if (Guns[K] == 4) S->Check(TEXT("a grenade is held up beside the head"), Tip.Size2D() < 75.0 && Tip.Z > 40.0 && Tip.Z < 110.0, Tip.ToString());
+			else S->Check(TEXT("the barrel ends in front of the player"), Tip.Size2D() > 35.0 && Tip.Size2D() < 130.0, Tip.ToString());
 			if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("g%d.png"), K), false, false);
 		});
 	}
@@ -4637,6 +4640,302 @@ bool FTTPictureTest::RunTest(const FString& Parameters)
 		}
 	}});
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(S));
+	return true;
+}
+
+// ---- shots through windows, grenades and the bazooka ------------------------------------------------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTBlastTest, "TimeTorch.Blast.World",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTBlastTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	FPlay* S = P.Get();
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	ATTHouses* H = S->GM->Houses;
+	const std::vector<TTHouse::House>& All = S->GM->City->GetHouses();
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [S, Folder](const FString& Name)
+	{
+		if (Folder.IsEmpty()) return;
+		S->Steps.Add({TEXT("picture"), [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); }, 0.05f, nullptr});
+	};
+	struct FNotes
+	{
+		int32 House = INDEX_NONE;
+		FVector Out = FVector::ZeroVector, In = FVector::ZeroVector;
+		TWeakObjectPtr<ATTPedestrian> One, Two;
+		TWeakObjectPtr<ATTVehicle> Car;
+		float Health = 0.f, Second = 0.f;
+		FVector CarAt = FVector::ZeroVector;
+		FVector Last = FVector::ZeroVector;
+		bool bSeen = false;
+	};
+	TSharedPtr<FNotes> N = MakeShared<FNotes>();
+	const FCollisionShape Body = FCollisionShape::MakeCapsule(38.f, 88.f);
+
+	// A look and a shot go through a window exactly where the glass is: every floor of some houses, the two lowest of all others.
+	{
+		int32 Through = 0, Shut = 0, WrongShut = 0, WrongOpen = 0, Unbuilt = 0, UnbuiltOpen = 0, Stairs = 0;
+		FRandomStream Dice(7);
+		const FCollisionQueryParams Params(SCENE_QUERY_STAT(TTGlassTest), false);
+		for (int32 K = 0; K < H->Num(); ++K)
+		{
+			const TTHouse::House& Home = All[K];
+			if (K % 40 == 0) H->Open(K);
+			const int32 Built = H->GetFloorsBuilt(K);
+			for (int32 Level = 0; Level < FMath::Min(Home.Floors, Built + 1); ++Level) for (int32 Side = 0; Side < 2; ++Side) for (const int32 Sign : {-1, 1}) for (int32 Try = 0; Try < 6; ++Try)
+			{
+				const TTHouse::House Part = TTHouse::PartOf(Home, Level);
+				const double Half = (Side ? Part.SizeY : Part.SizeX) * 0.5, Wide = (Side ? Part.SizeX : Part.SizeY) * 0.5;
+				const double Along = Dice.FRandRange(-Wide + 1.0, Wide - 1.0), Up = Dice.FRandRange(6.0, 335.0), Z = TTLogic::SidewalkHeight + Level * TTHouse::Storey + Up;
+				const auto At = [&](double Off) { return FVector(Home.At.X + (Side ? Along : Sign * (Half + Off)), Home.At.Y + (Side ? Sign * (Half + Off) : Along), Z); };
+				bool bDoor = false; // doors have an opening and leaves of their own
+				for (const TTHouse::Door& D : TTHouse::Doors(Home)) bDoor |= Level == 0 && FVector::Dist2D(TT::ToVector(D.At), At(0.0)) < 160.0;
+				FHitResult Hit;
+				// Only the wall itself: neither furniture nor what stands on the pavement.
+				if (bDoor || S->World->LineTraceSingleByObjectType(Hit, At(20.0), At(2.0), TT::StaticObjects()) || S->World->LineTraceSingleByObjectType(Hit, At(-TTHouse::Wall - 2.0), At(-TTHouse::Wall - 20.0), TT::StaticObjects())
+					|| S->World->OverlapAnyTestByObjectType(At(-TTHouse::Wall - 10.0), FQuat::Identity, TT::StaticObjects(), FCollisionShape::MakeSphere(4.f))) continue;
+				const bool bIn = TTGlass::Sees(S->World, At(20.0), At(-TTHouse::Wall - 20.0), Params), bOut = TTGlass::Sees(S->World, At(-TTHouse::Wall - 20.0), At(20.0), Params);
+				if (Level >= Built) { ++Unbuilt; UnbuiltOpen += bIn; continue; }
+				// The stairs stand at some walls: their steps and sides are solid.
+				if (TTGlass::Trace(S->World, Hit, At(20.0), At(-TTHouse::Wall - 20.0), TT::StaticObjects(), Params) && !S->GM->City->IsFront(Hit.GetComponent())) { ++Stairs; continue; }
+				const bool bPane = TTHouse::PaneAt(Home, Level, Side, Along, Up) >= 0;
+				(bPane ? Through : Shut) += 1;
+				WrongShut += bPane && !(bIn && bOut);
+				WrongOpen += !bPane && (bIn || bOut);
+				FString Block;
+				if (TTGlass::Trace(S->World, Hit, At(20.0), At(-TTHouse::Wall - 20.0), TT::StaticObjects(), Params)) Block = FString::Printf(TEXT("%s item %d at %s"), *GetNameSafe(Hit.GetComponent()), Hit.Item, *(Hit.ImpactPoint - At(0.0)).ToCompactString());
+				if (bPane != bIn || bPane != bOut) UE_LOG(LogTemp, Display, TEXT("PLAYTEST window: house %d style %d floor %d of %d side %d %d along %.0f up %.0f: glass %d, in %d, out %d (%s)"), K, Home.Style, Level, Home.Floors, Side, Sign, Along, Up, bPane, bIn, bOut, *Block);
+			}
+		}
+		S->Check(TEXT("one sees through every window, in both directions"), Through > 1500 && WrongShut == 0 && Stairs < Through / 5, FString::Printf(TEXT("%d places, %d of them closed; %d behind the stairs"), Through, WrongShut, Stairs));
+		S->Check(TEXT("and nowhere else through a wall"), Shut > 1000 && WrongOpen == 0, FString::Printf(TEXT("%d places, %d of them open"), Shut, WrongOpen));
+		S->Check(TEXT("floors that are not there stay closed"), Unbuilt > 500 && UnbuiltOpen == 0, FString::Printf(TEXT("%d places, %d of them open"), Unbuilt, UnbuiltOpen));
+		S->Check(TEXT("looking breaks no glass"), H->GetBroken() == 0, FString::FromInt(H->GetBroken()));
+	}
+
+	// A window to a street with room on both sides.
+	for (int32 K = 0; K < H->Num() && N->House == INDEX_NONE; ++K)
+	{
+		const TTHouse::House& Home = All[K];
+		for (int32 Side = 0; Side < 2; ++Side) for (const int32 Sign : {-1, 1})
+		{
+			const TTHouse::Glass G = TTHouse::GlassOf(Home, 0, Side);
+			for (int32 Pane = 1; Pane + 1 < G.Bays && N->House == INDEX_NONE && TTHouse::ToStreet(Home, Side, Sign); ++Pane)
+			{
+				const double Half = (Side ? Home.SizeY : Home.SizeX) * 0.5, Along = (Pane + 0.5) * G.Bay - G.Width * 0.5 + 40.0;
+				const auto At = [&](double Off, double Z) { return FVector(Home.At.X + (Side ? Along : Sign * (Half + Off)), Home.At.Y + (Side ? Sign * (Half + Off) : Along), Z); };
+				const FVector Out = At(420.0, 118.0), In = At(-260.0, 118.0);
+				if (TTGlass::Sees(S->World, Out + FVector(0, 0, 50), In + FVector(0, 0, 20), FCollisionQueryParams()) && !S->World->OverlapAnyTestByObjectType(Out, FQuat::Identity, TT::StaticObjects(), Body)
+					&& !S->World->OverlapAnyTestByObjectType(In, FQuat::Identity, TT::StaticObjects(), Body)) { N->House = K; N->Out = Out; N->In = In; }
+			}
+		}
+	}
+	S->Check(TEXT("there is a window to shoot through"), N->House != INDEX_NONE, FString::FromInt(N->House));
+	if (N->House == INDEX_NONE) return true;
+
+	const auto Stand = [S](const FVector& Where)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ATTPedestrian* One = S->World->SpawnActor<ATTPedestrian>(ATTPedestrian::StaticClass(), Where, FRotator::ZeroRotator, Params);
+		One->SetActorTickEnabled(false); // stays where it is
+		One->GetCharacterMovement()->DisableMovement();
+		return One;
+	};
+	// The cross hair on a place: the camera stands beside the player, so it takes some looks.
+	const auto Aim = [S](const FVector& Where)
+	{
+		APlayerController* PC = S->World->GetFirstPlayerController();
+		PC->SetControlRotation((Where - PC->PlayerCameraManager->GetCameraLocation()).Rotation());
+	};
+	const auto Tap = [S](const FKey& K) { S->Key(K, IE_Pressed); S->Key(K, IE_Released); };
+	const auto AimAt = [S, Aim](TFunction<FVector()> Where)
+	{
+		for (int32 K = 0; K < 8; ++K) S->Steps.Add({TEXT("aim"), [=]() { Aim(Where()); }, 0.06f, nullptr});
+	};
+
+	// From the street into a room, and from the room into the street.
+	for (int32 Turn = 0; Turn < 2; ++Turn)
+	{
+		Do(TEXT("at the window"), 0.4f, [=]()
+		{
+			const FVector Me = Turn ? N->In : N->Out, You = Turn ? N->Out : N->In;
+			S->Teleport(Me, static_cast<float>((You - Me).Rotation().Yaw));
+			N->One = Stand(You);
+			Tap(EKeys::One);
+			S->Key(EKeys::RightMouseButton, IE_Pressed);
+		}, nullptr);
+		AimAt([N]() { return N->One.IsValid() ? N->One->GetActorLocation() + FVector(0, 0, 25) : N->In; });
+		Shot(Turn ? TEXT("b_out.png") : TEXT("b_in.png"));
+		Do(TEXT("fire"), 0.12f, [=]() { N->Health = N->One.IsValid() ? N->One->GetHealth() : 0.f; Tap(EKeys::LeftMouseButton); }, nullptr);
+		Shot(Turn ? TEXT("b_out_hit.png") : TEXT("b_in_hit.png"));
+		Do(TEXT("hit"), 0.4f, nullptr, [=]()
+		{
+			const float Now = N->One.IsValid() ? N->One->GetHealth() : 0.f;
+			S->Check(Turn ? TEXT("a shot out of a window hits somebody in the street") : TEXT("a shot from the street hits somebody behind a window"), Now < N->Health, FString::Printf(TEXT("%.0f of %.0f, house %d"), Now, N->Health, N->House));
+			S->Check(TEXT("the glass is broken"), H->GetBroken() == 1, FString::FromInt(H->GetBroken()));
+			S->Key(EKeys::RightMouseButton, IE_Released);
+			if (N->One.IsValid()) N->One->Destroy();
+		});
+		Shot(Turn ? TEXT("b_out_after.png") : TEXT("b_in_after.png"));
+	}
+	Do(TEXT("whole again"), 0.6f, [=]() { H->Clear(); }, [=]() { S->Check(TEXT("a new game has new glass"), H->GetBroken() == 0, FString::FromInt(H->GetBroken())); });
+
+	// A grenade through the window: it lies in the room and hurts who is there, not who stands in the street.
+	Do(TEXT("into the room"), 0.5f, [=]()
+	{
+		const FVector Inwards = (N->In - N->Out).GetSafeNormal();
+		S->Teleport(N->Out - Inwards * 60.0 + FVector(0, 0, 4), static_cast<float>(Inwards.Rotation().Yaw));
+		N->One = Stand(N->In);
+		N->Two = Stand(N->Out + Inwards * 120.0 + FVector(-Inwards.Y, Inwards.X, 0.0) * 420.0);
+		N->Health = N->One->GetHealth();
+		N->Second = N->Two->GetHealth();
+		ATTBlast::Launch(S->Player(), TTWeapons::Weapon::Grenade, N->Out + FVector(0, 0, 40), (Inwards + FVector(0, 0, 0.05)).GetSafeNormal());
+	}, [=]() { S->Check(TEXT("a grenade breaks the glass"), H->GetBroken() == 1, FString::FromInt(H->GetBroken())); });
+	Do(TEXT("in the room"), 1.58f, nullptr, [=]() // it has nearly stopped then
+	{
+		for (TActorIterator<ATTBlast> It(S->World); It; ++It) N->Last = It->GetActorLocation();
+		S->Check(TEXT("it flies into the room and lies there"), H->At(N->Last) == N->House && N->Last.Z < ATTCityGenerator::RoomFloor + 130.0, N->Last.ToCompactString());
+		// Somebody beside it, where nothing is between.
+		for (int32 K = 0; K < 16 && N->One.IsValid(); ++K)
+		{
+			const FVector Beside = FVector(N->Last.X, N->Last.Y, N->In.Z) + FRotator(0.0, K * 22.5, 0.0).RotateVector(FVector(190.0, 0.0, 0.0));
+			if (H->At(Beside, -60.0) != N->House || !TTGlass::Sees(S->World, N->Last + FVector(0, 0, 25), Beside + FVector(0, 0, 15), FCollisionQueryParams())) continue;
+			N->One->SetActorLocation(Beside, false, nullptr, ETeleportType::TeleportPhysics);
+			break;
+		}
+	});
+	for (int32 K = 0; K < 8; ++K) Shot(FString::Printf(TEXT("b_room%d.png"), K));
+	Do(TEXT("in the room"), 1.3f, nullptr, [=]()
+	{
+		const float A = N->One.IsValid() ? N->One->GetHealth() : 0.f, B = N->Two.IsValid() ? N->Two->GetHealth() : 0.f;
+		S->Check(TEXT("it hurts who is in the room"), A < N->Health - 20.f, FString::Printf(TEXT("%.0f of %.0f, %.0f cm away"), A, N->Health, N->One.IsValid() ? FVector::Dist(N->Last, N->One->GetActorLocation()) : 0.0));
+		S->Check(TEXT("a wall protects who is in the street"), B == N->Second, FString::Printf(TEXT("%.0f of %.0f"), B, N->Second));
+		S->Check(TEXT("more windows are broken"), H->GetBroken() > 1, FString::FromInt(H->GetBroken()));
+		if (N->One.IsValid()) N->One->Destroy();
+		if (N->Two.IsValid()) N->Two->Destroy();
+	});
+	Shot(TEXT("b_room_after.png"));
+
+	// By hand on the strip outside the city.
+	const double Strip = -(TTLogic::HalfExtent + TTLogic::RoadWidth * 0.5 + 300.0);
+	Do(TEXT("a grenade"), 0.6f, [=]()
+	{
+		S->GM->Wanted->Clear(false);
+		S->Teleport(FVector(Strip, -22000.0, 120.0), 90.f);
+		S->Check(TEXT("nobody begins with grenades"), !S->Player()->OwnsWeapon(TTWeapons::Weapon::Grenade) && !S->Player()->OwnsWeapon(TTWeapons::Weapon::Bazooka), FString());
+		S->Player()->GiveAmmo(TTWeapons::Weapon::Grenade, 2);
+		Tap(EKeys::Five);
+		S->Key(EKeys::RightMouseButton, IE_Pressed);
+	}, [=]()
+	{
+		const TTWeapons::Ammo& A = S->Player()->GetAmmo(TTWeapons::Weapon::Grenade);
+		S->Check(TEXT("two were found: one in the hand, one in the bag"), S->Player()->GetCurrentWeapon() == TTWeapons::Weapon::Grenade && A.Mag == 1 && A.Reserve == 1, FString::Printf(TEXT("%d and %d"), A.Mag, A.Reserve));
+		S->World->GetFirstPlayerController()->SetControlRotation(FRotator(6.f, 90.f, 0.f));
+	});
+	Do(TEXT("a grenade"), 0.4f, nullptr, nullptr);
+	Shot(TEXT("b_aim.png"));
+	Do(TEXT("throw"), 0.1f, [=]() { Tap(EKeys::LeftMouseButton); }, nullptr);
+	Shot(TEXT("b_throw.png"));
+	Do(TEXT("throw"), 1.6f, nullptr, [=]()
+	{
+		int32 Flying = 0;
+		for (TActorIterator<ATTBlast> It(S->World); It; ++It) { ++Flying; N->Last = It->GetActorLocation(); }
+		S->Check(TEXT("it flies away and lies on the ground"), Flying == 1 && FVector::Dist2D(N->Last, S->Player()->GetActorLocation()) > 900.0 && N->Last.Z < 40.0, FString::Printf(TEXT("%d, %.0f cm away, %s"), Flying, FVector::Dist2D(N->Last, S->Player()->GetActorLocation()), *N->Last.ToCompactString()));
+		N->One = Stand(N->Last + FVector(0, 160, 95 - N->Last.Z));
+		N->Two = Stand(N->Last + FVector(0, 900, 95 - N->Last.Z));
+		N->Health = N->One->GetHealth();
+		N->Second = N->Two->GetHealth();
+		for (TActorIterator<ATTVehicle> It(S->World); It && !N->Car.IsValid(); ++It) if (!It->HasPlayerDriver() && !It->IsPolice()) N->Car = *It;
+		if (N->Car.IsValid()) { N->Car->SetActorLocationAndRotation(N->Last + FVector(-330, 0, 60), FRotator(0.f, 90.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics); N->CarAt = N->Car->GetActorLocation(); }
+	});
+	for (int32 K = 0; K < 26; ++K) Shot(FString::Printf(TEXT("b_blast%02d.png"), K));
+	Do(TEXT("throw"), 1.0f, nullptr, [=]()
+	{
+		const float A = N->One.IsValid() ? N->One->GetHealth() : 0.f, B = N->Two.IsValid() ? N->Two->GetHealth() : 0.f, C = N->Car.IsValid() ? static_cast<float>(FVector::Dist(N->Car->GetActorLocation(), N->CarAt)) : 0.f;
+		const TTWeapons::Ammo& Left = S->Player()->GetAmmo(TTWeapons::Weapon::Grenade);
+		S->Check(TEXT("it hurts who stands beside it"), A < N->Health - 40.f, FString::Printf(TEXT("%.0f of %.0f"), A, N->Health));
+		S->Check(TEXT("not who stands far away"), B == N->Second, FString::Printf(TEXT("%.0f of %.0f"), B, N->Second));
+		S->Check(TEXT("a car beside it is pushed away"), C > 40.f, FString::Printf(TEXT("%.0f cm"), C));
+		S->Check(TEXT("the next one is in the hand"), Left.Mag == 1 && Left.Reserve == 0, FString::Printf(TEXT("%d and %d"), Left.Mag, Left.Reserve));
+		if (N->One.IsValid()) N->One->Destroy();
+		if (N->Two.IsValid()) N->Two->Destroy();
+		if (N->Car.IsValid()) N->Car->Destroy();
+		// The own ones hurt as well, but less.
+		S->Player()->SetCanBeDamaged(true);
+		N->Health = S->Player()->GetHealth();
+		ATTBlast::Launch(S->Player(), TTWeapons::Weapon::Bazooka, S->Player()->GetActorLocation() + FVector(0, 200, 0), FVector(0, 0.05, -1).GetSafeNormal());
+	});
+	Do(TEXT("own"), 0.3f, nullptr, [=]()
+	{
+		const float Now = S->Player()->GetHealth();
+		S->Check(TEXT("the own blast hurts less"), Now < N->Health - 5.f && Now > 0.f && !S->Player()->IsDead(), FString::Printf(TEXT("%.0f of %.0f"), Now, N->Health));
+		S->Player()->SetCanBeDamaged(false);
+	});
+
+	Do(TEXT("a bazooka"), 1.6f, [=]()
+	{
+		S->Teleport(FVector(Strip, -22000.0, 120.0), 90.f);
+		S->Player()->GiveAmmo(TTWeapons::Weapon::Bazooka, 2);
+		Tap(EKeys::Six);
+		N->One = Stand(FVector(Strip, -20300.0, 105.0));
+		N->Two = Stand(FVector(Strip + 90.0, -20230.0, 105.0));
+	}, nullptr);
+	AimAt([N]() { return N->One.IsValid() ? N->One->GetActorLocation() : N->In; });
+	Shot(TEXT("b_bazooka.png"));
+	Do(TEXT("launch"), 0.08f, [=]() { Tap(EKeys::LeftMouseButton); }, nullptr);
+	for (int32 K = 0; K < 14; ++K) Shot(FString::Printf(TEXT("b_rocket%02d.png"), K));
+	Do(TEXT("launch"), 0.5f, nullptr, [=]()
+	{
+		const auto Fell = [](const TWeakObjectPtr<ATTPedestrian>& Who) { return !Who.IsValid() || Who->IsDead() || Who->IsDown(); }; // people get up again after a while
+		const bool bOne = Fell(N->One), bTwo = Fell(N->Two);
+		S->Check(TEXT("a rocket brings down two at once"), bOne && bTwo, FString::Printf(TEXT("%d %d"), bOne, bTwo));
+		S->Check(TEXT("everybody hears it"), S->GM->Wanted->GetWantedLevel() > 0, FString::FromInt(S->GM->Wanted->GetWantedLevel()));
+		if (N->One.IsValid()) N->One->Destroy();
+		if (N->Two.IsValid()) N->Two->Destroy();
+	});
+	Do(TEXT("reload"), 3.5f, nullptr, [=]()
+	{
+		const TTWeapons::Ammo& Left = S->Player()->GetAmmo(TTWeapons::Weapon::Bazooka);
+		S->Check(TEXT("the next rocket is in the tube"), Left.Mag == 1 && Left.Reserve == 0, FString::Printf(TEXT("%d and %d"), Left.Mag, Left.Reserve));
+		S->Key(EKeys::RightMouseButton, IE_Released);
+		S->GM->Wanted->Clear(false);
+	});
+
+	// The front of a house from the street, near, far and from inside: only for the pictures.
+	if (!Folder.IsEmpty())
+	{
+		Do(TEXT("front"), 1.0f, [=]() { H->Clear(); const FVector In = (N->In - N->Out).GetSafeNormal(); S->Teleport(N->Out - In * 500.0, static_cast<float>(In.Rotation().Yaw + 25.0)); Tap(EKeys::One); }, nullptr);
+		Shot(TEXT("b_front_far.png"));
+		Do(TEXT("front"), 1.0f, [=]() { const FVector In = (N->In - N->Out).GetSafeNormal(); S->Teleport(N->Out + In * 200.0, static_cast<float>(In.Rotation().Yaw - 30.0)); }, nullptr);
+		Shot(TEXT("b_front_near.png"));
+		Do(TEXT("front"), 1.0f, [=]() { const FVector In = (N->In - N->Out).GetSafeNormal(); S->Teleport(N->In, static_cast<float>((-In).Rotation().Yaw - 20.0)); }, nullptr);
+		Shot(TEXT("b_inside.png"));
+		for (int32 K = 0; K < 4; ++K)
+		{
+			Do(TEXT("upstairs"), 1.0f, [=]()
+			{
+				int32 At = N->House;
+				for (int32 Q = 0; Q < H->Num(); ++Q) if (All[Q].Style == K && All[Q].Floors >= 5) { At = Q; break; }
+				H->Open(At);
+				const auto& F = H->HomeOf(At).On(3);
+				const FVector Lie = TT::ToVector(F.Lie[0], ATTCityGenerator::RoomFloor + 3 * TTHouse::Storey + 95.0);
+				S->Teleport(Lie, static_cast<float>((Lie - TT::ToVector(All[At].At, Lie.Z)).Rotation().Yaw));
+			}, nullptr);
+			Shot(FString::Printf(TEXT("b_up%d.png"), K));
+		}
+	}
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;
 }
 

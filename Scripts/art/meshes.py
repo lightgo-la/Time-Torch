@@ -958,6 +958,38 @@ def smg():
     m.save('SM_SMG', ('M_GunPlain',))
 
 
+def blasts():
+    """A grenade in the palm, a bazooka (its tube lies on the shoulder) and its rocket. Measures as in the browser edition (site/play/shapes.mjs); weapons point along +Y, the rocket flies along +X."""
+    dark, mid, black, olive, band = (.045, .047, .052), (.13, .135, .145), (.016, .016, .018), (.075, .095, .035), (.62, .45, .05)
+    m = Model()
+    m.ball(1, (0, 3, 0), olive, scale=(3.3, 3.3, 4.2), steps=10).cyl(3.38, .7, (0, 3, .3), band, steps=28)
+    for k in (-1, 0, 1): m.cyl(3.36 - abs(k) * .22, .25, (0, 3, k * 1.7 - .4), black, steps=28)
+    m.cyl(1.5, 2.2, (0, 3, 3.4), mid, METAL).cyl(1.9, .9, (0, 3, 5.2), mid, METAL)
+    m.box((1.2, 1.5, 6.4), (0, 5.7, 3.0), mid, METAL, bevel=.3, rot=(-24, 0, 0))                    # lever
+    for k in range(10):                                                                           # the ring of the pin
+        a = math.radians(36 * k); m.box((.35, 1.0, .35), (2.6 + 1.3 * math.cos(a), 3, 5.4 + 1.3 * math.sin(a)), dark, METAL)
+    m.save('SM_Grenade', ('M_GunPlain',))
+
+    def bar(m, h, r, y, z, color, finish=METAL, top=None, steps=24): m.cyl(r, h, (0, y, z), color, finish, rot=(90, 0, 0), top=top, steps=steps)
+    m = Model()
+    bar(m, 116, 5.4, -62, 11, olive, PAINTED, steps=32)
+    bar(m, .6, 4.7, 53.7, 11, black, PAINTED)                                                     # dark inside of the muzzle
+    for y, r, h in ((50, 6.3, 5), (14, 6.1, 4), (-30, 6.1, 4)): bar(m, h, r, y, 11, dark)
+    bar(m, 15, 8.6, -77, 11, dark, top=5.4); bar(m, .6, 7.6, -77.4, 11, black, PAINTED)           # cone for the exhaust
+    m.box((3.2, 4.6, 12), (0, -1, -1), black, bevel=1.0, rot=(12, 0, 0)).box((3.2, 4.6, 11), (0, 23, 0), black, bevel=1.0, rot=(-8, 0, 0))
+    m.box((2, 10, 1), (0, 5, 1), dark, METAL, bevel=.2).box((.8, .9, 2.6), (0, 3.4, 3.0), dark, METAL, bevel=.2, rot=(-12, 0, 0)).box((4.4, 14, 3.4), (0, -22, 4.4), black, bevel=1.2)
+    m.box((3, 12, 4.6), (5.4, 10, 18.4), dark, METAL, bevel=.8).box((2.2, 2, 5), (4.4, 10, 15), dark, METAL, bevel=.3).box((2, .6, 3), (5.4, 16.2, 18.4), (.1, .35, .5), METAL)
+    for s in (-1, 1): m.box((.4, 9, 2.6), (s * 5.35, 36, 11), band)
+    m.save('SM_Bazooka', ('M_GunPlain',))
+
+    m = Model()
+    def along(h, r, x, color, finish=METAL, top=None): m.cyl(r, h, (x, 0, 0), color, finish, rot=(0, -90, 0), top=top, steps=20)
+    along(44, 3.4, -30, olive, PAINTED); along(12, 5.0, 14, olive, PAINTED); along(1.6, 5.1, 17, band, PAINTED); along(15, 5.0, 26, (.42, .06, .035), PAINTED, top=.6); along(3, 2.4, -33, dark)
+    for a in range(0, 360, 90):
+        m.box((11, .5, 4.4), (-24, 4.6 * math.sin(math.radians(a)), 4.6 * math.cos(math.radians(a))), mid, METAL, rot=(a, 0, 0))
+    m.save('SM_Rocket', ('M_GunPlain',))
+
+
 def wear():
     """Clothing items. The shapes are shared with the browser edition (site/play/wear.mjs, x to the front); here in the space of the reference pose, y to the front."""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -1053,7 +1085,7 @@ def build_all():
     tree('SM_Tree2', 11, 600, 215, 6, 4200)
     tree('SM_Tree3', 29, 840, 235, 8, 5600)
     more_trees(); horizon(); landmarks(); weather()
-    grass_tuft(); hedge(); street(); interior(); cars(); wheel(); people_props(); people_heads(); smg(); wear(); machines()
+    grass_tuft(); hedge(); street(); interior(); cars(); wheel(); people_props(); people_heads(); smg(); blasts(); wear(); machines()
     house('SM_House1', (.62, .57, .48), (.24, .07, .045), (1000, 800), 1, True)
     house('SM_House2', (.50, .20, .13), (.09, .09, .10), (900, 760), 2, False)
     house('SM_House3', (.68, .68, .66), (.13, .15, .19), (1150, 820), 2, True)

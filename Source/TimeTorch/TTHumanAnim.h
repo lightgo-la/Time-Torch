@@ -41,6 +41,8 @@ struct FTTHumanPose
 	float FootRight = 0.f;
 	/** For a photo (TTPhotoLogic.h): where the left and the right hand go; null = as the animation has it. */
 	const TTPhoto::Arm* Arms[2] = {nullptr, nullptr};
+	/** How far the arms go there: 0 leaves them where the movement has them. */
+	float ArmBlend[2] = {1.f, 1.f};
 	/** The head leans to its right side and turns to its right, in degrees. */
 	float HeadTilt = 0.f;
 	float HeadTurn = 0.f;
@@ -90,6 +92,7 @@ struct FTTHumanAnimProxy : public FAnimInstanceProxy
 	float FootLeft = 0.f;
 	float FootRight = 0.f;
 	const TTPhoto::Arm* Arms[2] = {nullptr, nullptr};
+	float ArmBlend[2] = {1.f, 1.f};
 	float HeadTilt = 0.f;
 	float HeadTurn = 0.f;
 	float HeadLift = 0.f;

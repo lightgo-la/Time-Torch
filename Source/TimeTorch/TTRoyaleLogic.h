@@ -258,8 +258,11 @@ namespace TTRoyale
 	/** What lies on the pavements, and in this order. */
 	inline const Supply& KindFor(int K)
 	{
-		static const Supply Kinds[5] = {{Vec2(), false, Weapon::SMG, 60}, {Vec2(), false, Weapon::Shotgun, 12}, {Vec2(), true, Weapon::Pistol, 50}, {Vec2(), false, Weapon::Rifle, 50}, {Vec2(), true, Weapon::Pistol, 50}};
-		return Kinds[K % 5];
+		static const Supply Kinds[15] = {
+			{Vec2(), false, Weapon::SMG, 60}, {Vec2(), false, Weapon::Shotgun, 12}, {Vec2(), true, Weapon::Pistol, 50}, {Vec2(), false, Weapon::Rifle, 50}, {Vec2(), true, Weapon::Pistol, 50},
+			{Vec2(), false, Weapon::SMG, 60}, {Vec2(), false, Weapon::Grenade, 2}, {Vec2(), true, Weapon::Pistol, 50}, {Vec2(), false, Weapon::Rifle, 50}, {Vec2(), true, Weapon::Pistol, 50},
+			{Vec2(), false, Weapon::Bazooka, 1}, {Vec2(), false, Weapon::Shotgun, 12}, {Vec2(), true, Weapon::Pistol, 50}, {Vec2(), false, Weapon::Rifle, 50}, {Vec2(), true, Weapon::Pistol, 50}};
+		return Kinds[K % 15];
 	}
 	/** What a fallen rival leaves behind: ammunition for its weapon (and with it the weapon), or a medkit. Pistols never run out, so those have rounds for the SMG. */
 	inline Supply LootOf(RobberType T)

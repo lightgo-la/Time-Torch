@@ -579,7 +579,11 @@ void ATTStoryDirector::UpdatePart(float RealSeconds, double Ran)
 	PartDeeds.Ran += Ran / 100.0;
 	PartDeeds.bInside = House != INDEX_NONE;
 	PartDeeds.Level = PartDeeds.bInside ? GM->Houses->LevelAt(House, Where) : 0;
-	PartDeeds.bArmed = Player->OwnsWeapon(TTWeapons::Weapon::Shotgun) || Player->OwnsWeapon(TTWeapons::Weapon::Rifle) || (bMatch && Player->OwnsWeapon(TTWeapons::Weapon::SMG));
+	PartDeeds.bArmed = false;
+	for (int32 K = bMatch ? 1 : 2; K < TTWeapons::PlayerWeaponCount; ++K)
+	{
+		PartDeeds.bArmed |= Player->OwnsWeapon(static_cast<TTWeapons::Weapon>(K)); // better than what the player began with
+	}
 	PartDeeds.bInRing = bMatch && GM->Royale->GetWay(Where, Unused) <= 0.f;
 	if ((PartLook -= RealSeconds) <= 0.f)
 	{

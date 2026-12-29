@@ -35,7 +35,7 @@ test('BATTLE ROYALE: who looks into the houses finds weapons there', () => {
 test('BATTLE ROYALE: only rivals and parked cars, one pistol, no second try, the ring hurts', () => {
   const game = new Game({level: 5, rivals: 100, seed: 5, place: 'city', lesson: 99}), p = game.player, still = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1}, run = s => { for (let t = 0; t < s; t += 1 / 40) game.update(1 / 40, still); };
   assert.ok(game.everyMachine.length === 100 && !game.machines.length && !game.traffic.people.length && game.traffic.cars.every(c => !c.driver));
-  assert.deepEqual(p.owned, [true, false, false, false]);
+  assert.deepEqual(p.owned, [true, false, false, false, false, false]);
   assert.ok(game.things.length > 30 && game.things.every(t => Number.isFinite(t.x + t.y)));
   assert.ok(game.everyMachine.every(m => Math.hypot(m.x - p.x, m.y - p.y) > 60), 'nobody next to the player');
   run(6);

@@ -1,6 +1,7 @@
 // Draws a Game with WebGL 2. No library; every surface is calculated except the walls of the maze (wall/, made by Scripts/walls.py).
 import {CELL, WALL_HEIGHT, Rng} from './rules.mjs';
-import {LEVELS, WALLS, WEAPONS} from './data.mjs';
+import {BLAST, LEVELS, WALLS, WEAPONS} from './data.mjs';
+import {BAZOOKA, GRENADE} from './blast.mjs';
 import {APRON} from './walls.mjs';
 import {ALWAYS, floorAt, homeOf} from './indoors.mjs';
 import * as C from './city.mjs';
@@ -112,12 +113,12 @@ export class Renderer {
     const gl = this.gl;
     this.programs = {
       world: this.program(S.WORLD_VS, S.WORLD_FS), room: this.program(S.WORLD_VS, S.ROOM_FS), thing: this.program(S.THING_VS, S.THING_FS), sky: this.program(S.FULL_VS, S.SKY_FS),
-      house: this.program(S.HOUSE_VS, S.HOUSE_FS), prop: this.program(S.PROP_VS, S.PROP_FS), body: this.program(S.BODY_VS, S.BODY_FS),
+      house: this.program(S.HOUSE_VS, S.HOUSE_FS), glass: this.program(S.HOUSE_VS, S.GLASS_FS), prop: this.program(S.PROP_VS, S.PROP_FS), body: this.program(S.BODY_VS, S.BODY_FS),
       shadowWorld: this.program(S.SHADOW_WORLD_VS, S.SHADOW_FS), shadowThing: this.program(S.SHADOW_THING_VS, S.SHADOW_FS), shadowHouse: this.program(S.SHADOW_HOUSE_VS, S.SHADOW_FS), shadowBody: this.program(S.SHADOW_BODY_VS, S.SHADOW_FS),
       beam: this.program(S.SPRITE_VS, S.BEAM_FS), puff: this.program(S.SPRITE_VS, S.PUFF_FS), name: this.program(S.NAME_VS, S.NAME_FS), panel: this.program(S.PANEL_VS, S.PANEL_FS), weather: this.program(S.WEATHER_VS, S.WEATHER_FS),
       down: this.program(S.FULL_VS, S.DOWN_FS), up: this.program(S.FULL_VS, S.UP_FS), final: this.program(S.FULL_VS, S.FINAL_FS), corners: this.program(S.FULL_VS, S.AO_FS)
     };
-    this.lit = ['world', 'room', 'thing', 'house', 'prop', 'body', 'sky', 'panel'].map(k => this.programs[k]);
+    this.lit = ['world', 'room', 'thing', 'house', 'glass', 'prop', 'body', 'sky', 'panel'].map(k => this.programs[k]);
     this.empty = gl.createVertexArray();
     this.noise = this.makeNoise();
     this.mazeTexture = gl.createTexture();
@@ -139,6 +140,8 @@ export class Renderer {
     this.tracers = [];
     this.flashes = [];
     this.marks = []; // of bullets on the walls
+    this.blazes = []; // light of explosions
+    this.burns = []; // what they leave on the ground
     this.puffs = [];
     this.world = null;
     this.maze = null;
@@ -480,7 +483,7 @@ export class Renderer {
     for (const h of C.cityPlan().houses) {
       const name = 'house' + h.n;
       for (let level = 0; level < ALWAYS; ++level) storey(b, h, level, name);
-      Object.assign(b.chunks.get(name), {house: h});
+      Object.assign(b.chunks.get(name), {house: h, level: 0});
     }
     flat(south, C.EDGE, top, side, 0, KIND.grass); flat(south, -side, top, -C.EDGE, 0, KIND.grass);
     const number = C.mapNumber(), around = C.mapNow().beyond, ocean = around === SEA || around === BAY, dry = around === DESERT || around === FOREST || around === VOLCANO || around === PEAKS;
@@ -628,7 +631,7 @@ export class Renderer {
     if (this.upper && this.upper.world && !built) { this.gl.deleteVertexArray(this.upper.world.vao); this.upper.world.buffers.forEach(x => this.gl.deleteBuffer(x)); }
     if (!built) { this.upper = {built, world: null, items: []}; return; }
     const b = new Builder(), items = [];
-    for (let k = built.from; k <= built.to; ++k) { storey(b, built.house, k, 'floor' + k); items.push(...furnish(built.house, k, homeOf(built.house).on(k).inside)); }
+    for (let k = built.from; k <= built.to; ++k) { storey(b, built.house, k, 'floor' + k); Object.assign(b.chunks.get('floor' + k), {house: built.house, level: k}); items.push(...furnish(built.house, k, homeOf(built.house).on(k).inside)); }
     this.upper = {built, world: this.solid(b, this.upper && this.upper.world), items};
   }
 
@@ -640,11 +643,29 @@ export class Renderer {
       if (!e.machine) { this.marks.push({x: e.x, y: e.y, z: e.z, n: e.n, hot: 0.7, turn: Math.random()}); if (this.marks.length > 70) this.marks.shift(); }
     } else if (e.type === 'tracer') this.tracers.push({...e, life: 0.11});
     else if (e.type === 'shot' && !this.calm) this.flashes.push({x: e.x, y: e.y, z: e.z, life: 0.085, size: (e.weapon === 2 ? 1.6 : 1.15) * (0.85 + 0.3 * Math.random()), rays: Array.from({length: 7}, () => { const a = Math.random() * 6.283, h = Math.random() * 2 - 1, r = 0.10 + 0.13 * Math.random(), w = Math.sqrt(1 - h * h); return [Math.cos(a) * w * r, Math.sin(a) * w * r, h * r]; })});
+    else if (e.type === 'blast') this.explode(e, game);
+    else if (e.type === 'glass') this.spray(e, 24, e.n.map(v => v * 0.5), [0.75, 0.9, 1], 0.8);
     else if (e.type === 'down') this.spray({x: e.x, y: e.y, z: 1.1 * e.size}, 26, [0, 0, 1], [8, 4, 1]);
     else if (e.type === 'crash') { this.spray(e, Math.round(16 * e.hard), [0, 0, 1], [6, 3, 1]); if (game && game.player.car && Math.hypot(e.x - game.player.car.x, e.y - game.player.car.y) < 5) this.jolt = {at: game.real, roll: (Math.random() < 0.5 ? -1 : 1) * Math.min(0.05, 0.05 * e.hard)}; }
     else if (e.type === 'sentHome') for (let k = 0; k < 30; ++k) this.spray({x: e.x + (Math.random() - 0.5) * 1.5, y: e.y + (Math.random() - 0.5) * 1.2, z: 0.2}, 1, [0, 0, 1.6], [5, 2.8, 0.7], 1.1);
-    else if (e.type === 'maze' || e.type === 'rewind') { this.sparks.length = 0; this.tracers.length = 0; this.marks.length = 0; }
+    else if (e.type === 'maze' || e.type === 'rewind') for (const list of [this.sparks, this.tracers, this.marks, this.blazes, this.burns]) list.length = 0;
     if (this.tracers.length > 80) this.tracers.splice(0, this.tracers.length - 80);
+  }
+  /** Fire, smoke, sparks and light where a grenade or a rocket bursts. */
+  explode(e, game) {
+    const any = (a, b) => a + (b - a) * Math.random(), floor = game ? game.indoors.floor(e.x, e.y, e.z) : 0, low = e.z - floor < 1, soft = this.calm ? 0.35 : 1;
+    const cloud = (n, near, more) => { for (let k = 0; k < n; ++k) { const a = any(0, 6.283), r = near * Math.sqrt(Math.random()), way = any(0.3, 1.6); this.puffs.push({x: e.x + Math.cos(a) * r, y: e.y + Math.sin(a) * r, z: e.z + any(0, near), vx: Math.cos(a) * way, vy: Math.sin(a) * way, ...more()}); } };
+    cloud(16, 1.7, () => { const life = any(1.4, 3); return {rise: any(0.5, 1.6), size: any(1.6, 2.8), grow: 1.5, life, full: life, tone: any(0.05, 0.16), thick: 0.62}; });
+    cloud(22, 1.3, () => { const life = any(0.25, 0.7); return {rise: any(0.8, 3.2), size: any(1.3, 3), grow: 3.5, life, full: life, tone: 0.04, hot: soft * any(0.6, 1), thick: 0.9}; });
+    if (low) { // dust runs along the ground
+      for (let k = 0; k < 12; ++k) { const a = k * 0.5236 + any(0, 0.4), life = any(0.6, 1.1); this.puffs.push({x: e.x + Math.cos(a), y: e.y + Math.sin(a), z: floor + 0.3, vx: Math.cos(a) * 5, vy: Math.sin(a) * 5, rise: 0.2, size: 0.8, grow: 2.2, life, full: life, tone: 0.42, thick: 0.28}); }
+      this.burns.push({x: e.x, y: e.y, z: floor, size: any(1.5, 1.9), turn: any(0, 6)});
+      if (this.burns.length > 12) this.burns.shift();
+    }
+    this.spray(e, 46, [0, 0, 1.6], [9, 4.4, 1.1], 0.9);
+    if (!this.calm) this.blazes.push({x: e.x, y: e.y, z: e.z + 0.7, life: 0.45});
+    const p = game && game.player, d = p ? Math.hypot(e.x - p.x, e.y - p.y, e.z - p.z) : 1e3;
+    if (d < BLAST.shake) this.jolt = {at: game.real, roll: (Math.random() < 0.5 ? -1 : 1) * 0.045 * (1 - d / BLAST.shake)};
   }
   spray(at, n, way, color, life = 0.5) {
     for (let k = 0; k < n && this.sparks.length < 400; ++k) {
@@ -659,10 +680,11 @@ export class Renderer {
       s.x += s.v[0] * dt; s.y += s.v[1] * dt; s.z += s.v[2] * dt;
       if (s.z < 0.02) { s.z = 0.02; s.v[2] *= -0.4; s.v[0] *= 0.6; s.v[1] *= 0.6; }
     }
-    for (const list of [this.tracers, this.flashes]) for (const t of list) t.life -= dt;
+    for (const list of [this.tracers, this.flashes, this.blazes]) for (const t of list) t.life -= dt;
     for (const m of this.marks) m.hot -= dt;
-    for (const p of this.puffs) { p.life -= dt; p.z += p.rise * dt; p.size += 1.5 * dt; }
-    for (const k of ['sparks', 'tracers', 'flashes', 'puffs']) this[k] = this[k].filter(t => t.life > 0);
+    for (const p of this.puffs) { const slow = Math.exp(-2.5 * dt); p.life -= dt; p.x += (p.vx || 0) * dt; p.y += (p.vy || 0) * dt; p.z += p.rise * dt; p.size += (p.grow || 1.5) * dt; if (p.vx) { p.vx *= slow; p.vy *= slow; } }
+    for (const f of game.blasts.flying) if (f.weapon === BAZOOKA) for (let k = 0; k < 2; ++k) this.puffs.push({x: f.x - f.vx * dt * k / 2, y: f.y - f.vy * dt * k / 2, z: f.z - f.vz * dt * k / 2, rise: 0.25, size: 0.3, grow: 0.9, life: 0.8, full: 0.8, tone: 0.5, thick: 0.3});
+    for (const k of ['sparks', 'tracers', 'flashes', 'blazes', 'puffs']) this[k] = this[k].filter(t => t.life > 0);
     // Tyres that slide and broken engines smoke.
     for (const c of game.traffic.cars) {
       const fx = Math.cos(c.yaw), fy = Math.sin(c.yaw);
@@ -750,7 +772,7 @@ export class Renderer {
     let roll = 0;
     if (!p.car) {
       const shot = now - p.shotAt, blow = now - p.hurtAt;
-      if (shot >= 0 && shot < 0.6) roll += (Math.floor(p.shotAt * 1000) % 2 ? 1 : -1) * [0.006, 0.004, 0.017, 0.007][p.weapon] * Math.exp(-shot * 9) * Math.cos(shot * 34);
+      if (shot >= 0 && shot < 0.6) roll += (Math.floor(p.shotAt * 1000) % 2 ? 1 : -1) * [0.006, 0.004, 0.017, 0.007, 0.003, 0.024][p.weapon] * Math.exp(-shot * 9) * Math.cos(shot * 34);
       if (blow >= 0 && blow < 0.7) roll += 0.022 * Math.exp(-blow * 8) * Math.cos(blow * 30);
     }
     const crash = now - this.jolt.at;
@@ -846,7 +868,10 @@ export class Renderer {
     this.bind(1, this.noise);
     this.bind(2, this.mazeTexture);
     if (this.dressed) { this.bind(7, this.pictures[0]); this.bind(8, this.pictures[1]); }
-    const rooms = (game.indoors.close || []).map(h => [Math.hypot(Math.max(0, Math.abs(h.x - eye[0]) - h.sx / 2), Math.max(0, Math.abs(h.y - eye[1]) - h.sy / 2)), h]).sort((a, b) => a[0] - b[0]).slice(0, 4).flatMap(([, h]) => {
+    const lit = this.low ? 5 : 7, nearest = (game.indoors.close || []).map(h => [Math.hypot(Math.max(0, Math.abs(h.x - eye[0]) - h.sx / 2), Math.max(0, Math.abs(h.y - eye[1]) - h.sy / 2)), h]).sort((a, b) => a[0] - b[0]);
+    // Windows are open as far as the rooms behind them have light.
+    const glass = nearest.length ? Math.min(this.low ? 28 : 40, nearest.length > lit ? nearest[lit][0] : 1e3) : 0;
+    const rooms = nearest.slice(0, lit).flatMap(([, h]) => {
       // {middle, half size, the heights it reaches from and to, light}; a tower is narrower from the step on, that part counts for who is up there.
       const all = [], low = House.lowFloors(h.plan.floors), tall = low < h.plan.floors, light = ROOM_LIGHT[h.kind].map(v => v * (game.zombies ? 0.62 : 1));
       for (const top of tall && Math.abs(h.x - eye[0]) < h.sx / 2 && Math.abs(h.y - eye[1]) < h.sy / 2 && eye[2] > floorAt(low - 2) ? [true, false] : [false]) {
@@ -870,6 +895,7 @@ export class Renderer {
       if (u.uLamps) gl.uniform4fv(u.uLamps, places);
       if (u.uLampColors) gl.uniform3fv(u.uLampColors, colors);
       if (u.uRoomCount) { gl.uniform1i(u.uRoomCount, rooms.length); if (rooms.length) { gl.uniform4fv(u.uRooms, rooms.flatMap(q => q.place)); gl.uniform2fv(u.uRoomSpans, rooms.flatMap(q => q.span)); gl.uniform3fv(u.uRoomLights, rooms.flatMap(q => q.light)); } }
+      if (u.uGlass) gl.uniform1f(u.uGlass, glass);
       if (u.uNight) gl.uniform1f(u.uNight, game.zombies ? 1 : 0);
       if (u.uTrim) gl.uniform1f(u.uTrim, 1);
       if (u.uPicture) gl.uniform1f(u.uPicture, this.dressed);
@@ -890,12 +916,19 @@ export class Renderer {
     this.drawHouses();
     gl.useProgram(this.programs.world.p);
     const seen = c => visible(c, eye, cam.forward, cam.right, cam.up, lx, ly, false);
-    const around = game.indoors.at(eye[0], eye[1]);
-    drawWorld(c => (!around || c.house !== around) && seen(c));
-    if (around) {
-      gl.useProgram(this.programs.room.p);
-      drawWorld(c => c.house === around && seen(c));
-      if (this.upper.world) drawWorld(seen, this.upper.world);
+    drawWorld(c => !c.house && seen(c));
+    const {p: room, u: at} = this.programs.room;
+    gl.useProgram(room);
+    for (const world of [this.world, this.upper.world]) {
+      if (!world) continue;
+      gl.bindVertexArray(world.vao);
+      for (const c of world.chunks) {
+        if (!c.house || !inReach(c) || !seen(c)) continue;
+        const h = c.house, part = House.partOf(h.plan, c.level), low = House.lowFloors(h.plan.floors);
+        gl.uniform4f(at.uHouse, h.x, h.y, part.sx / 100, part.sy / 100);
+        gl.uniform2f(at.uFront, h.plan.style, low < h.plan.floors ? low : -1);
+        gl.drawElements(gl.TRIANGLES, c.count, gl.UNSIGNED_INT, c.first * 4);
+      }
     }
     this.drawPanels();
 
@@ -920,6 +953,15 @@ export class Renderer {
 
     gl.bindVertexArray(this.empty);
     gl.enable(gl.BLEND);
+    if (glass) {
+      const {p: pane, u} = this.programs.glass, broken = [...game.broken.values()].map(q => [Math.hypot(q.x - eye[0], q.y - eye[1]), q]).filter(q => q[0] < glass).sort((a, b) => a[0] - b[0]).slice(0, 16);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(pane);
+      gl.uniform1i(u.uBrokenCount, broken.length);
+      if (broken.length) gl.uniform4fv(u.uBroken, broken.flatMap(([, q]) => [q.x, q.y, q.z, 1]));
+      this.drawHouses(this.houses.close);
+      gl.bindVertexArray(this.empty);
+    }
     const puff = this.programs.puff;
     if (this.puffs.length) {
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -929,7 +971,8 @@ export class Renderer {
         gl.uniform3f(puff.u.uAt, q.x - cam.up[0] * q.size / 2, q.y - cam.up[1] * q.size / 2, q.z - cam.up[2] * q.size / 2);
         gl.uniform3f(puff.u.uAcross, ...cam.right.map(v => v * q.size));
         gl.uniform3f(puff.u.uAlong, ...cam.up.map(v => v * q.size));
-        gl.uniform4f(puff.u.uColor, q.tone, q.tone, q.tone, 0.4 * Math.min(1, q.life / q.full * 1.5));
+        const share = q.life / q.full, hot = (q.hot || 0) * share ** 1.5;
+        gl.uniform4f(puff.u.uColor, q.tone + hot * 7, q.tone + hot * 3.4 * (0.25 + 0.75 * share), q.tone + hot * 0.9 * share * share, (q.thick || 0.4) * Math.min(1, share * 1.5));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
     }
@@ -1004,7 +1047,7 @@ export class Renderer {
     const s = this.scene, props = this.props, crowd = this.crowd, p = game.player, eye = cam.eye, lamps = [], time = game.time, {lx, ly} = this.view;
     s.clear(); props.clear(); crowd.clear();
     this.beams = [];
-    const seen = (x, y, z) => game.walls.sees(eye[0], eye[1], eye[2] < 4.1 || home ? eye[2] : 4.1, x, y, home ? z : Math.min(z, 4.1));
+    const seen = (x, y, z, up = home) => game.walls.sees(eye[0], eye[1], eye[2] < 4.1 || up ? eye[2] : 4.1, x, y, up ? z : Math.min(z, 4.1));
     const gold = [1, 0.55, 0.14], wideX = Math.hypot(1, lx), wideY = Math.hypot(1, ly), f = cam.forward, rt = cam.right, up = cam.up;
     /** Distance if a ball is in the picture or so near that its shadow may be, else 0. */
     const shown = (x, y, z, r, reach, near = 34) => {
@@ -1019,7 +1062,7 @@ export class Renderer {
     const k = this.low ? 0.6 : 1, deep = eye[0] > 40 && eye[2] < 5, home = game.indoors.at(eye[0], eye[1]), level = home ? Math.max(0, Math.floor((eye[2] - C.KERB) / C.FLOOR)) : 0;
     for (const list of [this.items, this.upper.items]) for (const i of list) {
       if (deep && i.x < -20 && !i.tree) continue;
-      if (i.room && (i.room === home ? Math.abs(i.floor - level) > 2 : i.floor || level)) continue; // the upper floors are only seen from inside
+      if (i.room && (i.room === home ? Math.abs(i.floor - level) > 2 : i.floor >= ALWAYS || level > 3 || (i.floor && Math.hypot(i.x - eye[0], i.y - eye[1]) > 30))) continue; // the other floors of other houses are only painted
       const d = shown(i.x, i.y, i.z, i.r, i.reach * k);
       if (!d || (i.tree && d < i.r * 0.75 && eye[2] > i.r * 0.35)) continue; // not from inside the leaves
       if (i.light) i.row[15] = C.signal(i.light.node, i.light.dir, time);
@@ -1066,7 +1109,7 @@ export class Renderer {
     if (!p.car && (look ? !look.empty : game.cam.distance > 0.75)) {
       const down = p.dead ? Math.min(1, (game.real - p.deadAt) * 2.2) : 0;
       const shows = p.shows; // the pose for a photo
-      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {...(shows ? {arms: shows.arms, tilt: shows.tilt, turn: -shows.turn} : {}), speed: p.speed, walked: p.walked, aim: p.combat || p.ready || p.reloadEnd > 0, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer || (shows && !shows.weapon) ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * 8), torch: shows ? shows.torch : game.glow, time: game.real, calm: this.calm, down, man: game.man, look: game.outfit || PLAIN,
+      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {...(shows ? {arms: shows.arms, tilt: shows.tilt, turn: -shows.turn} : {}), speed: p.speed, walked: p.walked, aim: p.combat || p.ready || p.reloadEnd > 0, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer || (shows && !shows.weapon) ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * (p.weapon === GRENADE ? 2.4 : 8)), empty: !p.ammo[p.weapon].mag, torch: shows ? shows.torch : game.glow, time: game.real, calm: this.calm, down, man: game.man, look: game.outfit || PLAIN,
         load: p.reloadEnd ? Math.min(1, Math.max(0.001, 1 - (p.reloadEnd - p.own) / WEAPONS[p.weapon].reload)) : 0, flinch: Math.max(0, 1 - (game.real - p.hurtAt) * 4)});
     }
     const torch = p.shows ? p.shows.torch * 0.8 : game.glow;
@@ -1080,12 +1123,24 @@ export class Renderer {
       for (const [a, b, c] of q.rays) s.line([q.x, q.y, q.z], [q.x + a * big, q.y + b * big, q.z + c * big], 0.013 * big, gold, [16, 7, 1.8]);
       lamps.push({x: q.x, y: q.y, z: q.z, reach: 6, color: [1.7, 1, 0.38]});
     }
+    for (const q of this.blazes) { const k = (q.life / 0.45) ** 2; lamps.push({x: q.x, y: q.y, z: q.z, reach: 17, color: [30 * k, 15 * k, 5 * k]}); }
+    for (const q of this.burns) if (shown(q.x, q.y, q.z, 2, 60)) { const g = frame(q.x, q.y, q.z + 0.012, q.turn); s.put('rod', g, 0, 0, 0, q.size, q.size, 0.01, [0.035, 0.032, 0.03], 0.95); s.put('rod', g, 0, 0, 0.006, q.size * 0.55, q.size * 0.62, 0.01, [0.012, 0.011, 0.01], 0.95); }
+    for (const q of game.blasts.flying) {
+      const g = frame(q.x, q.y, q.z, Math.atan2(q.vy, q.vx));
+      if (q.weapon === GRENADE) { props.put('gun4', put.tilt(g, q.age * -9 * Math.min(1, Math.hypot(q.vx, q.vy) / 6))); if (q.age % 0.3 < 0.12) s.put('ball', g, 0, 0, 0.05, 0.016, 0.016, 0.016, gold, 0.5, [9, 1.2, 0.4]); continue; }
+      const h = put.tilt(g, Math.atan2(q.vz, Math.hypot(q.vx, q.vy)));
+      props.put('rocket', h);
+      s.put('ball', h, -0.5, 0, 0, 0.24, 0.055, 0.055, gold, 0.5, [16, 8, 2.4]);
+      lamps.push({x: q.x, y: q.y, z: q.z, reach: 8, color: [3, 1.6, 0.6]});
+    }
+    const way = look ? null : game.throwWay();
+    if (way) way.forEach(([x, y, z], k) => { const last = k === way.length - 1, r = (last ? 0.012 : 0.0036) * (2 + Math.hypot(x - eye[0], y - eye[1], z - eye[2])); if (k > 1 && (k % 2 || last)) s.put('ball', frame(x, y, z), 0, 0, 0, r, r, r, gold, 0.5, last ? [5, 2, 0.4] : [4, 2.3, 0.7]); });
     // A picture has room for a limited number of bodies: the nearest first.
     const machines = game.everyMachine.map(m => ({m, d: Math.hypot(m.x - eye[0], m.y - eye[1])})).filter(o => o.d <= 110);
     if (machines.length > 60) machines.sort((a, b) => a.d - b.d);
     for (const {m, d} of machines) {
       if (crowd.full) break;
-      if (d > 11 && !seen(m.x, m.y, 1.4 + (m.z || 0)) && !seen(m.x, m.y, m.height + (m.z || 0))) continue;
+      if (d > 11 && !seen(m.x, m.y, 1.4 + (m.z || 0), home || m.z > 1) && !seen(m.x, m.y, m.height + (m.z || 0), home || m.z > 1)) continue;
       if (d > 11 && (m.x - eye[0]) * f[0] + (m.y - eye[1]) * f[1] < 0) continue;
       if (m.person) {
         const down = m.dead ? Math.max(0.001, Math.min(1, (time - m.deadAt) * 1.6)) : 0;

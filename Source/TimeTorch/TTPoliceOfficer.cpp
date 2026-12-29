@@ -1,4 +1,5 @@
 #include "TTPoliceOfficer.h"
+#include "TTGlass.h"
 
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -95,10 +96,9 @@ bool ATTPoliceOfficer::CanSee(const AActor* Target, float MaxDistance) const
 	{
 		return false;
 	}
-	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTCopSight), false, this);
 	Params.AddIgnoredActor(Target);
-	return !GetWorld()->LineTraceSingleByObjectType(Hit, Eye, Aim, TT::StaticObjects(), Params);
+	return TTGlass::Sees(this, Eye, Aim, Params);
 }
 
 void ATTPoliceOfficer::Tick(float DeltaSeconds)
@@ -214,7 +214,7 @@ void ATTPoliceOfficer::ShootAt(APawn* Target, float Accuracy)
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTCopShot), false, this);
 	FHitResult Hit;
 	const FVector End = Muzzle + Dir * (ShootRange + 300.f);
-	const bool bHit = World->LineTraceSingleByObjectType(Hit, Muzzle, End, TT::ShotObjects(), Params);
+	const bool bHit = TTGlass::Shot(this, Hit, Muzzle, End, Params);
 	ShowShot();
 	if (ATTEffects* FX = ATTEffects::Get(this))
 	{

@@ -39,7 +39,8 @@ LOOK_COLOURS = {
     'GroundA': (.050, .088, .028), 'GroundB': (.112, .138, .048), 'GroundC': (.20, .18, .085),   # grass, or what lies in its place
     'SandA': (.46, .37, .25), 'SandB': (.58, .49, .34),
     'Leaf': (.085, .135, .042), 'Leaf2': (.085, .135, .042), 'Bush': (.085, .135, .042),          # trees, some of the trees, hedges and tufts
-    'Coast': (0, 0, 0, 0)}                                                                        # sea on all sides: south, north, west and east edge of the land
+    'Coast': (0, 0, 0, 0),                                                                        # sea on all sides: south, north, west and east edge of the land
+    'Open1': (0, 0, -1e6, 0), 'Open2': (0, 0, -1e6, 0)}                                           # the two houses with all their floors: middle x/y and how high the rooms are there
 
 # Snow that lies on something: not everywhere the same.
 SNOWY = """
@@ -502,8 +503,27 @@ return col;""", {'P': at, 'Nv': nv, 'T': (color, 'RGB'), 'R': (relief, 'RGB'), '
         b.done()
 
 
+# The windows of a front (TTHouse::GlassOf). In: u along the front of the width W, z from the ground, style. Out: d, how far inside the opening; fw, the width of the frame; ci and fl, which window.
+WINDOWS = """
+const float FH = 340; float fl = floor(z / FH), cz = z - fl * FH; bool ground = fl < .5;
+float bay = style == 0 ? 340 : style == 1 ? 190 : style == 2 ? 290 : 420; if (ground) bay = 480;
+float nb = max(1, floor(W / bay + .5)), bw = W / nb, ci = floor(u / bw), fu = u - ci * bw;
+float hw = style == 0 ? bw * .31 : style == 1 ? bw * .5 - 3 : style == 2 ? bw * .25 : bw * .5 - 4;
+float z0 = style == 0 ? 90 : style == 1 ? 16 : style == 2 ? 78 : 118, z1 = style == 0 ? 272 : style == 1 ? 330 : style == 2 ? 284 : 276;
+if (ground) { hw = bw * .5 - 22; z0 = 24; z1 = 258; }
+float2 wc = float2(abs(fu - bw * .5), abs(cz - (z0 + z1) * .5)); float2 wh = float2(hw, (z1 - z0) * .5);
+float2 dd = wh - wc; float d = min(dd.x, dd.y); float fw = ground ? 7 : 5.5;
+"""
+
+# Can one look and shoot through this window? On the floors whose rooms are there (ATTHouses), not at the corners, where the other walls end (TTHouse::PaneAt), and only close to the eye: farther away the
+# rooms are painted, see FACADE. Out: opn, 0 to 1. The measures are those of TTHouseLogic.h: walls 30, clear height 316, pavement 15.
+OPEN = """
+float top = 15 + 2 * FH; if (abs(D0.x - O1.x) + abs(D0.y - O1.y) < 2) top = max(top, O1.z); if (abs(D0.x - O2.x) + abs(D0.y - O2.y) < 2) top = max(top, O2.z);
+float opn = P.z < top && cz < 316 && d > fw && abs(u - W * .5) < W * .5 - 30 ? saturate((3600 - length(P - Eye)) / 700) : 0;
+"""
+
 FACADE = """
-float2 sz = D1.xy; float H = D1.z; float seed = D2.x; int style = (int)(D2.y + .5);
+float2 sz = D1.xy; float H = D1.z; float seed = D2.x; int style = (int)(D2.y + .5) & 7;
 float3 L = P - float3(D0.xy, D0.z);
 if (Nv.z > .5)
 {
@@ -514,16 +534,9 @@ bool xf = abs(Nv.x) > .5; float s = xf ? sign(Nv.x) : sign(Nv.y);
 float3 Ud = xf ? float3(0, -s, 0) : float3(s, 0, 0);
 float W = xf ? sz.y : sz.x; float u = dot(L, Ud) + W * .5, z = L.z;
 float aa = max(fwidth(u), fwidth(z)) + .01; float nearF = saturate(1.15 - aa / 9);
-const float FH = 340; float fl = floor(z / FH), cz = z - fl * FH; bool ground = fl < .5;
-float bay = style == 0 ? 340 : style == 1 ? 190 : style == 2 ? 290 : 420; if (ground) bay = 480;
-float nb = max(1, round(W / bay)), bw = W / nb, ci = floor(u / bw), fu = u - ci * bw;
-float hw = style == 0 ? bw * .31 : style == 1 ? bw * .5 - 3 : style == 2 ? bw * .25 : bw * .5 - 4;
-float z0 = style == 0 ? 90 : style == 1 ? 16 : style == 2 ? 78 : 118, z1 = style == 0 ? 272 : style == 1 ? 330 : style == 2 ? 284 : 276;
-if (ground) { hw = bw * .5 - 22; z0 = 24; z1 = 258; }
-float2 wc = float2(abs(fu - bw * .5), abs(cz - (z0 + z1) * .5)); float2 wh = float2(hw, (z1 - z0) * .5);
-float2 dd = wh - wc; float d = min(dd.x, dd.y);
+""" + WINDOWS + """
 float win = smoothstep(-aa * .5, aa * .5, d);
-float fw = ground ? 7 : 5.5; float frame = win * (1 - smoothstep(fw - aa * .5, fw + aa * .5, d));
+float frame = win * (1 - smoothstep(fw - aa * .5, fw + aa * .5, d));
 float mull = 0;
 if (style == 0 || style == 2 || ground) mull = 1 - smoothstep(2, 2 + aa, abs(fu - bw * .5));
 if (style == 2) mull = max(mull, 1 - smoothstep(2, 2 + aa, abs(cz - lerp(z0, z1, .62))));
@@ -533,7 +546,7 @@ float2 id = float2(ci + (xf ? 7 : 0) + s * 31 + seed * 13, fl + seed * 5); float
 // Rooms behind the glass: the view ray is followed into a box per window.
 float3 R = -V; float3 ray = float3(dot(R, Ud), R.z, max(.05, -dot(R, Nv)));
 float3 pos = float3(fu, cz, 0), lo = float3(0, 0, 0), hi = float3(bw, FH, ground ? 620 : 420);
-float3 t3 = (lerp(lo, hi, step(0, ray)) - pos) / (abs(ray) < 1e-4 ? 1e-4 : ray); float t = min(t3.x, min(t3.y, t3.z));
+float3 t3 = (lerp(lo, hi, step(0, ray)) - pos) / (abs(ray) < 1e-4 ? (ray < 0 ? -1e-4 : 1e-4) : ray); float t = min(t3.x, min(t3.y, t3.z));
 float3 h = pos + ray * t; float depth = h.z / hi.z;
 float3 wall = lerp(float3(.55, .50, .43), float3(.36, .42, .48), r2);
 float3 room = t == t3.z ? wall * .85 : t == t3.y ? (ray.y > 0 ? float3(.75, .74, .7) : float3(.22, .15, .10)) : wall;
@@ -596,15 +609,81 @@ bool inner = (abs(n.x) > .5 && n.x * q.x < 0 && abs(q.x) > edge.x) || (abs(n.y) 
 return inner ? D0 - P : float3(0, 0, 0);"""
 
 
+# Holes in the fronts. The shadows and the light of the city see closed walls: the rooms have light of their own.
+HOLES = """
+int style = (int)(D2.y + .5); if (style < 8 || abs(Nv.z) > .5) return 1;
+#if defined(LUMEN_CARD_CAPTURE) && LUMEN_CARD_CAPTURE
+return 1;
+#else
+if (GetShadowReplaceState() || length(P - Eye) > 3600) return 1;
+style &= 7; float3 L = P - D0; bool xf = abs(Nv.x) > .5; float s = xf ? sign(Nv.x) : sign(Nv.y);
+float W = xf ? D1.y : D1.x; float u = (xf ? -s * L.y : s * L.x) + W * .5, z = L.z;""" + WINDOWS + OPEN + """
+if ((style == 0 || style == 2 || ground) && wc.x < 2) opn = 0;
+if (style == 2 && abs(cz - lerp(z0, z1, .62)) < 2) opn = 0;
+float dither = frac(52.9829189 * frac(dot(Parameters.SvPosition.xy + 5.588238 * (float)View.StateFrameIndexMod8, float2(.06711056, .00583715))));
+return opn > .02 + .96 * dither ? 0 : 1;
+#endif"""
+
+
+def eye(b):
+    """Where the camera is."""
+    t = b.node('TruncateLWC')
+    b.link(b.node('CameraPositionWS'), t, '')
+    return t
+
+
 def facade():
     """Buildings. Custom data per instance: centre x/y, base z, size x/y, height, seed, style, lit share, colour."""
-    b = Builder('M_Facade', world_normal=True)
+    b = Builder('M_Facade', blend='BLEND_MASKED', world_normal=True)
     zero = unreal.LinearColor(0, 0, 0, 1)
     d = [b.node('PerInstanceCustomData3Vector', data_index=i * 3, const_default_value=zero) for i in range(4)]
     c = b.custom(FACADE, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'C': d[3], 'Snow': b.look('Snow'), 'Wet': b.look('Wet')},
                  [('Rough', 1), ('Spec', 1), ('Glow', 3), ('Nrm', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'SPECULAR', 'Spec'); b.out(c, 'EMISSIVE_COLOR', 'Glow'); b.out(c, 'NORMAL', 'Nrm')
     b.out(b.custom(INNER, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'D0': d[0], 'D1': d[1]}), 'WORLD_POSITION_OFFSET')
+    b.out(b.custom(HOLES, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'Eye': eye(b), 'O1': b.look('Open1'), 'O2': b.look('Open2')}, result=1), 'OPACITY_MASK')
+    return b.done()
+
+
+MOST_BROKEN = 16   # ATTCityGenerator::MostBroken
+
+GLASS = """
+// The glass of the windows that are open to look through: the sky in it, and what is left of a broken one.
+float3 n = normalize(Nv); Opacity = 0; if (abs(n.z) > .5) return 0;
+int style = (int)(D2.y + .5) & 7; float seed = D2.x; float3 L = P - D0; bool xf = abs(n.x) > .5; float s = xf ? sign(n.x) : sign(n.y);
+// The inner side has the same windows, counted from the same end.
+bool inside = xf ? n.x * L.x < 0 : n.y * L.y < 0; if (inside) s = -s;
+float3 Ud = xf ? float3(0, -s, 0) : float3(s, 0, 0); float W = xf ? D1.y : D1.x; float u = dot(L, Ud) + W * .5, z = L.z;""" + WINDOWS + OPEN + """
+if (opn <= 0) return 0;
+float a = .05 + .70 * pow(1 - saturate(abs(dot(n, V))), 4), shine = 0;
+float4 B[""" + str(MOST_BROKEN) + """] = {""" + ', '.join(f'B{k}' for k in range(MOST_BROKEN)) + """};
+for (int k = 0; k < """ + str(MOST_BROKEN) + """; ++k)
+{
+    float3 q = B[k].xyz - D0;
+    if (B[k].w < .5 || abs(dot(B[k].xyz - P, n)) > 60 || floor((dot(q, Ud) + W * .5) / bw) != ci || floor(q.z / FH) != fl) continue;
+    float2 p = float2(u, z); float left = 40 * pow(N_.fbm(p * .035 + seed), 1.6) + 14 * abs(frac((u + z) / 23) - .5) - 9 - (d - fw);   // pieces in the frame
+    if (left < 0) return 0;
+    shine = smoothstep(1.6, 0, left) * .5;
+}
+Opacity = saturate(a + shine) * opn; return Sky * (1 + shine);"""
+
+
+def house_glass():
+    """Custom data as M_Facade. The sky in it comes from the sky light; no pane hangs quite straight."""
+    b = Builder('M_HouseGlass', blend='BLEND_TRANSLUCENT', shading='MSM_UNLIT')
+    zero = unreal.LinearColor(0, 0, 0, 1)
+    d = [b.node('PerInstanceCustomData3Vector', data_index=i * 3, const_default_value=zero) for i in range(3)]
+    way = b.custom('float3 n = normalize(Nv), r = reflect(-V, n); float2 id = floor((P.xy + P.yx * .37) / 210) + floor(P.z / 340); r += (float3(N_.h1(id), N_.h1(id + 7.7), N_.h1(id + 3.1)) - .5) * .12; return normalize(float3(r.xy, abs(r.z) + .04));',
+                   {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS')})
+    sky = b.node('SkyLightEnvMapSample')
+    b.link(way, sky, 'Direction')
+    b.link(b.num('Blur', .12), sky, 'Roughness')
+    inputs = {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'Eye': eye(b), 'O1': b.look('Open1'), 'O2': b.look('Open2'), 'Sky': sky}
+    for k in range(MOST_BROKEN):
+        v = b.node('VectorParameter', parameter_name=f'Broken{k}', default_value=unreal.LinearColor(0, 0, 0, 0))
+        inputs[f'B{k}'] = v_rgba(b, v)
+    c = b.custom(GLASS, inputs, [('Opacity', 1)])
+    b.out(c, 'EMISSIVE_COLOR', 'return'); b.out(c, 'OPACITY', 'Opacity')
     return b.done()
 
 
@@ -631,12 +710,14 @@ else if (surf == 1)
     c = lerp(c, base, smoothstep(109, 108.4, q.z)) * (.88 + .16 * f + .08 * g);
     if (house != 3) c *= 1 - .5 * smoothstep(3, 1.6, abs(q.z - 110)) * nearF;
     c = lerp(c, float3(.10, .09, .08), step(q.z, 14)); rough = .85;
-    if (D2.z > .5)   // upstairs: windows
+    if (D2.z > .5)   // the windows of the front, seen from inside: 1 and its style, 4 more for shop windows
     {
-        float al = (frac((abs(n.x) > .5 ? P.y : P.x) / 260) - .5) * 260, night = step(Light, .4); float2 e = float2(72, 62) - abs(float2(al, q.z - 171)); float ed = min(e.x, e.y);
-        if (ed > -7)
+        int style = (int)(D2.z + .5) - 1; float W = 2 * ((abs(n.x) > .5 ? H.y : H.x) + 30), u = (abs(n.x) > .5 ? q.y : q.x) + W * .5, z = q.z + (style > 3 ? 0 : 340);
+        style &= 3;""" + WINDOWS + """
+        float night = step(Light, .4), ed = d - fw;
+        if (ed > -7 && abs(u - W * .5) < W * .5 - 30)
         {
-            float pane = step(0, ed) * step(2, abs(al)); Hole = pane; float3 day = lerp(float3(.62, .72, .80), float3(.34, .55, .86), saturate((q.z - 125) / 100)) * (.92 + .16 * f);
+            float pane = step(0, ed) * (style == 0 || style == 2 || ground ? step(2, wc.x) : 1) * (style == 2 ? step(2, abs(cz - lerp(z0, z1, .62))) : 1); Hole = pane; float3 day = lerp(float3(.62, .72, .80), float3(.34, .55, .86), saturate((q.z - 125) / 100)) * (.92 + .16 * f);
             c = lerp(float3(.60, .59, .56), lerp(day, float3(.03, .04, .09), night), pane); rough = .35; glow = day * pane * .35 * (1 - night);
         }
     }
@@ -942,7 +1023,10 @@ return (C * f * f * f + float3(1, .82, .5) * core * 1.6) * A * E * saturate((D -
     b.done()
     b = Builder('M_Smoke', blend='BLEND_TRANSLUCENT', shading='MSM_UNLIT')
     a = b.node('PerInstanceCustomData', data_index=0, const_default_value=1.0)
-    b.out(b.vec('Color', (.55, .52, .48)), 'EMISSIVE_COLOR')
+    tone = b.node('PerInstanceCustomData', data_index=1, const_default_value=0.0)   # 0 grey, 1 black, 2 fire
+    b.out(b.custom("""float f = saturate(dot(normalize(Nv), normalize(V))), n = N_.fbm(P.xy * .02 + P.z * .017), fire = saturate(Tone - 1); float3 smoke = lerp(C, float3(.055, .05, .047) * (.6 + 1.1 * n), saturate(Tone));
+return lerp(smoke, lerp(float3(.95, .13, .012), float3(4.2, 1.45, .2), saturate(fire * 1.9 - 1.0 + f * n * .8)), smoothstep(.12, .55, fire * (.55 + .9 * n)));""",
+                   {'C': b.vec('Color', (.55, .52, .48)), 'Tone': tone, 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'P': b.position()}), 'EMISSIVE_COLOR')
     b.out(b.custom("""float f = saturate(dot(normalize(Nv), normalize(V))); return f * f * A * (.6 + .4 * N_.fbm(P.xy * .05 + P.z * .04));""",
                    {'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'A': a, 'P': b.position()}, result=1), 'OPACITY')
     b.done()
@@ -972,7 +1056,7 @@ return col;""", inputs, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
 
 
 def build_all(textures):
-    for f in (look, solid, prop, paint, glass, road, marking, paving, grass, sand, water, pond, lava, part, far, weather, field, concrete, walls, drawn, facade, interior, leaf, face, signal):
+    for f in (look, solid, prop, paint, glass, road, marking, paving, grass, sand, water, pond, lava, part, far, weather, field, concrete, walls, drawn, facade, house_glass, interior, leaf, face, signal):
         f()
         unreal.log(f'TTART material {f.__name__}')
     particles()

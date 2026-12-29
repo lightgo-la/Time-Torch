@@ -80,6 +80,10 @@ public:
 	/** What the player begins with; the battle royale leaves only the pistol. */
 	void ResetWeapons(bool bOnlyPistol);
 
+	/** Everybody hears a shot or a blast at a place; Far: how far it is heard in the streets. */
+	void Loud(const FVector& Where, float Far) const;
+	/** The picture trembles after a blast. Strength: 0 to 1. */
+	void Shake(float Strength);
 	/** Player controller currently driving this character, also while sitting in a vehicle. */
 	APlayerController* GetOwningPlayerController() const;
 
@@ -104,6 +108,8 @@ protected:
 	void OnWeapon2(const FInputActionValue& Value);
 	void OnWeapon3(const FInputActionValue& Value);
 	void OnWeapon4(const FInputActionValue& Value);
+	void OnWeapon5(const FInputActionValue& Value);
+	void OnWeapon6(const FInputActionValue& Value);
 	void OnNextWeapon(const FInputActionValue& Value);
 	void OnPrevWeapon(const FInputActionValue& Value);
 
@@ -114,6 +120,13 @@ protected:
 	void OnInteract(const FInputActionValue& Value);
 
 	void FireOnce();
+	/** A grenade or a rocket leaves the hand; it flies on its own (TTBlast). */
+	void LaunchOne(const FVector& Start, const FVector& AimDir, const FVector& Muzzle);
+	/** Where the ray of the camera starts: level with the character, so that nothing behind the player is hit. */
+	FVector AimFrom(FVector& AimDir) const;
+	FVector HandAt() const;
+	/** The dots of the way a grenade would take. */
+	void ShowThrow();
 	void UpdateMovementMode();
 	ATTVehicle* FindNearbyVehicle() const;
 
@@ -150,6 +163,7 @@ protected:
 	float JoltRoll = 0.f;
 	float JoltZoom = 0.f;
 	float JoltTime = 10.f;
+	float ShakeLeft = 0.f;
 	float RunView = 0.f;
 	float SparkTimer = 0.f;
 	float StepTravel = 0.f;
@@ -166,7 +180,7 @@ protected:
 	float HealthRegenDelay = 0.f;
 
 	TTWeapons::Weapon CurrentWeapon = TTWeapons::Weapon::Pistol;
-	bool bOwned[TTWeapons::PlayerWeaponCount] = {true, true, false, false};
+	bool bOwned[TTWeapons::PlayerWeaponCount] = {true, true};
 	TTWeapons::Ammo AmmoState[TTWeapons::PlayerWeaponCount];
 	float ReloadEndTime = 0.f;
 	float ReloadDuration = 0.f;

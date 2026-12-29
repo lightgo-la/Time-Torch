@@ -8,10 +8,10 @@ export const shopCell = k => part(k % 2 * 1024, (k >> 1) * 128, 1024, 128);
 export const boardCell = k => part(k % 2 * 1024, 1152 + (k >> 1) * 448, 896, 448);
 export const posterCell = k => part(k % 4 * 512, (k >> 2) * 683, 512, 682);
 
-// Icons: 8 x 3 fields for the things by their number, below them 4 wide ones for the weapons. For the class "icon" of play.css.
+// Icons: 8 x 3 fields for the things by their number, below them 4 wide ones for the weapons, the goods of the bag and the other weapons. For the class "icon" of play.css.
 export const thingIcon = id => `--x:${id % 8};--y:${id >> 3}`;
 export const goodIcon = good => `--x:${good};--y:4`;
-export const weaponIcon = k => `--x:${k * 2};--y:3`;
+export const weaponIcon = k => `--x:${k % 4 * 2};--y:${3 + (k >> 2) * 2}`;
 
 // house: the number of a house, side 0: the front along y, 1: the one along x, bay: the shop window.
 const sum = (house, side, bay, a, b) => (house + bay * a + side * b) >>> 0, third = (n, k) => Math.floor(n / k);

@@ -20,9 +20,9 @@ uniform vec3 uMazeInfo; // cells per side, west edge, 1 = there is a maze
 uniform vec4 uLamps[6]; // place and reach
 uniform vec3 uLampColors[6];
 uniform int uLampCount;
-uniform vec4 uRooms[5]; // insides of the houses close by: middle and half size
-uniform vec2 uRoomSpans[5]; // from which height to which
-uniform vec3 uRoomLights[5];
+uniform vec4 uRooms[8]; // insides of the houses close by: middle and half size
+uniform vec2 uRoomSpans[8]; // from which height to which
+uniform vec3 uRoomLights[8];
 uniform int uRoomCount;
 const float CELL = 4.2;
 #define SUN mix(uSunLight, vec3(0.34, 0.27, 0.17), uNight)
@@ -175,6 +175,8 @@ uniform float uTrim, uTime, uPicture;
 uniform vec3 uTrimColor, uTop;
 uniform sampler2D uWall, uRelief;
 uniform vec3 uGrassA, uGrassB, uGrassC, uPavement, uPath, uSand; // the ground of the map
+uniform vec4 uHouse; // the house whose rooms are drawn: middle and size
+uniform vec2 uFront; // its front (0 plaster, 1 glass, 2 brick, 3 concrete), and the first floor of the narrow part of a tower, or -1
 uniform vec4 uCoast; // sea on all sides: the edges of the land in the south, north, west and east
 out vec4 oColor;
 
@@ -346,15 +348,16 @@ void main() {
       c = mix(c, base, low) * (0.88 + 0.16 * f + 0.08 * g);
       c *= 1.0 - 0.5 * smoothstep(0.02, 0.0, abs(high - 1.10) - 0.012) * step(0.5, abs(float(house) - 3.0));
       if (high < 0.29) c = vec3(0.10, 0.09, 0.08);
-      if (upstairs) { // windows
-        float along = (fract((abs(n.x) > 0.5 ? p.y : p.x) / 2.6) - 0.5) * 2.6;
-        vec2 d = vec2(0.72, 0.62) - abs(vec2(along, high - 1.86));
-        float edge = min(d.x, d.y);
-        if (edge > -0.07) {
-          vec3 day = mix(vec3(0.62, 0.72, 0.80), vec3(0.34, 0.55, 0.86), clamp(high - 1.4, 0.0, 1.0)) * (0.92 + 0.16 * f);
-          bool pane = edge >= 0.0 && abs(along) >= 0.02;
-          /*PANE*/
-          c = pane ? mix(day * 1.25, vec3(0.03, 0.04, 0.09), max(uNight, uWeather.w)) : vec3(0.60, 0.59, 0.56);
+      { // windows, where the front of the house has them (glassOf in houses.mjs)
+        bool across = abs(n.x) > 0.5, shop = !upstairs || abs(storey - uFront.y) < 0.5;
+        int front = int(uFront.x + 0.5);
+        float wide = across ? uHouse.w : uHouse.z, bay = wide / max(1.0, floor(wide / (shop ? 4.8 : front == 0 ? 3.4 : front == 1 ? 1.9 : front == 2 ? 2.9 : 4.2) + 0.5));
+        float open = shop ? bay * 0.5 - 0.22 : front == 0 ? bay * 0.31 : front == 1 ? bay * 0.5 - 0.03 : front == 2 ? bay * 0.25 : bay * 0.5 - 0.04;
+        vec2 reach = shop ? vec2(0.24, 2.58) : front == 0 ? vec2(0.90, 2.72) : front == 1 ? vec2(0.16, 3.3) : front == 2 ? vec2(0.78, 2.84) : vec2(1.18, 2.76);
+        float at = (across ? p.y - uHouse.y : p.x - uHouse.x) + wide * 0.5, up = high - 0.15, edge = min(open - abs(at - (floor(at / bay) + 0.5) * bay), min(up - reach.x, reach.y - up));
+        if (edge > -0.05 && abs(at - wide * 0.5) < wide * 0.5 - 0.3) {
+          if (edge > 0.055) { /*PANE*/ }
+          c = vec3(0.60, 0.59, 0.56);
           rough = 0.35;
         }
       }
@@ -382,8 +385,8 @@ void main() {
 
 // ---- everything that moves: instances of a few meshes ------------------------------------------
 
-/** The same for the house the camera is in: there the city itself is behind the windows. */
-export const ROOM_FS = WORLD_FS.replace('/*PANE*/', 'if (pane) discard;');
+/** The same for the rooms: their windows are holes. */
+export const ROOM_FS = WORLD_FS.replace('/*PANE*/', 'discard;');
 
 export const THING_VS = HEAD + `
 layout(location = 0) in vec3 aPos;
@@ -450,7 +453,27 @@ layout(location = 5) in vec4 aLow; layout(location = 6) in vec4 aHigh;
 uniform mat4 uView;
 void main() { vec3 p = mix(aLow.xyz, aHigh.xyz, aPos * vec3(0.5, 0.5, 1.0) + vec3(0.5, 0.5, 0.0)); gl_Position = uView * vec4(aPlace.xy + p.xy * aSize.xy * 0.5, aPlace.z + p.z * aPlace.w, 1.0); }`;
 
+/** Which window of which floor a place of the front belongs to, and how far it is from the edge of the glass; centimetres. */
+const FRONT = `
+  bool xf = abs(N.x) > 0.5;
+  float s = xf ? sign(N.x) : sign(N.y), seed = vSize.w, W = (xf ? vSize.y : vSize.x) * 100.0;
+  vec3 U = xf ? vec3(0.0, -s, 0.0) : vec3(s, 0.0, 0.0);
+  float u = dot(vPos - vPlace.xyz, U) * 100.0 + W * 0.5, z = (vPos.z - vPlace.z) * 100.0;
+  const float FH = 340.0;
+  float fl = floor(z / FH), cz = z - fl * FH;
+  bool ground = fl < 0.5;
+  float bay = ground ? 480.0 : style == 0 ? 340.0 : style == 1 ? 190.0 : style == 2 ? 290.0 : 420.0;
+  float nb = max(1.0, floor(W / bay + 0.5)), bw = W / nb, ci = floor(u / bw), fu = u - ci * bw;
+  float hw = style == 0 ? bw * 0.31 : style == 1 ? bw * 0.5 - 3.0 : style == 2 ? bw * 0.25 : bw * 0.5 - 4.0;
+  float z0 = style == 0 ? 90.0 : style == 1 ? 16.0 : style == 2 ? 78.0 : 118.0, z1 = style == 0 ? 272.0 : style == 1 ? 330.0 : style == 2 ? 284.0 : 276.0;
+  if (ground) { hw = bw * 0.5 - 22.0; z0 = 24.0; z1 = 258.0; }
+  vec2 wc = vec2(abs(fu - bw * 0.5), abs(cz - (z0 + z1) * 0.5)), dd = vec2(hw, (z1 - z0) * 0.5) - wc;
+  float d = min(dd.x, dd.y), fw = ground ? 7.0 : 5.5;
+  // Close by one looks and shoots through the glass into the rooms, on the floors that are there.
+  float open = fl < 1.5 && vPlace.z < 0.5 && d > fw && cz < 316.0 && abs(u - W * 0.5) < W * 0.5 - 30.0 ? smoothstep(uGlass, uGlass - 5.0, distance(vPos, uEye)) : 0.0;
+`;
 export const HOUSE_FS = HEAD + LIGHT + `
+uniform float uGlass; // so far the windows are open
 in vec3 vPos;
 flat in vec3 vNormal;
 flat in vec4 vPlace, vSize, vColor;
@@ -466,29 +489,18 @@ void main() {
     oColor = vec4(haze(lit(vPos, N, c * (0.75 + f * 0.5), 0.9, 0.0, 1.0), vPos), 1.0);
     return;
   }
-  bool xf = abs(N.x) > 0.5;
-  float s = xf ? sign(N.x) : sign(N.y), seed = vSize.w, W = (xf ? vSize.y : vSize.x) * 100.0;
-  vec3 U = xf ? vec3(0.0, -s, 0.0) : vec3(s, 0.0, 0.0);
-  float u = dot(vPos - vPlace.xyz, U) * 100.0 + W * 0.5, z = (vPos.z - vPlace.z) * 100.0, aa = max(fwidth(u), fwidth(z)) + 0.01, close = clamp(1.15 - aa / 9.0, 0.0, 1.0);
-  const float FH = 340.0;
-  float fl = floor(z / FH), cz = z - fl * FH;
-  bool ground = fl < 0.5 && vPlace.z < 0.5;
-  float bay = ground ? 480.0 : style == 0 ? 340.0 : style == 1 ? 190.0 : style == 2 ? 290.0 : 420.0;
-  float nb = max(1.0, floor(W / bay + 0.5)), bw = W / nb, ci = floor(u / bw), fu = u - ci * bw;
-  float hw = style == 0 ? bw * 0.31 : style == 1 ? bw * 0.5 - 3.0 : style == 2 ? bw * 0.25 : bw * 0.5 - 4.0;
-  float z0 = style == 0 ? 90.0 : style == 1 ? 16.0 : style == 2 ? 78.0 : 118.0, z1 = style == 0 ? 272.0 : style == 1 ? 330.0 : style == 2 ? 284.0 : 276.0;
-  if (ground) { hw = bw * 0.5 - 22.0; z0 = 24.0; z1 = 258.0; }
-  vec2 wc = vec2(abs(fu - bw * 0.5), abs(cz - (z0 + z1) * 0.5)), dd = vec2(hw, (z1 - z0) * 0.5) - wc;
-  float d = min(dd.x, dd.y), win = smoothstep(-aa * 0.5, aa * 0.5, d), fw = ground ? 7.0 : 5.5, frame = win * (1.0 - smoothstep(fw - aa * 0.5, fw + aa * 0.5, d)), mull = 0.0;
+  ${FRONT}
+  float aa = max(fwidth(u), fwidth(z)) + 0.01, close = clamp(1.15 - aa / 9.0, 0.0, 1.0), win = smoothstep(-aa * 0.5, aa * 0.5, d), frame = win * (1.0 - smoothstep(fw - aa * 0.5, fw + aa * 0.5, d)), mull = 0.0;
   if (style == 0 || style == 2 || ground) mull = 1.0 - smoothstep(2.0, 2.0 + aa, abs(fu - bw * 0.5));
   if (style == 2) mull = max(mull, 1.0 - smoothstep(2.0, 2.0 + aa, abs(cz - mix(z0, z1, 0.62))));
+  if (mull < 0.5 && open > 0.02 + 0.96 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
   frame = clamp(frame + mull * win, 0.0, 1.0);
   vec2 id = vec2(ci + (xf ? 7.0 : 0.0) + s * 31.0 + seed * 13.0, fl + seed * 5.0 + floor(vPlace.z));
   float r1 = one(id), r2 = one(id + 19.7), r3 = one(id + 47.1);
 
   // Rooms: the view ray is followed into a box behind every window.
   vec3 R = -v, ray = vec3(dot(R, U), R.z, max(0.05, -dot(R, N))), pos = vec3(fu, cz, 0.0), hi = vec3(bw, FH, ground ? 620.0 : 420.0);
-  vec3 safe = mix(ray, vec3(1e-4), lessThan(abs(ray), vec3(1e-4))), t3 = (hi * step(vec3(0.0), ray) - pos) / safe;
+  vec3 safe = mix(ray, vec3(1e-4) * (step(vec3(0.0), ray) * 2.0 - 1.0), lessThan(abs(ray), vec3(1e-4))), t3 = (hi * step(vec3(0.0), ray) - pos) / safe;
   float t = min(t3.x, min(t3.y, t3.z));
   vec3 h = pos + ray * t, wall = mix(vec3(0.55, 0.50, 0.43), vec3(0.36, 0.42, 0.48), r2);
   bool back = t == t3.z, flat_ = !back && t == t3.y;
@@ -539,6 +551,36 @@ void main() {
   // A window lies behind the wall: its upper and one side edge are in shadow.
   c *= 1.0 - 0.45 * g * (1.0 - smoothstep(0.0, 16.0, z1 - cz)) * close;
   oColor = vec4(haze(lit(vPos, normalize(n), c, mix(mix(rough, 0.4, frame), 0.07, g), 0.0, smoothstep(-4.0, 10.0, vPos.z) * 0.4 + 0.6) + glow, vPos), 1.0);
+}`;
+
+/** The glass of the windows that are open to look through: the sky in it, and what is left of a broken one. */
+export const GLASS_FS = HEAD + LIGHT + `
+uniform float uGlass;
+uniform vec4 uBroken[16]; // where a shot went through
+uniform int uBrokenCount;
+in vec3 vPos;
+flat in vec3 vNormal;
+flat in vec4 vPlace, vSize, vColor;
+out vec4 oColor;
+void main() {
+  vec3 N = vNormal, v = normalize(uEye - vPos), r = reflect(-v, N);
+  int style = int(vSize.z + 0.5);
+  if (style == 4 || N.z > 0.5) discard;
+  ${FRONT}
+  if (open < 0.02) discard;
+  float a = 0.07 + 0.75 * pow(1.0 - max(dot(N, v), 0.0), 4.0), shine = 0.0;
+  for (int k = 0; k < uBrokenCount; ++k) {
+    vec3 q = uBroken[k].xyz - vPlace.xyz;
+    float along = dot(q, U) * 100.0 + W * 0.5;
+    if (abs(dot(uBroken[k].xyz - vPos, N)) > 0.6 || floor(along / bw) != ci || floor(q.z * 100.0 / FH) != fl) continue;
+    float left = 34.0 * pow(texture(uNoise, vec2(u, z) * 0.0045 + seed).g, 2.2) + 14.0 * abs(fract((u + z) / 23.0) - 0.5) - (d - fw); // pieces in the frame
+    if (left < 0.0) discard;
+    shine = smoothstep(1.6, 0.0, left) * 0.6;
+  }
+  vec2 bent = fract(sin(vec2(ci * 12.99 + fl * 78.2 + seed, ci * 39.35 + fl * 11.1 + seed * 3.0)) * 43758.5) - 0.5; // no pane hangs quite straight
+  r = normalize(r + (U * bent.x + vec3(0.0, 0.0, bent.y)) * 0.12);
+  vec3 c = mix(BOUNCE * 0.5, skyColor(r), smoothstep(-0.2, 0.3, r.z)) + SUN * 0.12 * pow(max(dot(r, uSun), 0.0), 260.0) * shade(vPos, N);
+  oColor = vec4(haze(c + shine * SKY, vPos), clamp(a + shine, 0.0, 0.92) * open);
 }`;
 
 // ---- cars, trees, lamps, weapons: instances of the meshes in shapes.mjs -------------------------
@@ -861,8 +903,8 @@ uniform mat4 uView;
 uniform vec3 uEye, uAcross, uUpward;
 uniform float uTime;
 uniform int uKind;
-uniform vec4 uRooms[5];
-uniform vec2 uRoomSpans[5];
+uniform vec4 uRooms[8];
+uniform vec2 uRoomSpans[8];
 uniform int uRoomCount;
 out vec2 vUv;
 flat out vec4 vColor;

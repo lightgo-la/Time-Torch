@@ -169,7 +169,12 @@ const inside = (p, b) => { // frame b in the frame p
   return o;
 };
 /** paint: 8 = the metal in this colour, 16 = dark metal with glowing cracks. */
-const held = (props, f, j, gun, tint = WHITE, paint = 0) => { if (j.gun) props.put('gun' + gun, twist(tilt(move(f, ...j.gun.at), j.gun.pitch), j.gun.yaw), tint, paint); };
+const held = (props, f, j, gun, tint = WHITE, paint = 0, empty = false) => {
+  if (!j.gun) return;
+  const g = twist(tilt(move(f, ...j.gun.at), j.gun.pitch), j.gun.yaw);
+  props.put('gun' + gun, g, tint, paint);
+  if (gun === 5 && !empty) props.put('rocket', move(g, 0.34, 0, 0.11));
+};
 /** Falls on the back while down goes from 0 to 1. */
 const fallen = (f, down) => down ? move(tilt(f, Math.min(1, down) * 1.5), 0.0, 0, 0.13 * Math.min(1, down)) : f;
 
@@ -180,7 +185,7 @@ export function drawPlayer(s, crowd, props, f, o) {
   crowd.add(o.man ? 'man' : 'woman', o.far, f, j.bones, [...c.shirt, c.wears, ...c.pants, c.gloves, ...c.hair, 0, ...c.skin, 0, ...c.trim, c.glow, c.piping, c.shoes, 0, 0]);
   for (const w of c.worn) props.put(w.mesh, w.head ? move(inside(f, j.bones[2]), -0.01, 0, -1.60) : move(inside(f, j.bones[1]), 0, 0, -1.12), w.color);
   if (c.cap) props.put('cap', move(inside(f, j.bones[2]), 0.0, 0, 0.098), c.cap, 8);
-  if (!o.down) held(props, f, j, o.gun, c.gun || WHITE, c.gun ? c.gunGlow ? 16 : 8 : 0);
+  if (!o.down) held(props, f, j, o.gun, c.gun || WHITE, c.gun ? c.gunGlow ? 16 : 8 : 0, o.empty);
   if (o.torch > 0.02) { // the burning hour glass in the left hand
     const g = o.torch * (o.calm ? 2 : 3), h = move(f, ...j.left);
     s.put('ball', h, 0.05, 0, 0.09, 0.085, 0.085, 0.08, [1, 0.6, 0.2], 0.4, [1.1 * g, 0.6 * g, 0.18 * g]);
@@ -299,7 +304,7 @@ export function drawThing(s, props, t, time) {
     }
     for (const [x, y, z] of [[0.02, 0.1, 0.15], [-0.03, 0.06, 0.17], [0.04, -0.1, 0.15]]) s.put('box', f, x, y, z, 0.05, 0.05, 0.012, GOLD, 0.25, [0.5, 0.3, 0.05], 0.8);
   } else {
-    const c = [[0.4, 0.4, 0.42], [0.1, 0.32, 0.85], [0.85, 0.4, 0.05], [0.18, 0.55, 0.14]][t.weapon];
+    const c = [[0.4, 0.4, 0.42], [0.1, 0.32, 0.85], [0.85, 0.4, 0.05], [0.18, 0.55, 0.14], [0.5, 0.52, 0.1], [0.6, 0.08, 0.05]][t.weapon];
     s.put('box', f, 0, 0, -0.08, 0.22, 0.34, 0.18, c, 0.5, c.map(v => v * 0.5), 0.2);
     s.put('box', f, 0, 0, 0.02, 0.24, 0.36, 0.035, [0.06, 0.06, 0.06], 0.5);
     props.put('gun' + t.weapon, move(twist(f, Math.PI / 2), -0.08, 0, 0.16));

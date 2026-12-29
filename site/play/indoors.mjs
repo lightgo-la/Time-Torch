@@ -34,6 +34,8 @@ export class Indoors {
     this.told = false;
     this.built = null; // the upper floors that are there now: {house, from, to, walls, solids}
   }
+  /** Is this floor there? The rooms behind the windows of the others are only painted. */
+  shown(n, level) { return level < ALWAYS || (!!this.built && this.built.house.n === n && level >= this.built.from && level <= this.built.to); }
   /** The house somebody is in, or closer to than more. */
   at(x, y, more = 0) {
     if (x < CX - HALF || x > CX + HALF || y < -HALF || y > HALF) return null;
@@ -134,7 +136,12 @@ export class Indoors {
       const s = this.state[h.n], far = Math.hypot(h.x - p.x, h.y - p.y);
       if (s.things) {
         this.note(s);
-        if (far > FAR) { for (const t of s.things) if (t) t.gone = true; s.things = s.floors = null; s.left = g.time; continue; }
+        if (far > FAR) {
+          for (const t of s.things) if (t) t.gone = true;
+          s.things = s.floors = null; s.left = g.time;
+          for (const [key, w] of g.broken) if (w.n === h.n) g.broken.delete(key); // new glass as well
+          continue;
+        }
         // Higher up things lie only around the player.
         for (let level = ALWAYS; level < h.plan.floors; ++level) {
           const off = h === home ? Math.abs(level - mine) : Infinity;

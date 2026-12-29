@@ -1,5 +1,5 @@
 # Plays the game automatically (no window) and checks everything: the city, the menus, the radio, zombies, walls, battle royale, movements,
-# the character window, houses, shops, the tutorial and the side jobs. One group after the other.
+# the character window, houses, shops, the tutorial, the side jobs, and grenades, rockets and shots through windows. One group after the other.
 # Usage:  powershell -ExecutionPolicy Bypass -File Scripts\play_test.ps1 [-EngineDir path] [-NoBuild]
 param(
     [string]$EngineDir = '',
@@ -20,7 +20,7 @@ foreach ($Run in @{ Test = 'TimeTorch.Play'; Profile = '-SkipIntro', '-nosound' 
     @{ Test = 'TimeTorch.Zombies'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Walls'; Profile = '-SkipIntro', '-nosound' },
     @{ Test = 'TimeTorch.Street'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Houses'; Profile = '-SkipIntro', '-nosound' },
     @{ Test = 'TimeTorch.Folk'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Lessons'; Profile = '-SkipIntro', '-nosound' },
-    @{ Test = 'TimeTorch.Errands'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Royale'; Profile = '-SkipIntro', '-nosound' }) {
+    @{ Test = 'TimeTorch.Errands'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Blast'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Royale'; Profile = '-SkipIntro', '-nosound' }) {
 $Log = Join-Path $Root "Saved\Logs\PlayTest-$($Run.Test).log"
 Remove-Item $Log -ErrorAction SilentlyContinue
 

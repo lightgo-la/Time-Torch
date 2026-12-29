@@ -6,7 +6,7 @@ import re
 from .pen import circle, fade, flame, group, line, oval, path, picture, rect, tones
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WEAPONS = ('Pistol', 'SMG', 'Shotgun', 'Rifle')
+WEAPONS = ('Pistol', 'SMG', 'Shotgun', 'Rifle', 'Grenade', 'Bazooka')
 
 
 def items():
@@ -194,7 +194,21 @@ def rifle():
         holes=rect(41, 34, 8, 5, B, 2) + rect(53, 34, 8, 5, B, 2) + rect(65, 34, 8, 5, B, 2) + rect(107, 55, 11, 7.5, B, 3) + rect(92, 33, 24, 6, B, 1.5) + line('M87,60 H101 M85,68 H98 M82,76 H95', B, 2) + circle(101, 13.5, 2.4, B) + line('M150,38 H172', B, 3) + line('M182,32 V59', B, 2.6))
 
 
-GUNS = {'Pistol': pistol, 'SMG': smg, 'Shotgun': shotgun, 'Rifle': rifle}
+def grenade():
+    return solid(
+        path('M84,30 C100,30 116,42 116,60 C116,78 102,90 84,90 C66,90 52,78 52,60 C52,42 68,30 84,30 Z', W), rect(74, 18, 21, 14, H, 2), rect(70, 11, 30, 9, W, 3),
+        path('M98,12 C112,12 122,22 127,36 L133,56 C134,60 128,62 126,58 L119,40 C115,30 109,24 98,23 Z', H),
+        holes=line('M54,52 H114 M54,68 H114 M70,32 V88 M84,32 V90 M98,32 V88', B, 2.6) + line('M70,21 H98', B, 2)) + circle(62, 15, 8, 'none', stroke=H, stroke_width=3.6)
+
+
+def bazooka():
+    return solid(
+        path('M4,38 L24,27 H34 V49 H24 Z', H), rect(32, 27, 128, 22, W, 3), path('M158,24 H178 L186,18 V58 L178,52 H158 Z', W), rect(60, 22, 8, 32, H, 1.5), rect(128, 22, 8, 32, H, 1.5),
+        rect(84, 14, 5, 14, H, 1), rect(78, 9, 26, 8, W, 2), path('M76,48 H90 L86,76 C85,79 74,79 74,75 Z', H), path('M106,48 H121 L128,76 C129,80 115,82 113,77 Z', H), path('M88,49 H108 V62 H92 C89,62 88,60 88,57 Z', H),
+        holes=line('M20,32 V46', B, 2.4) + rect(74, 33, 48, 5, B, 2) + rect(92, 52, 11, 6.5, B, 2) + line('M142,30 V46 M148,30 V46', B, 2.4) + rect(84, 11.5, 14, 3, B, 1))
+
+
+GUNS = {'Pistol': pistol, 'SMG': smg, 'Shotgun': shotgun, 'Rifle': rifle, 'Grenade': grenade, 'Bazooka': bazooka}
 
 
 def weapon(name):
@@ -250,9 +264,9 @@ def good(draw):
 
 
 def sheet():
-    """One picture for all: 8 x 3 fields of 128 for the items by their number, below 4 fields of 256 x 128 for the weapons, then a row for the bag. (picture, width, height)"""
+    """One picture for all: 8 x 3 fields of 128 for the items by their number, below 4 fields of 256 x 128 for the first weapons, then a row for the bag and one for the other weapons. (picture, width, height)"""
     out = ''.join(group(clothing(*item), transform=f'translate({k % 8 * 128} {k // 8 * 128})') for k, item in enumerate(items()))
     # The masks of the weapons are measured in their own field, so each one needs its own name.
-    out += ''.join(group(weapon(name).replace('id="cut"', f'id="cut{k}"').replace('#cut)', f'#cut{k})'), transform=f'translate({k * 256} 384)') for k, name in enumerate(WEAPONS))
+    out += ''.join(group(weapon(name).replace('id="cut"', f'id="cut{k}"').replace('#cut)', f'#cut{k})'), transform=f'translate({k % 4 * 256} {384 + k // 4 * 256})') for k, name in enumerate(WEAPONS))
     out += ''.join(group(good(draw), transform=f'translate({k * 128} 512)') for k, draw in enumerate(GOODS))
     return picture(out, 1024, 1024), 1024, 1024

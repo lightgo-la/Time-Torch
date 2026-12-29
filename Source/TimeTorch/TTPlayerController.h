@@ -13,7 +13,7 @@ class UInputMappingContext;
  * project needs nothing but C++. Both the character and the vehicles bind to these actions.
  *
  * Keyboard/mouse:  WASD move / drive, mouse look, Shift sprint, Space jump / handbrake,
- *                  LMB fire, RMB aim, F enter / exit vehicle, R reload, 1-4 / wheel weapons.
+ *                  LMB fire, RMB aim, F enter / exit vehicle, R reload, 1-6 / wheel weapons.
  * Gamepad:         left stick move / steer, right stick look, RT fire / throttle, LT aim / brake,
  *                  A jump / handbrake, Y enter / exit, left stick click sprint, X reload, LB/RB weapons.
  *
@@ -47,6 +47,8 @@ public:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> Weapon2Action;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> Weapon3Action;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> Weapon4Action;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> Weapon5Action;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> Weapon6Action;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> NextWeaponAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> PrevWeaponAction;
 

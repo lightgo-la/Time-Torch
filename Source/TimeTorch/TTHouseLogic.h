@@ -32,6 +32,7 @@ namespace TTHouse
 		uint32_t Pick = 0;
 		int Floors = 1;
 		bool bHospital = false, bStation = false;
+		int Style = 0; // the front: 0 plaster, 1 glass, 2 brick, 3 concrete
 	};
 
 	/** Towers step back once: so many of their floors have the full size. An even number, so that the last flight below the step is one of the inner lane. */
@@ -56,6 +57,7 @@ namespace TTHouse
 		H.SignY = BJ < TTLogic::Blocks / 2 ? 1 : -1;
 		H.Pick = TTLogic::Hash(BI * 2, BJ * 2, 1337);
 		H.Floors = 2 + (H.Pick >> 5) % 2;
+		H.Style = TTMap::StyleFor(H.Floors, H.Pick);
 		return H;
 	}
 
@@ -140,6 +142,45 @@ namespace TTHouse
 			Add(Hole->Along - DoorWidth * 0.5, Hole->Along + DoorWidth * 0.5, DoorHeight, Height);
 		}
 		return All;
+	}
+
+	// ---- windows -------------------------------------------------------------------------------------------------------------
+
+	/** The windows of one front on one floor: Bays of them side by side, each Bay wide with the glass in its middle. Heights from the floor. */
+	struct Glass
+	{
+		double Width = 0.0, Bay = 0.0;
+		int Bays = 1;
+		double Half = 0.0, Z0 = 0.0, Z1 = 0.0; // half the width of the opening, its lower and upper end
+		double Frame = 0.0;
+	};
+	/** The first floor of the narrower part of a tower has shop windows as well. M_Facade, M_Interior and shaders.mjs draw the same numbers. */
+	inline bool ShopWindows(const House& H, int Level) { return Level == 0 || (H.Floors > 18 && Level == LowFloors(H.Floors)); }
+	inline Glass GlassOf(const House& H, int Level, int Side)
+	{
+		static const double Bays[4] = {340.0, 190.0, 290.0, 420.0}, Low[4] = {90.0, 16.0, 78.0, 118.0}, High[4] = {272.0, 330.0, 284.0, 276.0};
+		const House P = PartOf(H, Level);
+		const bool bShop = ShopWindows(H, Level);
+		const int S = std::max(0, std::min(3, H.Style));
+		Glass G;
+		G.Width = Side ? P.SizeX : P.SizeY;
+		G.Bays = std::max(1, (int)std::floor(G.Width / (bShop ? BayWidth : Bays[S]) + 0.5));
+		G.Bay = G.Width / G.Bays;
+		G.Half = bShop ? G.Bay * 0.5 - 22.0 : S == 0 ? G.Bay * 0.31 : S == 1 ? G.Bay * 0.5 - 3.0 : S == 2 ? G.Bay * 0.25 : G.Bay * 0.5 - 4.0;
+		G.Z0 = bShop ? 24.0 : Low[S];
+		G.Z1 = bShop ? 258.0 : High[S];
+		G.Frame = bShop ? 7.0 : 5.5;
+		return G;
+	}
+	/** The window that is at a place of a front, or -1. Along: from the middle of the front; Up: from the floor. */
+	inline int PaneAt(const House& H, int Level, int Side, double Along, double Up)
+	{
+		if (Level < 0 || Level >= H.Floors) return -1;
+		const Glass G = GlassOf(H, Level, Side);
+		if (std::fabs(Along) > G.Width * 0.5 - Wall) return -1; // the walls of the other two sides end there
+		const int K = std::max(0, std::min(G.Bays - 1, (int)std::floor((Along + G.Width * 0.5) / G.Bay)));
+		const double Off = std::fabs(Along + G.Width * 0.5 - (K + 0.5) * G.Bay);
+		return Off < G.Half - G.Frame && Up > G.Z0 + G.Frame && Up < std::min(G.Z1 - G.Frame, Ceiling) ? K : -1;
 	}
 
 	// ---- furniture -----------------------------------------------------------------------------------------------------------
@@ -314,6 +355,12 @@ namespace TTHouse
 		return All;
 	}
 
+	/** Nothing high stands before the windows to the street: who is outside sees and shoots into the house, and out of it. */
+	constexpr double LowThing = 110.0;
+	inline Thing AtWindow(Thing T) { return SizeOf(T).High > LowThing && T != Thing::Plant ? Thing::Table : T; }
+	/** The halls and the public buildings have streets on all sides. */
+	inline bool ToStreet(const House& H, int Side, int Sign) { return Sign == (Side ? H.SignY : H.SignX) || H.SizeX >= 3000.0; }
+
 	/** What stands on a floor. The stairs come first: the flight that comes up from below, then the one that leads on. */
 	inline std::vector<Piece> Furniture(const House& Whole, int Level = 0)
 	{
@@ -365,7 +412,8 @@ namespace TTHouse
 			while (A < Long)
 			{
 				const bool bBehind = !Level && Side == Back && Sign == BackSign && A < 160.0 && A > -330.0;
-				const Thing T = bBehind ? (K == Kind::Hospital || K == Kind::Station ? Thing::Locker : Thing::Shelf) : S.Walls[R.Range(3)];
+				const Thing Any = bBehind ? (K == Kind::Hospital || K == Kind::Station ? Thing::Locker : Thing::Shelf) : S.Walls[R.Range(3)];
+				const Thing T = ToStreet(Whole, Side, Sign) && !(Side == Back && Sign == BackSign) ? AtWindow(Any) : Any;
 				const Size& Z = SizeOf(T);
 				if (A + Z.Along > Long) break;
 				Piece P;
@@ -485,9 +533,11 @@ namespace TTHouse
 		}
 		if (Share < Med) return {Find::Medkit, TTWeapons::Weapon::Pistol, K == Kind::Hospital ? 60 : 40};
 		if (Share < Med + Wear) return {Find::Clothes, TTWeapons::Weapon::Pistol, 1};
-		if (Which < 50) return {Find::Rounds, TTWeapons::Weapon::SMG, 30};
-		if (Which < 80) return {Find::Rounds, TTWeapons::Weapon::Shotgun, 8};
-		return {Find::Rounds, TTWeapons::Weapon::Rifle, K == Kind::Station ? 30 : 20};
+		if (Which < 42) return {Find::Rounds, TTWeapons::Weapon::SMG, 30};
+		if (Which < 66) return {Find::Rounds, TTWeapons::Weapon::Shotgun, 8};
+		if (Which < 84) return {Find::Rounds, TTWeapons::Weapon::Rifle, K == Kind::Station ? 30 : 20};
+		if (Which < 95) return {Find::Rounds, TTWeapons::Weapon::Grenade, K == Kind::Station ? 2 : 1};
+		return {Find::Rounds, TTWeapons::Weapon::Bazooka, 1};
 	}
 	constexpr double RefillSeconds = 240.0; // a house that was left is filled again after this time
 

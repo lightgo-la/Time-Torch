@@ -8,12 +8,13 @@ import {Heist} from './heist.mjs';
 import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
 import {Bag, KIT} from './bag.mjs';
+import {BAZOOKA, Blasts, GRENADE, isBlast} from './blast.mjs';
 import {Clothes} from './clothes.mjs';
 import {Folk, VEST, VEST_HEALTH, burnScale, checkedUpgrades, forVault, stepOf, upgraded} from './folk.mjs';
 import {Errands} from './errands.mjs';
 import {Indoors} from './indoors.mjs';
 import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
-import {BAG, FOLK, ROYALE, VOICES, WARDROBE} from './data.mjs';
+import {BAG, BLADE, FOLK, GUNS, MAZE_SUPPLIES, ROYALE, VOICES, WARDROBE} from './data.mjs';
 import {weaponIcon} from './street.mjs';
 import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt, onGrass} from './city.mjs';
 
@@ -29,7 +30,7 @@ const DOORSTEP = [-1.6, 0];
 class Machine {
   constructor(maze, number, type, cell, skill, zombie = false) {
     const spec = (zombie ? ZOMBIES.kinds : ROBBERS)[type];
-    Object.assign(this, {zombie, blade: spec.gun === 4, reach: false, look: Math.random(), who: -1, number, type, home: cell, skill, spec, gun: WEAPONS[spec.gun]});
+    Object.assign(this, {zombie, blade: spec.gun === BLADE, reach: false, look: Math.random(), who: -1, number, type, home: cell, skill, spec, gun: WEAPONS[spec.gun]});
     this.woman = zombie && Math.floor(this.look * 997) % 2 === 1; // as drawn by figures.mjs
     this.x = maze.x(cell); this.y = maze.y(cell);
     this.yaw = rand(-Math.PI, Math.PI);
@@ -62,11 +63,13 @@ export class Game {
     this.player = {
       x, y, z: groundAt(x, y), car: null, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, speed: 0, walked: 0, turned: 0, steps: 0, own: 0,
       health: R.LEVELS[level].own, maxHealth: R.LEVELS[level].own, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, ready: false, held: false,
-      weapon: 0, owned: [true, true, false, false], ammo: WEAPONS.slice(0, 4).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
+      weapon: 0, owned: [true, true, false, false, false, false], ammo: WEAPONS.slice(0, GUNS).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
       arm: 3.8, side: 0.55, zoom: 1, room: 1};
     this.clothes = new Clothes(this, found);
     this.bag = new Bag(this, bag);
     this.indoors = new Indoors(this);
+    this.blasts = new Blasts(this);
+    this.broken = new Map(); // windows without glass
     this.open();
     // The machines of a robbery in the city stand outside the maze and have no cell.
     this.heist = new Heist(this, (px, py, k, type) => new Machine({x: () => px, y: () => py}, k, type, 0, R.forVault(this.vault, this.level)));
@@ -147,6 +150,8 @@ export class Game {
   open() {
     this.maze = R.mazeFor(this.seed, this.level);
     this.walls = new Walls(this.maze);
+    this.walls.shown = (n, level) => this.indoors.shown(n, level);
+    this.blasts.clear();
     this.seen = new Uint8Array(this.maze.open.length);
     this.sentHome = new Set();
     this.worn = new Map(); // what the others have left of their health, 0 to 1
@@ -186,8 +191,7 @@ export class Game {
     this.par = R.parSeconds(R.tourSteps(m, job.pieces ? [...tokens, m.box] : tokens, m.box), this.zombies ? R.forVault(this.vault, this.level).robbers : this.crewSize, this.level, this.tokensTotal);
     if (!this.explorer) R.placeSupplies(m, R.suppliesFor(this.level)).forEach((c, k) => {
       if (tokens.includes(c)) return;
-      const [kind, weapon, amount] = [['health', 0, 50], ['ammo', 2, 12], ['ammo', 1, 60], ['ammo', 3, 50], ['health', 0, 50]][k % 5];
-      this.things.push({kind, weapon, amount, x: m.x(c), y: m.y(c)});
+      this.things.push({...MAZE_SUPPLIES[k % MAZE_SUPPLIES.length], x: m.x(c), y: m.y(c)});
     });
     this.state = 'goToMaze';
     if (this.rivals) { // the vault stays shut
@@ -264,7 +268,7 @@ export class Game {
   // ---- one step --------------------------------------------------------------------------------
 
   /**
-   * input: forward, right (-1 to 1), yaw, pitch, weapon (0 to 3 or -1) and the switches sprint, torch, aim, fire, reload, assist, brake, use.
+   * input: forward, right (-1 to 1), yaw, pitch, weapon (0 to 5 or -1) and the switches sprint, torch, aim, fire, reload, assist, brake, use.
    * In a car forward is the gas, right the wheel and brake the handbrake; on foot brake jumps. use gets in and out.
    * fire is true while held; the caller keeps a press that was shorter than a frame for one step.
    */
@@ -299,6 +303,7 @@ export class Game {
     if (p.car) Object.assign(p, {x: p.car.x, y: p.car.y, z: p.car.z, face: p.car.yaw, speed: p.car.fast});
     this.camera(own);
     if (playing && !p.car) this.weapons(input);
+    this.blasts.update(world);
     for (const m of this.machines) if (!m.dead) this.think(m, world);
     if (this.machines.length > this.alive) this.machines = this.machines.filter(m => {
       if (!m.dead || this.time - m.deadAt < 1.6) return true;
@@ -397,7 +402,7 @@ export class Game {
   weapons(input) {
     const p = this.player;
     if (this.explorer) return;
-    if (input.weapon >= 0 && input.weapon < 4 && input.weapon !== p.weapon) {
+    if (input.weapon >= 0 && input.weapon < GUNS && input.weapon !== p.weapon) {
       if (p.owned[input.weapon]) this.select(input.weapon);
       else if (this.real - (p.warned ?? -9) > 2) { p.warned = this.real; this.say('NOT FOUND YET', 1, 'pale'); }
     }
@@ -419,7 +424,7 @@ export class Game {
       if (!a.mag) this.reload();
     } else if (!this.reload() && pressed) {
       this.tell('empty');
-      const other = [3, 1, 2, 0].find(k => p.owned[k] && (p.ammo[k].mag > 0 || p.ammo[k].reserve !== 0));
+      const other = [3, 1, 2, 5, 4, 0].find(k => p.owned[k] && (p.ammo[k].mag > 0 || p.ammo[k].reserve !== 0));
       if (other !== undefined) this.select(other);
     }
   }
@@ -437,28 +442,39 @@ export class Game {
     p.weapon = k;
     p.reloadEnd = 0;
     p.nextShot = Math.max(p.nextShot, p.own + 0.25); // a change does not shorten the pause after a shot
+    if (!p.ammo[k].mag) this.reload();
     this.tell('select');
   }
   fire(w) {
-    const p = this.player, cam = this.cam, f = cam.forward, c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+    const p = this.player, cam = this.cam, f = cam.forward;
     // The rest of the frame counts, so that a slow device does not fire more slowly.
     p.nextShot = Math.max(p.nextShot, p.own - (p.ownStep || 0)) + w.interval;
     p.lastShot = p.own;
     this.learn.note('fired');
     p.shotAt = this.real;
     p.face = p.yaw;
-    const out = p.weapon ? 0.25 : 0.22, mx = p.x + c * 0.78 - s * out, my = p.y + s * 0.78 + c * out, mz = 1.36 + p.z + Math.sin(p.pitch) * 0.5;
+    const [mx, my, mz] = this.muzzle();
     this.tell('shot', {weapon: p.weapon, x: mx, y: my, z: mz, own: true});
     // The ray starts beside the player, so that nothing behind is hit.
     const skip = Math.max(0, (p.x - cam.x) * f[0] + (p.y - cam.y) * f[1] + (PIVOT + p.z - cam.z) * f[2]);
     const sx = cam.x + f[0] * skip, sy = cam.y + f[1] * skip, sz = cam.z + f[2] * skip;
-    const spread = w.spread * (p.aiming ? 0.5 : 1), hurt = new Map();
+    const spread = w.spread * (p.aiming ? 0.5 : 1), hurt = new Map(), panes = [];
+    if (isBlast(p.weapon)) { // it flies on its own (blast.mjs)
+      const d = cone(...f, spread), hit = this.trace(sx, sy, sz, ...d, w.range), to = [sx + d[0] * hit.t - mx, sy + d[1] * hit.t - my, sz + d[2] * hit.t - mz], l = Math.hypot(...to);
+      // From the shoulder when a wall is closer than the hand.
+      const close = !this.walls.sees(sx, sy, sz, mx, my, mz), from = close ? [p.x, p.y, 1.45 + p.z] : [mx, my, mz];
+      this.blasts.fire(p.weapon, from, p.weapon === BAZOOKA && !close && l > 1.5 ? to.map(v => v / l) : f);
+      this.loud(p.x, p.y, p.weapon === BAZOOKA ? 35 : 9);
+      return;
+    }
     for (let k = 0; k < w.pellets; ++k) {
       let d = cone(...f, spread), hit = this.trace(sx, sy, sz, ...d, w.range);
       // The bullet leaves the gun: what stands between the gun and the aim is hit first.
       const ex = sx + d[0] * hit.t - mx, ey = sy + d[1] * hit.t - my, ez = sz + d[2] * hit.t - mz, l = Math.hypot(ex, ey, ez);
       let ox = mx, oy = my, oz = mz;
-      if (l > 0.1) { d = [ex / l, ey / l, ez / l]; hit = this.trace(mx, my, mz, ...d, l + 0.1); } else { ox = sx; oy = sy; oz = sz; }
+      const glass = [];
+      if (l > 0.1) { d = [ex / l, ey / l, ez / l]; hit = this.trace(mx, my, mz, ...d, l + 0.1, false, null, glass); } else { ox = sx; oy = sy; oz = sz; }
+      panes.push(...glass);
       const at = {x: ox + d[0] * hit.t, y: oy + d[1] * hit.t, z: oz + d[2] * hit.t};
       this.tell('tracer', {from: [mx, my, mz], to: [at.x, at.y, at.z], own: true});
       if (hit.machine) {
@@ -469,15 +485,48 @@ export class Game {
       else if (hit.n) this.tell('impact', {...at, n: hit.n});
     }
     for (const [m, damage] of hurt) if (m instanceof Machine) this.hurtMachine(m, damage); else this.traffic.hurt(m, damage, p.x, p.y, true, false);
-    if (this.inMaze(p, 15)) this.alertNear(p.x, p.y, 26, null, true);
-    if (!this.inMaze(p, 17)) { this.traffic.report('shots', p.x, p.y); // the ground in front of the gate belongs to the maze
-      this.traffic.panicAround(p.x, p.y, 35);
-      this.streets.call(p.x, p.y, 35); }
-    if (this.royale) this.royale.noise(p.x, p.y);
+    if (panes.length) this.shatter(panes);
+    this.loud(p.x, p.y, 35);
+  }
+  /** Where a shot leaves the weapon. */
+  muzzle() {
+    const p = this.player, c = Math.cos(p.yaw), s = Math.sin(p.yaw), out = p.weapon ? 0.25 : 0.22;
+    return [p.x + c * 0.78 - s * out, p.y + s * 0.78 + c * out, 1.36 + p.z + Math.sin(p.pitch) * 0.5];
+  }
+  /** Points on the way a grenade would take if it was thrown now, or null. */
+  throwWay() {
+    const p = this.player, cam = this.cam, f = cam.forward;
+    if (p.weapon !== GRENADE || !p.aiming || p.dead || p.car || !p.ammo[GRENADE].mag || p.own < p.nextShot) return null;
+    const skip = Math.max(0, (p.x - cam.x) * f[0] + (p.y - cam.y) * f[1] + (PIVOT + p.z - cam.z) * f[2]), m = this.muzzle();
+    return this.blasts.way(GRENADE, this.walls.sees(cam.x + f[0] * skip, cam.y + f[1] * skip, cam.z + f[2] * skip, ...m) ? m : [p.x, p.y, 1.45 + p.z], f);
+  }
+  /** Everybody hears a shot or a blast at a place; far: how far it is heard in the streets. */
+  loud(x, y, far) {
+    const at = {x, y};
+    if (this.inMaze(at, 15)) this.alertNear(x, y, Math.min(far, 45) * 0.75, null, true);
+    if (!this.inMaze(at, 17)) { if (far > 10) this.traffic.report('shots', x, y); // the ground in front of the gate belongs to the maze
+      this.traffic.panicAround(x, y, far);
+      this.streets.call(x, y, far); }
+    if (this.royale && far > 10) this.royale.noise(x, y);
+  }
+  /** Windows break when the first shot goes through; they are whole again when the player has been away. */
+  shatter(panes) {
+    for (const {n, side, sign, level, pane, x, y, z} of panes) {
+      const key = `${n}:${side}:${sign}:${level}:${pane}`;
+      if (this.broken.has(key)) continue;
+      this.broken.set(key, {n, side, sign, level, pane, x, y, z});
+      this.tell('glass', {x, y, z, n: side ? [0, sign, 0] : [sign, 0, 0]});
+    }
+  }
+  /** The same for a shot that is known only by its two ends. */
+  glassOn([x, y, z], to) {
+    const d = [to[0] - x, to[1] - y, to[2] - z], l = Math.hypot(...d) || 1, panes = [];
+    this.walls.ray(x, y, z, ...d.map(v => v / l), l, true, panes);
+    if (panes.length) this.shatter(panes);
   }
   /** First thing on the way of a bullet: {t, n} for a wall, or {t} with machine, car, person or player. */
-  trace(x, y, z, dx, dy, dz, range, atPlayer = false, except = null) {
-    let best = this.walls.ray(x, y, z, dx, dy, dz, range);
+  trace(x, y, z, dx, dy, dz, range, atPlayer = false, except = null, panes = null) {
+    let best = this.walls.ray(x, y, z, dx, dy, dz, range, true, panes);
     for (const m of this.everyMachine) {
       if (m.dead || m === except) continue;
       const t = rayBody(x, y, z, dx, dy, dz, m, m.radius + 0.04, m.height);
@@ -488,6 +537,7 @@ export class Game {
       const t = rayBody(x, y, z, dx, dy, dz, this.player, PLAYER_RADIUS, 1.8);
       if (t < best.t) best = {t, player: true};
     }
+    if (panes) for (let k = panes.length - 1; k >= 0; --k) if (panes[k].t > best.t) panes.splice(k, 1);
     return best;
   }
   hurtMachine(m, damage, byPlayer = true) {
@@ -515,11 +565,12 @@ export class Game {
     this.tell('down', {...this.voiced(m), size: m.size});
     const g = m.spec.gun, boss = m.type === 4, until = this.time + 120;
     if (m.zombie) { const l = R.zombieLoot(m.number, m.type); if (l.amount) this.things.push({...l, x: m.x, y: m.y, z: m.z, until}); }
-    else if (g === 4) this.things.push({kind: 'health', weapon: 0, amount: 40, x: m.x, y: m.y, z: m.z, until});
+    else if (g === BLADE) this.things.push({kind: 'health', weapon: 0, amount: 40, x: m.x, y: m.y, z: m.z, until});
     else if (g === 0) { // rounds for the pistol are of no use: it never runs out
       if (this.player.owned[1]) this.things.push({kind: 'ammo', weapon: 1, amount: 15, x: m.x, y: m.y, z: m.z, until});
     } else this.things.push({kind: 'ammo', weapon: g, amount: WEAPONS[g].mag * (boss ? 3 : 1), x: m.x, y: m.y, z: m.z, until});
     if (boss) this.things.push({kind: 'health', weapon: 0, amount: 60, x: m.x + 0.5, y: m.y, z: m.z, until});
+    if (boss && !m.zombie) this.things.push({kind: 'ammo', weapon: 5, amount: 1, x: m.x - 0.5, y: m.y, z: m.z, until});
     this.clothes.maybe(m.x, m.y, m.z);
     if (boss && !m.zombie) this.guard(true);
     if (!this.alive && !m.street) this.say(this.zombies ? 'THE MAZE IS QUIET' : 'ALL GUARD MACHINES ARE DOWN', 2.5, 'good');
@@ -708,9 +759,10 @@ export class Game {
     const chance = Math.min(0.95, R.hitChance(m.type, distance) * m.skill.accuracy * R.evadeScale(p.speed));
     let hurt = 0;
     for (let k = 0; k < g.pellets; ++k) {
-      const d = Math.random() < chance ? aim : cone(...aim, 7), hit = this.trace(x, y, z, ...d, g.range, true, m);
+      const d = Math.random() < chance ? aim : cone(...aim, 7), glass = [], hit = this.trace(x, y, z, ...d, g.range, true, m, glass);
       const to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
       this.tell('tracer', {from: [x, y, z], to});
+      if (glass.length) this.shatter(glass);
       if (hit.player) hurt += damage; else if (hit.person && m.street) this.traffic.hurt(hit.person, damage, m.x, m.y, false, false); else if (hit.car) { if (hit.car.player) hurt += damage * 0.6; this.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); } else if (hit.n) this.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});
     }
     if (hurt) this.hurtPlayer(hurt, m);
@@ -757,6 +809,7 @@ export class Game {
     const p = this.player, [x, y] = this.wake || [-2.5, 0];
     if (p.car) this.traffic.leave();
     this.wake = null;
+    this.blasts.clear();
     this.traffic.clear(false);
     Object.assign(p, {x, y, z: groundAt(x, y), yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, rise: 0, health: p.maxHealth, dead: false, quiet: 0, reloadEnd: 0, aiming: false, combat: false, zoom: 1});
     p.ammo[0] = {mag: WEAPONS[0].mag, reserve: -1};
@@ -821,7 +874,8 @@ export class Game {
     p.owned[weapon] = true;
     if (a.reserve >= 0) {
       a.reserve += amount;
-      this.say(isNew ? `NEW WEAPON: ${w.name}  [${weapon + 1}]` : `+${amount} ${w.name} AMMO`, 1.5, 'pale', {icon: weaponIcon(weapon), wide: true});
+      if (isNew && isBlast(weapon)) --a.reserve; // the first one is in the hand already
+      this.say(isNew ? `NEW WEAPON: ${w.name}  [${weapon + 1}]` : `+${amount} ${amount === 1 && isBlast(weapon) ? w.rounds.slice(0, -1) : w.rounds}`, 1.5, 'pale', {icon: weaponIcon(weapon), wide: true});
     }
     if (isNew) this.select(weapon);
   }
@@ -915,7 +969,7 @@ export const LESSONS = [
   {title: 'DRIVE', car: true, keys: '[W] gas  [S] brake  [A] [D] steer  [Space] handbrake', pad: '[RT] gas  [LT] brake  left stick steer  [A] handbrake', touch: 'Left thumb: up is gas, down is brake, sideways steers', done: (g, d) => d.driven > 30 || g.nearMaze()},
   {title: 'REACH THE VAULT MAZE', car: true, keys: 'Follow the gold marker north, then get out with [F]', pad: 'Follow the gold marker north, then get out with [Y]', touch: 'Follow the gold marker north, then touch CAR to get out', done: (g, d, p) => g.nearMaze() && !p.car},
   {title: 'AIM', keys: 'Hold the right mouse button', pad: 'Hold [LT]', touch: 'FIRE aims by itself', done: (g, d, p) => g.explorer || d.aimed > 0.5 || g.inMaze() || p.lastShot > 0},
-  {title: 'ENTER THE MAZE', keys: 'Left click fires, [R] reloads, [1]-[4] change weapon', pad: '[RT] fires, [X] reloads, [LB] [RB] change weapon', touch: 'FIRE shoots, tap the weapon to change it', plain: 'Walk in through the gate - the clock starts inside', done: g => g.inMaze()},
+  {title: 'ENTER THE MAZE', keys: 'Left click fires, [R] reloads, [1]-[6] change weapon', pad: '[RT] fires, [X] reloads, [LB] [RB] change weapon', touch: 'FIRE shoots, tap the weapon to change it', plain: 'Walk in through the gate - the clock starts inside', done: g => g.inMaze()},
   {title: 'FIND THE COIN', keys: 'Follow the beam of light and walk into the glowing case', done: (g, d) => d.coin || d.secured},
   {title: 'BRING IT OUT', keys: 'Leave through the gate - the map shows the way', done: (g, d) => d.secured}
 ];

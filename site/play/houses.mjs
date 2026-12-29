@@ -19,7 +19,7 @@ export const lowFloors = floors => floors > 18 ? 2 * Math.floor(floors * 0.31 + 
 export const partOf = (h, level) => level >= lowFloors(h.floors) ? {...h, sx: h.sx * NARROW, sy: h.sy * NARROW} : h;
 
 export const baysOf = wide => Math.max(1, Math.floor(wide / 480 + 0.5));
-/** A house: {x, y, sx, sy, signX, signY, pick, floors, hospital, station}. */
+/** A house: {x, y, sx, sy, signX, signY, pick, floors, hospital, station, style}; style: the front, 0 plaster, 1 glass, 2 brick, 3 concrete. */
 export function doorBay(h, side) {
   const bays = baysOf(side ? h.sx : h.sy);
   if (h.hospital || h.station) return Math.floor(bays / 2);
@@ -146,6 +146,31 @@ export function shell(whole, thick, top = false) {
   return all;
 }
 
+// ---- windows -------------------------------------------------------------------------------------
+
+/** The first floor of the narrower part of a tower has shop windows as well. shaders.mjs draws the same numbers. */
+export const shopWindows = (h, level) => level === 0 || (h.floors > 18 && level === lowFloors(h.floors));
+/** The windows of one front on one floor: bays of them side by side, each bay wide with the glass in its middle; half: half the width of the opening. Heights from the floor. */
+export function glassOf(h, level, side) {
+  const p = partOf(h, level), shop = shopWindows(h, level), s = Math.max(0, Math.min(3, h.style || 0)), wide = side ? p.sx : p.sy;
+  const bays = Math.max(1, Math.floor(wide / (shop ? 480 : [340, 190, 290, 420][s]) + 0.5)), bay = wide / bays;
+  return {wide, bay, bays, half: shop ? bay * 0.5 - 22 : s === 0 ? bay * 0.31 : s === 1 ? bay * 0.5 - 3 : s === 2 ? bay * 0.25 : bay * 0.5 - 4,
+    z0: shop ? 24 : [90, 16, 78, 118][s], z1: shop ? 258 : [272, 330, 284, 276][s], frame: shop ? 7 : 5.5};
+}
+/** The window that is at a place of a front, or -1. along: from the middle of the front, up: from the floor. */
+export function paneAt(h, level, side, along, up) {
+  if (level < 0 || level >= h.floors) return -1;
+  const g = glassOf(h, level, side);
+  if (Math.abs(along) > g.wide * 0.5 - WALL) return -1; // the walls of the other two sides end there
+  const k = Math.max(0, Math.min(g.bays - 1, Math.floor((along + g.wide * 0.5) / g.bay)));
+  return Math.abs(along + g.wide * 0.5 - (k + 0.5) * g.bay) < g.half - g.frame && up > g.z0 + g.frame && up < Math.min(g.z1 - g.frame, CEILING) ? k : -1;
+}
+
+/** Nothing high stands before the windows to the street: who is outside sees and shoots into the house, and out of it. */
+const atWindow = what => SIZES[what][2] > 110 && what !== PLANT ? TABLE : what;
+/** The halls and the public buildings have streets on all sides. */
+const toStreet = (h, side, sign) => sign === (side ? h.signY : h.signX) || h.sx >= 3000;
+
 /** What stands on a floor: {what, x, y, turn}; with turn 0 its front looks to +X. The stairs come first: the flight that comes up from below, then the one that leads on. */
 export function furniture(whole, level = 0) {
   const h = partOf(whole, level), all = [], kind = kindOf(whole), [along, middle, rows] = styleAt(whole, level), open = level ? [] : doors(h), rx = h.sx * 0.5 - WALL, ry = h.sy * 0.5 - WALL;
@@ -168,7 +193,8 @@ export function furniture(whole, level = 0) {
     let a = -long + 8;
     while (a < long) {
       const behind = !level && side === back && sign === backSign && a < 160 && a > -330;
-      const what = behind ? (kind === HOSPITAL || kind === STATION ? LOCKER : SHELF) : along[r.range(3)], size = SIZES[what];
+      const any = behind ? (kind === HOSPITAL || kind === STATION ? LOCKER : SHELF) : along[r.range(3)];
+      const what = toStreet(whole, side, sign) && !(side === back && sign === backSign) ? atWindow(any) : any, size = SIZES[what];
       if (a + size[0] > long) break;
       const m = a + size[0] * 0.5, n = sign * (deep - size[1] * 0.5 - 2), p = {what, turn: side ? (sign > 0 ? 3 : 1) : sign > 0 ? 2 : 0, x: h.x + (side ? m : n), y: h.y + (side ? n : m)};
       if (free(space(p))) all.push(p);
@@ -227,9 +253,11 @@ export function lootAt(h, spot, round, armed, royale, level) {
   if (share < med && !royale && other < (kind === CAFE ? 65 : 35)) return good(kind === HOSPITAL ? which < 60 ? PILLS : VITAMINS : kind === STORE ? OIL : which < 55 ? MEAL : COFFEE);
   if (share < med) return {what: 'health', gun: 0, amount: kind === HOSPITAL ? 60 : 40};
   if (share < med + wear) return {what: 'clothes', gun: 0, amount: 1};
-  if (which < 50) return {what: 'ammo', gun: 1, amount: 30};
-  if (which < 80) return {what: 'ammo', gun: 2, amount: 8};
-  return {what: 'ammo', gun: 3, amount: kind === STATION ? 30 : 20};
+  if (which < 42) return {what: 'ammo', gun: 1, amount: 30};
+  if (which < 66) return {what: 'ammo', gun: 2, amount: 8};
+  if (which < 84) return {what: 'ammo', gun: 3, amount: kind === STATION ? 30 : 20};
+  if (which < 95) return {what: 'ammo', gun: 4, amount: kind === STATION ? 2 : 1};
+  return {what: 'ammo', gun: 5, amount: 1};
 }
 
 // ---- the way in and out --------------------------------------------------------------------------

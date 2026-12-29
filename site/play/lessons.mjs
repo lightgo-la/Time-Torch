@@ -85,7 +85,7 @@ export class Learning {
     d.ran = (d.ran || 0) + (p.sprinting && !p.car ? moved : 0);
     d.inside = !!house;
     d.level = house ? g.indoors.level(house, p.foot ?? p.z) : 0;
-    d.armed = p.owned[2] || p.owned[3] || (g.rivals > 0 && p.owned[1]);
+    d.armed = p.owned.some((has, k) => has && k > (g.rivals > 0 ? 0 : 1));
     d.inRing = !!g.royale && g.royale.way().far <= 0;
     if ((this.look -= dt) <= 0) { this.look = 0.4; this.goal = this.find(house, d.level); }
     if ((this.age += dt) < LEARN.least || !done(PARTS[this.part].first + this.step, d)) return;

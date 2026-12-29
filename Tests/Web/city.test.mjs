@@ -78,12 +78,13 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
   }
   const houses = new Hash(), H = Houses;
   for (let i = 0; i < 16; ++i) for (let j = 0; j < 16; ++j) {
-    const h = {x: i * 1900 - 9000, y: j * 1900, sx: 1560 + i * 16, sy: 1800 - j * 16, signX: i % 2 ? 1 : -1, signY: j % 2 ? 1 : -1, pick: C.hash(i, j, 1337), floors: 2 + i * j % 30, hospital: i === 3 && j === 5, station: i === 5 && j === 3}, r = new H.Room(h);
+    const h = {x: i * 1900 - 9000, y: j * 1900, sx: 1560 + i * 16, sy: 1800 - j * 16, signX: i % 2 ? 1 : -1, signY: j % 2 ? 1 : -1, pick: C.hash(i, j, 1337), floors: 2 + i * j % 30, hospital: i === 3 && j === 5, station: i === 5 && j === 3, style: (i + j) % 4}, r = new H.Room(h);
+    for (const level of [0, 1, H.lowFloors(h.floors), h.floors - 1]) for (const side of [0, 1]) for (let k = 0; k < 40; ++k) houses.add(H.paneAt(h, level, side, (k - 20) * 47, k * 97 % 340) + 1);
     for (const p of r.inside) { houses.add(p.what, p.turn); houses.cm([p.x, p.y]); }
     for (const b of H.walls(h, 18, H.WALL, H.CEILING)) { houses.cm([b.x0, b.y0]); houses.cm([b.x1, b.y1]); houses.add(b.z1); }
     r.lie.forEach((p, s) => {
       houses.cm(p);
-      for (const round of [0, 1]) for (const way of [0, 1, 2]) { const l = H.lootAt(h, s, round, way > 0, way > 1, round * 25); houses.add(l ? {ammo: 1, health: 2, clothes: 3, cash: 4, good: 5}[l.what] : 0, l ? l.amount : 0, (l && l.good) || 0); }
+      for (const round of [0, 1]) for (const way of [0, 1, 2]) { const l = H.lootAt(h, s, round, way > 0, way > 1, round * 25); houses.add(l ? {ammo: 1, health: 2, clothes: 3, cash: 4, good: 5}[l.what] : 0, l ? l.amount : 0, l && l.what === 'ammo' ? l.gun : 0, (l && l.good) || 0); }
       const from = [h.x + h.signX * (h.sx * 0.5 + 300), h.y + (s - 1) * h.sy * 0.6];
       houses.cm(r.next(from, p)); houses.cm(r.next(p, from)); houses.cm(r.next(r.open[s % r.open.length].inside, p));
     });

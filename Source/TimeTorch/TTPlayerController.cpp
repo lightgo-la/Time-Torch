@@ -95,6 +95,8 @@ void ATTPlayerController::EnsureInput()
 		Weapon2Action = MakeAction(this, TEXT("IA_Weapon2"), EInputActionValueType::Boolean);
 		Weapon3Action = MakeAction(this, TEXT("IA_Weapon3"), EInputActionValueType::Boolean);
 		Weapon4Action = MakeAction(this, TEXT("IA_Weapon4"), EInputActionValueType::Boolean);
+		Weapon5Action = MakeAction(this, TEXT("IA_Weapon5"), EInputActionValueType::Boolean);
+		Weapon6Action = MakeAction(this, TEXT("IA_Weapon6"), EInputActionValueType::Boolean);
 		NextWeaponAction = MakeAction(this, TEXT("IA_NextWeapon"), EInputActionValueType::Boolean);
 		PrevWeaponAction = MakeAction(this, TEXT("IA_PrevWeapon"), EInputActionValueType::Boolean);
 
@@ -124,6 +126,8 @@ void ATTPlayerController::EnsureInput()
 		MapKey(Context, Weapon2Action, EKeys::Two);
 		MapKey(Context, Weapon3Action, EKeys::Three);
 		MapKey(Context, Weapon4Action, EKeys::Four);
+		MapKey(Context, Weapon5Action, EKeys::Five);
+		MapKey(Context, Weapon6Action, EKeys::Six);
 		MapKey(Context, NextWeaponAction, EKeys::MouseScrollUp);
 		MapKey(Context, NextWeaponAction, EKeys::Gamepad_RightShoulder);
 		MapKey(Context, PrevWeaponAction, EKeys::MouseScrollDown);

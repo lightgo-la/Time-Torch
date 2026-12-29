@@ -45,8 +45,19 @@ $Windows = Get-CimInstance Win32_OperatingSystem
 $FreeGB = [Math]::Min($Windows.FreeVirtualMemory / 1MB, $Windows.FreePhysicalMemory / 1MB)   # with room in the page file alone the PC only swaps
 $Workers = [Math]::Max(2, [Math]::Min($Cores - 3, [Math]::Floor(($FreeGB - 4) / 0.35)))
 Write-Host ("{0:N1} GB of memory free: {1} shader compilers" -f $FreeGB, $Workers)
-& $Cmd (Join-Path $Root 'TimeTorch.uproject') -run=pythonscript "-script=$(Join-Path $Art 'make_assets.py')" -unattended -nosplash -nopause -AllowCommandletRendering "-ini:Engine:[DevOptions.Shaders]:NumUnusedShaderCompilingThreads=$($Cores - $Workers)" "-abslog=$Log" | Out-Null
-if ($LASTEXITCODE -ne 0 -or -not (Select-String -Path $Log -Pattern 'TTART done' -Quiet)) { throw "Asset generation failed. See $Log" }
+# With little memory one kind of asset after the other, each in an editor of its own that uses few cores: that needs about 3 GB instead of 6.
+$Runs = if ($FreeGB -lt 10) { 'materials', 'meshes', 'audio' } else { '' }
+$Few = if ($FreeGB -lt 10) { @('-corelimit=4') } else { @() }
+$Made = Join-Path $Content 'TT'
+if ($Runs[0] -and (Test-Path $Made)) { Get-ChildItem $Made -Recurse -Filter *.uasset | Remove-Item -Force }   # the generated files, as in a single run
+try {
+    foreach ($Run in $Runs) {
+        $env:TT_ART_ONLY = $Run
+        & $Cmd (Join-Path $Root 'TimeTorch.uproject') -run=pythonscript "-script=$(Join-Path $Art 'make_assets.py')" -unattended -nosplash -nopause -AllowCommandletRendering "-ini:Engine:[DevOptions.Shaders]:NumUnusedShaderCompilingThreads=$($Cores - $Workers)" "-abslog=$Log" @Few | Out-Null
+        if ($LASTEXITCODE -ne 0 -or -not (Select-String -Path $Log -Pattern 'TTART done' -Quiet)) { throw "Asset generation failed. See $Log" }
+    }
+}
+finally { Remove-Item Env:\TT_ART_ONLY -ErrorAction SilentlyContinue }
 Set-Content $StampFile $Stamp
 $Count = @(Get-ChildItem (Join-Path $Content 'TT') -Recurse -Filter *.uasset).Count
 Write-Host "Assets ready: $Count generated files in $Content\TT"

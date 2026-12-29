@@ -8,7 +8,7 @@ import {ALWAYS, floorAt, homeOf} from '../../site/play/indoors.mjs';
 import {Person} from '../../site/play/traffic.mjs';
 
 const STILL = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1};
-const houses = C.cityPlan().houses, cm = v => v / 100, EAST = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const houses = C.cityPlan().houses, cm = v => v / 100;
 const game = (options = {}) => { const g = new Game({vault: 1, seed: 5, explorer: false, ...options}); g.events.length = 0; return g; };
 
 test('the city has houses with 2 to 42 floors, more than 1500 of them above the ground floors', () => {
@@ -55,7 +55,11 @@ test('every floor carries and is closed: floor, ceiling, walls and the last roof
       const up = g.walls.ray(a, b, z + 1.5, 0, 0, 1, 9), down = g.walls.ray(a, b, z + 1.5, 0, 0, -1, 9);
       assert.ok(Math.abs(up.t - 1.66) < 0.01 && Math.abs(down.t - 1.5) < (level ? 0.01 : 0.2), `house ${h.n}, floor ${level}: ceiling ${up.t}, floor ${down.t}`);
     }
-    for (const [ox, oy] of EAST) assert.ok(!g.walls.sees(h.x, h.y, z + 2.6, h.x + ox * h.sx, h.y + oy * h.sy, z + 2.6), 'no opening in the walls');
+    // The walls have openings where windows are, and nowhere else.
+    for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const up of [2.2, 2.9]) {
+      const open = House.paneAt(h.plan, level, oy ? 1 : 0, 0, up * 100) >= 0, at = d => [h.x + ox * (part.sx / 200 + d), h.y + oy * (part.sy / 200 + d), z + up];
+      assert.equal(g.walls.sees(...at(0.05), ...at(-0.295)), open || (level === 0 && h.doors.some(q => q.ox === ox && q.oy === oy && Math.hypot(cm(q.x) - at(0)[0], cm(q.y) - at(0)[1]) < 0.85 && up < 2.45)), `house ${h.n}, floor ${level}, ${ox} ${oy} at ${up}`);
+    }
     // Whoever stands on a place has room for the body.
     for (const [a, b] of room.lie.map(p => p.map(cm))) { const o = {x: a, y: b, z}; g.walls.move(o, 0, 0, 0.34); assert.ok(Math.hypot(o.x - a, o.y - b) < 1e-9, `house ${h.n}, floor ${level}: something stands on a place`); }
     if (level + 1 < h.plan.floors) {

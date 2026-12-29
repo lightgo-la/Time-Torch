@@ -13,6 +13,7 @@
 #include "../../Source/TimeTorch/TTFolkLogic.h"
 #include "../../Source/TimeTorch/TTErrandLogic.h"
 #include "../../Source/TimeTorch/TTHouseLogic.h"
+#include "../../Source/TimeTorch/TTBlastLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 #include "../../Source/TimeTorch/TTLessonLogic.h"
@@ -662,7 +663,7 @@ static void TestEnglishOnly()
 	int Files = 0;
 	auto Look = [&](const fs::path& File)
 	{
-		if (!Kinds.count(File.extension().string())) return;
+		if (!Kinds.count(File.extension().string()) || File.filename() == "YOUTUBE.md") return; // the words for the page of the video are in two languages
 		++Files;
 		std::ifstream In(File, std::ios::binary);
 		std::stringstream Buffer;
@@ -1718,6 +1719,119 @@ static void TestHouses()
 	}
 }
 
+/** Windows are at the same places outside and inside, and nothing high stands before those to the street. */
+static void TestWindows()
+{
+	using namespace TTHouse;
+	int High = 0, Open = 0, All = 0;
+	for (int N = 0; N < 240; ++N)
+	{
+		House H;
+		H.At = Vec2(N * 2500.0, 0);
+		H.SizeX = N % 40 == 0 ? 3200.0 : 1500.0 + N % 23 * 30.0;
+		H.SizeY = N % 40 == 0 ? 3000.0 : 1950.0 - N % 19 * 25.0;
+		H.SignX = N % 2 ? 1 : -1;
+		H.SignY = N % 4 > 1 ? 1 : -1;
+		H.Pick = TTLogic::Hash(N, 3, 77);
+		H.Floors = 2 + N * 7 % 38;
+		H.Style = N % 4;
+		for (int Level : {0, 1, LowFloors(H.Floors) - 1, std::min(H.Floors - 1, LowFloors(H.Floors)), H.Floors - 1}) for (int Side = 0; Side < 2; ++Side)
+		{
+			const Glass G = GlassOf(H, Level, Side);
+			CHECK(G.Half > 40.0 && G.Half < G.Bay * 0.5 && G.Z1 - G.Z0 > 150.0, "a window is large enough to shoot through");
+			CHECK(PaneAt(H, Level, Side, G.Width * 0.5 - 10.0, 150.0) == -1, "no window where the walls meet");
+			CHECK(PaneAt(H, Level, Side, 0.0, 5.0) == -1 && PaneAt(H, Level, Side, 0.0, 335.0) == -1, "no window at the floor and at the ceiling");
+			CHECK(PaneAt(H, H.Floors, Side, 0.0, 150.0) == -1 && PaneAt(H, -1, Side, 0.0, 150.0) == -1, "no window above the roof");
+			for (int K = 0; K < G.Bays; ++K)
+			{
+				const double Mid = (K + 0.5) * G.Bay - G.Width * 0.5;
+				if (std::fabs(Mid) < G.Width * 0.5 - Wall) CHECK(PaneAt(H, Level, Side, Mid, 150.0) == K, "a window in the middle of every bay");
+				CHECK(PaneAt(H, Level, Side, Mid, 150.0) == PaneAt(H, Level, Side, Mid + G.Half - G.Frame - 1.0, 150.0) || std::fabs(Mid) + G.Half > G.Width * 0.5 - Wall, "up to its frame");
+				CHECK(PaneAt(H, Level, Side, Mid + G.Half + 1.0, 150.0) == -1, "the wall between two windows is solid");
+			}
+		}
+		// From the street into the first two floors: at least a third of the windows is not hidden by furniture.
+		for (int Level = 0; Level < 2; ++Level)
+		{
+			for (const Piece& P : Furniture(H, Level))
+			{
+				if (P.What == Thing::Stairs || P.What == Thing::Counter) continue;
+				const Box B = P.Space();
+				for (int Side = 0; Side < 2; ++Side) for (int Sign = -1; Sign <= 1; Sign += 2)
+				{
+					const int Back = H.SignY ? 1 : 0, BackSign = Back ? -H.SignY : -H.SignX;
+					if (!ToStreet(H, Side, Sign) || (Side == Back && Sign == BackSign)) continue;
+					const double Face = Side ? H.At.Y + Sign * (H.SizeY * 0.5 - Wall) : H.At.X + Sign * (H.SizeX * 0.5 - Wall), Edge = Side ? (Sign > 0 ? B.Y1 : B.Y0) : (Sign > 0 ? B.X1 : B.X0);
+					if (std::fabs(Face - Edge) < 10.0 && SizeOf(P.What).High > LowThing && P.What != Thing::Plant && P.Turn % 2 == Side) ++High;
+				}
+			}
+			const std::vector<Piece> Inside = Furniture(H, Level);
+			for (int K = 0; K < 60; ++K)
+			{
+				const double Along = (K - 29.5) / 60.0 * H.SizeY;
+				if (PaneAt(H, Level, 0, Along, 140.0) < 0) continue;
+				++All;
+				const double X = H.At.X + H.SignX * (H.SizeX * 0.5 - Wall - 50.0), Y = H.At.Y + Along;
+				bool bFree = true;
+				for (const Piece& P : Inside) { const Box B = P.Space(); if (B.Z1 > 140.0 && X > B.X0 && X < B.X1 && Y > B.Y0 && Y < B.Y1) bFree = false; }
+				Open += bFree;
+			}
+		}
+	}
+	CHECK(High == 0, "no shelf stands before a window to the street");
+	CHECK(Open > All * 0.8, "who stands on the street sees into the rooms");
+	CHECK(HallOf(3, 4).Style == TTMap::StyleFor(HallOf(3, 4).Floors, HallOf(3, 4).Pick), "a hall knows its front");
+}
+
+/** Grenades and rockets fly, bounce and burst as they should. */
+static void TestBlast()
+{
+	using namespace TTBlast;
+	CHECK(Is(Weapon::Grenade) && Is(Weapon::Bazooka) && !Is(Weapon::Rifle) && !Is(Weapon::Knife), "two weapons that burst");
+	CHECK(static_cast<int>(Weapon::Bazooka) == TTWeapons::PlayerWeaponCount - 1 && static_cast<int>(Weapon::Knife) == TTWeapons::PlayerWeaponCount, "the player has every weapon but the knife");
+	for (const Weapon W : {Weapon::Grenade, Weapon::Bazooka})
+	{
+		const Kind& K = Of(W);
+		CHECK(DamageAt(W, 0.0) == TTWeapons::Spec(W).Damage && DamageAt(W, K.Core) == TTWeapons::Spec(W).Damage && DamageAt(W, K.Radius) == 0.0, "full in the middle, nothing outside");
+		double Last = 1e9;
+		for (double D = 0.0; D < K.Radius; D += 10.0) { const double Now = DamageAt(W, D); CHECK(Now <= Last && Now > 0.0, "less further away"); Last = Now; }
+		CHECK(DamageAt(W, 0.0) * Own < TTStory::LevelFor(TTStory::LevelCount - 1).Own, "one mistake does not end it, not even on the hardest level");
+		CHECK(TTWeapons::StartingAmmo(W).Reserve == 0 && TTWeapons::StartingAmmo(W).Mag == 1, "one of them comes with the first find");
+	}
+	// Thrown straight ahead a grenade lands 12 to 30 m away and lies still soon after.
+	Flight F = Launch(Weapon::Grenade, {0, 0, 150.0}, {1, 0, 0});
+	const Kind& G = Of(Weapon::Grenade);
+	int Hops = 0;
+	double First = 0.0;
+	while (F.Age < G.Fuse)
+	{
+		F.At = Step(F, G, 1.0 / 120.0);
+		if (F.At.Z < G.Body) { F.At.Z = G.Body; Bounce(F, G, {0, 0, 1}); if (!Hops++) First = F.At.X; }
+	}
+	CHECK(First > 1000.0 && First < 2400.0 && F.At.X < 3200.0 && Hops > 1, "a throw of a few houses' width that hops");
+	CHECK(F.At.X > G.Radius * 1.4, "who throws straight ahead is out of its reach");
+	Flight Back = Launch(Weapon::Grenade, {0, 0, 150.0}, {1, 0, 0});
+	Bounce(Back, G, {-1, 0, 0});
+	CHECK(Back.Speed.X < 0.0 && std::fabs(Back.Speed.X) < G.Speed * 0.5, "it comes back from a wall, more slowly");
+	Flight R = Launch(Weapon::Bazooka, {0, 0, 150.0}, {1, 0, 0});
+	while (R.At.X < 4000.0) R.At = Step(R, Of(Weapon::Bazooka), 1.0 / 120.0);
+	CHECK(R.At.Z > 120.0 && R.Age < 1.0, "a rocket flies almost straight");
+	int Grenades = 0, Rockets = 0;
+	for (int N = 0; N < 400; ++N)
+	{
+		TTHouse::House H;
+		H.SizeX = H.SizeY = 1700.0; H.Pick = TTLogic::Hash(N, 1, 5); H.Floors = 3;
+		for (int Spot = 0; Spot < TTHouse::SpotsIn(H); ++Spot)
+		{
+			const TTHouse::Loot L = TTHouse::LootAt(H, Spot, 0, true, N % 2 > 0, 5);
+			Grenades += L.What == TTHouse::Find::Rounds && L.Gun == Weapon::Grenade;
+			Rockets += L.What == TTHouse::Find::Rounds && L.Gun == Weapon::Bazooka;
+			CHECK(!Is(TTHouse::LootAt(H, Spot, 0, false, false, 5).Gun), "none of them in explorer mode");
+		}
+	}
+	CHECK(Grenades > Rockets && Rockets > 5, "both are found in houses, rockets less often");
+}
+
 static void TestStreet()
 {
 	using namespace TTStreet;
@@ -1857,7 +1971,7 @@ static void TestZombies()
 	CHECK(Spec(RobberType::Thug).RunSpeed < 360.0 && Spec(RobberType::Rusher).RunSpeed > 360.0, "walking is enough for the slow ones only");
 	int Health = 0, Guns = 0;
 	for (int K = 0; K < 40; ++K) { const Loot X = LootOf(K, RobberType::Thug); Health += X.Amount > 0 && X.bHealth; Guns += X.Amount > 0 && !X.bHealth; }
-	CHECK(Health == 10 && Guns == 20, "every fourth has a medkit, half of them ammunition");
+	CHECK(Health == 10 && Guns == 25, "every fourth has a medkit, half of them ammunition and every eighth a grenade");
 	for (int M = 0; M < (int)TTStory::Moment::Count; ++M)
 		for (int V = 1; V <= 20; ++V)
 		{
@@ -2043,6 +2157,8 @@ int main(int argc, char** argv)
 		{"TestWardrobe", TestWardrobe},
 		{"TestStreet", TestStreet},
 		{"TestHouses", TestHouses},
+		{"TestWindows", TestWindows},
+		{"TestBlast", TestBlast},
 		{"TestFolk", TestFolk},
 		{"TestBag", TestBag},
 		{"TestErrands", TestErrands},

@@ -302,7 +302,7 @@ function bagPage(from, at = 0, note = '') {
       act: () => { sound.click(); if (touch.used && picked !== good) { picked = good; again(k); } else again(k, b.use(good) ? `${g.name}: used. ${g.about}` : many ? no() : 'You have none.'); },
       more: () => { chosen = k; return `<p class="${many && !no() ? 'dim' : 'gold'}">${g.about} ${!many ? 'You have none.' : no() || (touch.used ? picked === good ? 'Touch it again to use it.' : 'Touch it to choose it.' : `${usingPad ? 'A uses it, X' : 'Enter uses it, G'} puts it on the ground.`)}</p>`; }};
   });
-  const guns = game.explorer ? [] : WEAPONS.slice(0, 4).map((w, n) => ({label: w.name, tile: {slot: 102, row: 'WEAPONS', gun: true, icon: weaponIcon(n), many: !p.owned[n] ? 'not found' : p.ammo[n].reserve < 0 ? `${p.ammo[n].mag} / unlimited` : `${p.ammo[n].mag} / ${p.ammo[n].reserve}`, owned: p.owned[n], worn: hand === n},
+  const guns = game.explorer ? [] : WEAPONS.slice(0, p.owned.length).map((w, n) => ({label: w.name, tile: {slot: 102, row: 'WEAPONS', gun: true, icon: weaponIcon(n), many: !p.owned[n] ? 'not found' : p.ammo[n].reserve < 0 ? `${p.ammo[n].mag} / unlimited` : `${p.ammo[n].mag} / ${p.ammo[n].reserve}`, owned: p.owned[n], worn: hand === n},
     act: () => { if (p.owned[n]) wantWeapon = n; again(goods.length + n, p.owned[n] ? `${w.name}: in your hand.` : 'Not found yet.'); },
     more: () => { chosen = -1; return `<p class="dim">${p.owned[n] ? hand === n ? 'In your hand.' : touch.used ? 'Touch it to take it into your hand.' : `${usingPad ? 'A' : 'Enter'} takes it into your hand.` : 'Not found yet.'}</p>`; }}));
   const down = () => {
@@ -502,7 +502,7 @@ function tutorial(from, at = 0) {
 function controls(from) {
   const rows = [['Walk, look', 'W A S D, mouse or arrow keys', 'Left stick, right stick'], ['Run, jump', 'Shift, Space', 'Click left stick, A'], ...(isRoyale() ? [] : [['Time Torch', 'hold Q', 'hold B', 1]]), ['Get in / out, talk, buy', 'F', 'Y'], ['Drive', 'W S A D, Space handbrake', 'RT, LT, left stick, A'],
     ...(isZombies() || isRoyale() ? [] : [['Side quest: yes, no', 'Y, N', 'D-pad up, down']]),
-    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-4 or mouse wheel', 'X, LB / RB']]), ['Character: clothes and bags', 'C', 'View'], ['Your items', 'I', 'View, then RB'], ...(isExplorer() ? [] : [['Use a first-aid kit', 'H', 'D-pad up']]), ['Put down a clothing item', 'G', 'D-pad left'], ['Take a photo', 'V', 'Click right stick'], ['Menu', 'Esc or P', 'Start']];
+    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-6 or mouse wheel', 'X, LB / RB']]), ['Character: clothes and bags', 'C', 'View'], ['Your items', 'I', 'View, then RB'], ...(isExplorer() ? [] : [['Use a first-aid kit', 'H', 'D-pad up']]), ['Put down a clothing item', 'G', 'D-pad left'], ['Take a photo', 'V', 'Click right stick'], ['Menu', 'Esc or P', 'Start']];
   show('HOW TO PLAY', `<table><tr><th></th><th>KEYBOARD AND MOUSE</th><th>GAMEPAD</th></tr>${rows.map(r => `<tr${r[3] ? ' class="mark"' : ''}><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>
     <p>Touch screen: drag on the left to walk or drive, on the right to look. CAR gets in and out${isExplorer() ? '' : ', FIRE aims by itself'}.</p>
     <p>${isRoyale() ? 'The Time Torch does not burn in this mode: everybody has the same time.' : 'The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank.'}</p>
@@ -804,7 +804,7 @@ addEventListener('keydown', e => {
   if (/^(Space|Arrow|Key[A-Z]$|Digit|Tab|Shift|Quote|Slash)/.test(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
-  if (/^Digit[1-4]$/.test(e.code)) wantWeapon = Number(e.code[5]) - 1;
+  if (/^Digit[1-6]$/.test(e.code)) wantWeapon = Number(e.code[5]) - 1;
   if (e.code === 'KeyR') wantReload = true;
   if (e.code === 'KeyT') shareNow();
   if (e.code === 'KeyG') putDown();
@@ -969,7 +969,7 @@ function readInput(dt) {
   turnBy((k('ArrowRight') - k('ArrowLeft')) * 2.2 * state.speed * dt, (k('ArrowDown') - k('ArrowUp')) * (state.invert ? -1 : 1) * 1.3 * state.speed * dt);
   const p = game.player;
   let weapon = wantWeapon;
-  if (mouse.wheel || touch.gun) { const by = mouse.wheel || 1; for (let n = 1; n <= 4; ++n) { const w = (p.weapon + by * n + 8) % 4; if (p.owned[w]) { weapon = w; break; } } }
+  if (mouse.wheel || touch.gun) { const by = mouse.wheel || 1, all = p.owned.length; for (let n = 1; n <= all; ++n) { const w = (p.weapon + (by + all) * n) % all; if (p.owned[w]) { weapon = w; break; } } }
   const fire = mouse.fire || mouse.tapped || pad.fire || touch.fire;
   if (p.car) {
     // The view goes back behind the car when nobody looks around.

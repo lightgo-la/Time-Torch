@@ -86,7 +86,7 @@ namespace TTLesson
 			 {"Learn9", "WICK", "Now fire. Three shots, nice and calm."}},
 			{"RELOAD", "Press [R]", "Press [X]", "Hold FIRE until it is empty - it reloads by itself",
 			 {"Learn10", "WICK", "Never walk in with half a magazine. Reload."}},
-			{"CHANGE YOUR WEAPON", "[1]-[4] or the mouse wheel", "[LB] or [RB]", "Touch WEAPON",
+			{"CHANGE YOUR WEAPON", "[1]-[6] or the mouse wheel", "[LB] or [RB]", "Touch WEAPON",
 			 {"Learn11", "WICK", "A narrow corridor wants another weapon than a long one. Change it."}},
 			{"SWITCH ONE OFF", "They are awake now. Aim, fire, and keep moving", "They are awake now. Aim, fire, and keep moving", "They are awake now. Fire, and keep moving",
 			 {"Learn12", "WICK", "They are waking up. Switch one of them off, and do not stand still."}},

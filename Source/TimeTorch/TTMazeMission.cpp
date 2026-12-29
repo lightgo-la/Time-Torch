@@ -347,14 +347,6 @@ void ATTMazeMission::Populate()
 	Par = static_cast<float>(TTStory::ParSeconds(TTStory::TourSteps(Maze, Stops, &Maze.Box), bZombies ? TTStory::ForVault(Vault, Level).Robbers : RobbersTotal, Level, TokensTotal));
 
 	// Supplies in dead ends.
-	struct FSupply { ETTPickupKind Kind; TTWeapons::Weapon Weapon; int32 Amount; };
-	const FSupply Kinds[] = {
-		{ETTPickupKind::Health, TTWeapons::Weapon::Pistol, 50},
-		{ETTPickupKind::Ammo, TTWeapons::Weapon::Shotgun, 12},
-		{ETTPickupKind::Ammo, TTWeapons::Weapon::SMG, 60},
-		{ETTPickupKind::Ammo, TTWeapons::Weapon::Rifle, 50},
-		{ETTPickupKind::Health, TTWeapons::Weapon::Pistol, 50},
-	};
 	const std::vector<TTMaze::Cell> SupplyCells = TTMaze::PlaceSupplies(Maze, TTStory::SuppliesFor(Level));
 	for (size_t K = 0; K < SupplyCells.size() && !bExplorer; ++K)
 	{
@@ -362,9 +354,9 @@ void ATTMazeMission::Populate()
 		{
 			continue;
 		}
-		const FSupply& S = Kinds[K % UE_ARRAY_COUNT(Kinds)];
+		const TTWeapons::Supply& S = TTWeapons::InMaze(static_cast<int32>(K));
 		const FVector Loc = TT::ToVector(TTMaze::CellCenter(Maze, SupplyCells[K]), TTMaze::FloorTop + 45.0);
-		if (ATTPickup* P = ATTPickup::SpawnPickup(World, Loc, S.Kind, S.Weapon, S.Amount, 0.f))
+		if (ATTPickup* P = ATTPickup::SpawnPickup(World, Loc, S.bHealth ? ETTPickupKind::Health : ETTPickupKind::Ammo, S.Gun, S.Amount, 0.f))
 		{
 			Supplies.Add(P);
 		}
@@ -778,11 +770,11 @@ void ATTMazeMission::OnRobberKilled(ATTRobber* Robber)
 	}
 }
 
-void ATTMazeMission::OnPlayerShot(const FVector& Where)
+void ATTMazeMission::OnPlayerShot(const FVector& Where, float Far)
 {
 	if (IsInMaze(Where, 1500.f))
 	{
-		AlertRobbers(Where, 2600.f, nullptr, true);
+		AlertRobbers(Where, Far, nullptr, true);
 	}
 }
 

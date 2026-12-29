@@ -1,4 +1,5 @@
 #include "TTTrafficManager.h"
+#include "TTGlass.h"
 
 #include "Engine/World.h"
 #include "TimeTorch.h"
@@ -71,8 +72,7 @@ bool ATTTrafficManager::CanPlayerSee(const FVector& Location) const
 	{
 		return false;
 	}
-	FHitResult Hit;
-	return !GetWorld()->LineTraceSingleByObjectType(Hit, Eye, Location + FVector(0.f, 0.f, 80.f), TT::StaticObjects(), FCollisionQueryParams(SCENE_QUERY_STAT(TTCarSeen), false));
+	return TTGlass::Sees(this, Eye, Location + FVector(0.f, 0.f, 80.f), FCollisionQueryParams(SCENE_QUERY_STAT(TTCarSeen), false));
 }
 
 FLinearColor ATTTrafficManager::RandomPaint()

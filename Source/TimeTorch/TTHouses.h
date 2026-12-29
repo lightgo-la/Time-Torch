@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "TTGlass.h"
 #include "TTHouseLogic.h"
 #include <memory>
 #include "TTHouses.generated.h"
@@ -35,6 +36,15 @@ public:
 	FVector Way(const FVector& From, const FVector& To);
 	/** How much of the way to the eye behind somebody is on their side of the walls (TTHouse::EyeShare). */
 	double EyeShare(const FVector& Where, const FVector& Eye) const;
+	/** The window at which a ray has met a wall, if it comes out on the other side of the same one. Beyond: where it does. */
+	bool Through(const FHitResult& Hit, const FVector& Dir, FVector& Beyond, TTGlass::FPane& Pane) const;
+	/** Glass breaks when the first shot goes through; it is whole again when the player has been away. */
+	void Shatter(const TArray<TTGlass::FPane>& Panes);
+	/** The same for a shot that is known only by its two ends. */
+	void GlassOn(const FVector& From, const FVector& To);
+	/** All windows closer than this to a blast. */
+	void ShatterAround(const FVector& Where, double Reach);
+	int32 GetBroken() const { return Broken.Num(); }
 	/** All houses are full again. */
 	void Clear();
 
@@ -85,6 +95,7 @@ private:
 	/** Who is still up there in a house that loses its upper floors goes on at the foot of the stairs. */
 	void SendDown(int32 House) const;
 	void NoteTaken(FState& S) const;
+	void ShowBroken();
 	/** Tells once that the houses can be entered. */
 	void Tell(const FVector& Here);
 
@@ -105,6 +116,9 @@ private:
 		double Used = 0.0;
 	};
 	FOpen OpenNow[2];
+	/** Windows without glass. */
+	TArray<TTGlass::FPane> Broken;
+	bool bBrokenShown = false;
 	float LookTimer = 0.f, FillTimer = 0.f;
 	bool bTold = false;
 	/** What the things depend on: when it changes, the houses are filled anew. */

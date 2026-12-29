@@ -38,6 +38,16 @@ public:
 	/** Sparks in the colour of the torch rising from a person who is sent home. */
 	void TimeBurst(const FVector& Where, int32 Count = 46);
 	void Smoke(const FVector& Where, const FVector& Velocity, float Size, float Life, float Alpha = 0.35f);
+	/** A grenade or a rocket bursts: fire, smoke, light, noise, and the picture trembles. Calm effects: no flash and no trembling. */
+	void Blast(const FVector& Where, float Radius);
+	/** What a rocket leaves behind it. */
+	void Trail(const FVector& Where, const FVector& Direction);
+	/** A pane breaks: pieces fall from an opening around a place. */
+	void Glass(const FVector& Where, const FVector& Out, float HalfWidth, float HalfHeight);
+	/** A grenade meets a wall or the ground. Loud: 0 to 1. */
+	void Knock(const FVector& Where, float Loud);
+	/** The way a grenade would take; an empty list hides it. */
+	void ShowWay(const TArray<FVector>& Points);
 
 	/** Plays /Game/TT/Audio/<Name>; silent when the sound has not been generated. */
 	/** bFar: heard over many streets. */
@@ -77,6 +87,10 @@ private:
 		float Gravity = 0.f;
 		float Alpha = 1.f;
 		float Growth = 0.f;
+		/** Smoke: 0 is grey, 1 black, 2 fire. */
+		float Tone = 0.f;
+		/** Seconds until it is seen. */
+		float Wait = 0.f;
 	};
 
 	/** Where: null for the player. */
@@ -85,13 +99,25 @@ private:
 	void Update(TArray<FParticle>& Particles, UInstancedStaticMeshComponent* Layer, int32 Capacity, float DeltaSeconds);
 
 	static constexpr int32 MaxSparks = 320;
-	static constexpr int32 MaxPuffs = 96;
+	static constexpr int32 MaxPuffs = 200;
+	static constexpr int32 MaxPieces = 160;
+	static constexpr int32 MaxDots = 48;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> SparkLayer;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> SmokeLayer;
+
+	/** Pieces of glass, and the dots of the way of a grenade. */
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> PieceLayer;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInstancedStaticMeshComponent> DotLayer;
+
+	UPROPERTY(VisibleAnywhere, Category = "Effects")
+	TObjectPtr<UPointLightComponent> Burst;
 
 	UPROPERTY(VisibleAnywhere, Category = "Effects")
 	TObjectPtr<UPointLightComponent> Flash;
@@ -109,7 +135,10 @@ private:
 
 	TArray<FParticle> Sparks;
 	TArray<FParticle> Puffs;
+	TArray<FParticle> Pieces;
 	float FlashTime = 0.f;
+	float BurstTime = 0.f;
+	double NextGlass = 0.0, NextKnock = 0.0;
 	/** Real time from which the next call may be heard: of anybody, and of each group. */
 	double NextCall[3] = {};
 	double NextHorn = 0.0;

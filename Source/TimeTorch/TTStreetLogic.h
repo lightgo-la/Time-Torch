@@ -17,9 +17,9 @@ namespace TTStreet
 	inline Cell BoardCell(int K) { return Part(K % 2 * 1024, 1152 + K / 2 * 448, 896, 448); }
 	inline Cell PosterCell(int K) { return Part(K % 4 * 512, K / 4 * 683, 512, 682); }
 
-	// Icons: 8 x 3 fields for the things by their number, below them 4 wide ones for the weapons, then a row for the goods of the bag.
+	// Icons: 8 x 3 fields for the things by their number, below them 4 wide ones for the weapons, then a row for the goods of the bag and one for the other weapons.
 	inline Cell ThingIcon(int Id) { return {Id % 8 / 8.0, Id / 8 / 8.0, 1 / 8.0, 1 / 8.0}; }
-	inline Cell WeaponIcon(int K) { return {K / 4.0, 3 / 8.0, 1 / 4.0, 1 / 8.0}; }
+	inline Cell WeaponIcon(int K) { return {K % 4 / 4.0, (3 + K / 4 * 2) / 8.0, 1 / 4.0, 1 / 8.0}; }
 	inline Cell GoodIcon(int K) { return {K / 8.0, 4 / 8.0, 1 / 8.0, 1 / 8.0}; }
 
 	// House is the number of a house (a hash of its place), Side 0 the front along Y and 1 the one along X, Bay the shop window.

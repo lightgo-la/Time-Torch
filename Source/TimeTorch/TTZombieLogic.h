@@ -60,8 +60,9 @@ namespace TTZombie
 	inline Loot LootOf(int Number, RobberType T)
 	{
 		if (T == RobberType::Boss) return {false, Weapon::Rifle, 50};
-		static const Loot All[4] = {{true, Weapon::Pistol, 25}, {false, Weapon::Shotgun, 8}, {false, Weapon::SMG, 40}, {false, Weapon::Pistol, 0}};
-		return All[((Number % 4) + 4) % 4];
+		static const Loot All[8] = {{true, Weapon::Pistol, 25}, {false, Weapon::Shotgun, 8}, {false, Weapon::SMG, 40}, {false, Weapon::Pistol, 0},
+			{true, Weapon::Pistol, 25}, {false, Weapon::Shotgun, 8}, {false, Weapon::SMG, 40}, {false, Weapon::Grenade, 1}};
+		return All[((Number % 8) + 8) % 8];
 	}
 
 	/** Steps of the tutorial that speak about traffic or machines stay without words. */

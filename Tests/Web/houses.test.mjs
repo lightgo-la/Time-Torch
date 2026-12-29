@@ -83,7 +83,11 @@ test('the floor upstairs carries, hides and stops bullets; the opening above the
     assert.ok(Math.abs(up.t - 1.66) < 0.01 && Math.abs(down.t - 1.5) < 0.01, `ceiling ${up.t} and floor ${down.t} upstairs`);
     assert.ok(!g.walls.sees(tx, ty, UPSTAIRS + 1.5, tx, ty, k + 1.5), 'not through the floor');
     assert.ok(g.walls.sees(tx, ty, UPSTAIRS + 1.6, fx, fy, k + 1.5), 'down the stairs');
-    for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) assert.ok(!g.walls.sees(h.x, h.y, UPSTAIRS + 2.6, h.x + ox * h.sx, h.y + oy * h.sy, UPSTAIRS + 2.6), 'no opening in the walls');
+    // The walls have openings where windows are, and nowhere else.
+    for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const up of [2.2, 2.9]) {
+      const open = House.paneAt(h.plan, 1, oy ? 1 : 0, 0, up * 100) >= 0, at = d => [h.x + ox * (h.plan.sx / 200 + d), h.y + oy * (h.plan.sy / 200 + d), UPSTAIRS + up];
+      assert.equal(g.walls.sees(...at(0.05), ...at(-0.295)), open, `house ${h.n}, floor ${1}, ${ox} ${oy} at ${up}`);
+    }
   }
 });
 
@@ -190,8 +194,9 @@ test('walls, ceiling and furniture stop bullets, eyes and the camera; the door d
     assert.ok(!g.walls.sees(x, y, 1.5, h.x, h.y, 5), 'not through the ceiling');
     const up = g.walls.ray(a, b, 1.5, 0, 0, 1, 50);
     assert.ok(Math.abs(up.t + 1.5 - C.KERB - House.CEILING / 100) < 0.01, 'the ceiling');
-    const back = [h.x - d.ox * (h.sx / 2 + 1), h.y - d.oy * (h.sy / 2 + 1)];
-    assert.ok(!g.walls.sees(h.x, h.y, 2.6, ...back, 2.6), 'the wall behind is closed');
+    const back = r => [h.x - d.ox * (h.sx / 2 + r), h.y - d.oy * (h.sy / 2 + r)], side = d.oy ? 1 : 0;
+    assert.ok(!g.walls.sees(h.x, h.y, 2.8, ...back(1), 2.8), 'the wall behind is closed above the window');
+    if (!h.doors.some(q => q.side === side && q !== d)) assert.equal(g.walls.sees(...back(0.05), 2.5, ...back(-0.295), 2.5), House.paneAt(h.plan, 0, side, 0, 235) >= 0, 'a window is not');
   }
 });
 

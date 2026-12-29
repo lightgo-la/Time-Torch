@@ -1,5 +1,6 @@
 // Bodies of people and guard machines. No model file: a body is a formula (distance to its surface), turned into a mesh when
 // the page loads and bent by a skeleton. Rest pose: x forward, y to the right, z up, feet on z = 0, arms a little away from the body.
+import {BLADE} from './data.mjs';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -297,7 +298,7 @@ function joint(a, b, upper, lower, way) {
   const n = unit(d), t = (upper * upper - lower * lower + l * l) / (2 * l || 1), h = Math.sqrt(Math.max(0, upper * upper - t * t)), s = dot(way, n), q = unit(way.map((v, k) => v - n[k] * s));
   return a.map((v, k) => v + n[k] * t + q[k] * h);
 }
-const FRONT_HAND = [[0.0, -0.02], [0.17, 0.0], [0.27, 0.0], [0.3, 0.02]]; // where the left hand holds each weapon
+const FRONT_HAND = [[0.0, -0.02], [0.17, 0.0], [0.27, 0.0], [0.3, 0.02], null, [0.24, -0.03]]; // where the left hand holds each weapon
 const turned = (yaw, pitch, p) => { // pitch leans the nose of x down, yaw turns to the right
   const c = Math.cos(yaw), s = Math.sin(yaw), a = Math.cos(pitch), b = Math.sin(pitch), x = [c * a, s * a, -b], y = [-s, c, 0], z = [c * b, s * b, a];
   return [...x, ...y, ...z, ...p];
@@ -334,9 +335,9 @@ export function pose(o) {
   }
   let gun = null;
   const kick = o.kick || 0;
-  if (o.gun >= 0 && o.gun < 4) {
+  if (o.gun >= 0 && o.gun < 4 || o.gun === 5) {
     const p = aim ? (o.pitch || 0) + kick * 0.05 + 0.3 * busy : -0.62 - 0.1 * run, c = Math.cos(p), q = Math.sin(p), long = o.gun > 0, yaw = aim ? 0 : long ? -0.5 : 0;
-    const ahead = (aim ? (long ? 0.27 : 0.46) : long ? 0.17 : 0) - kick * 0.05;
+    const ahead = (o.gun === 5 ? 0.20 : aim ? (long ? 0.27 : 0.46) : long ? 0.17 : 0) - kick * 0.05;
     if (aim || long) {
       const grip = [c * ahead + neck[0] * 0.5, aim ? (long ? 0.10 : 0.07) + (o.out || 0) : 0.17, (aim ? 1.405 : 1.04) + bob + q * ahead], along = [c * Math.cos(yaw), c * Math.sin(yaw), q], fore = FRONT_HAND[o.gun];
       const left = [grip[0] + along[0] * fore[0] - q * fore[1], grip[1] + along[1] * fore[0] - 0.02, grip[2] + along[2] * fore[0] + c * fore[1]];
@@ -350,7 +351,11 @@ export function pose(o) {
       const w = tips[1][2], d = unit(sub(w, tips[1][1]));
       gun = {at: [w[0] + d[0] * 0.07, w[1], w[2] + d[2] * 0.07], pitch: Math.atan2(d[2], d[0]) + 0.35, yaw: 0};
     }
-  } else if (o.gun === 4) {
+  } else if (o.gun === 4) { // a grenade: beside the head, then the arm swings forward and down
+    const t = kick > 0 ? 1 - kick : 1, up = [-0.06, 0.34, 1.60 + bob], out = [0.52, 0.12, 1.62 + bob], low = [0.40, -0.02, 1.16 + bob], w = aim ? t < 0.4 ? low.map((v, k) => mix(out[k], v, t / 0.4)) : up.map((v, k) => mix(low[k], v, (t - 0.4) / 0.6)) : tips[1][2].slice();
+    if (aim) tips[1] = [tips[1][0], joint(tips[1][0], w, 0.28, 0.258, [-0.2, 0.9, -0.3]), w];
+    if (!(kick > 0 || o.empty || (load > 0 && load < 0.45))) gun = {at: [w[0] + 0.04, w[1], w[2] + (aim ? 0.05 : -0.05)], pitch: aim ? 0.2 : -1.2, yaw: 0};
+  } else if (o.gun === BLADE) {
     const s = kick, w = aim ? [0.32 + 0.36 * s, 0.24 - 0.34 * s, 1.28 - 0.18 * s] : tips[1][2].slice();
     if (aim) tips[1] = [tips[1][0], joint(tips[1][0], w, 0.28, 0.258, [-0.2, 0.7, -0.8]), w];
     gun = {at: [w[0] + 0.05, w[1], w[2] - 0.02], pitch: aim ? 0.6 - 1.0 * s : -0.3, yaw: -0.5 * s};

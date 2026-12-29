@@ -52,6 +52,9 @@ ATTHumanBase::ATTHumanBase()
 	Cap = MakePart(TEXT("Cap"));
 	Head = MakePart(TEXT("Head"));
 	Gun = MakePart(TEXT("Gun"));
+	Rocket = MakePart(TEXT("Rocket"));
+	Rocket->SetupAttachment(Gun);
+	Rocket->SetRelativeLocationAndRotation(FVector(0.f, 34.f, 11.f), FRotator(0.f, 90.f, 0.f));
 
 	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
@@ -268,8 +271,14 @@ void ATTHumanBase::SetGun(ETTGunLook Look)
 	case ETTGunLook::SMG: Path = TEXT("/Game/TT/Meshes/SM_SMG.SM_SMG"); break;
 	case ETTGunLook::Shotgun: Path = TEXT("/Game/Weapons/GrenadeLauncher/Meshes/SM_GrenadeLauncher.SM_GrenadeLauncher"); break;
 	case ETTGunLook::Rifle: Path = TEXT("/Game/Weapons/Rifle/Meshes/SM_Rifle.SM_Rifle"); break;
+	case ETTGunLook::Grenade: Path = TEXT("/Game/TT/Meshes/SM_Grenade.SM_Grenade"); break;
+	case ETTGunLook::Bazooka: Path = TEXT("/Game/TT/Meshes/SM_Bazooka.SM_Bazooka"); break;
 	case ETTGunLook::Knife: Path = TEXT("/Engine/BasicShapes/Cone.Cone"); Scale = FVector(0.025f, 0.05f, 0.26f); break;
 	default: break;
+	}
+	if (static const FName Hand(TEXT("HandGrip_R")); Gun->GetAttachSocketName() != Hand)
+	{
+		Gun->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, Hand); // it was a bazooka on the shoulder
 	}
 	UStaticMesh* GunMesh = Path ? LoadObject<UStaticMesh>(nullptr, Path) : nullptr;
 	Gun->SetStaticMesh(GunMesh);
@@ -285,6 +294,74 @@ void ATTHumanBase::SetGun(ETTGunLook Look)
 	{
 		Gun->EmptyOverrideMaterials();
 		PaintGun();
+	}
+	if (Look == ETTGunLook::Bazooka)
+	{
+		Rocket->SetStaticMesh(TTArt::Mesh(TEXT("SM_Rocket")));
+	}
+	ShowLoaded(bLoaded);
+}
+
+void ATTHumanBase::ShowLoaded(bool bNow)
+{
+	bLoaded = bNow;
+	Rocket->SetVisibility(GunLook == ETTGunLook::Bazooka && bLoaded && Gun->IsVisible());
+	if (GunLook == ETTGunLook::Grenade)
+	{
+		Gun->SetVisibility(bLoaded && Gun->GetStaticMesh());
+	}
+}
+
+void ATTHumanBase::MoveArms(float DeltaSeconds)
+{
+	const UTTHumanAnim* Anim = Cast<UTTHumanAnim>(GetMesh()->GetAnimInstance());
+	const bool bStands = !bDead && !IsDown(), bThrow = bStands && GunLook == ETTGunLook::Grenade && bWantsAimPose, bCarry = bStands && GunLook == ETTGunLook::Bazooka;
+	ThrowTime += DeltaSeconds;
+	HoldBlend[1] = FMath::FInterpConstantTo(HoldBlend[1], bThrow || bCarry ? 1.f : 0.f, DeltaSeconds, 6.f);
+	HoldBlend[0] = FMath::FInterpConstantTo(HoldBlend[0], bCarry && bWantsAimPose && !(Anim && Anim->GetUpperWeight() > 0.2f) ? 1.f : 0.f, DeltaSeconds, 5.f);
+	if (GunLook == ETTGunLook::Grenade)
+	{
+		// From the shoulder: ahead, outwards, up; the elbow points outwards.
+		static const FVector Up(-0.06, 0.16, 0.19), Out(0.50, -0.06, 0.21), Low(0.38, -0.18, -0.25);
+		const float Swing = 0.09f, Fall = 0.16f, Back = 0.35f;
+		const FVector Hand = ThrowTime < Swing ? FMath::Lerp(Up, Out, ThrowTime / Swing) : ThrowTime < Swing + Fall ? FMath::Lerp(Out, Low, (ThrowTime - Swing) / Fall)
+			: FMath::Lerp(Low, Up, FMath::SmoothStep(0.f, 1.f, FMath::Min(1.f, (ThrowTime - Swing - Fall) / Back)));
+		HoldArms[1] = {Hand.X, Hand.Y, Hand.Z, -0.2, 0.9, -0.3, 0.0};
+	}
+	const FName Socket = bCarry ? NAME_None : FName(TEXT("HandGrip_R"));
+	if (GunLook == ETTGunLook::Bazooka && Gun->GetAttachSocketName() != Socket)
+	{
+		Gun->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, Socket);
+		Gun->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+	}
+	if (bCarry)
+	{
+		CarryPitch = FMath::FInterpTo(CarryPitch, bWantsAimPose ? GetAimPitch() : 13.f, DeltaSeconds, 14.f);
+		PlaceTube();
+	}
+}
+
+void ATTHumanBase::PlaceTube()
+{
+	// In the space of the body, which looks along +Y; its left side is +X.
+	const auto Shoulder = [this](const TCHAR* Bone) { return GetMesh()->GetSocketTransform(Bone, RTS_Component).GetLocation(); };
+	const FVector Left = Shoulder(TEXT("upperarm_l")), Right = Shoulder(TEXT("upperarm_r"));
+	const double Tilt = FMath::DegreesToRadians(CarryPitch);
+	const FVector Along(0.0, FMath::Cos(Tilt), FMath::Sin(Tilt)), Up(0.0, -FMath::Sin(Tilt), FMath::Cos(Tilt));
+	// The middle of the tube is 11 cm above the grip (SM_Bazooka).
+	const FVector Grip = Right + FVector(1.0, 0.0, 12.0) + Along * (18.0 - 5.0 * Recoil) - Up * 11.0;
+	Gun->SetRelativeLocationAndRotation(Grip, FRotator(0.f, 0.f, -CarryPitch));
+	const FVector Hands[2] = {Grip + Along * 17.0 - Up * 1.0 - Left, Grip - Along * 6.0 - Up * 2.0 - Right};
+	HoldArms[0] = {Hands[0].Y * 0.01, Hands[0].X * 0.01, Hands[0].Z * 0.01, 0.1, 0.5, -0.9, 0.0};
+	HoldArms[1] = {Hands[1].Y * 0.01, Hands[1].X * -0.01, Hands[1].Z * 0.01, -0.2, 0.6, -0.9, 0.0};
+}
+
+void ATTHumanBase::PoseArms(FTTHumanPose& Pose) const
+{
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		Pose.Arms[Side] = HoldBlend[Side] > 0.f ? &HoldArms[Side] : nullptr;
+		Pose.ArmBlend[Side] = HoldBlend[Side] > 0.f ? FMath::SmoothStep(0.f, 1.f, HoldBlend[Side]) : 1.f;
 	}
 }
 
@@ -352,7 +429,7 @@ void ATTHumanBase::PaintGun()
 		}
 		return;
 	}
-	const bool bOwn = GunLook == ETTGunLook::SMG;
+	const bool bOwn = GunLook == ETTGunLook::SMG || GunLook == ETTGunLook::Grenade || GunLook == ETTGunLook::Bazooka;
 	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(TTArt::Material(bOwn ? TEXT("M_GunPlain") : TEXT("M_Gun")), this);
 	if (GunLook == ETTGunLook::Pistol)
 	{
@@ -372,12 +449,17 @@ FVector ATTHumanBase::GetMuzzleLocation() const
 		return GetActorLocation() + GetActorForwardVector() * 45.f + FVector(0.f, 0.f, 45.f);
 	}
 	const FBox Box = Gun->GetStaticMesh()->GetBoundingBox();
-	return Gun->GetComponentTransform().TransformPosition(FVector(0.f, Box.Max.Y, Box.Max.Z - (GunLook == ETTGunLook::SMG ? 8.3f : 3.5f)));
+	return Gun->GetComponentTransform().TransformPosition(FVector(0.f, Box.Max.Y, GunLook == ETTGunLook::Bazooka ? 11.f : Box.Max.Z - (GunLook == ETTGunLook::SMG ? 8.3f : 3.5f)));
 }
 
 void ATTHumanBase::ShowShot()
 {
 	Recoil = 1.f;
+	if (GunLook == ETTGunLook::Grenade)
+	{
+		ThrowTime = 0.f; // no kick and no flash
+		return;
+	}
 	PlayAction(ETTAction::Fire);
 	if (ATTEffects* FX = ATTEffects::Get(this))
 	{
@@ -502,6 +584,8 @@ void ATTHumanBase::Tick(float DeltaSeconds)
 		}
 	}
 	Recoil = FMath::Max(0.f, Recoil - DeltaSeconds * 7.f);
+	const bool bHeld = HoldBlend[0] + HoldBlend[1] > 0.f;
+	MoveArms(DeltaSeconds);
 
 	if (UTTHumanAnim* Anim = Cast<UTTHumanAnim>(GetMesh()->GetAnimInstance()))
 	{
@@ -514,6 +598,10 @@ void ATTHumanBase::Tick(float DeltaSeconds)
 		Pose.bLongGun = IsLongGun();
 		Pose.AimPitch = GetAimPitch();
 		Pose.Recoil = Recoil;
+		if (bHeld || HoldBlend[0] + HoldBlend[1] > 0.f)
+		{
+			PoseArms(Pose);
+		}
 		Pose.bInAir = GetCharacterMovement()->IsFalling();
 		Pose.bRising = Velocity.Z > 50.0;
 		FeelGround(DeltaSeconds);
@@ -532,6 +620,10 @@ void ATTHumanBase::SetPosing(bool bOn)
 		// The next frame of the game fills it again.
 		Anim->Pose = FTTHumanPose();
 		Anim->Pose.bLongGun = IsLongGun();
+		if (GunLook == ETTGunLook::Bazooka)
+		{
+			PoseArms(Anim->Pose);
+		}
 	}
 }
 
@@ -539,12 +631,20 @@ void ATTHumanBase::SetPhotoPose(int32 Pose, int32 View)
 {
 	const TTPhoto::Pose* P = Pose >= 0 ? &TTPhoto::Poses[Pose] : nullptr;
 	Gun->SetVisibility(Gun->GetStaticMesh() && (!P || P->bWeapon));
+	ShowLoaded(bLoaded);
 	if (UTTHumanAnim* Anim = Cast<UTTHumanAnim>(GetMesh()->GetAnimInstance()))
 	{
 		for (int32 Side = 0; Side < 2; ++Side)
 		{
 			const TTPhoto::Arm* Arm = P ? &TTPhoto::ArmFor(Pose, View, Side == 0) : nullptr;
 			Anim->Pose.Arms[Side] = Arm && TTPhoto::IsUsed(*Arm) ? Arm : nullptr;
+		}
+		Anim->Pose.ArmBlend[0] = Anim->Pose.ArmBlend[1] = 1.f;
+		if (P && P->bWeapon && GunLook == ETTGunLook::Bazooka)
+		{
+			HoldBlend[0] = HoldBlend[1] = 1.f;
+			PlaceTube();
+			PoseArms(Anim->Pose);
 		}
 		Anim->Pose.HeadTilt = P ? static_cast<float>(P->Tilt) : 0.f;
 		Anim->Pose.HeadTurn = P ? static_cast<float>(-P->Turn) : 0.f;

@@ -41,20 +41,30 @@ export const JOBS = [
   {name: "THE BROKEN COIN", brief: "FIND THE THREE PIECES OF THE COIN", keys: 0, pieces: 2, gateCloses: false},
   {name: "THE LAST HOUR", brief: "ONE KEY CARD - THEN THE GATE CLOSES", keys: 1, pieces: 0, gateCloses: true},
 ];
-// 0 pistol, 1 SMG, 2 shotgun, 3 rifle, 4 knife. Distances in metres.
+// 0 pistol, 1 SMG, 2 shotgun, 3 rifle, 4 grenades, 5 bazooka, 6 knife. rounds: what is found for it. Distances in metres.
 export const WEAPONS = [
-  {name: "PISTOL", damage: 26, interval: 0.25, pellets: 1, spread: 1, range: 60, mag: 12, reload: 1.2, automatic: false, reserve: -1},
-  {name: "SMG", damage: 14, interval: 0.075, pellets: 1, spread: 3.5, range: 40, mag: 30, reload: 1.8, automatic: true, reserve: 90},
-  {name: "SHOTGUN", damage: 13, interval: 0.85, pellets: 8, spread: 6.5, range: 18, mag: 6, reload: 2.4, automatic: false, reserve: 18},
-  {name: "RIFLE", damage: 36, interval: 0.13, pellets: 1, spread: 0.7, range: 90, mag: 25, reload: 2.2, automatic: true, reserve: 50},
-  {name: "KNIFE", damage: 22, interval: 0.7, pellets: 1, spread: 0, range: 1.7, mag: 0, reload: 0, automatic: false, reserve: -1},
+  {name: "PISTOL", damage: 26, interval: 0.25, pellets: 1, spread: 1, range: 60, mag: 12, reload: 1.2, automatic: false, reserve: -1, rounds: "PISTOL AMMO"},
+  {name: "SMG", damage: 14, interval: 0.075, pellets: 1, spread: 3.5, range: 40, mag: 30, reload: 1.8, automatic: true, reserve: 90, rounds: "SMG AMMO"},
+  {name: "SHOTGUN", damage: 13, interval: 0.85, pellets: 8, spread: 6.5, range: 18, mag: 6, reload: 2.4, automatic: false, reserve: 18, rounds: "SHOTGUN AMMO"},
+  {name: "RIFLE", damage: 36, interval: 0.13, pellets: 1, spread: 0.7, range: 90, mag: 25, reload: 2.2, automatic: true, reserve: 50, rounds: "RIFLE AMMO"},
+  {name: "GRENADES", damage: 130, interval: 0.9, pellets: 1, spread: 0, range: 30, mag: 1, reload: 0.7, automatic: false, reserve: 0, rounds: "GRENADES"},
+  {name: "BAZOOKA", damage: 170, interval: 1, pellets: 1, spread: 0.3, range: 90, mag: 1, reload: 2.4, automatic: false, reserve: 0, rounds: "ROCKETS"},
+  {name: "KNIFE", damage: 22, interval: 0.7, pellets: 1, spread: 0, range: 1.7, mag: 0, reload: 0, automatic: false, reserve: -1, rounds: ""},
 ];
+// The player has the first ones; the last is a blade.
+export const GUNS = 6, BLADE = 6;
+// How grenades and rockets fly and burst (TTBlastLogic.h), by the number of the weapon. lift in degrees, edge: share of the damage at the end of the radius.
+export const BLAST = {own: 0.45, noise: 60, shake: 26, kinds: {
+  4: {speed: 17, lift: 9, gravity: 9.8, bounce: 0.38, slide: 0.62, fuse: 2.2, radius: 6.2, core: 1.7, edge: 0.2, body: 0.06, onTouch: false},
+  5: {speed: 46, lift: 0, gravity: 0.4, bounce: 0, slide: 0, fuse: 2.4, radius: 5.6, core: 1.9, edge: 0.25, body: 0.08, onTouch: true}}};
+// What lies in the dead ends of a maze, in this order.
+export const MAZE_SUPPLIES = [{kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 2, amount: 12}, {kind: "ammo", weapon: 1, amount: 60}, {kind: "ammo", weapon: 3, amount: 50}, {kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 4, amount: 2}, {kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 5, amount: 1}];
 // 0 thug, 1 shotgunner, 2 rifleman, 3 rusher, 4 vault guard. Metres and metres per second.
 export const ROBBERS = [
   {name: "Thug", gun: 0, health: 90, speed: 4.3, sight: 26, range: 22, accuracy: 0.4, reaction: 0.55, damage: 0.35},
   {name: "Shotgunner", gun: 2, health: 120, speed: 4, sight: 22, range: 13, accuracy: 0.55, reaction: 0.65, damage: 0.35},
   {name: "Rifleman", gun: 3, health: 90, speed: 3.8, sight: 36, range: 32, accuracy: 0.5, reaction: 0.75, damage: 0.3},
-  {name: "Rusher", gun: 4, health: 70, speed: 6.2, sight: 24, range: 1.6, accuracy: 0.9, reaction: 0.25, damage: 0.6},
+  {name: "Rusher", gun: 6, health: 70, speed: 6.2, sight: 24, range: 1.6, accuracy: 0.9, reaction: 0.25, damage: 0.6},
   {name: "Vault Guard", gun: 3, health: 300, speed: 3.6, sight: 30, range: 28, accuracy: 0.55, reaction: 0.45, damage: 0.35},
 ];
 export const REGIONS = [
@@ -188,7 +198,7 @@ export const LEARN = {aim: 0.5, torch: 0.8, run: 20, least: 1.2, wake: 30, shots
     {title: "AIM", keys: "Hold the right mouse button", pad: "Hold [LT]", touch: "FIRE aims by itself", say: ["WICK", "I have put the machines at the gate to sleep for a moment. Take your time, and take aim.", "Learn8"]},
     {title: "FIRE THREE SHOTS", keys: "Left mouse button", pad: "[RT]", touch: "Hold FIRE", say: ["WICK", "Now fire. Three shots, nice and calm.", "Learn9"]},
     {title: "RELOAD", keys: "Press [R]", pad: "Press [X]", touch: "Hold FIRE until it is empty - it reloads by itself", say: ["WICK", "Never walk in with half a magazine. Reload.", "Learn10"]},
-    {title: "CHANGE YOUR WEAPON", keys: "[1]-[4] or the mouse wheel", pad: "[LB] or [RB]", touch: "Touch WEAPON", say: ["WICK", "A narrow corridor wants another weapon than a long one. Change it.", "Learn11"]},
+    {title: "CHANGE YOUR WEAPON", keys: "[1]-[6] or the mouse wheel", pad: "[LB] or [RB]", touch: "Touch WEAPON", say: ["WICK", "A narrow corridor wants another weapon than a long one. Change it.", "Learn11"]},
     {title: "SWITCH ONE OFF", keys: "They are awake now. Aim, fire, and keep moving", pad: "They are awake now. Aim, fire, and keep moving", touch: "They are awake now. Fire, and keep moving", say: ["WICK", "They are waking up. Switch one of them off, and do not stand still.", "Learn12"]},
     {title: "LIGHT CALLS THEM", keys: "Hold [Q] - it slows them, and calls who is close", pad: "Hold [B] - it slows them, and calls who is close", touch: "Hold TORCH - it slows them, and calls who is close", say: ["WICK", "The light slows them down. It also calls everybody who is close.", "Learn13"]},
     {title: "GET AWAY", keys: "Hold [Shift] and run - you are faster than all of them", pad: "Click the left stick and run - you are faster than all of them", touch: "Drag further to run - you are faster than all of them", say: ["WICK", "They never get tired. But you are faster than all of them.", "Learn14"]},
@@ -200,12 +210,12 @@ export const LEARN = {aim: 0.5, torch: 0.8, run: 20, least: 1.2, wake: 30, shots
     {title: "SWITCH ONE OFF", keys: "Aim, fire, and get behind something", pad: "Aim, fire, and get behind something", touch: "Fire, and get behind something", say: ["WICK", "Now it is your turn. Switch one of them off.", "Learn20"]}]};
 // The mode ZOMBIES (TTZombieLogic.h): metres and seconds. kinds has the same places as ROBBERS, loot goes by number, the last one is the giant's.
 export const ZOMBIES = {light: 9, street: 14, near: 25, far: 70, leaves: 110, giveUp: 6, most: 60, silent: [5, 7],
-  kinds: [{name: "Sleepwalker", gun: 4, health: 75, speed: 2.5, sight: 18, range: 1.6, accuracy: 0.9, reaction: 0.5, damage: 0.45},
-    {name: "Sleepwalker", gun: 4, health: 75, speed: 2.5, sight: 18, range: 1.6, accuracy: 0.9, reaction: 0.5, damage: 0.45},
-    {name: "Sleepwalker", gun: 4, health: 75, speed: 2.5, sight: 18, range: 1.6, accuracy: 0.9, reaction: 0.5, damage: 0.45},
-    {name: "Runner", gun: 4, health: 45, speed: 5.2, sight: 22, range: 1.6, accuracy: 0.9, reaction: 0.3, damage: 0.4},
-    {name: "Giant", gun: 4, health: 420, speed: 3, sight: 22, range: 1.6, accuracy: 0.9, reaction: 0.6, damage: 1}],
-  loot: [{kind: "health", weapon: 0, amount: 25}, {kind: "ammo", weapon: 2, amount: 8}, {kind: "ammo", weapon: 1, amount: 40}, {kind: "ammo", weapon: 0, amount: 0}, {kind: "ammo", weapon: 3, amount: 50}]};
+  kinds: [{name: "Sleepwalker", gun: 6, health: 75, speed: 2.5, sight: 18, range: 1.6, accuracy: 0.9, reaction: 0.5, damage: 0.45},
+    {name: "Sleepwalker", gun: 6, health: 75, speed: 2.5, sight: 18, range: 1.6, accuracy: 0.9, reaction: 0.5, damage: 0.45},
+    {name: "Sleepwalker", gun: 6, health: 75, speed: 2.5, sight: 18, range: 1.6, accuracy: 0.9, reaction: 0.5, damage: 0.45},
+    {name: "Runner", gun: 6, health: 45, speed: 5.2, sight: 22, range: 1.6, accuracy: 0.9, reaction: 0.3, damage: 0.4},
+    {name: "Giant", gun: 6, health: 420, speed: 3, sight: 22, range: 1.6, accuracy: 0.9, reaction: 0.6, damage: 1}],
+  loot: [{kind: "health", weapon: 0, amount: 25}, {kind: "ammo", weapon: 2, amount: 8}, {kind: "ammo", weapon: 1, amount: 40}, {kind: "ammo", weapon: 0, amount: 0}, {kind: "health", weapon: 0, amount: 25}, {kind: "ammo", weapon: 2, amount: 8}, {kind: "ammo", weapon: 1, amount: 40}, {kind: "ammo", weapon: 4, amount: 1}, {kind: "ammo", weapon: 3, amount: 50}]};
 // Its own words: [moment][vault 1 to 17], after that the last twelve again
 export const ZOMBIE_LINES = {
   intro: [[["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]], [["WICK", "It's Wick. Stay away from the windows. The big clock stopped tonight, and everybody in the streets stopped with it.", "Dead1"], ["WICK", "They still walk, but nobody is home. Their hours are locked in the maze, in the north. Bring the coin back, and they wake up.", "Dead2"]]],
@@ -225,14 +235,14 @@ export const ROYALE = {crowds: [50, 100, 150, 200, 300, 500, 1000, 1500], longer
   kinds: [{gun: 0, health: 90, run: 430, sight: 2600, range: 2200, accuracy: 0.4, reaction: 0.55, damage: 0.35},
     {gun: 2, health: 120, run: 400, sight: 2200, range: 1300, accuracy: 0.55, reaction: 0.65, damage: 0.35},
     {gun: 3, health: 90, run: 380, sight: 3600, range: 3200, accuracy: 0.5, reaction: 0.75, damage: 0.3},
-    {gun: 4, health: 70, run: 620, sight: 2400, range: 160, accuracy: 0.9, reaction: 0.25, damage: 0.6},
+    {gun: 6, health: 70, run: 620, sight: 2400, range: 160, accuracy: 0.9, reaction: 0.25, damage: 0.6},
     {gun: 3, health: 300, run: 360, sight: 3000, range: 2800, accuracy: 0.55, reaction: 0.45, damage: 0.35}],
-  dead: [{gun: 4, health: 75, run: 250, sight: 1800, range: 160, accuracy: 0.9, reaction: 0.5, damage: 0.45},
-    {gun: 4, health: 75, run: 250, sight: 1800, range: 160, accuracy: 0.9, reaction: 0.5, damage: 0.45},
-    {gun: 4, health: 75, run: 250, sight: 1800, range: 160, accuracy: 0.9, reaction: 0.5, damage: 0.45},
-    {gun: 4, health: 45, run: 520, sight: 2200, range: 160, accuracy: 0.9, reaction: 0.3, damage: 0.4},
-    {gun: 4, health: 420, run: 300, sight: 2200, range: 160, accuracy: 0.9, reaction: 0.6, damage: 1}],
-  supplies: [{kind: "ammo", weapon: 1, amount: 60}, {kind: "ammo", weapon: 2, amount: 12}, {kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 3, amount: 50}, {kind: "health", weapon: 0, amount: 50}],
+  dead: [{gun: 6, health: 75, run: 250, sight: 1800, range: 160, accuracy: 0.9, reaction: 0.5, damage: 0.45},
+    {gun: 6, health: 75, run: 250, sight: 1800, range: 160, accuracy: 0.9, reaction: 0.5, damage: 0.45},
+    {gun: 6, health: 75, run: 250, sight: 1800, range: 160, accuracy: 0.9, reaction: 0.5, damage: 0.45},
+    {gun: 6, health: 45, run: 520, sight: 2200, range: 160, accuracy: 0.9, reaction: 0.3, damage: 0.4},
+    {gun: 6, health: 420, run: 300, sight: 2200, range: 160, accuracy: 0.9, reaction: 0.6, damage: 1}],
+  supplies: [{kind: "ammo", weapon: 1, amount: 60}, {kind: "ammo", weapon: 2, amount: 12}, {kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 3, amount: 50}, {kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 1, amount: 60}, {kind: "ammo", weapon: 4, amount: 2}, {kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 3, amount: 50}, {kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 5, amount: 1}, {kind: "ammo", weapon: 2, amount: 12}, {kind: "health", weapon: 0, amount: 50}, {kind: "ammo", weapon: 3, amount: 50}, {kind: "health", weapon: 0, amount: 50}],
   loot: [{kind: "ammo", weapon: 1, amount: 30}, {kind: "ammo", weapon: 2, amount: 6}, {kind: "ammo", weapon: 3, amount: 25}, {kind: "health", weapon: 0, amount: 40}, {kind: "ammo", weapon: 3, amount: 50}],
   characters: [{title: "THE ROOKIE", type: 0, look: {who: 2, cut: 0, top: [0.10000000149011612, 0.2199999988079071, 0.41999998688697815], legs: [0.05000000074505806, 0.07000000029802322, 0.12999999523162842], hair: [0.1599999964237213, 0.07999999821186066, 0.029999999329447746], cap: null, worn: [["Headphones", [0.75, 0.11999999731779099, 0.05000000074505806]], ["Backpack", [0.11999999731779099, 0.12999999523162842, 0.15000000596046448]]]}},
     {title: "THE SPRINTER", type: 3, look: {who: 1, cut: 2, top: [0.699999988079071, 0.10000000149011612, 0.30000001192092896], legs: [0.019999999552965164, 0.019999999552965164, 0.02500000037252903], hair: [0.33000001311302185, 0.20999999344348907, 0.09000000357627869], cap: null, worn: [["Shades", [0.019999999552965164, 0.019999999552965164, 0.02199999988079071]]]}},

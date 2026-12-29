@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import * as C from '../../site/play/city.mjs';
 import * as F from '../../site/play/folk.mjs';
 import {COFFEE, PILLS} from '../../site/play/bag.mjs';
+import {GRENADE} from '../../site/play/blast.mjs';
 import {Game} from '../../site/play/game.mjs';
 import {FOLK, ITEMS, LEVELS, WEAPONS} from '../../site/play/data.mjs';
 import {KINDS as KIND_NAMES, keeperAt} from '../../site/play/houses.mjs';
@@ -109,10 +110,15 @@ test('what is bought does what it says, and costs what it says', () => {
   assert.ok(!buy(cafe, 'coffee'), 'too little money');
   assert.match(cafe.events('voice')[0].name, /^K_CafeNo1$/);
 
-  const store = shopping(STORE), before = store.p.ammo[2].reserve;
-  const shells = store.g.folk.offers(store.keeper).find(o => o.what === 'rounds' && o.which === 2);
-  assert.ok(store.g.folk.buy(store.keeper, shells).ok);
-  assert.ok(store.p.owned[2] && store.p.ammo[2].reserve === before + 16, WEAPONS[2].name);
+  const store = shopping(STORE), rounds = store.g.folk.offers(store.keeper).filter(o => o.what === 'rounds');
+  assert.equal(rounds.length, 3);
+  assert.ok(rounds.some(o => o.which === GRENADE), 'every store has grenades');
+  for (const o of rounds) {
+    const a = store.p.ammo[o.which], before = store.p.owned[o.which] ? a.reserve + a.mag : 0;
+    store.g.folk.money = 500;
+    assert.ok(store.g.folk.buy(store.keeper, o).ok);
+    assert.ok(store.p.owned[o.which] && a.reserve + a.mag >= before + o.amount, WEAPONS[o.which].name);
+  }
   store.g.torch.fuel = 0.2;
   assert.ok(buy(store, 'torch'));
   assert.equal(store.g.torch.fuel, 1);

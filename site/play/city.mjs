@@ -237,7 +237,8 @@ function build() {
   /** A house that can be entered. Its first two floors are always solid, those above only around the player (indoors.mjs). h: its height. */
   const enter = (x, y, sx, sy, h, more) => {
     const plan = {x: x * 100, y: y * 100, sx: sx * 100, sy: sy * 100, signX: 1, signY: 1, pick: 0, floors: 1, hospital: false, station: false, ...more}, house = {plan, x, y, sx, sy, n: city.houses.length, kind: House.kindOf(plan), doors: House.doors(plan), inside: House.furniture(plan), above: House.furniture(plan, 1), stairs: House.stairs(plan), home: null};
-    const wall = b => city.solids.push({x0: b.x0 / 100, x1: b.x1 / 100, y0: b.y0 / 100, y1: b.y1 / 100, low: b.z0 ? KERB + b.z0 / 100 : 0, h: KERB + b.z1 / 100, kind: 'inner'});
+    // glass: a front with windows, for bullets and looks (walls.mjs).
+    const wall = b => city.solids.push({x0: b.x0 / 100, x1: b.x1 / 100, y0: b.y0 / 100, y1: b.y1 / 100, low: b.z0 ? KERB + b.z0 / 100 : 0, h: KERB + b.z1 / 100, kind: 'inner', ...(b.side >= 0 ? {glass: {plan, n: house.n, side: b.side, sign: b.sign}} : {})});
     for (const b of [...House.walls(plan, 0, House.WALL, House.STOREY), ...House.shell(plan, House.WALL), ...(House.lowFloors(plan.floors) < plan.floors ? House.shell(plan, House.WALL, true) : [])]) wall(b);
     city.solids.push(...storey(plan, 0, house.inside), ...storey(plan, 1, house.above));
     // For cars, which ask nobody about heights, the house is one box.
@@ -318,13 +319,13 @@ function build() {
       if (!park) for (const t of [0.3, 0.7]) if (r.unit() < 0.5) item('bench', ...at(t, WALK + 0.05), yaw);
     }
     if (i === HOSPITAL[0] && j === HOSPITAL[1]) {
-      building(mx, my, KERB, 30, 26, 7 * FLOOR, CONCRETE, [0.78, 0.79, 0.78], 0.7, 11, enter(mx, my, 30, 26, 7 * FLOOR, {signY: 0, pick: 11, floors: 7, hospital: true})); roof(mx, my, KERB + 7 * FLOOR, 30, 26, CONCRETE);
+      building(mx, my, KERB, 30, 26, 7 * FLOOR, CONCRETE, [0.78, 0.79, 0.78], 0.7, 11, enter(mx, my, 30, 26, 7 * FLOOR, {signY: 0, pick: 11, floors: 7, hospital: true, style: CONCRETE})); roof(mx, my, KERB + 7 * FLOOR, 30, 26, CONCRETE);
       city.signs.push({x: mx + 17.6, y: my, z: KERB + 3.55, yaw: 0, text: 0, size: 0.95});
       item('cross', mx + 15.06, my, 0, KERB + 19.8); item('canopy', mx + 16.2, my, 0, KERB + 3.05);
       continue;
     }
     if (i === STATION[0] && j === STATION[1]) {
-      building(mx, my, KERB, 32, 30, 4 * FLOOR, CONCRETE, [0.35, 0.41, 0.5], 0.7, 12, enter(mx, my, 32, 30, 4 * FLOOR, {signX: -1, signY: 0, pick: 12, floors: 4, station: true})); roof(mx, my, KERB + 4 * FLOOR, 32, 30, CONCRETE);
+      building(mx, my, KERB, 32, 30, 4 * FLOOR, CONCRETE, [0.35, 0.41, 0.5], 0.7, 12, enter(mx, my, 32, 30, 4 * FLOOR, {signX: -1, signY: 0, pick: 12, floors: 4, station: true, style: CONCRETE})); roof(mx, my, KERB + 4 * FLOOR, 32, 30, CONCRETE);
       city.signs.push({x: mx - 16.2, y: my, z: KERB + 4 * FLOOR - 1.2, yaw: Math.PI, text: 1, size: 1.5});
       item('band', mx - 16.06, my, Math.PI, KERB + 4 * FLOOR - 1.2); item('canopy', mx - 17, my, Math.PI, KERB + 3.05);
       continue;
@@ -332,7 +333,7 @@ function build() {
     if (letter === 'L' || letter === 'W' || letter === 'S' || letter === 'Y') { ground(letter, mx, my, inner); continue; }
     if (letter === 'B') {
       const hall = hallOf(i, j), style = styleFor(hall.floors, hall.pick), h = hall.floors * FLOOR, k = rand(0.88, 1.1);
-      const house = enter(hall.x, hall.y, hall.sx, hall.sy, h, {signX: hall.signX, signY: hall.signY, pick: hall.pick, floors: hall.floors});
+      const house = enter(hall.x, hall.y, hall.sx, hall.sy, h, {signX: hall.signX, signY: hall.signY, pick: hall.pick, floors: hall.floors, style});
       building(hall.x, hall.y, KERB, hall.sx, hall.sy, h, style, map.walls[Math.floor(hall.pick / 7) % 5].map(v => v * k), rand(...map.lit), hall.pick % 97 + 1, house); roof(hall.x, hall.y, KERB + h, hall.sx, hall.sy, style);
       shops(hall.x, hall.y, hall.sx, hall.sy, h, hall.signX, hall.signY, hall.pick, hall.floors, house);
       continue;
@@ -353,7 +354,7 @@ function build() {
       const sx = lot - 2 * rand(0.5, 1.7), sy = lot - 2 * rand(0.5, 1.7), x = x0 + WALK + lot * (a + 0.5), y = y0 + WALK + lot * (b + 0.5);
       const pick = hash(i * 2 + a, j * 2 + b, 1337), floors = letter === '#' ? clamp(Math.round(rand(3, 14) * (1 + 2.2 * downtown)), 2, 42) : floorsFor(letter, pick, r.unit());
       const style = chosen ? styleFor(floors, pick) : floors > 16 ? (pick % 3 === 0 ? CONCRETE : SLATE) : floors > 9 ? pick % 4 : [SAND, BRICK, CONCRETE][pick % 3], k = rand(0.88, 1.1), color = (chosen ? map.walls[Math.floor(pick / 7) % 5] : TINTS[style][Math.floor(pick / 7) % 3]).map(v => v * k), h = floors * FLOOR, seed = pick % 97 + 1;
-      const house = enter(x, y, sx, sy, h, {signX: a ? 1 : -1, signY: b ? 1 : -1, pick, floors});
+      const house = enter(x, y, sx, sy, h, {signX: a ? 1 : -1, signY: b ? 1 : -1, pick, floors, style});
       if (floors > 18) {
         const low = House.lowFloors(floors) * FLOOR, tip = [sx * House.NARROW, sy * House.NARROW];
         building(x, y, KERB, sx, sy, low, style, color, rand(...map.lit), seed, house); roof(x, y, KERB + low, sx, sy, SLATE, tip);

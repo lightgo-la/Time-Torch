@@ -3,7 +3,10 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Algo/AnyOf.h"
+#include "Kismet/KismetMaterialLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "TimeTorch.h"
 #include "TTArt.h"
 #include "TTHouseLogic.h"
@@ -76,7 +79,8 @@ void ATTCityGenerator::AddBuilding(const FVector& Base, const FVector& Size, int
 	const float Data[12] = {
 		static_cast<float>(Base.X), static_cast<float>(Base.Y), static_cast<float>(Base.Z),
 		static_cast<float>(Size.X), static_cast<float>(Size.Y), static_cast<float>(Size.Z),
-		static_cast<float>(Number % 97) + 1.f, static_cast<float>(Style), LitShare, Color.R, Color.G, Color.B};
+		static_cast<float>(Number % 97) + 1.f, static_cast<float>(Shell ? Style + 8 : Style), LitShare, // 8: there are rooms behind its windows
+		 Color.R, Color.G, Color.B};
 	// Every part has the numbers of the whole house, so that it looks as if it were one box.
 	auto Part = [&](const FVector& Middle, const FVector& Full)
 	{
@@ -102,6 +106,7 @@ void ATTCityGenerator::AddRoom(const TTHouse::House& H)
 	{
 		AddFloor(L.Low, Number, Level);
 	}
+	AddGlass(L.Low.Glass, H, 0, FMath::Min(AlwaysBuilt, H.Floors));
 	for (const TTHouse::Door& D : TTHouse::Doors(H))
 	{
 		Place(L.DoorFrames, TT::ToVector(D.At, TTLogic::SidewalkHeight), static_cast<float>(TT::ToVector(D.Out).Rotation().Yaw), 1.f);
@@ -121,12 +126,13 @@ void ATTCityGenerator::AddFloor(const FRoomLayers& To, int32 House, int32 Level)
 	{
 		const int32 Index = Layer->AddInstance(Where, true);
 		const float Data[9] = {static_cast<float>(H.At.X), static_cast<float>(H.At.Y), static_cast<float>(Z), static_cast<float>(HalfX), static_cast<float>(HalfY),
-			static_cast<float>(Surface), static_cast<float>(TTHouse::LookOf(H, Level)), static_cast<float>(House + (Level < AlwaysBuilt ? 0 : Level)), static_cast<float>(Level)};
+			static_cast<float>(Surface), static_cast<float>(TTHouse::LookOf(H, Level)), static_cast<float>(House + (Level < AlwaysBuilt ? 0 : Level)),
+			Surface == Wall ? static_cast<float>(H.Style + (TTHouse::ShopWindows(H, Level) ? 5 : 1)) : 0.f}; // the windows are those of the front
 		Layer->SetCustomData(Index, MakeArrayView(Data), false);
 	};
 	auto Slab = [&](const TTHouse::Box& B, double Z0, double Z1, ESurface Surface)
 	{
-		Note(Surface == Wall && Level ? To.Walls : To.Rooms, FTransform(FRotator::ZeroRotator, FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, (Z0 + Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, Z1 - Z0) / 100.0), Surface);
+		Note(Surface == Wall ? To.Walls : To.Rooms, FTransform(FRotator::ZeroRotator, FVector((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, (Z0 + Z1) * 0.5), FVector(B.X1 - B.X0, B.Y1 - B.Y0, Z1 - Z0) / 100.0), Surface);
 	};
 	const double In = OuterWall + 1.0, Between = 14.0; // the lower part of what is between two floors is a ceiling
 	for (const TTHouse::Box& B : TTHouse::Walls(Part, OuterWall, TTHouse::Wall, TTHouse::Ceiling, !Level))
@@ -178,10 +184,68 @@ void ATTCityGenerator::AddFloor(const FRoomLayers& To, int32 House, int32 Level)
 	}
 }
 
+void ATTCityGenerator::AddGlass(UInstancedStaticMeshComponent* Layer, const TTHouse::House& H, int32 From, int32 To) const
+{
+	if (!Layer)
+	{
+		return;
+	}
+	const int32 Low = TTHouse::LowFloors(H.Floors);
+	for (int32 Upper = 0; Upper < 2; ++Upper)
+	{
+		const int32 A = Upper ? FMath::Max(From, Low) : From, B = Upper ? To : FMath::Min(To, Low);
+		if (A >= B)
+		{
+			continue;
+		}
+		const TTHouse::House Part = TTHouse::PartOf(H, A);
+		const double Z0 = TTLogic::SidewalkHeight + A * TTHouse::Storey, Z1 = TTLogic::SidewalkHeight + B * TTHouse::Storey;
+		// Read by M_HouseGlass, as by M_Facade.
+		const float Data[9] = {static_cast<float>(H.At.X), static_cast<float>(H.At.Y), static_cast<float>(TTLogic::SidewalkHeight + (Upper ? Low * TTHouse::Storey : 0.0)),
+			static_cast<float>(Part.SizeX), static_cast<float>(Part.SizeY), 0.f, static_cast<float>(H.Pick % 97), static_cast<float>(H.Style + 8), 0.f};
+		for (int32 Side = 0; Side < 2; ++Side) for (const double Sign : {-1.0, 1.0})
+		{
+			const double Out = Sign * ((Side ? Part.SizeY : Part.SizeX) * 0.5 - 4.0), Long = (Side ? Part.SizeX : Part.SizeY) - 2.0 * TTHouse::Wall;
+			const FVector Middle(H.At.X + (Side ? 0.0 : Out), H.At.Y + (Side ? Out : 0.0), (Z0 + Z1) * 0.5);
+			const int32 Index = Layer->AddInstance(FTransform(FRotator::ZeroRotator, Middle, FVector(Side ? Long : 1.0, Side ? 1.0 : Long, Z1 - Z0) / 100.0), true);
+			Layer->SetCustomData(Index, MakeArrayView(Data), false);
+		}
+	}
+}
+
+void ATTCityGenerator::NoteOpen(int32 Slot, const TTHouse::House* H, int32 Floors)
+{
+	if (UMaterialParameterCollection* Look = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/TT/Materials/MPC_Map.MPC_Map")))
+	{
+		UKismetMaterialLibrary::SetVectorParameterValue(this, Look, Slot ? TEXT("Open2") : TEXT("Open1"),
+			H ? FLinearColor(static_cast<float>(H->At.X), static_cast<float>(H->At.Y), static_cast<float>(TTLogic::SidewalkHeight + Floors * TTHouse::Storey)) : FLinearColor(0.f, 0.f, -1.0e6f));
+	}
+}
+
+bool ATTCityGenerator::IsFront(const UPrimitiveComponent* Part) const
+{
+	return Part && (Part == L.Facade || Part == L.Low.Walls || Algo::AnyOf(L.High, [Part](const FRoomLayers& Open) { return Part == Open.Walls; }));
+}
+
+void ATTCityGenerator::ShowBroken(const TArray<FVector>& Where)
+{
+	for (int32 K = 0; GlassMaterial && K < MostBroken; ++K)
+	{
+		GlassMaterial->SetVectorParameterValue(*FString::Printf(TEXT("Broken%d"), K),
+			Where.IsValidIndex(K) ? FLinearColor(static_cast<float>(Where[K].X), static_cast<float>(Where[K].Y), static_cast<float>(Where[K].Z), 1.f) : FLinearColor(0.f, 0.f, 0.f, 0.f));
+	}
+}
+
 void ATTCityGenerator::BuildFloor(int32 Slot, int32 House, int32 Level)
 {
 	AddFloor(L.High[Slot], House, Level);
 	const FRoomLayers& To = L.High[Slot];
+	AddGlass(To.Glass, Homes[House], Level, Level + 1);
+	NoteOpen(Slot, &Homes[House], Level + 1);
+	if (To.Glass)
+	{
+		To.Glass->MarkRenderStateDirty();
+	}
 	To.Rooms->MarkRenderStateDirty();
 	To.Walls->MarkRenderStateDirty();
 	To.Lamps->MarkRenderStateDirty();
@@ -194,6 +258,11 @@ void ATTCityGenerator::BuildFloor(int32 Slot, int32 House, int32 Level)
 void ATTCityGenerator::ClearFloors(int32 Slot)
 {
 	const FRoomLayers& To = L.High[Slot];
+	NoteOpen(Slot, nullptr, 0);
+	if (To.Glass)
+	{
+		To.Glass->ClearInstances();
+	}
 	To.Rooms->ClearInstances();
 	To.Walls->ClearInstances();
 	To.Stops->ClearInstances();
@@ -311,6 +380,15 @@ void ATTCityGenerator::MakeRoomLayers(FRoomLayers& To, const TCHAR* Name, bool b
 	To.Walls->SetNumCustomDataFloats(9);
 	To.Walls->SetCastShadow(false);
 	To.Walls->SetCullDistances(0, bHigh ? 4000 : 9000);
+	if (GlassMaterial)
+	{
+		To.Glass = TTArt::Layer(this, *Named(TEXT("Glass")), Cube, GlassMaterial, false);
+		To.Glass->SetNumCustomDataFloats(9);
+		To.Glass->SetCastShadow(false);
+		To.Glass->SetCullDistances(0, 5500);
+		To.Glass->SetAffectDistanceFieldLighting(false);
+		To.Glass->SetAffectDynamicIndirectLighting(false);
+	}
 	To.Stops = TTArt::Layer(this, *Named(TEXT("Stops")), Cube, nullptr, true);
 	To.Stops->SetVisibility(false);
 	To.Lamps = TTArt::Layer(this, *Named(TEXT("Lamps")), TTArt::Mesh(TEXT("SM_InLamp")), nullptr, false);
@@ -362,10 +440,15 @@ void ATTCityGenerator::CreateLayers()
 	L.Blocker = TTArt::Layer(this, TEXT("Blocker"), Cube, nullptr, true);
 	RoomMaterial = TTArt::Make(this, TEXT("M_Interior"), FLinearColor::White);
 	WindowMaterial = TTArt::Make(this, TEXT("M_InteriorWall"), FLinearColor::White);
+	if (TTArt::IsAvailable())
+	{
+		GlassMaterial = TTArt::Make(this, TEXT("M_HouseGlass"), FLinearColor::White);
+	}
 	MakeRoomLayers(L.Low, TEXT("Low"), false);
 	for (int32 K = 0; K < OpenHouses; ++K)
 	{
 		MakeRoomLayers(L.High[K], K ? TEXT("High2") : TEXT("High1"), true);
+		NoteOpen(K, nullptr, 0);
 	}
 	L.CarStops = TTArt::Layer(this, TEXT("CarStops"), Cube, nullptr, true);
 	L.DoorFrames = Own(TEXT("SM_DoorFrame"));
@@ -839,6 +922,7 @@ void ATTCityGenerator::Build(int32 Seed)
 				H.Pick = 11;
 				H.Floors = 7;
 				H.bHospital = true;
+				H.Style = Concrete;
 				const std::vector<TTHouse::Box> Shell = ShellOf(H);
 				AddBuilding(FVector(C.X, C.Y, SH), FVector(H.SizeX, H.SizeY, Hgt), Concrete, FLinearColor(0.78f, 0.79f, 0.78f), 0.7f, true, &Shell);
 				AddRoom(H);
@@ -864,6 +948,7 @@ void ATTCityGenerator::Build(int32 Seed)
 				H.Pick = 12;
 				H.Floors = 4;
 				H.bStation = true;
+				H.Style = Concrete;
 				const std::vector<TTHouse::Box> Shell = ShellOf(H);
 				AddBuilding(FVector(C.X, C.Y, SH), FVector(H.SizeX, H.SizeY, Hgt), Concrete, FLinearColor(0.35f, 0.41f, 0.5f), 0.7f, true, &Shell);
 				AddRoom(H);
@@ -925,6 +1010,7 @@ void ATTCityGenerator::Build(int32 Seed)
 					H.SignY = LJ ? 1 : -1;
 					H.Pick = Pick;
 					H.Floors = Floors;
+					H.Style = Style;
 					const std::vector<TTHouse::Box> Shell = ShellOf(H);
 					if (const int32 Low = TTHouse::LowFloors(Floors); Low < Floors)
 					{

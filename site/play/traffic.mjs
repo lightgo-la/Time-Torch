@@ -623,8 +623,9 @@ export class Traffic {
     o.shotAt = this.time;
     g.tell('shot', {weapon: 0, x, y, z});
     if (Math.random() < 0.25) g.tell('call', {group: 'P_Fire', x, y});
-    const ex = p.x - x, ey = p.y - y, ez = (p.car ? 1 : 1.2) + p.z - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l], d = Math.random() < 0.45 ? aim : cone(...aim, 6), hit = g.trace(x, y, z, ...d, 25, true, o), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
+    const ex = p.x - x, ey = p.y - y, ez = (p.car ? 1 : 1.2) + p.z - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l], d = Math.random() < 0.45 ? aim : cone(...aim, 6), glass = [], hit = g.trace(x, y, z, ...d, 25, true, o, glass), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
     g.tell('tracer', {from: [x, y, z], to, police: true});
+    if (glass.length) g.shatter(glass);
     if (hit.player) g.hurtPlayer(7, o);
     else if (hit.car) { g.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); hit.car.damage = Math.min(1, hit.car.damage + 0.014); if (hit.car.player) g.hurtPlayer(7 * 0.6, o); }
     else if (hit.n) g.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});

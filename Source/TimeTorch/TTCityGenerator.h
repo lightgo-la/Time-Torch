@@ -63,6 +63,11 @@ public:
 	static constexpr double RoomFloor = TTLogic::SidewalkHeight + 6.0;
 	/** The light in the houses: less of it at night. */
 	void SetRoomLight(float Share);
+	/** Is this a wall of a house that may have a window? */
+	bool IsFront(const UPrimitiveComponent* Part) const;
+	/** Where shots went through the glass: the nearest ones are drawn as broken windows. */
+	static constexpr int32 MostBroken = 16;
+	void ShowBroken(const TArray<FVector>& Where);
 
 	/** In the grass of a park, not on the pavement around it. */
 	static bool IsOnGrass(const TTLogic::Vec2& Where);
@@ -72,7 +77,8 @@ private:
 	struct FRoomLayers
 	{
 		UInstancedStaticMeshComponent* Rooms = nullptr;
-		UInstancedStaticMeshComponent* Walls = nullptr; // with windows: from the second floor on
+		UInstancedStaticMeshComponent* Walls = nullptr; // with windows
+		UInstancedStaticMeshComponent* Glass = nullptr;
 		UInstancedStaticMeshComponent* Stops = nullptr;
 		UInstancedStaticMeshComponent* Lamps = nullptr;
 		UInstancedStaticMeshComponent* Furniture[TTHouse::Things] = {};
@@ -164,6 +170,10 @@ private:
 	void AddRoom(const TTHouse::House& H);
 	/** One floor of a house: inner walls, floor, ceiling, furniture, lamps and the stairs that lead on from it. */
 	void AddFloor(const FRoomLayers& To, int32 House, int32 Level);
+	/** The glass of the windows on the floors From to To - 1. */
+	void AddGlass(UInstancedStaticMeshComponent* Layer, const TTHouse::House& H, int32 From, int32 To) const;
+	/** Tells the materials up to which floor the rooms of an open house are there. */
+	void NoteOpen(int32 Slot, const TTHouse::House* H, int32 Floors);
 	/** bUnits: with machinery; not where a tower goes on. */
 	void AddRoof(const FVector& Top, double SizeX, double SizeY, int32 Style, FRandomStream& Rng, bool bUnits = true);
 	/** bGreen: not in a street. */
@@ -195,6 +205,9 @@ private:
 	/** The same with holes where the windows are. */
 	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> WindowMaterial;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> GlassMaterial;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> SignMaterial;

@@ -227,10 +227,11 @@ export class Heist {
     if (!this.fire || g.time < o.nextShot) return;
     o.nextShot = g.time + rand(0.8, 1.4);
     const c = Math.cos(o.yaw), s = Math.sin(o.yaw), x = o.x + c * 0.6 - s * 0.12, y = o.y + s * 0.6 + c * 0.12, z = 1.42 + o.z, ex = best.x - x, ey = best.y - y, ez = 1.2 * best.size + best.z - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l];
-    const d = Math.random() < HEIST.accuracy ? aim : cone(...aim, 6), hit = g.trace(x, y, z, ...d, 25, false, o), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
+    const d = Math.random() < HEIST.accuracy ? aim : cone(...aim, 6), glass = [], hit = g.trace(x, y, z, ...d, 25, false, o, glass), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
     o.shotAt = g.time;
     g.tell('shot', {weapon: 0, x, y, z});
     g.tell('tracer', {from: [x, y, z], to, police: true});
+    if (glass.length) g.shatter(glass);
     if (hit.machine) { g.tell('impact', {x: to[0], y: to[1], z: to[2], n: d.map(v => -v), machine: true}); g.hurtMachine(hit.machine, 7, false); }
     else if (hit.n) g.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n});
   }
