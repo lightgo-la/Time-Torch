@@ -10,7 +10,8 @@ import * as House from './houses.mjs';
 import * as S from './shaders.mjs';
 import {boardCell, posterCell, shopCell} from './street.mjs';
 import {buildBodies} from './bodies.mjs';
-import {buildProps} from './shapes.mjs';
+import {buildProps, buildTrims} from './shapes.mjs';
+import {DECORS, DECOS, SHAPES, accentsOf, falls, isSmall, paintOf, roundOf, shadeOf, trimsOf} from './trims.mjs';
 import {MODELS} from './traffic.mjs';
 import {checkLook, dress} from './wardrobe.mjs';
 import {MESHES, Scene, Props, Crowd, ROW, ROWS, GLOWS, made, frame, put, drawPlayer, drawPerson, drawZombie, drawMachine, drawClothes, drawCoin, drawCase, drawThing} from './figures.mjs';
@@ -122,7 +123,13 @@ function storey(b, h, level, place, broken = []) {
 /** What stands on it, and its lamps. The colour of cloth and labels is another in every house. */
 function furnish(h, level, inside) {
   const out = [], part = House.partOf(h.plan, level), z = floorAt(level), lamp = z + House.CEILING / 100, tone = [[0.9, 0.35, 0.25], [0.35, 0.6, 0.75], [0.85, 0.65, 0.3], [0.45, 0.6, 0.4], [0.75, 0.72, 0.66], [0.5, 0.4, 0.6]][(h.n + (level < ALWAYS ? 0 : level)) % 6];
-  for (const p of inside) if (p.what !== House.STAIRS || p.from === level) out.push({name: House.THINGS[p.what], row: made(frame(p.x / 100, p.y / 100, z + 0.02, p.turn * Math.PI / 2, 1), tone), x: p.x / 100, y: p.y / 100, z: z + 1, reach: 38, r: p.what === House.STAIRS ? 4.5 : 1.6, room: h, floor: level});
+  for (const p of inside) if (p.what !== House.STAIRS || p.from === level) out.push({name: House.THINGS[p.what], row: made(frame(p.x / 100, p.y / 100, z + 0.02, p.turn * Math.PI / 2, 1), tone), x: p.x / 100, y: p.y / 100, z: z + 1, reach: 38, r: p.what === House.STAIRS ? 4.5 : 1.6, room: h, floor: level,
+    shade: p.what === House.STAIRS ? null : [p.x / 100, p.y / 100, z + 0.045, p.turn * Math.PI / 2, House.SIZES[p.what][1] / 200, House.SIZES[p.what][0] / 200, roundOf(p.what) / 100, shadeOf(p.what)]});
+  for (const a of accentsOf(h.plan, level, inside)) {
+    const f = frame(a.x / 100, a.y / 100, z + 0.02 + a.up / 100, a.turn * Math.PI / 2, 1);
+    for (let k = 0; k < 3; ++k) { f[k] *= a.deep; f[3 + k] *= a.wide; }
+    out.push({name: DECORS[a.what], row: made(f, tone), x: a.x / 100, y: a.y / 100, z: z + 1, reach: 38, r: 1.8, room: h, floor: level, hangs: a.side < 0 ? null : {side: a.side, sign: a.sign, a: a.along, up: level * House.STOREY + a.up}});
+  }
   for (const a of [-1, 1]) for (const b of [-1, 1]) {
     const x = h.x + a * (part.sx / 200 - 0.3) / 2, y = h.y + b * (part.sy / 200 - 0.3) / 2;
     out.push({name: 'ceilinglamp', row: made(frame(x, y, lamp, 0, 1)), x, y, z: lamp, reach: REACH.ceilinglamp[0], r: REACH.ceilinglamp[1], room: h, floor: level});
@@ -149,7 +156,7 @@ export class Renderer {
       world: this.program(S.WORLD_VS, S.WORLD_FS), room: this.program(S.WORLD_VS, S.ROOM_FS), thing: this.program(S.THING_VS, S.THING_FS), sky: this.program(S.FULL_VS, S.SKY_FS),
       house: this.program(S.HOUSE_VS, S.HOUSE_FS), glass: this.program(S.HOUSE_VS, S.GLASS_FS), prop: this.program(S.PROP_VS, S.PROP_FS), body: this.program(S.BODY_VS, S.BODY_FS),
       shadowWorld: this.program(S.SHADOW_WORLD_VS, S.SHADOW_FS), shadowThing: this.program(S.SHADOW_THING_VS, S.SHADOW_FS), shadowHouse: this.program(S.SHADOW_HOUSE_VS, S.SHADOW_FS), shadowBody: this.program(S.SHADOW_BODY_VS, S.SHADOW_FS),
-      beam: this.program(S.SPRITE_VS, S.BEAM_FS), puff: this.program(S.SPRITE_VS, S.PUFF_FS), name: this.program(S.NAME_VS, S.NAME_FS), panel: this.program(S.PANEL_VS, S.PANEL_FS), weather: this.program(S.WEATHER_VS, S.WEATHER_FS),
+      beam: this.program(S.SPRITE_VS, S.BEAM_FS), puff: this.program(S.SPRITE_VS, S.PUFF_FS), shade: this.program(S.SHADE_VS, S.SHADE_FS), name: this.program(S.NAME_VS, S.NAME_FS), panel: this.program(S.PANEL_VS, S.PANEL_FS), weather: this.program(S.WEATHER_VS, S.WEATHER_FS),
       down: this.program(S.FULL_VS, S.DOWN_FS), up: this.program(S.FULL_VS, S.UP_FS), final: this.program(S.FULL_VS, S.FINAL_FS), corners: this.program(S.FULL_VS, S.AO_FS)
     };
     this.lit = ['world', 'room', 'thing', 'house', 'glass', 'prop', 'body', 'sky', 'panel'].map(k => this.programs[k]);
@@ -164,8 +171,10 @@ export class Renderer {
     const props = buildProps();
     this.props = new Props(Object.keys(props));
     this.propBatches = this.batches(Object.entries(props).map(([name, m]) => [name, m, m.col]), 4);
+    this.trimBatches = this.batches(Object.entries(buildTrims()).map(([name, m]) => [name, m, m.col]), 4);
     this.crowd = new Crowd();
     this.bodies = this.makeBodies(buildBodies());
+    this.shades = this.makeShades();
     this.houses = this.makeHouses();
     this.holed = this.makeHouses(); // what is left of fronts with holes
     this.names = this.panels = null;
@@ -363,6 +372,33 @@ export class Renderer {
         gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, g.n);
       }
     }
+  }
+  makeShades() {
+    const gl = this.gl, vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const buffer = this.instances(2);
+    gl.bindVertexArray(null);
+    return {vao, buffer, rows: []};
+  }
+  /** Soft shadows below what stands in rooms and below people and cars; they multiply what is there already. */
+  drawShades(view) {
+    const gl = this.gl, {vao, buffer, rows} = this.shades;
+    if (!rows.length) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rows.flat()), gl.DYNAMIC_DRAW);
+    gl.useProgram(this.programs.shade.p);
+    gl.uniformMatrix4fv(this.programs.shade.u.uView, false, view);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(-1, -2);
+    gl.bindVertexArray(vao);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, rows.length);
+    gl.bindVertexArray(this.empty);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
   }
   makeHouses() {
     const gl = this.gl, vao = gl.createVertexArray(), pos = [], nrm = [], idx = [];
@@ -574,6 +610,7 @@ export class Renderer {
         part([(b.x0 - q.x) / h.sx / 50, (b.y0 - q.y) / h.sy / 50, (b.z0 / 100 - lift) / h.h], [(b.x1 - q.x) / h.sx / 50, (b.y1 - q.y) / h.sy / 50, (b.z1 / 100 - lift) / h.h]);
       }
     }
+    this.makeTrims();
     // Round every roof runs a low wall with a coping of stone; a cornice below it closes the front. The house over the stairs has the colour of the building.
     for (const h of C.cityPlan().houses) {
       const q = h.plan, low = House.lowFloors(q.floors), {color, style} = C.cityPlan().buildings.find(b => b.house === h) || {color: [0.3, 0.29, 0.27], style: 0}, stone = style === 1 || style === 3 ? color.map(v => v * 0.55 + 0.06) : [0.50, 0.48, 0.44];
@@ -688,6 +725,53 @@ export class Renderer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers[2]); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
     return {vao, buffers, chunks, pos, parts: b.parts};
+  }
+  /** What hangs on the fronts (trims.mjs): ready rows, by front, by eight floors, and the small things apart from the large ones. */
+  makeTrims() {
+    this.trims = [];
+    this.trimKey = '';
+    this.trimRows = Object.fromEntries(DECOS.map(name => [name, {data: new Float32Array(1024), n: 0}]));
+    const {houses, buildings} = C.cityPlan();
+    for (const h of houses) {
+      const q = h.plan, color = (buildings.find(b => b.house === h) || {color: [0.3, 0.29, 0.27]}).color, groups = new Map();
+      for (const o of trimsOf(q)) {
+        const small = isSmall(o.what), band = small ? Math.floor(o.level / 8) : 0, key = `${o.side},${o.sign},${small},${band}`, part = House.partOf(q, o.level), out = o.sign * (o.side ? part.sy : part.sx) / 2;
+        if (!groups.has(key)) groups.set(key, {house: h, side: o.side, sign: o.sign, small, at: (o.side ? q.y : q.x) / 100 + o.sign * (o.side ? q.sy : q.sx) / 200, mid: (o.side ? q.x : q.y) / 100, half: (o.side ? q.sx : q.sy) / 200, low: small ? floorAt(band * 8) : 0, high: small ? floorAt(band * 8 + 8) : 40, all: [], byName: null});
+        const f = frame((q.x + (o.side ? o.along : out)) / 100, (q.y + (o.side ? out : o.along)) / 100, floorAt(o.level) + o.up / 100, o.side ? o.sign * Math.PI / 2 : o.sign > 0 ? 0 : Math.PI), [w, t] = SHAPES[o.what];
+        for (let k = 0; k < 3; ++k) { f[3 + k] *= o.wide / w; f[6 + k] *= o.high / t; }
+        groups.get(key).all.push({o, row: made(f, paintOf(o.paint, color))});
+      }
+      for (const g of groups.values()) {
+        g.byName = DECOS.map((name, k) => [name, g.all.filter(p => p.o.what === k)]).filter(([, l]) => l.length).map(([name, l]) => [name, Float32Array.from(l.flatMap(p => p.row))]);
+        this.trims.push(g);
+      }
+    }
+  }
+  /** Those around the eye; put together again only when it has moved on or a wall has changed. */
+  trim(game, eye) {
+    const B = game.breaches, key = [...eye.map(v => Math.round(v / 6)), B.version, this.low].join();
+    if (this.trimKey === key && this.trimOf === B) return;
+    this.trimKey = key; this.trimOf = B;
+    const lists = this.trimRows, k = this.low ? 0.6 : 1, home = game.indoors.at(eye[0], eye[1]);
+    for (const name of DECOS) lists[name].n = 0;
+    const add = (name, rows) => {
+      const l = lists[name], from = l.n * 16;
+      if (l.data.length < from + rows.length) { const more = new Float32Array((from + rows.length) * 2); more.set(l.data.subarray(0, from)); l.data = more; }
+      l.data.set(rows, from);
+      l.n += rows.length / 16;
+    };
+    for (const g of this.trims) {
+      const deep = (eye[g.side ? 1 : 0] - g.at) * g.sign, aside = Math.max(0, Math.abs(eye[g.side ? 0 : 1] - g.mid) - g.half), over = Math.max(0, eye[2] - g.high, g.low - eye[2]);
+      if ((deep < -8 && g.house !== home) || Math.hypot(deep, aside, over) > (g.small ? 80 : 190) * k) continue;
+      const holes = [0, 1].flatMap(top => (B.faces.get(`h${g.house.n}:${g.side}:${g.sign}:${top}`) || {holes: []}).holes);
+      if (!holes.length) for (const [name, rows] of g.byName) add(name, rows);
+      else for (const {o, row} of g.all) if (!holes.some(h => falls(o, h.level, h.a0, h.a1, h.z0 - h.level * House.STOREY, h.z1 - h.level * House.STOREY))) add(DECOS[o.what], row);
+    }
+    this.upload(lists, this.trimBatches);
+  }
+  /** Has the wall broken on which a picture hangs? */
+  fallen(faces, {room, floor, hangs}) {
+    return [0, 1].some(top => (faces.get(`h${room.n}:${hangs.side}:${hangs.sign}:${top}`) || {holes: []}).holes.some(h => h.level === floor && hangs.a > h.a0 - 12 && hangs.a < h.a1 + 12 && hangs.up > h.z0 - 6 && hangs.up < h.z1 + 6));
   }
   /** The upper floors around the player, as indoors.mjs has built them. */
   climb(game) {
@@ -1034,6 +1118,7 @@ export class Renderer {
       this.drawHouses(this.houses.close);
       gl.useProgram(shadowThing.p);
       this.drawBatches(this.propBatches);
+      if (bodies) this.drawBatches(this.trimBatches);
       if (bodies) { this.drawBatches(this.things); gl.useProgram(shadowBody.p); this.bind(6, this.bones); this.drawBodies(shadowBody, true); }
       gl.disable(gl.POLYGON_OFFSET_FILL);
       return m;
@@ -1047,6 +1132,7 @@ export class Renderer {
       this.farView = cast(this.far, [...place, 1], FAR_HALF, false);
     }
     const lamps = this.fill(game, cam, look);
+    this.trim(game, eye);
     this.upload(this.scene.lists, this.things);
     this.upload(this.props.lists, this.propBatches);
     this.crowd.finish();
@@ -1107,6 +1193,7 @@ export class Renderer {
     this.drawBatches(this.things);
     gl.useProgram(this.programs.prop.p);
     this.drawBatches(this.propBatches);
+    this.drawBatches(this.trimBatches);
     gl.useProgram(this.programs.house.p);
     this.drawHouses();
     gl.useProgram(this.programs.world.p);
@@ -1126,6 +1213,7 @@ export class Renderer {
       }
     }
     this.drawPanels();
+    this.drawShades(view);
 
     // The sky only where nothing else is.
     const sky = this.programs.sky;
@@ -1242,6 +1330,7 @@ export class Renderer {
     const s = this.scene, props = this.props, crowd = this.crowd, p = game.player, eye = cam.eye, lamps = [], time = game.time, {lx, ly} = this.view;
     s.clear(); props.clear(); crowd.clear();
     this.beams = [];
+    const shades = this.shades.rows = [], broken = game.breaches.faces;
     const seen = (x, y, z, up = home) => game.walls.sees(eye[0], eye[1], eye[2] < 4.1 || up ? eye[2] : 4.1, x, y, up ? z : Math.min(z, 4.1));
     const gold = [1, 0.55, 0.14], wideX = Math.hypot(1, lx), wideY = Math.hypot(1, ly), f = cam.forward, rt = cam.right, up = cam.up;
     /** Distance if a ball is in the picture or so near that its shadow may be, else 0. */
@@ -1261,6 +1350,8 @@ export class Renderer {
       const d = shown(i.x, i.y, i.z, i.r, i.reach * k);
       if (!d || (i.tree && d < i.r * 0.75 && eye[2] > i.r * 0.35)) continue; // not from inside the leaves
       if (i.light) i.row[15] = C.signal(i.light.node, i.light.dir, time);
+      if (i.hangs && broken.size && this.fallen(broken, i)) continue;
+      if (i.shade) shades.push(i.shade);
       props.add(i.simple && d > 46 * k ? i.simple : i.name, i.row);
     }
     for (const i of this.ruins) if (shown(i.x, i.y, i.z, 1.3, 70 * k)) props.add(i.name, i.row);
@@ -1285,6 +1376,7 @@ export class Renderer {
       const d = shown(c.x, c.y, 0.8, 2.6, 260);
       if (!d) continue;
       const M = MODELS[c.model], body = put.roll(put.tilt(frame(c.x, c.y, c.z, c.yaw), c.pitch), c.lean), siren = c.siren ? (this.calm ? 6 : blink ? 2 : 4) : 0;
+      if (d < 80) shades.push([c.x, c.y, c.z + 0.05, c.yaw, 2.15, 0.86, 0.35, 0.6]);
       props.put('car' + c.model, body, c.paint, (c.braking ? 1 : 0) + siren + (c.police ? 8 : 0));
       if (c.police) props.put('skid', put.move(body, -0.12, 0, 1.43), undefined, siren);
       if (d < 120) for (const front of [1, 0]) for (const side of [-1, 1]) {
@@ -1299,12 +1391,14 @@ export class Renderer {
     bodies.sort((a, b) => a.d - b.d);
     for (const {d, o} of bodies.slice(0, 48)) {
       const down = o.down ? Math.min(1, (time - o.downAt) * 2.6, o.down * 1.6) : 0;
+      if (d < 40 && !down) shades.push([o.x, o.y, o.z + 0.03, 0, 0.22, 0.22, 0.22, 0.5]);
       drawPerson(s, crowd, props, frame(o.x, o.y, o.z, o.yaw, o.tall), {speed: down ? 0 : o.speed, walked: o.walked, aim: o.aiming, pitch: o.pitch, gun: o.cop && o.engaged && game.traffic.level > 1 ? 0 : -1, kick: Math.max(0, 1 - (time - o.shotAt) * 8), time: time + o.walked, phone: o.phone && !down && o.state !== 'flee', down, far: d > 16, far2: d > 70, ...(o.busker && !down && o.state !== 'flee' ? {arms: strum(time)} : {})}, o);
     }
 
     if (!p.car && (look ? !look.empty : game.cam.distance > 0.75)) {
       const down = p.dead ? Math.min(1, (game.real - p.deadAt) * 2.2) : 0;
       const shows = p.shows; // the pose for a photo
+      shades.push([p.x, p.y, (p.foot ?? p.z) + 0.03, 0, 0.22, 0.22, 0.22, 0.5 * Math.max(0, 1 - (p.z - (p.foot ?? p.z)))]);
       drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {...(shows ? {arms: shows.arms, tilt: shows.tilt, turn: -shows.turn} : {}), speed: p.speed, walked: p.walked, aim: p.combat || p.ready || p.reloadEnd > 0, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer || (shows && !shows.weapon) ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * (p.weapon === GRENADE ? 2.4 : 8)), empty: !p.ammo[p.weapon].mag, torch: shows ? shows.torch : game.glow, time: game.real, calm: this.calm, down, man: game.man, look: game.outfit || PLAIN,
         load: p.reloadEnd ? Math.min(1, Math.max(0.001, 1 - (p.reloadEnd - p.own) / WEAPONS[p.weapon].reload)) : 0, flinch: Math.max(0, 1 - (game.real - p.hurtAt) * 4)});
     }
@@ -1338,6 +1432,7 @@ export class Renderer {
       if (crowd.full) break;
       if (d > 11 && !seen(m.x, m.y, 1.4 + (m.z || 0), home || m.z > 1) && !seen(m.x, m.y, m.height + (m.z || 0), home || m.z > 1)) continue;
       if (d > 11 && (m.x - eye[0]) * f[0] + (m.y - eye[1]) * f[1] < 0) continue;
+      if (d < 40 && !m.dead && !m.leap) shades.push([m.x, m.y, (m.z || 0) + 0.03, 0, 0.24 * m.size, 0.24 * m.size, 0.24 * m.size, 0.5]);
       if (m.person) {
         const down = m.dead ? Math.max(0.001, Math.min(1, (time - m.deadAt) * 1.6)) : 0;
         drawPerson(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {speed: down ? 0 : m.speed / m.size, walked: m.walked / m.size, aim: !down && (m.aiming || (m.blade && m.hunting)), pitch: m.pitch, gun: down ? -1 : m.spec.gun, kick: Math.max(0, 1 - (time - m.shotAt) * (m.blade ? 3 : 8)),

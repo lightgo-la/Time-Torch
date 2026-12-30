@@ -17,6 +17,7 @@
 #include "../../Source/TimeTorch/TTStoryLogic.h"
 #include "../../Source/TimeTorch/TTStreetLogic.h"
 #include "../../Source/TimeTorch/TTHouseLogic.h"
+#include "../../Source/TimeTorch/TTTrimLogic.h"
 #include "../../Source/TimeTorch/TTBlastLogic.h"
 #include "../../Source/TimeTorch/TTBreachLogic.h"
 #include "../../Source/TimeTorch/TTFolkLogic.h"
@@ -418,8 +419,15 @@ int main(int Argc, char** Argv)
 	}
 	std::fprintf(F, "], soft: [");
 	bool bSoft = false;
-	for (const char* Step : {"S_Grass", "S_Snow", "S_Sand", "S_Step", "S_Steel", "S_Tile", "S_Wood", "S_Rubble"}) if (!TTSteps::IsHard(Step)) { std::fprintf(F, "%s%s", bSoft ? ", " : "", Q(Step).c_str()); bSoft = true; }
-	std::fprintf(F, "], rubble: %s};\n", N(TTSteps::RubbleReach / 100.0).c_str());
+	for (const char* Step : {"S_Grass", "S_Snow", "S_Sand", "S_Step", "S_Steel", "S_Tile", "S_Wood", "S_Rubble", "S_Wet"}) if (!TTSteps::IsHard(Step)) { std::fprintf(F, "%s%s", bSoft ? ", " : "", Q(Step).c_str()); bSoft = true; }
+	std::fprintf(F, "], rubble: %s,\n", N(TTSteps::RubbleReach / 100.0).c_str());
+	std::fprintf(F, "  tread: {");
+	for (int K = 0; K < 3; ++K)
+	{
+		const TTSteps::Tread T = TTSteps::TreadOf(K == 0, K == 1);
+		std::fprintf(F, "%s%s: {step: %s, stride: %s, loud: %s}", K ? ", " : "", K == 0 ? "machine" : K == 1 ? "zombie" : "person", T.Step ? Q(T.Step).c_str() : "null", N(T.Stride / 100.0).c_str(), N(T.Loud).c_str());
+	}
+	std::fprintf(F, "}, ears: %s, earsUp: %s, throughFloor: %s, gap: %s, rush: %s};\n", N(TTSteps::Ears / 100.0).c_str(), N(TTSteps::EarsUp / 100.0).c_str(), N(TTSteps::ThroughFloor).c_str(), N(TTSteps::Gap).c_str(), N(TTSteps::Rush / 100.0).c_str());
 	// The mode BATTLE ROYALE
 	auto Each = [](auto Of) { std::string Out; for (int Crowd : TTRoyale::Crowds) Out += (Out.empty() ? "" : ", ") + Of(Crowd); return Out; };
 	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, dead are the zombies, characters the people of the largest crowd, supplies come in this order, loot goes by kind.\nexport const ROYALE = {crowds: [%s], longer: [%s], corners: %d, beat: %s, first: %s, body: %s, bodies: [%s], zombies: [%s], people: [%s], stroll: %s, ears: %s, blade: %s,\n  stages: [",
@@ -668,7 +676,7 @@ int main(int Argc, char** Argv)
 			for (int Floors : {3, 9, 10}) Hangs.Add((uint32_t)TTStreet::BoardAt(House, Floors));
 			Hangs.Add((uint32_t)TTStreet::BoardSide(House));
 		}
-	Hash Houses;
+	Hash Houses, Trims;
 	for (int I = 0; I < 16; ++I)
 		for (int J = 0; J < 16; ++J)
 		{
@@ -685,6 +693,20 @@ int main(int Argc, char** Argv)
 			H.Style = (I + J) % 4;
 			for (int Level : {0, 1, TTHouse::LowFloors(H.Floors), H.Floors - 1}) for (int Side = 0; Side < 2; ++Side) for (int K = 0; K < 40; ++K)
 				Houses.Add((uint32_t)(TTHouse::PaneAt(H, Level, Side, (K - 20) * 47.0, K * 97 % 340) + 1));
+			for (const TTTrim::Ornament& O : TTTrim::TrimsOf(H))
+			{
+				for (int V : {(int)O.What, O.Side, O.Sign > 0 ? 1 : 0, O.Level, O.Paint, TTTrim::Falls(O, O.Level, O.Along - 60.0, O.Along + 60.0, 113.0, 227.0) ? 1 : 0}) Trims.Add((uint32_t)V);
+				Trims.Add(City::Vec2(O.Along, O.Up));
+				Trims.Add(City::Vec2(O.Wide, O.High));
+			}
+			for (int Level = 0; Level < std::min(9, H.Floors); ++Level)
+				for (const TTTrim::Accent& A : TTTrim::AccentsOf(H, Level, TTHouse::Furniture(H, Level)))
+				{
+					Trims.Add((uint32_t)A.What);
+					Trims.Add((uint32_t)A.Turn);
+					Trims.Add(A.At);
+					Trims.Add(City::Vec2(A.Wide * 100.0, A.Deep * 100.0));
+				}
 			TTHouse::Room R(H);
 			for (const TTHouse::Piece& P : R.Inside) { Houses.Add((uint32_t)P.What); Houses.Add((uint32_t)P.Turn); Houses.Add(P.At); }
 			for (const TTHouse::Box& B : TTHouse::Walls(H, 18.0, TTHouse::Wall, TTHouse::Ceiling)) { Houses.Add(City::Vec2(B.X0, B.Y0)); Houses.Add(City::Vec2(B.X1, B.Y1)); Houses.Add((uint32_t)B.Z1); }
@@ -950,7 +972,7 @@ int main(int Argc, char** Argv)
 	}
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
-	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u, \"folk\": %u, \"errands\": %u, \"bag\": %u, \"breaches\": %u, \"maps\": [%s]}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H, Folk.H, Errands.H, Bag.H, Breaches.H, MapNumbers.c_str());
+	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u, \"trims\": %u, \"folk\": %u, \"errands\": %u, \"bag\": %u, \"breaches\": %u, \"maps\": [%s]}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H, Trims.H, Folk.H, Errands.H, Bag.H, Breaches.H, MapNumbers.c_str());
 	std::fclose(F);
 	// Whole matches: the player stands at the start or runs into the ring, and hits whoever is nearest now and then.
 	F = std::fopen(Argv[4], "wb");

@@ -285,7 +285,7 @@ export const nextSeed = seed => (Math.imul(seed, 747796405) + 2891336453) >>> 0;
 
 // ---- the Time Torch ----------------------------------------------------------------------------
 
-export const WORLD_LIT = 0.32, PLAYER_LIT = 0.80, MIN_FUEL = 0.12;
+export const WORLD_LIT = 0.32, PLAYER_LIT = 0.80, MIN_FUEL = 0.12, LOW_FUEL = 0.22;
 export class Torch {
   fuel = 1; lit = false; spent = false; refillScale = 1; burnScale = 1;
   /** Returns true when it was lit or went out. */

@@ -701,12 +701,12 @@ function start(run, place = 'city', part = -1) {
 }
 let matches = 0, matchEnds = 0, spoken = {since: 0, far: 12};
 const remarks = new Set();
-const CITY_FAR = 5; // recordings S_City1 to 5
+const CITY_FAR = 5; // recordings S_City1 to 5, and S_Dead1 to 5 of the city in which the clocks have stopped
 /** What belongs to the map: a sound from far away now and then, and after a while in the streets a second line of Wick. */
 function hearMap(dt, outside, busy) {
   const k = C.mapNumber();
   if (!outside) return;
-  if ((spoken.far -= dt) < 0) { spoken.far = MAP_FAR[0] + (MAP_FAR[1] - MAP_FAR[0]) * Math.random(); sound.far(k ? 'S_Map' + k : 'S_City' + (1 + Math.floor(CITY_FAR * Math.random()))); }
+  if ((spoken.far -= dt) < 0) { spoken.far = MAP_FAR[0] + (MAP_FAR[1] - MAP_FAR[0]) * Math.random(); const any = 1 + Math.floor(CITY_FAR * Math.random()); sound.far(game.zombies && (!k || Math.random() < 0.5) ? 'S_Dead' + any : k ? 'S_Map' + k : 'S_City' + any); }
   if (!k) return;
   if (game.royale || busy || remarks.has(k) || (spoken.since += dt) < MAP_LATER || radio.queue.length || game.real < radio.until) return;
   remarks.add(k);
@@ -772,6 +772,7 @@ function stageLook(dt) {
 
 // ---- input -------------------------------------------------------------------------------------
 
+let atWindow = false; // on touch screens the button for cars jumps then
 const look = {yaw: 0, pitch: -0.08}, keys = new Set(), mouse = {fire: false, aim: false, tapped: false, wheel: 0};
 const touch = {used: false, stick: null, view: null, x: 0, y: 0, torch: false, fire: false, gun: false, car: false};
 let wantWeapon = -1, wantReload = false, padBefore = [], usingPad = false, lookedAt = -9;
@@ -977,7 +978,7 @@ function readInput(dt) {
     // The view goes back behind the car when nobody looks around.
     if (performance.now() - lookedAt > 1500 && Math.abs(p.car.speed) > 1.5) { const k2 = Math.min(1, 2.5 * dt); look.yaw += angle(p.car.yaw - look.yaw) * k2; look.pitch += (-0.21 - look.pitch) * k2; }
   } else if (touch.fire) assist(dt, 11); else if (pad.aim || pad.fire) assist(dt, 4);
-  const out = {use: k('KeyF') || pad.use || touch.car, brake: k('Space') || pad.brake || (p.car && touch.fire), forward: k('KeyW') - k('KeyS') + (p.car ? pad.gas || 0 : pad.y) + touch.y, right: k('KeyD') - k('KeyA') + pad.x + touch.x, yaw: look.yaw, pitch: look.pitch, weapon, reload: wantReload,
+  const out = {use: k('KeyF') || pad.use || (touch.car && !atWindow), brake: k('Space') || pad.brake || (p.car ? touch.fire : touch.car && atWindow), forward: k('KeyW') - k('KeyS') + (p.car ? pad.gas || 0 : pad.y) + touch.y, right: k('KeyD') - k('KeyA') + pad.x + touch.x, yaw: look.yaw, pitch: look.pitch, weapon, reload: wantReload,
     sprint: k('ShiftLeft') || k('ShiftRight') || pad.run || touch.run, torch: k('KeyQ') || pad.torch || touch.torch, aim: mouse.aim || pad.aim || touch.fire, fire, assist: touch.fire};
   mouse.tapped = false; mouse.wheel = 0; touch.gun = touch.car = false; wantWeapon = -1; wantReload = false;
   return out;
@@ -1224,10 +1225,12 @@ function drawHud(dt) {
   const inside = p.car ? null : game.indoors.at(p.x, p.y), level = inside ? game.indoors.level(inside, p.foot ?? p.z) : 0;
   $('floor').hidden = !level;
   if (level) write('floor', level < inside.plan.floors ? `FLOOR ${level + 1} OF ${inside.plan.floors}` : 'ROOF');
-  $('prompt').hidden = !c && !talk;
-  if (c || talk) { const t = `<b>[${usingPad ? 'Y' : 'F'}]</b>  ${talk ? talk : c.police ? 'Take the police car' : c.driver ? 'Take this car' : 'Get in'}`; if ($('prompt').dataset.t !== t) $('prompt').innerHTML = $('prompt').dataset.t = t; }
-  $('tCar').hidden = !c && !p.car && !talk;
-  write('tCar', p.car ? 'GET OUT' : near && near.shop ? 'SHOP' : c ? 'CAR' : 'TALK');
+  const jump = !c && !talk && inside && !game.inMaze(p, 2) ? game.leapHint(look.yaw) : '';
+  $('prompt').hidden = !c && !talk && !jump;
+  if (c || talk || jump) { const t = `<b>[${jump ? usingPad ? 'A' : 'SPACE' : usingPad ? 'Y' : 'F'}]</b>  ${jump ? jump : talk ? talk : c.police ? 'Take the police car' : c.driver ? 'Take this car' : 'Get in'}`; if ($('prompt').dataset.t !== t) $('prompt').innerHTML = $('prompt').dataset.t = t; }
+  atWindow = touch.used && !p.car && !c && !talk && !game.inMaze(p, 2) && !['', 'deadly'].includes(game.leapAhead(look.yaw));
+  $('tCar').hidden = !c && !p.car && !talk && !atWindow;
+  write('tCar', p.car ? 'GET OUT' : atWindow ? 'JUMP' : near && near.shop ? 'SHOP' : c ? 'CAR' : 'TALK');
   $('tFire').hidden = game.explorer && !p.car;
   write('tFire', p.car ? 'BRAKE' : 'FIRE');
   $('tGun').hidden = !armed;
@@ -1312,14 +1315,15 @@ function advance(passed) {
       for (const c of T.cars) if (c.siren) { const d = Math.hypot(c.x - ear.x, c.y - ear.y); if (d < least) { least = d; siren = c; } }
       sound.streets(game.player.car, siren, game.zombies ? 0 : clamp((-game.player.x - 4) / 30, 0, 1), ear);
       heat += ((hunted ? 1 : game.inMaze() ? 0.12 : 0) - heat) * Math.min(1, dt * 1.5);
-      const land = C.mapNumber(), inMaze = game.inMaze(), house = game.folk.open && game.folk.inside ? FOLK.keepers[game.folk.inside.kind] : null;
+      const land = C.mapNumber(), inMaze = game.inMaze(), home = game.indoors.at(game.player.x, game.player.y), roof = !!home && game.indoors.level(home, game.player.foot ?? game.player.z) >= home.plan.floors,
+        house = game.folk.open && game.folk.inside && !roof ? FOLK.keepers[game.folk.inside.kind] : null;
       // A hunt in the city has a piece of its own; it goes on for some seconds after the last one gave up.
       if (T.level > 0) hunt = {piece: 'M_Wanted', until: game.real + 3}; else if (game.zombies && chased) hunt = {piece: 'M_Horde', until: game.real + 6};
       sound.update(heat, game.glow, game.gateLeft >= 0, music.update(dt, inMaze, !few && (inMaze || !game.zombies) && prey, game.state === 'escaping'), game.zombies,
         few ? 'M_Final' : game.royale ? 'M_Royale' : game.errands.song ? 'M_Song' + game.errands.song : game.real < hunt.until ? hunt.piece : house ? house.music : land && !game.zombies ? 'M_Map' + land : '');
       const p = game.player, city = game.zombies ? 0 : clamp((-p.x - 4) / 30, 0, 1), still = game.zombies ? clamp((-p.x - 4) / 30, 0, 1) : 0, room = house && house.air;
       hearMap(dt, p.x < -4 && !room, chased);
-      sound.air({A_City: city * (room ? 0.15 : land ? 0.2 : 0.5), ...(land ? {['A_Map' + land]: Math.max(city, still * 0.7) * (room ? 0.12 : 0.6)} : {}), A_Still: still * 0.6, [['A_Hedge', 'A_Vault', 'A_Vault', 'A_Steel', 'A_Deep'][Math.floor(game.level / 5)]]: (1 - Math.max(city, still)) * 0.4, ...(room ? {[room]: 0.45} : {}),
+      sound.air({A_City: city * (room ? 0.15 : land ? 0.2 : 0.5), ...(land ? {['A_Map' + land]: Math.max(city, still * 0.7) * (room ? 0.12 : 0.6)} : {}), A_Still: still * 0.6, [['A_Hedge', 'A_Vault', 'A_Vault', 'A_Steel', 'A_Deep'][Math.floor(game.level / 5)]]: (1 - Math.max(city, still)) * 0.4, ...(room ? {[room]: 0.45} : {}), A_Roof: roof && !game.zombies ? 0.45 : 0,
         S_RingBurn: game.royale && !p.dead && !game.royale.over && game.royale.outside() ? 0.5 : 0, S_Heart: !p.dead && p.health < 0.3 * p.maxHealth ? 0.6 : 0});
       const busker = game.folk.music;
       sound.busker(busker && !game.errands.song && Math.hypot(busker.x - ear.x, busker.y - ear.y) < 60 ? busker : null, ear, game.errands.whole ? 'M_Song4' : 'M_Busker');

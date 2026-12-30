@@ -75,7 +75,7 @@ export class Bag {
     const good = toHeal(this.all, p.maxHealth - p.health);
     if (good >= 0) return this.use(good);
     g.say(p.health >= p.maxHealth ? 'YOU ARE NOT HURT' : 'NO FIRST-AID KIT IN YOUR BAG', 1.5);
-    g.tell('empty');
+    g.tell('no');
     return false;
   }
   /** On the ground in front of the feet; it can be taken again after some steps. */
@@ -85,6 +85,7 @@ export class Bag {
     this.set(minus(this.all, good));
     const {x, y, z} = g.clothes.place(face, fan);
     g.things.push({...(good === KIT ? {kind: 'health', amount: GOODS[KIT].amount} : {kind: 'good', good, amount: 1}), weapon: 0, x, y, z, held: true});
+    g.tell('dropped');
     return true;
   }
   apply(good, gives) {

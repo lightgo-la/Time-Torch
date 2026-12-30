@@ -8,11 +8,12 @@ const FILES = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Throw', 'S_Launch
   'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault', 'S_Claw', 'S_Cash', 'S_Coins', 'S_Bell', 'S_Drink', 'S_Bag', 'S_Eat', 'S_Bandage', 'S_Pills', 'S_Pour', 'S_Beep', 'S_Paper', 'S_HitBot', 'S_HitWall', 'S_HitCoat', 'S_Thud', 'S_Empty', 'S_Select', 'S_Alarm', 'S_Cuffs', 'S_Slide', 'S_Cloth',
   'S_RingWarn', 'S_Lose', 'S_Champion', 'S_Freeze', 'S_Grass', 'S_Wood', 'M_Still',
   'S_HitBrick', 'S_HitHedge', 'S_HitMetal', 'S_HitGlass', 'S_Crack', 'S_CrackBrick', 'S_CrackMetal', 'S_CrackGlass', 'S_CrackHedge', 'S_Crumble', 'S_CrumbleBrick', 'S_CrumbleMetal', 'S_CrumbleGlass', 'S_CrumbleHedge',
-  'S_ReloadSMG', 'S_ReloadShotgun', 'S_ReloadRifle', 'S_ReloadGrenade', 'S_ReloadBazooka', 'S_Shell', 'S_ShellShot', 'S_Ricochet', 'S_Whizz', 'S_Slash', 'S_Jump', 'S_Land', 'S_Tile', 'S_Steel', 'S_Snow', 'S_Sand', 'S_Rubble', 'S_CarDoor', 'S_CarStart'];
+  'S_ReloadSMG', 'S_ReloadShotgun', 'S_ReloadRifle', 'S_ReloadGrenade', 'S_ReloadBazooka', 'S_Shell', 'S_ShellShot', 'S_Ricochet', 'S_Whizz', 'S_Slash', 'S_Jump', 'S_Land', 'S_Tile', 'S_Steel', 'S_Snow', 'S_Sand', 'S_Rubble', 'S_CarDoor', 'S_CarStart',
+  'S_BotStep', 'S_Drag', 'S_Smash', 'S_HitWood', 'S_Fall', 'S_LandHard', 'S_Wet', 'S_Shutter', 'S_TorchLow', 'S_Drop', 'S_No'];
 /** More takes of what is heard most often. */
 const TAKES = {S_Blast: 2, S_Glass: 3, S_Knock: 2, S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3, S_Horn: 2, S_HitBot: 3, S_HitWall: 3, S_HitCoat: 2, S_Thud: 2, S_Grass: 3, S_Wood: 3,
   S_HitBrick: 3, S_HitHedge: 3, S_HitMetal: 3, S_HitGlass: 2, S_Crack: 2, S_CrackBrick: 2, S_CrackMetal: 2, S_CrackGlass: 2, S_CrackHedge: 2, S_Crumble: 2, S_CrumbleBrick: 3, S_CrumbleMetal: 2, S_CrumbleGlass: 2, S_CrumbleHedge: 2,
-  S_Shell: 3, S_Ricochet: 3, S_Whizz: 3, S_Slash: 2, S_Jump: 2, S_Land: 2, S_Tile: 3, S_Steel: 3, S_Snow: 3, S_Sand: 3, S_Rubble: 3};
+  S_Shell: 3, S_Ricochet: 3, S_Whizz: 3, S_Slash: 2, S_Jump: 2, S_Land: 2, S_Tile: 3, S_Steel: 3, S_Snow: 3, S_Sand: 3, S_Rubble: 3, S_BotStep: 3, S_Drag: 3, S_Smash: 3, S_HitWood: 3, S_LandHard: 2, S_Wet: 3};
 for (const [name, count] of Object.entries(TAKES)) for (let k = 2; k <= count; ++k) FILES.push(name + k);
 /** The three pieces of the vault have one tempo and one length and play together: a change is only a change of volume. Name: loudness. */
 const TOGETHER = {vault: ['M_Vault', 0.34], chase: ['M_Chase', 0.52], escape: ['M_Escape', 0.52]};
@@ -25,14 +26,14 @@ for (const name of SONG) PLACES[name] = 0.5;
 const LANDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 for (const k of LANDS) PLACES['M_Map' + k] = 0.36;
 /** What goes on beside the music: the air of a place, the edge of the ring, the own heart. */
-const AIRS = ['A_City', 'A_Vault', 'A_Hedge', 'A_Steel', 'A_Deep', 'A_Still', 'A_Cafe', 'A_Office', 'A_Hospital', 'A_Station', ...LANDS.map(k => 'A_Map' + k), 'S_RingBurn', 'S_Heart'];
+const AIRS = ['A_City', 'A_Vault', 'A_Hedge', 'A_Steel', 'A_Deep', 'A_Still', 'A_Cafe', 'A_Office', 'A_Hospital', 'A_Station', 'A_Roof', ...LANDS.map(k => 'A_Map' + k), 'S_RingBurn', 'S_Heart'];
 const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Throw', 'S_Launch'], RELOADS = ['S_Reload', 'S_ReloadSMG', 'S_ReloadShotgun', 'S_ReloadRifle', 'S_ReloadGrenade', 'S_ReloadBazooka'];
 /** What a wall is made of, and how its recordings end: S_Hit, S_Crack and S_Crumble. */
 const MATTER = {hedge: 'Hedge', steel: 'Metal', obsidian: 'Glass', glass: 'Glass', brick: 'Brick', stone: 'Brick', plaster: 'Brick', concrete: ''};
 /** Event: recording, loudness, distance at which it has half of it (0: always at the ear). */
 const RECORDED = {blast: ['S_Blast', 1.35, 30], knock: ['S_Knock', 0.5, 7], glass: ['S_Glass', 0.7, 10], down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
   pickup: ['S_Pickup', 0.5, 0], lesson: ['S_Lesson', 0.4, 0], learned: ['S_Unlock', 0.6, 0], token: ['S_Token', 0.5, 0], unlocked: ['S_Unlock', 0.6, 0], coin: ['S_Unlock', 0.7, 0], secured: ['S_Win', 0.7, 0],
-  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], slash: ['S_Slash', 0.7, 7], horn: ['S_Horn', 0.6, 14], cash: ['S_Cash', 0.5, 0], coins: ['S_Coins', 0.5, 0], bell: ['S_Bell', 0.35, 0], bag: ['S_Bag', 0.5, 0], eat: ['S_Eat', 0.6, 0], bandage: ['S_Bandage', 0.6, 0], pills: ['S_Pills', 0.6, 0], pour: ['S_Pour', 0.6, 0], beep: ['S_Beep', 0.8, 1e4], paper: ['S_Paper', 0.6, 0], hurt: ['S_HitCoat', 0.5, 0], empty: ['S_Empty', 0.45, 0], select: ['S_Select', 0.35, 0], wanted: ['S_Alarm', 0.35, 0], arrested: ['S_Cuffs', 0.7, 0], shopDoor: ['S_Slide', 0.4, 6], clothes: ['S_Cloth', 0.5, 0], ringCloses: ['S_RingWarn', 0.7, 0], errand: ['S_Lesson', 0.35, 0], errandWon: ['S_Win', 0.45, 0], drink: ['S_Drink', 0.5, 0], click: ['S_UIPick', 0.35, 0]};
+  rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], torchLow: ['S_TorchLow', 0.5, 0], dropped: ['S_Drop', 0.5, 0], no: ['S_No', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], slash: ['S_Slash', 0.7, 7], horn: ['S_Horn', 0.6, 14], cash: ['S_Cash', 0.5, 0], coins: ['S_Coins', 0.5, 0], bell: ['S_Bell', 0.35, 0], bag: ['S_Bag', 0.5, 0], eat: ['S_Eat', 0.6, 0], bandage: ['S_Bandage', 0.6, 0], pills: ['S_Pills', 0.6, 0], pour: ['S_Pour', 0.6, 0], beep: ['S_Beep', 0.8, 1e4], paper: ['S_Paper', 0.6, 0], hurt: ['S_HitCoat', 0.5, 0], empty: ['S_Empty', 0.45, 0], select: ['S_Select', 0.35, 0], wanted: ['S_Alarm', 0.35, 0], arrested: ['S_Cuffs', 0.7, 0], shopDoor: ['S_Slide', 0.4, 6], clothes: ['S_Cloth', 0.5, 0], ringCloses: ['S_RingWarn', 0.7, 0], errand: ['S_Lesson', 0.35, 0], errandWon: ['S_Win', 0.45, 0], drink: ['S_Drink', 0.5, 0], click: ['S_UIPick', 0.35, 0]};
 
 export class Sound {
   constructor() { this.volume = 0.8; this.musicVolume = 1; this.context = null; this.beat = 0; this.lit = null; this.voices = new Map(); this.files = new Map(); this.loops = new Map(); this.lastTake = {}; this.nextCall = [0, 0, 0]; this.nextOf = {}; this.lastOf = {}; this.glow = 0; this.asked = new Map(); this.stays = false; }
@@ -128,6 +129,14 @@ export class Sound {
   shutter() {
     const c = this.small;
     if (!c || !this.volume) return;
+    if (this.files.has('S_Shutter')) {
+      const s = c.createBufferSource(), g = c.createGain();
+      s.buffer = this.files.get('S_Shutter');
+      g.gain.value = 0.7 * this.volume ** 2;
+      s.connect(g).connect(c.destination);
+      s.start();
+      return;
+    }
     for (const [at, high, loud] of [[0.005, 3400, 1], [0.075, 2300, 0.8]]) {
       const n = Math.round(c.sampleRate * 0.035), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0), s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
       for (let k = 0; k < n; ++k) d[k] = (Math.random() * 2 - 1) * Math.exp(-k / n * 6);
@@ -352,15 +361,28 @@ export class Sound {
     if (e.type === 'shot' && e.own && e.weapon < 4 && e.hard && t > (this.shell || 0)) { this.shell = t + 0.14; this.play(e.weapon === 2 ? 'S_ShellShot' : 'S_Shell', own(0.13), 1, e.weapon === 2 ? 0.75 : 0.45); }
     if (e.type === 'reload' && this.play(RELOADS[e.weapon || 0], this.place(e.far ? e : null, ear, e.far ? 0.4 : 0.6, 6))) return;
     if (e.type === 'reload' && e.far) return;
+    if (e.type === 'tread') { this.play(e.step, this.place(e, ear, 0.75 * e.loud, 6)); return; }
+    // The wind in the ears of somebody who falls, until they are down.
+    if (e.type === 'rush' && this.files.has('S_Fall')) {
+      const s = c.createBufferSource(), g = this.wind = own(0.01);
+      s.buffer = this.files.get('S_Fall');
+      s.connect(g);
+      g.gain.setValueAtTime(0.01, t);
+      g.gain.exponentialRampToValueAtTime(0.6, t + 0.15);
+      s.start();
+      return;
+    }
+    if (e.type === 'land' && this.wind) { this.wind.gain.cancelScheduledValues(0); this.wind.gain.setTargetAtTime(0, t, 0.03); this.wind = null; }
+    if (e.type === 'land' && e.hurts) this.play('S_LandHard', own(0.6));
     if (e.type === 'jump' || e.type === 'land') { this.play(e.type === 'jump' ? 'S_Jump' : 'S_Land', own(e.type === 'jump' ? 0.22 : 0.34)); return; }
     // Something in a room breaks, and somebody comes down from a window.
-    if (e.type === 'rage') { this.play(e.zombie ? 'S_Claw' : 'S_HitCoat', this.place(e, ear, 0.5, 7)); if (!e.glass) this.play('S_Thud', this.place(e, ear, 0.7, 9), 0.85 + Math.random() * 0.3); return; }
+    if (e.type === 'rage') { this.play(e.zombie ? 'S_Claw' : 'S_HitCoat', this.place(e, ear, 0.5, 7)); if (!e.glass) { this.play('S_Thud', this.place(e, ear, 0.5, 9), 0.85 + Math.random() * 0.3); this.play('S_Smash', this.place(e, ear, 0.6, 9)); } return; }
     if (e.type === 'thud') { this.play('S_Thud', this.place(e, ear, 0.4 + 0.4 * e.hard, 8), 1.1); return; }
     if (e.type === 'drive') { this.play('S_CarStart', this.place(e, ear, 0.4, 9), 1, 0.7); if (this.play('S_CarDoor', this.place(e, ear, 0.6, 7))) return; e = {...e, type: 'door'}; }
     if (e.type === 'impact' && matter && this.play('S_Hit' + matter, this.place(e, ear, 0.34, 6))) return;
     if (e.type === 'crack' && (this.play('S_Crack' + matter, this.place(e, ear, 0.5, 8)) || this.play('S_Crack', this.place(e, ear, 0.5, 8)))) return;
     if (e.type === 'crumble' && (this.play('S_Crumble' + matter, this.place(e, ear, 0.8, 12)) || this.play('S_Crumble', this.place(e, ear, 0.8, 12)))) return;
-    if (e.type === 'impact' && this.play(e.coat ? 'S_HitCoat' : e.machine ? 'S_HitBot' : 'S_HitWall', this.place(e, ear, 0.34, 6))) return;
+    if (e.type === 'impact' && this.play(e.wood ? 'S_HitWood' : e.coat ? 'S_HitCoat' : e.machine ? 'S_HitBot' : 'S_HitWall', this.place(e, ear, 0.34, 6))) return;
     if (e.type === 'step' && e.ground && this.play(e.ground, own(0.35 * e.loud))) return;
     if (e.type === 'royale' && this.play(e.place === 1 ? 'S_Champion' : 'S_Lose', own(0.7))) return;
     if (e.type === 'errandLost' && this.play(e.froze ? 'S_Freeze' : 'S_Lose', own(e.froze ? 0.8 : 0.45))) return;

@@ -11,6 +11,7 @@ import {Quest, crewFor, findSpot} from '../../site/play/heist.mjs';
 import {CALLS, LINES, ROYALE_LINES, SHARE, TEACH} from '../../site/play/data.mjs';
 import {shareLink, shareText} from '../../site/play/share.mjs';
 import {CHAPTERS, cleanName, linesFor, personal} from '../../site/play/rules.mjs';
+import {accentsOf, falls, trimsOf} from '../../site/play/trims.mjs';
 
 const golden = JSON.parse(fs.readFileSync(new URL('city.json', import.meta.url)));
 const VOICES = new Set(fs.readdirSync(new URL('../../site/play/voice/', import.meta.url)));
@@ -76,10 +77,12 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
     for (const side of [0, 1]) for (let bay = 0; bay < 4; ++bay) hangs.add(Street.shopAt(house, side, bay), Street.posterAt(house, side, bay), Street.stopPoster(house, side));
     hangs.add(...[3, 9, 10].map(floors => Street.boardAt(house, floors)), Street.boardSide(house));
   }
-  const houses = new Hash(), H = Houses;
+  const houses = new Hash(), trims = new Hash(), H = Houses;
   for (let i = 0; i < 16; ++i) for (let j = 0; j < 16; ++j) {
     const h = {x: i * 1900 - 9000, y: j * 1900, sx: 1560 + i * 16, sy: 1800 - j * 16, signX: i % 2 ? 1 : -1, signY: j % 2 ? 1 : -1, pick: C.hash(i, j, 1337), floors: 2 + i * j % 30, hospital: i === 3 && j === 5, station: i === 5 && j === 3, style: (i + j) % 4}, r = new H.Room(h);
     for (const level of [0, 1, H.lowFloors(h.floors), h.floors - 1]) for (const side of [0, 1]) for (let k = 0; k < 40; ++k) houses.add(H.paneAt(h, level, side, (k - 20) * 47, k * 97 % 340) + 1);
+    for (const o of trimsOf(h)) { trims.add(o.what, o.side, o.sign > 0 ? 1 : 0, o.level, o.paint, falls(o, o.level, o.along - 60, o.along + 60, 113, 227) ? 1 : 0); trims.cm([o.along, o.up]); trims.cm([o.wide, o.high]); }
+    for (let level = 0; level < Math.min(9, h.floors); ++level) for (const a of accentsOf(h, level, H.furniture(h, level))) { trims.add(a.what, a.turn); trims.cm([a.x, a.y]); trims.cm([a.wide * 100, a.deep * 100]); }
     for (const p of r.inside) { houses.add(p.what, p.turn); houses.cm([p.x, p.y]); }
     for (const b of H.walls(h, 18, H.WALL, H.CEILING)) { houses.cm([b.x0, b.y0]); houses.cm([b.x1, b.y1]); houses.add(b.z1); }
     r.lie.forEach((p, s) => {
@@ -133,7 +136,7 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
       houses.cm(path.next); houses.add(Math.floor(Math.min(path.far, 1e6) + 0.5)); houses.cm(room.next(from, room.lie[b % room.lie.length], yard));
     }
   }
-  for (const [name, h] of Object.entries({houses, hangs, lanes, ways, signals, blocks, roads, numbers, crimes, spread, heists, heroes, shares})) assert.equal(h.value, golden[name], name);
+  for (const [name, h] of Object.entries({houses, trims, hangs, lanes, ways, signals, blocks, roads, numbers, crimes, spread, heists, heroes, shares})) assert.equal(h.value, golden[name], name);
 });
 
 test('the name of the player: cleaned like in C++, and every take of every line was recorded', () => {

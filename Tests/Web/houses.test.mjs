@@ -100,6 +100,7 @@ test('the player walks up, takes what lies there, and is on that floor; who hunt
         if (Math.hypot(x - p.x, y - p.y) < 0.4 && Math.abs(p.z - z) < 0.3) return true;
         const [a, b] = g.indoors.way(p.x, p.y, x, y, p.z, z);
         p.health = p.maxHealth = 1e6;
+        if (mode === 'zombies') g.streets.walkers = []; // they come into houses too, and would stand in the way of somebody who does not shoot
         g.update(1 / 30, {...STILL, forward: 1, yaw: Math.atan2(b - p.y, a - p.x)});
         assert.ok(p.z > 0 && p.z < UPSTAIRS + 0.05 && Math.abs(p.z - g.indoors.floor(p.x, p.y, p.foot)) < 0.2, `feet at ${p.z}`);
       }

@@ -69,8 +69,8 @@ test('the battle royale and the zombies on every map: everybody begins on the gr
       for (let f = 0; f < 60 * 12; ++f) { game.update(1 / 60, STILL); game.events.length = 0; }
       for (const m of game.everyMachine) {
         assert.ok(Number.isFinite(m.x + m.y), MAPS[k].name);
-        if (m.dead || m.leap || !C.inCity(m.x, m.y)) continue; // who jumps through a window is in a wall for a moment
-        const wall = game.walls.near(m.x, m.y).find(b => (b.low || 0) < m.z + 1 && b.h > m.z + 0.3 && !['post', 'steps', 'house'].includes(b.kind) && m.x > b.x0 && m.x < b.x1 && m.y > b.y0 && m.y < b.y1);
+        if (m.dead || m.leap || !C.inCity(m.x, m.y)) continue; // who jumps through a window is in a wall for a moment, and those far away walk by the rules only, past thin posts
+        const wall = game.walls.near(m.x, m.y).find(b => (b.low || 0) < m.z + 1 && b.h > m.z + 0.3 && !['post', 'bollard', 'steps', 'house'].includes(b.kind) && m.x > b.x0 && m.x < b.x1 && m.y > b.y0 && m.y < b.y1);
         assert.ok(!wall, `${MAPS[k].name}: somebody in a wall ${JSON.stringify(wall)}`);
       }
     }

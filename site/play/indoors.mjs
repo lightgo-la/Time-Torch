@@ -45,6 +45,11 @@ export class Indoors {
   }
   /** The floor of a house that somebody is on whose feet are at z. */
   level(h, z) { return homeOf(h).levelAt((z - KERB) * 100); }
+  /** Is that something that stands in a room, and not a wall? */
+  wood(x, y, z) {
+    const h = this.at(x, y), up = (z - KERB) * 100, level = Math.floor(up / STOREY);
+    return !!h && level >= 0 && level < h.plan.floors && homeOf(h).on(level).onWood(x * 100, y * 100, up - level * STOREY);
+  }
   /** The height of the floor below somebody whose feet are at z. */
   floor(x, y, z) {
     const h = this.at(x, y);

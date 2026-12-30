@@ -52,8 +52,10 @@ test('out of the windows of every floor, and what the fall costs', () => {
     if (!w) continue;
     place(g, ...w.i, floorAt(level));
     g.update(1 / 60, {...STILL, yaw: w.way});
-    const before = p.health;
+    const before = p.health, hint = g.leapHint(w.way), ahead = g.leapAhead(w.way);
+    assert.equal(g.leapHint(w.way + Math.PI), '', 'who looks into the room reads nothing');
     g.update(1 / 60, {...STILL, yaw: w.way, forward: 1, brake: true});
+    assert.equal(g.leapHint(w.way), '', 'nor who is on the way already');
     assert.ok(p.leap && p.leap.out, `a jump out of floor ${level} of house ${h.n}`);
     let k = 0;
     while ((p.leap || p.falls) && ++k < 400) g.update(1 / 60, {...STILL, yaw: w.way});
@@ -64,6 +66,8 @@ test('out of the windows of every floor, and what the fall costs', () => {
     else if (explorer) assert.ok(lost > 0.05 && p.health >= p.maxHealth * 0.0999 && !p.dead, `explorers live: ${p.health}`);
     else if (level < 4) assert.ok(lost > most - 0.17 && lost < most, `floor ${level} costs ${lost}`);
     else if (level === 6) assert.ok(p.dead, 'nobody survives six floors');
+    assert.equal(hint, p.dead ? 'Too high to jump out' : lost > 0 ? 'Jump out: the fall will hurt' : 'Jump out of the window', `what the screen said on floor ${level}, and ${lost} was lost`);
+    assert.equal(ahead, p.dead ? 'deadly' : lost > 0 ? 'hurts' : 'free', 'what the button of touch screens goes by');
     ++tried;
   }
   assert.ok(tried > 30, `${tried} jumps`);

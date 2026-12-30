@@ -2,7 +2,7 @@
 // A port of Source/TimeTorch/TTHouseLogic.h, in cm like there; city.mjs and game.mjs turn the numbers into metres.
 import {COFFEE, MEAL, OIL, PILLS, VITAMINS} from './bag.mjs';
 import {Rng} from './rules.mjs';
-import {shopIndex} from './street.mjs';
+import {boardAt, boardSide, shopIndex} from './street.mjs';
 
 export const WALL = 30, DOOR = 170, DOOR_HIGH = 245, STOREY = 340, CEILING = 316, BODY = 42;
 export const KINDS = ['shop', 'cafe', 'lobby', 'store', 'hospital', 'station'];
@@ -62,7 +62,7 @@ export function walls(h, from, to, high, open = doors(h)) {
   return all;
 }
 
-const SHELF = 0, ISLAND = 1, COUNTER = 2, TABLE = 3, SOFA = 4, CRATES = 5, PLANT = 6, BED = 7, LOCKER = 8;
+export const SHELF = 0, ISLAND = 1, COUNTER = 2, TABLE = 3, SOFA = 4, CRATES = 5, PLANT = 6, BED = 7, LOCKER = 8;
 export const STAIRS = 9;
 const UNIT = 10, TANK = 11, SOLAR = 12, SEAT = 13, GARDEN = 14, DUCT = 15, SKYLIGHT = 16, MAST = 17;
 /** What stands on the roofs: machinery, solar cells, gardens, terraces with seats, water, and a place to land. By the front and the kind of the house. */
@@ -162,6 +162,12 @@ export function shell(whole, thick, top = false) {
 
 /** The roof is the level above the last floor. A low wall runs round it, and a small house stands over the stairs; it is open where they end. */
 export const PARAPET = 78, PARAPET_WIDE = 24, HUT_HIGH = 236, HUT_WALL = 12;
+/** The billboard on the roof, where there is one: its box above the roof, or null. */
+export function boardOn(h) {
+  if (h.hospital || h.station || boardAt(h.pick, h.floors) < 0) return null;
+  const side = boardSide(h.pick), wide = Math.min(1000, (side ? h.sx : h.sy) * 0.62), off = (side ? h.sy : h.sx) * 0.5 - 90, x = h.x + (side ? 0 : h.signX * off), y = h.y + (side ? h.signY * off : 0), a = side ? wide * 0.5 : 12, b = side ? 12 : wide * 0.5;
+  return {x0: x - a, x1: x + a, y0: y - b, y1: y + b, z0: 0.128 * wide, z1: 0.628 * wide};
+}
 /** The walls and the cover of the house over the stairs, heights above the roof. */
 export function hut(whole) {
   const f = stairs(whole, whole.floors - 1), l = HALF_LONG, w = HALF_WIDE, t = HUT_WALL;
@@ -197,7 +203,7 @@ export function paneAt(h, level, side, along, up) {
 /** Nothing high stands before the windows to the street: who is outside sees and shoots into the house, and out of it. */
 const atWindow = what => SIZES[what][2] > 110 && what !== PLANT ? TABLE : what;
 /** The halls and the public buildings have streets on all sides. */
-const toStreet = (h, side, sign) => sign === (side ? h.signY : h.signX) || h.sx >= 3000;
+export const toStreet = (h, side, sign) => sign === (side ? h.signY : h.signX) || h.sx >= 3000;
 
 /** What stands on a floor, or on the roof (level = floors): {what, x, y, turn}; with turn 0 its front looks to +X. The stairs come first: the flight that comes up from below, then the one that leads on. */
 export function furniture(whole, level = 0) {
@@ -263,7 +269,7 @@ export const SPOTS = 3, SPOTS_UP = 2, REFILL = 240;
 export const spotsIn = h => SPOTS + SPOTS_UP * h.floors, levelOfSpot = k => k < SPOTS ? 0 : 1 + Math.floor((k - SPOTS) / SPOTS_UP), firstSpot = level => level ? SPOTS + SPOTS_UP * (level - 1) : 0;
 /** Places on a floor where things lie. */
 export function spotsOf(whole, inside, level = 0) {
-  const h = partOf(whole, level), good = [], out = [], open = level ? [] : doors(h), most = level ? SPOTS_UP : SPOTS, boxes = inside.map(space), rx = h.sx * 0.5 - WALL - 95, ry = h.sy * 0.5 - WALL - 95;
+  const h = partOf(whole, level), good = [], out = [], open = level ? [] : doors(h), most = level ? SPOTS_UP : SPOTS, board = level >= whole.floors && boardOn(whole), boxes = [...inside.map(space), ...(board ? [board] : [])], rx = h.sx * 0.5 - WALL - 95, ry = h.sy * 0.5 - WALL - 95;
   for (let x = -rx; x <= rx; x += 75) for (let y = -ry; y <= ry; y += 75) {
     const px = h.x + x, py = h.y + y;
     if (boxes.some(b => px > b.x0 - 60 && px < b.x1 + 60 && py > b.y0 - 60 && py < b.y1 + 60) || open.some(d => Math.hypot(px - d.x, py - d.y) < 380)) continue;
@@ -399,7 +405,7 @@ export class Room {
     const h = this.h = partOf(whole, level);
     this.inside = furniture(whole, level);
     this.blocks = this.inside.map(space);
-    if (level >= whole.floors) this.blocks.push(...hut(whole).filter(b => b.z0 < 1)); // the house over the stairs
+    if (level >= whole.floors) { const board = boardOn(whole); this.blocks.push(...hut(whole).filter(b => b.z0 < 1), ...(board ? [board] : [])); } // the house over the stairs
     this.open = level ? [] : doors(whole);
     this.lie = spotsOf(whole, this.inside, level);
     this.whole = {x0: h.x - h.sx * 0.5, x1: h.x + h.sx * 0.5, y0: h.y - h.sy * 0.5, y1: h.y + h.sy * 0.5};
@@ -414,6 +420,10 @@ export class Room {
         }
     this.toDoor = this.open.map(d => this.field(d.inside));
     this.goals = new Map(); // the steps to the last places somebody went to: several people walk through the same room
+  }
+  /** Has a shot met what stands here? up: cm above the floor. */
+  onWood(x, y, up) {
+    return up > 3 && this.inside.some((p, k) => { const b = this.blocks[k]; return p.what !== STAIRS && p.what !== PLANT && x > b.x0 - 4 && x < b.x1 + 4 && y > b.y0 - 4 && y < b.y1 + 4 && up < b.z1 + 4; });
   }
   ci(x) { return Math.floor((x - this.h.x + this.h.sx * 0.5) / CELL); }
   cj(y) { return Math.floor((y - this.h.y + this.h.sy * 0.5) / CELL); }

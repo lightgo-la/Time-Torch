@@ -51,7 +51,7 @@ float shadeFar(vec3 p, vec3 n) {
   return mix(sum * 0.25, 1.0, smoothstep(0.85, 0.98, edge));
 }
 float shade(vec3 p, vec3 n) {
-  vec4 s = uShadow * vec4(p + n * 0.05, 1.0);
+  vec4 s = uShadow * vec4(p + n * (0.05 + 0.09 * (1.0 - max(dot(n, uSun), 0.0))), 1.0); // light that only touches a wall needs more room, or the wall shadows itself in stripes
   vec3 q = s.xyz * 0.5 + 0.5;
   float edge = max(abs(s.x), abs(s.y)), t = 1.0 / float(textureSize(uShadowMap, 0).x), sum = 0.0;
   if (edge > 0.98) return shadeFar(p, n);
@@ -111,7 +111,7 @@ vec3 lit(vec3 p, vec3 n, vec3 albedo, float rough, float metal, float open) {
   vec3 v = normalize(uEye - p), h = normalize(v + uSun), f0 = mix(vec3(0.04), albedo, metal);
   float nl = max(dot(n, uSun), 0.0), nv = max(dot(n, v), 0.02), nh = max(dot(n, h), 0.0);
   int room = roomAt(p + n * 0.02);
-  float s = nl > 0.0 && (room < 0 || p.z < 3.5) ? shade(p, n) : 0.0, a = rough * rough, a2 = a * a, d = a2 / (3.1416 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
+  float s = nl > 0.0 && (room < 0 || p.z < 3.5) ? shade(p, n) * smoothstep(0.0, 0.14, nl) : 0.0, a = rough * rough, a2 = a * a, d = a2 / (3.1416 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
   vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0) * (1.0 - rough * 0.8);
   vec3 c = SUN * nl * s * (albedo * (1.0 - metal) * 0.318 * 3.1 + f0 * min(d, 12.0) * 0.25);
   vec3 r = reflect(-v, n);
@@ -121,7 +121,8 @@ vec3 lit(vec3 p, vec3 n, vec3 albedo, float rough, float metal, float open) {
     c += ambient * albedo * (1.0 - metal);
     c += fresnel * mix(BOUNCE, skyColor(r), smoothstep(-0.25, 0.35, r.z)) * open * mix(1.0, 0.35, rough);
   }
-  if (uWeather.w * (1.0 - uNight) > 0.5 && room < 0 && p.z < 7.4 && max(abs(p.x + 263.0), abs(p.y)) < 262.0) {
+  float lamps = max(uWeather.w * (1.0 - uNight), uNight * 1.6); // in the mode ZOMBIES it is not as dark around them
+  if (lamps > 0.1 && room < 0 && p.z < 7.4 && max(abs(p.x + 263.0), abs(p.y)) < 262.0) {
     // The street lamps at night. They stand at the same places of every block, so nobody has to count them.
     vec2 q = mod(p.xy - vec2(-263.0, 0.0) + 240.0, 60.0) - 30.0, side = vec2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
     vec3 at = vec3(q * side, p.z), m = vec3(n.xy * side, n.z);
@@ -130,7 +131,7 @@ vec3 lit(vec3 p, vec3 n, vec3 albedo, float rough, float metal, float open) {
       vec3 to = vec3(stands[k], 7.6) - at;
       float l2 = dot(to, to), l = sqrt(l2);
       vec3 b = to / l;
-      c += vec3(1.0, 0.70, 0.40) * 17.0 / (2.0 + l2) * pow(max(0.0, 1.0 - l / 24.0), 1.5) * (albedo * (1.0 - metal) * (0.12 + 0.88 * max(dot(m, b), 0.0)) + f0 * pow(max(dot(m, normalize(vec3(v.xy * side, v.z) + b)), 0.0), mix(160.0, 10.0, rough)) * 3.0);
+      c += lamps * vec3(1.0, 0.70, 0.40) * 17.0 / (2.0 + l2) * pow(max(0.0, 1.0 - l / 24.0), 1.5) * (albedo * (1.0 - metal) * (0.12 + 0.88 * max(dot(m, b), 0.0)) + f0 * pow(max(dot(m, normalize(vec3(v.xy * side, v.z) + b)), 0.0), mix(160.0, 10.0, rough)) * 3.0);
     }
   }
   for (int k = 0; k < uLampCount; ++k) {
@@ -625,6 +626,13 @@ void main() {
   gl_Position = uView * vec4(vPos, 1.0);
 }`;
 export const PROP_FS = HEAD + LIGHT + `
+/** What polished paint and the windows of cars reflect: the road, houses around and the sky above them. */
+vec3 street(vec3 r) {
+  float az = atan(r.y, r.x) * 1.9, k = texture(uNoise, vec2(floor(az * 2.3) * 0.137, 0.3)).g, top = 0.10 + 0.34 * k, day = 1.0 - max(uNight, uWeather.w) * 0.8;
+  vec3 wall = mix(vec3(0.21, 0.19, 0.17), vec3(0.40, 0.33, 0.26), fract(k * 7.3)) * (SKY * 0.7 + SUN * 0.16) * (0.55 + 0.45 * step(0.42, fract(r.z * 21.0)));
+  vec3 high = mix(wall, skyColor(r), smoothstep(top - 0.015, top + 0.015, r.z));
+  return mix(BOUNCE * 0.55, high, smoothstep(-0.03, 0.03, r.z)) * mix(0.6, 1.0, day);
+}
 in vec3 vPos, vNormal, vLocal, vMade;
 flat in vec4 vTint; // w of a car: 1 brake, 2 and 4 the two lights of the police, 8 police paint; of a traffic light: 0 red, 1 yellow, 2 green
 flat in int vOf;
@@ -642,8 +650,25 @@ void main() {
   else if (vOf == 3) glow = vMade * 1.6;
   else if (vOf == 4) { // leaves
     float f = texture(uNoise, vLocal.xy * 0.55 + vLocal.z * 0.31).g, g = texture(uNoise, vLocal.yz * 0.8 + vLocal.x * 0.37).g;
-    c *= vTint.rgb * (0.45 + 1.15 * f * g + 0.35 * f);
-    n = normalize(n + (vec3(f, g, f + g - 0.5) - 0.5) * 1.3);
+    float far = length(uEye - vPos), near = 1.0 - smoothstep(14.0, 34.0, far), leaf = 0.5, gap = 1.0;
+    if (near > 0.0) { // single leaves: cells on the surface, each turned its own way, with dark gaps between them and a ragged outline
+      vec3 m = abs(n);
+      vec2 q = (m.z > m.x && m.z > m.y ? vPos.xy : m.x > m.y ? vPos.yz : vPos.xz) * 10.5, cell = floor(q), who = cell;
+      float a = 9.0, b = 9.0;
+      for (int i = -1; i <= 1; ++i) for (int j = -1; j <= 1; ++j) {
+        vec2 k = cell + vec2(i, j), h = fract(sin(vec2(dot(k, vec2(127.1, 311.7)), dot(k, vec2(269.5, 183.3)))) * 43758.5), d = k + 0.15 + 0.7 * h - q;
+        float turn = h.x * 6.28; d = vec2(d.x * cos(turn) - d.y * sin(turn), d.x * sin(turn) + d.y * cos(turn)) * vec2(0.8, 1.35);
+        float l = dot(d, d);
+        if (l < a) { b = a; a = l; who = k; } else if (l < b) b = l;
+      }
+      vec3 h = fract(sin(vec3(dot(who, vec2(12.99, 78.23)), dot(who, vec2(39.35, 11.14)), dot(who, vec2(73.16, 52.24)))) * 43758.5);
+      if (abs(dot(n, normalize(uEye - vPos))) < 0.10 + 0.34 * near * (0.35 + 0.65 * h.x) * step(0.35, sqrt(a) + 0.4 * h.y) && far > 1.2) discard;
+      leaf = mix(0.5, h.z, near); gap = mix(1.0, smoothstep(0.0, 0.22, sqrt(b) - sqrt(a)), near * 0.75);
+      n = normalize(n + (h - 0.5) * 1.15 * near);
+    }
+    c *= vTint.rgb * (0.45 + 1.15 * f * g + 0.35 * f) * (0.80 + 0.40 * leaf) * (0.55 + 0.45 * gap);
+    c.r *= 0.92 + 0.22 * leaf; // some are a little yellow
+    n = normalize(n + (vec3(f, g, f + g - 0.5) - 0.5) * mix(1.3, 0.6, near));
     c *= 1.0 + 0.5 * pow(max(dot(normalize(vPos - uEye), uSun), 0.0), 3.0);
     c = mix(c, vec3(0.78, 0.81, 0.86), uWeather.y * 0.85 * smoothstep(0.25, 0.75, normalize(vNormal).z + (f - 0.5) * 0.5));
     rough = 0.9;
@@ -659,14 +684,23 @@ void main() {
     if (w < 0.72 && vLocal.z > 0.7 && vLocal.x > 0.9) seam = 1.0 - smoothstep(0.004, 0.012, abs(w - 0.66));
     c *= 1.0 - 0.75 * seam;
     c *= 1.0 - 0.25 * smoothstep(0.62, 0.3, vLocal.z);
+    c *= 0.62 + 0.5 * max(dot(n, normalize(uEye - vPos)), 0.0); // lacquer over the colour: darker at the edges
   } else if (vOf == 7) c *= vTint.rgb;
-  else if (vOf == 8) { rough = 0.1; glow = vMade * 0.9; }
+  else if (vOf == 8) { // a lamp behind ribbed glass
+    float rib = 0.5 + 0.5 * sin(vLocal.y * 330.0), dark = max(uNight, uWeather.w);
+    c = vMade * (0.35 + 0.25 * rib); rough = 0.08; glow = vMade * mix(0.12 + 0.16 * rib, 3.2, dark);
+  }
   else if (vOf == 9) { rough = 0.15; glow = (state & 1) == 1 ? vec3(5.0, 0.12, 0.05) : vec3(0.16, 0.0, 0.0); }
   else if (vOf == 10) { rough = 0.1; if ((state & 2) == 2) glow = vec3(9.0, 0.2, 0.1); }
   else if (vOf == 11) { rough = 0.1; if ((state & 4) == 4) glow = vec3(0.15, 0.6, 11.0); }
   else if (vOf >= 12 && vOf <= 14) { bool lit_ = state == vOf - 12; glow = lit_ ? vMade * 4.5 : vec3(0.0); c = vMade * 0.12; rough = 0.2; }
   else if (vOf == 16) { rough = 0.18; metal = 0.95; }
-  oColor = vec4(haze(lit(vPos, n, c, rough, metal, open) + glow, vPos), 1.0);
+  vec3 seen = lit(vPos, n, c, rough, metal, open);
+  if (vOf == 6 || vOf == 2 || vOf == 8) {
+    vec3 v = normalize(uEye - vPos), r = reflect(-v, n);
+    seen += (0.05 + 0.75 * pow(1.0 - max(dot(n, v), 0.0), 4.0)) * street(r) * open;
+  }
+  oColor = vec4(haze(seen + glow, vPos), 1.0);
 }`;
 
 // ---- people and machines: bodies bent by a skeleton ---------------------------------------------
@@ -709,6 +743,30 @@ out vec4 oColor;
 vec3 unpacked(float v) { v = floor(v - 0.5); vec3 c = vec3(floor(v / 65536.0), mod(floor(v / 256.0), 256.0), mod(v, 256.0)) / 255.0; return c * c; }
 vec4 tone(int k) { return texelFetch(uBones, ivec2(45 + k, vRow), 0); }
 float band(float v, float at, float w) { float f = fwidth(v); return 1.0 - smoothstep(w - f * 0.5, w + f, abs(v - at)); }
+/** Folds in the clothes, in metres: where a sleeve or a leg bends, above the hems, and from the armpits down. past: from the wrist up the arm. */
+float folds(vec3 p, float y, bool arm, float past) {
+  float a = texture(uNoise, vec2(p.y * 1.7 + p.x * 2.3, p.z * 1.1)).r - 0.5, b = texture(uNoise, vec2(p.x * 1.9 - p.y * 1.3, p.z * 1.7) + 0.37).r, q = a * 0.07, h = 0.0;
+  if (arm) {
+    float e = past + 0.27;
+    h = 0.0060 * abs(sin((past + p.x * 0.55 + q) * 62.0)) * exp(-e * e * 170.0) + 0.0048 * abs(sin((past - p.x * 0.45 + q) * 80.0)) * smoothstep(-0.17, -0.05, past);
+    h += 0.0045 * abs(sin((past - p.x * 0.9 + q) * 40.0)) * exp(-(past + 0.47) * (past + 0.47) * 220.0);
+  } else if (p.z > 0.918) {
+    float w = (p.z - 1.03) / 0.065, s = (p.z - 1.26) / 0.11;
+    h = 0.0062 * abs(sin((p.z + q + p.y * 0.16) * 52.0)) * exp(-w * w) + 0.0050 * abs(sin((p.z * 0.55 + y * 0.85 + q) * 46.0)) * smoothstep(0.03, 0.14, y) * exp(-s * s);
+  } else {
+    float k = (p.z - 0.50) / 0.085; vec2 c = vec2(y, p.z - 0.875);
+    h = 0.0062 * abs(sin((p.z + p.x * 0.5 + q) * 54.0)) * exp(-k * k) * (p.x < 0.0 ? 1.0 : 0.6) + 0.0070 * abs(sin((p.z + p.x * 0.25 + q) * 58.0)) * smoothstep(0.27, 0.13, p.z);
+    h += 0.0050 * abs(sin((atan(c.y, c.x + 0.02) + a * 1.4) * 5.0)) * exp(-dot(c, c) * 75.0);
+  }
+  return h * (arm || p.z > 0.918 ? 1.4 : 1.9) * (0.35 + 1.3 * b) + 0.005 * a;
+}
+/** Turns the normal as if the surface had this height, whatever pose the body is in. */
+vec3 raised(vec3 n, float h) {
+  vec3 a = dFdx(vPos), b = dFdy(vPos), u = cross(b, n), v = cross(n, a);
+  float d = dot(a, u);
+  vec3 w = abs(d) * n - sign(d) * clamp(dFdx(h), -0.006, 0.006) * u - sign(d) * clamp(dFdy(h), -0.006, 0.006) * v;
+  return dot(w, n) > 1e-12 ? normalize(w) : n;
+}
 void main() {
   vec3 n = normalize(vNormal), p = vRest, r = normalize(vRestNormal), c, glow = vec3(0.0);
   float rough = 0.85, metal = 0.0, y = abs(p.y), side = sign(p.y), open = vMore.y * (insideMaze(vPos.xy) ? mix(0.55, 1.0, smoothstep(0.0, 3.0, vPos.z)) : 1.0);
@@ -716,7 +774,7 @@ void main() {
   if (uKind == 0) {
     int wears = int(A.w + 0.5); // 1 open jacket, 2 police, 4 the player
     bool arm = p.z > 0.8 && y > 0.175 + max(0.0, 1.43 - p.z) * 0.16;
-    float cloth = 1.0;
+    float cloth = 1.0, up = dot(p - vec3(0.022, side * 0.532, 0.997), normalize(vec3(0.022, side * 0.167, -0.1985)));
     c = A.rgb;
     if (arm) {
       vec3 wrist = vec3(0.022, side * 0.532, 0.997), way = normalize(wrist - vec3(0.0, side * 0.365, 1.1955));
@@ -744,8 +802,23 @@ void main() {
     else {
       c = B.rgb;
       if (p.z > 0.893) c = vec3(0.04, 0.024, 0.014);
-      if ((wears & 4) == 4) c *= 0.85 + 0.5 * smoothstep(0.0, 0.07, p.x) * smoothstep(0.2, 0.0, abs(p.z - 0.66)); // worn jeans
-      c *= 1.0 - 0.35 * band(p.x, 0.0, 0.0014) * step(0.6, abs(r.y));
+      if ((wears & 4) == 4) c = mix(c, vec3(dot(c, vec3(0.3, 0.5, 0.2))) * 1.5 + c * 0.5, 0.18 + 0.5 * smoothstep(-0.02, 0.07, abs(p.x)) * smoothstep(0.26, 0.0, abs(p.z - 0.66)) * texture(uNoise, p.yz * 2.0).r); // worn jeans: paler on the thighs
+      vec3 yarn = (wears & 4) == 4 ? c * 1.6 + vec3(0.10, 0.045, 0.01) : c * 0.6; // jeans are sewn with a light thread
+      float sewn = band(p.x, 0.0, 0.0016) * step(0.6, abs(r.y));
+      if (p.z > 0.70 && p.z < 0.893) {
+        if (p.x > 0.0) sewn = max(sewn, max(band(length(vec2(y - 0.150, p.z - 0.900)), 0.078, 0.0014), band(p.y, 0.010, 0.0014) * step(0.80, p.z)));
+        else { vec2 k = abs(vec2(y - 0.080, p.z - 0.800 + 0.10 * abs(y - 0.080))) - vec2(0.040, 0.048); sewn = max(sewn, band(max(k.x, k.y), 0.0, 0.0014)); }
+      }
+      if (p.z < 0.125) sewn = max(sewn, band(p.z, 0.112, 0.0014));
+      c = mix(c, yarn, 0.55 * sewn);
+    }
+    if (cloth > 0.9 && p.z > 0.918) {
+      float joint = y - (0.175 + max(0.0, 1.43 - p.z) * 0.16);
+      c *= 1.0 - 0.4 * band(joint, 0.0, 0.0018) * step(1.16, p.z) - 0.25 * (arm ? 0.0 : band(p.x, 0.0, 0.0015) * step(0.7, abs(r.y)));
+      if ((wears & 19) == 0) { // sweaters have ribs at the hem and at the cuffs
+        float rib = arm ? smoothstep(-0.070, -0.066, up) : smoothstep(0.985, 0.980, p.z), t = (arm ? p.x : p.y) * 520.0;
+        c *= 1.0 - rib * (0.10 + 0.22 * smoothstep(1.6, 0.8, fwidth(t)) * (0.5 + 0.5 * sin(t)));
+      }
     }
     if ((wears & 4) == 4) { // own gloves and shoes
       if (B.w > 0.5 && arm && dot(p - vec3(0.022, side * 0.532, 0.997), normalize(vec3(0.022, side * 0.167, -0.1985))) > -0.012) { c = unpacked(B.w); cloth = 0.3; }
@@ -761,10 +834,14 @@ void main() {
       else if (p.x > 0.02 && p.z > 0.95) line_ = (wears & 16) == 16 ? band(y, max(0.0, p.z - 1.17) * 0.24 + 0.030 * smoothstep(1.17, 1.24, p.z) * smoothstep(1.46, 1.40, p.z) + 0.003, 0.0035) * step(1.18, p.z) : band(y, 0.036 + 0.034 * smoothstep(1.0, 1.42, p.z), 0.0045);
       c = mix(c, T.rgb, line_); glow = T.rgb * T.w * line_; if (line_ > 0.5) rough = 0.4;
     }
+    // Outside of every branch, because the slope of the folds needs the dots beside this one.
+    float h = folds(p, y, arm, up);
+    vec3 bent = raised(n, h * (1.0 - smoothstep(9.0, 26.0, length(uEye - vPos))));
     if (cloth > 0.0) {
-      float f = texture(uNoise, vec2(p.y * 3.1 + p.x * 2.0, p.z * 1.6)).r, g = texture(uNoise, vec2(p.x * 2.3 - p.y, p.z * 2.4) + 0.4).r, w = texture(uNoise, p.yz * 22.0).g;
-      c *= 0.76 + 0.30 * f + 0.14 * w;
-      n = normalize(n + (vec3(f, g, f * g * 1.6) - 0.45) * 0.55 * cloth);
+      float f = texture(uNoise, vec2(p.y * 3.1 + p.x * 2.0, p.z * 1.6)).r, w = texture(uNoise, p.yz * 22.0).g;
+      c *= (0.80 + 0.14 * f + 0.14 * w) * mix(1.0, 0.84 + 36.0 * h, cloth); // less light reaches the bottom of a fold
+      n = normalize(mix(n, bent, cloth));
+      c *= 1.0 + 0.5 * pow(1.0 - clamp(dot(n, normalize(uEye - vPos)), 0.0, 1.0), 3.0); // the fluff at the edge catches light
     } else rough = 0.5;
   } else if (uKind == 2) {
     const vec3 H = vec3(0.012, 0.0, 1.648);
@@ -985,6 +1062,28 @@ void main() {
   float x = (vUv.x - 0.5) * 2.0, core = exp(-x * x * 26.0) + 0.35 * exp(-x * x * 5.0);
   oColor = vec4(uColor * core * (1.0 - vUv.y) * (1.0 - smoothstep(0.8, 1.0, abs(x))), 0.0);
 }`;
+/** Soft shadows on the floor below furniture, people and cars: they only darken. */
+export const SHADE_VS = HEAD + `
+layout(location = 2) in vec4 aPlace; // where, and how it is turned
+layout(location = 3) in vec4 aSize;  // half the size, how round the corners are, how dark
+uniform mat4 uView;
+out vec2 vAt;
+flat out vec4 vSize;
+void main() {
+  vec2 h = aSize.xy + 0.3, q = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * h;
+  float c = cos(aPlace.w), s = sin(aPlace.w);
+  vAt = q; vSize = aSize;
+  gl_Position = uView * vec4(aPlace.x + q.x * c - q.y * s, aPlace.y + q.x * s + q.y * c, aPlace.z, 1.0);
+}`;
+export const SHADE_FS = HEAD + `
+in vec2 vAt;
+flat in vec4 vSize;
+out vec4 oColor;
+void main() {
+  vec2 p = abs(vAt) - (vSize.xy - vSize.z);
+  float d = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - vSize.z;
+  oColor = vec4(0.0, 0.0, 0.0, vSize.w * pow(clamp(0.5 - d / 0.6, 0.0, 1.0), 1.4));
+}`;
 export const PUFF_FS = HEAD + `
 in vec2 vUv;
 uniform vec4 uColor;
@@ -1016,8 +1115,12 @@ in vec2 vUv;
 uniform highp sampler2D uDepth;
 uniform vec3 uLens; // width and height of the picture one metre away, height of a dot
 out vec4 oColor;
+// The middle of a dot here lies between four dots of the depths: always take the same one of them and its own place, or the walls get stripes.
 vec3 at(vec2 uv) {
-  float d = textureLod(uDepth, uv, 0.0).r * 2.0 - 1.0, z = 2.0 * 0.1 * 1700.0 / (1700.1 - d * 1699.9);
+  vec2 size = vec2(textureSize(uDepth, 0));
+  ivec2 dot = ivec2(clamp(floor(uv * size + 0.25), vec2(0.0), size - 1.0));
+  uv = (vec2(dot) + 0.5) / size;
+  float d = texelFetch(uDepth, dot, 0).r * 2.0 - 1.0, z = 2.0 * 0.1 * 1700.0 / (1700.1 - d * 1699.9);
   return vec3((uv * 2.0 - 1.0) * uLens.xy * z, z);
 }
 void main() {
@@ -1027,7 +1130,9 @@ void main() {
   vec3 r = at(vUv + vec2(t.x, 0.0)) - p, l = p - at(vUv - vec2(t.x, 0.0)), u = at(vUv + vec2(0.0, t.y)) - p, d = p - at(vUv - vec2(0.0, t.y));
   vec3 n = normalize(cross(abs(u.z) < abs(d.z) ? u : d, abs(r.z) < abs(l.z) ? r : l));
   if (dot(n, p) > 0.0) n = -n;
-  float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2832, sum = 0.0;
+  // Sixteen ways to turn, the same in every square of four by four dots: the final pass averages over just such a square, so that no pattern is left.
+  ivec2 o = ivec2(gl_FragCoord.xy) & 3;
+  float turn = float((o.x * 5 + o.y * 7 + (o.x ^ o.y) * 2) & 15) * 0.3927, sum = 0.0;
   vec2 reach = min(vec2(0.55) / (uLens.xy * p.z) * 0.5, vec2(0.12));
   for (int k = 0; k < 10; ++k) {
     float a = turn + float(k) * 2.4, q = sqrt((float(k) + 0.5) / 10.0);
@@ -1052,8 +1157,8 @@ void main() {
   if (uCorners > 0.0) {
     vec2 t = 1.0 / vec2(textureSize(uShade, 0));
     float open = 0.0;
-    for (int i = -1; i <= 1; ++i) for (int j = -1; j <= 1; ++j) open += texture(uShade, vUv + vec2(i, j) * t * 1.3).r;
-    c *= mix(1.0, open / 9.0, uCorners * (1.0 - smoothstep(1.5, 4.0, max(c.r, max(c.g, c.b))))); // what shines stays bright
+    for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) open += texture(uShade, vUv + (vec2(i, j) - 1.5) * t).r;
+    c *= mix(1.0, open / 16.0, uCorners * (1.0 - smoothstep(1.5, 4.0, max(c.r, max(c.g, c.b))))); // what shines stays bright
   }
   c += texture(uBloom, vUv).rgb * 0.11;
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));

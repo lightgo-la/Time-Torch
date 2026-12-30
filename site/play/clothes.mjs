@@ -71,5 +71,6 @@ export class Clothes {
     const {x, y, z} = this.place(face, fan);
     this.found.delete(id);
     this.put(x, y, id, {held: true, z});
+    this.game.tell('dropped');
   }
 }

@@ -138,11 +138,30 @@ export class Game {
     }
   }
   /** What the player walks on, by the name of its step (TTStepLogic.h). */
-  get ground() {
-    const p = this.player, home = this.indoors.at(p.x, p.y);
-    if (this.breaches.rubble(p.x, p.y, p.z || 0)) return 'S_Rubble';
-    if (this.inMaze()) return STEPS.maze[this.breaches.tier];
-    return home ? STEPS.house[home.kind] : (onGrass(p.x, p.y) ? STEPS.lawn : STEPS.street)[mapNumber()];
+  get ground() { return this.under(this.player); }
+  under(o) {
+    const home = this.indoors.at(o.x, o.y), z = o.z || 0;
+    if (this.breaches.rubble(o.x, o.y, z)) return 'S_Rubble';
+    if (this.inMaze(o)) return STEPS.maze[this.breaches.tier];
+    return home && this.indoors.level(home, z) < home.plan.floors ? STEPS.house[home.kind] : (!home && onGrass(o.x, o.y) ? STEPS.lawn : STEPS.street)[mapNumber()];
+  }
+  /** Others near the player are heard walking: machines on feet of metal, zombies drag theirs, people sound like the ground. */
+  treads(dt) {
+    const p = this.player;
+    this.treadIn = (this.treadIn || 0) - dt;
+    if (p.car || p.dead) return;
+    const hear = (o, kind) => {
+      const up = Math.abs((o.z || 0) - (p.z || 0)), t = STEPS.tread[kind], moved = Math.hypot(o.x - (o.stepX ?? o.x), o.y - (o.stepY ?? o.y));
+      o.stepX = o.x; o.stepY = o.y;
+      if (o.dead || o.down > 0 || o.leap || o.falls || moved > 1 || up > STEPS.earsUp || Math.hypot(o.x - p.x, o.y - p.y) > STEPS.ears) { o.trod = 0; return; }
+      if ((o.trod = (o.trod || 0) + moved) <= t.stride) return;
+      o.trod = 0;
+      if (this.treadIn > 0) return;
+      this.treadIn = STEPS.gap;
+      this.tell('tread', {x: o.x, y: o.y, step: t.step || this.under(o), loud: t.loud * (up > 1.7 ? STEPS.throughFloor : 1)});
+    };
+    for (const m of this.closeMachines) hear(m, m.zombie ? 'zombie' : m.who >= 0 ? 'person' : 'machine');
+    for (const o of this.traffic.people) hear(o, 'person');
   }
   /** The vault guard sees the player, or is switched off: speaks once per vault. */
   guard(down) {
@@ -296,6 +315,10 @@ export class Game {
     if (!burns && input.torch && !this.asked && playing) this.say('NO TIME TORCH IN BATTLE ROYALE', 1.5);
     this.asked = !!input.torch;
     if (this.torch.update(dt, !!input.torch && playing && burns)) this.tell(this.torch.lit ? 'torchOn' : 'torchOff');
+    const low = this.torch.lit && this.torch.fuel < R.LOW_FUEL;
+    if (low && !this.torchLow) this.tell('torchLow');
+    this.torchLow = low;
+    this.treads(dt);
     this.glow = this.torch.lit ? Math.min(1, this.glow + 5 * dt) : Math.max(0, this.glow - 5 * dt);
     const world = dt * (1 + (R.WORLD_LIT - 1) * this.glow), own = dt * (1 + (R.PLAYER_LIT - 1) * this.glow);
     this.time += world;
@@ -349,6 +372,18 @@ export class Game {
     c.brake = !!input.brake;
     c.siren = c.police && this.traffic.level > 0;
     if (this.real - (p.skidAt ?? -9) > 0.5 && c.slip > 4.2) { p.skidAt = this.real; this.tell('skid'); }
+  }
+  /** What a jump through the window ahead would do: '' without one, 'in', 'free', 'hurts' or 'deadly'. */
+  leapAhead(yaw) {
+    const p = this.player, leap = p.dead || p.car || p.leap || p.falls || p.rise ? null : this.indoors.leapAt(p.x, p.y, p.z, Math.cos(yaw), Math.sin(yaw));
+    if (!leap || !leap.out) return leap ? 'in' : '';
+    const share = fallShare(leap.sill + KERB * 100); // over the sill, and down to the street
+    return share * p.maxHealth >= p.health && !this.explorer ? 'deadly' : share > 0 ? 'hurts' : 'free';
+  }
+  /** What the screen says to somebody who stands at a window and looks out: the first times that one can jump, and always when the fall would be too much. */
+  leapHint(yaw) {
+    const what = this.leapAhead(yaw);
+    return what === 'deadly' ? 'Too high to jump out' : (this.leaps || 0) >= 3 ? '' : {hurts: 'Jump out: the fall will hurt', free: 'Jump out of the window'}[what] || '';
   }
   /** The next part of a jump through a window, for the player and for everybody else. True when it is over: then they fall. */
   leap(o, dt) {
@@ -427,13 +462,14 @@ export class Game {
       // Right at a window the jump leads through it: where they are going, or where they look.
       const way = l > 0.1 ? [f * c - r * s, f * s + r * c] : [c, s], leap = this.indoors.leapAt(p.x, p.y, p.z, ...way);
       this.tell('jump');
-      if (leap) { p.leap = leap; p.top = p.z; p.jumped = true; this.learn.note('leaps'); return; }
+      if (leap) { p.leap = leap; p.top = p.z; p.jumped = true; this.leaps = (this.leaps || 0) + 1; this.learn.note('leaps'); return; }
       p.rise = 4.2;
     }
     p.jumped = !!input.brake;
     if (!p.falls && p.z - floor > 0.6 && (!p.rise || p.z - floor > 1.2)) { p.falls = true; p.rise = p.rise || -0.01; } // over an edge
     if (p.falls) {
       const deep = this.fall(p, dt, PLAYER_RADIUS);
+      if (!deep && !p.rushes && p.rise < -STEPS.rush) { p.rushes = true; this.tell('rush'); }
       p.foot = p.z;
       if (deep) this.landed(deep);
     } else if (p.rise) {
@@ -448,7 +484,8 @@ export class Game {
   /** The player comes down from somewhere: a fall from the first floor above the ground costs health, one from six floors costs all of it. */
   landed(deep) {
     const p = this.player, share = fallShare(deep);
-    this.tell('land', {hard: Math.min(1, deep / 700)});
+    p.rushes = false;
+    this.tell('land', {hard: Math.min(1, deep / 700), hurts: share > 0});
     this.tell('step', {loud: 1, ground: this.ground});
     if (!share) return;
     const most = this.explorer ? Math.max(0, p.health - FALL_LEAVES * p.maxHealth) : Infinity, damage = Math.min(most, share * p.maxHealth);
@@ -583,7 +620,7 @@ export class Game {
         } else if (hit.person) hurt.set(hit.person, (hurt.get(hit.person) || 0) + damage);
         else if (hit.car) { this.traffic.shotAtCar(hit.car, damage); this.tell('impact', {...at, n: [-d[0], -d[1], 0.3], machine: true}); }
         else if (hit.n) {
-          this.tell('impact', {...at, n: hit.n, material: this.breaches.material(hit.b)});
+          this.tell('impact', {...at, n: hit.n, material: this.breaches.material(hit.b), wood: this.indoors.wood(...to)});
           const wall = this.breaches.shot(hit.b, to, hit.n, p.weapon, damage), out = wall && !walls && BREACH.pierce[p.weapon] ? this.breaches.behind(hit.b, to, d) : null;
           if (wall && wall.hurt.size && !this.breaches.said && [...wall.hurt.values()].some(v => v < 0.67)) { this.breaches.said = true; this.say('WALLS BREAK - GO ON AND MAKE A WAY', 2.5, 'pale'); }
           if (out) { // the bullet goes on behind one wall, weaker
@@ -646,7 +683,7 @@ export class Game {
   }
   /** The shot of somebody else ends at a wall. That leaves traces, but it takes long to break it. */
   wallHit(hit, to, weapon, damage) {
-    this.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n, material: this.breaches.material(hit.b)});
+    this.tell('impact', {x: to[0], y: to[1], z: to[2], n: hit.n, material: this.breaches.material(hit.b), wood: this.indoors.wood(...to)});
     this.breaches.shot(hit.b, to, hit.n, weapon, damage * BREACH.others);
   }
   /** The same for a shot that is known only by its two ends. */
