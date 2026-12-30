@@ -67,7 +67,7 @@ void ATTHouses::Begin(ATTCityGenerator* InCity)
 		S.Taken.assign(TTHouse::SpotsIn(S.H), 0);
 		S.Put = S.Taken;
 		S.Things.resize(S.Taken.size());
-		S.Floors.assign(FMath::Max(1, S.H.Floors), 0);
+		S.Floors.assign(FMath::Max(1, S.H.Floors) + 1, 0); // and the roof
 		S.Leaf = Leaves->GetInstanceCount();
 		for (int32 D = 0; D < static_cast<int32>(S.Doors.size()) * 2; ++D)
 		{
@@ -150,7 +150,63 @@ FVector ATTHouses::Way(const FVector& From, const FVector& To)
 
 int32 ATTHouses::LevelAt(int32 House, const FVector& Where) const
 {
-	return FMath::Clamp(FMath::FloorToInt32(AboveGround(Where.Z) / TTHouse::Storey + 0.5), 0, FMath::Max(1, States[House].H.Floors) - 1);
+	return FMath::Clamp(FMath::FloorToInt32(AboveGround(Where.Z) / TTHouse::Storey + 0.5), 0, FMath::Max(1, States[House].H.Floors));
+}
+
+int32 ATTHouses::GetHighest(int32 House) const
+{
+	const int32 Built = GetFloorsBuilt(House);
+	return Built >= States[House].H.Floors ? States[House].H.Floors : Built - 1;
+}
+
+bool ATTHouses::IsWood(const FVector& Where)
+{
+	const int32 House = At(Where);
+	const double Up = Where.Z - ATTCityGenerator::RoomFloor; // of the hole, not of somebody
+	const int32 Level = FMath::FloorToInt32(Up / TTHouse::Storey);
+	return House != INDEX_NONE && Level >= 0 && Level < States[House].H.Floors && HomeOf(House).On(Level).OnWood(TT::ToVec2(Where), Up - Level * TTHouse::Storey);
+}
+
+bool ATTHouses::LeapAt(const FVector& Where, const FVector& Dir, TTHouse::Leap& Out, int32& House)
+{
+	House = At(Where);
+	House = House == INDEX_NONE ? At(Where, TTHouse::LeapReach) : House;
+	if (House == INDEX_NONE || Dir.SizeSquared2D() < 1.0e-6)
+	{
+		return false;
+	}
+	Out = HomeOf(House).LeapAt(TT::ToVec2(Where), AboveGround(Where.Z), TT::ToVec2(Dir.GetSafeNormal2D()));
+	return Out.bGo && Out.Level < GetFloorsBuilt(House);
+}
+
+bool ATTHouses::LeanAt(const FVector& Where, const FVector& Dir, FVector& Eye)
+{
+	const int32 House = At(Where);
+	TTLogic::Vec2 Over;
+	double Up = 0.0;
+	if (House == INDEX_NONE || Dir.SizeSquared2D() < 1.0e-6 || !HomeOf(House).LeanAt(TT::ToVec2(Where), AboveGround(Where.Z), TT::ToVec2(Dir.GetSafeNormal2D()), Over, Up))
+	{
+		return false;
+	}
+	Eye = TT::ToVector(Over, ATTCityGenerator::RoomFloor + Up);
+	return true;
+}
+
+FVector ATTHouses::DoorOf(int32 House, const FVector& From) const
+{
+	const FState& S = States[House];
+	FVector Best = TT::ToVector(S.H.At, From.Z);
+	double Least = 1.0e18;
+	for (const TTHouse::Door& D : S.Doors)
+	{
+		const FVector Outside = TT::ToVector(D.Outside(), TTLogic::SidewalkHeight + 96.0);
+		if (const double Far = FVector::DistSquared2D(Outside, From); Far < Least)
+		{
+			Least = Far;
+			Best = Outside;
+		}
+	}
+	return Best;
 }
 
 int32 ATTHouses::GetFloorsBuilt(int32 House) const
@@ -170,7 +226,10 @@ void ATTHouses::SendDown(int32 House) const
 	const TTHouse::Flight Up = TTHouse::StairsOf(States[House].H);
 	for (TActorIterator<ATTHumanBase> It(GetWorld()); It; ++It)
 	{
-		if (!It->IsPlayerControlled() && At(It->GetActorLocation()) == House && LevelAt(House, It->GetActorLocation()) >= ATTCityGenerator::AlwaysBuilt)
+		const FVector Where = It->GetActorLocation();
+		const int32 Level = LevelAt(House, Where);
+		// The roofs are always there.
+		if (!It->IsPlayerControlled() && Level >= ATTCityGenerator::AlwaysBuilt && Level < States[House].H.Floors && TTHouse::Contains(TTHouse::PartOf(States[House].H, Level), TT::ToVec2(Where)))
 		{
 			It->SetActorLocation(TT::ToVector(Up.Foot(), ATTCityGenerator::RoomFloor + 98.0), false, nullptr, ETeleportType::TeleportPhysics);
 		}
@@ -245,7 +304,8 @@ void ATTHouses::Open(int32 House)
 double ATTHouses::EyeShare(const FVector& Where, const FVector& Eye) const
 {
 	const int32 Here = At(Where), House = Here != INDEX_NONE ? Here : At(Eye, 20.0);
-	return House == INDEX_NONE ? 1.0 : TTHouse::EyeShare(TTHouse::PartOf(States[House].H, LevelAt(House, Where)), TT::ToVec2(Where), TT::ToVec2(Eye));
+	return House == INDEX_NONE || AboveGround(Where.Z) > (States[House].H.Floors - 0.5) * TTHouse::Storey ? 1.0 : // nothing stands around a roof
+		 TTHouse::EyeShare(TTHouse::PartOf(States[House].H, LevelAt(House, Where)), TT::ToVec2(Where), TT::ToVec2(Eye));
 }
 
 bool ATTHouses::Through(const FHitResult& Hit, const FVector& Dir, FVector& Beyond, TTGlass::FPane& Pane) const
@@ -598,6 +658,21 @@ void ATTHouses::Tell(const FVector& Here)
 	GM->ShowMessage(GM->Story->IsExplorer() ? TEXT("THE HOUSES ARE OPEN: CLOTHES INSIDE") : TEXT("THE HOUSES ARE OPEN: SUPPLIES INSIDE"), 3.f, FLinearColor(1.f, 0.85f, 0.55f));
 }
 
+void ATTHouses::ShadePeople(const FVector& Here)
+{
+	TArray<FVector> Feet;
+	for (TActorIterator<ATTHumanBase> It(GetWorld()); It && Feet.Num() < 40; ++It)
+	{
+		const FVector P = It->GetActorLocation();
+		if (FMath::Abs(P.X - Here.X) > 2600.0 || FMath::Abs(P.Y - Here.Y) > 2600.0 || It->IsHidden() || It->IsInAir() || At(P) == INDEX_NONE)
+		{
+			continue;
+		}
+		Feet.Add(P - FVector(0.0, 0.0, It->GetSimpleCollisionHalfHeight() + 1.0));
+	}
+	City->ShadePeople(Feet);
+}
+
 void ATTHouses::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -626,6 +701,7 @@ void ATTHouses::Tick(float DeltaSeconds)
 	{
 		ShowBroken();
 	}
+	ShadePeople(Here);
 	if ((FillTimer -= DeltaSeconds) > 0.f)
 	{
 		return;
@@ -653,7 +729,7 @@ void ATTHouses::Tick(float DeltaSeconds)
 			// Higher up things lie only around the player.
 			const bool bIn = Inside != INDEX_NONE && &S == &States[Inside];
 			const int32 Mine = bIn ? LevelAt(Inside, Here) : 0;
-			for (int32 Level = ATTCityGenerator::AlwaysBuilt; Level < S.H.Floors; ++Level)
+			for (int32 Level = ATTCityGenerator::AlwaysBuilt; Level <= S.H.Floors; ++Level)
 			{
 				const int32 Off = bIn ? FMath::Abs(Level - Mine) : MAX_int32;
 				if (!S.Floors[Level] && Off <= ThingsNear)

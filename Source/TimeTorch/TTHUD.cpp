@@ -377,7 +377,8 @@ void ATTHUD::DrawVitals(const ATTGameMode* GM, const ATTPlayerCharacter* Player,
 	const int32 House = GM->Houses && !Player->IsInVehicle() ? GM->Houses->At(Player->GetActorLocation()) : INDEX_NONE, Level = House == INDEX_NONE ? 0 : GM->Houses->LevelAt(House, Player->GetActorLocation());
 	if (Level > 0)
 	{
-		Label(FString::Printf(TEXT("FLOOR %d OF %d"), Level + 1, GM->Houses->GetHouse(House).Floors), X, Y - (bMatch ? 30.f : 58.f) * UIScale, 18.f, Pale, true);
+		const int32 Floors = GM->Houses->GetHouse(House).Floors;
+		Label(Level >= Floors ? FString(TEXT("ROOF")) : FString::Printf(TEXT("FLOOR %d OF %d"), Level + 1, Floors), X, Y - (bMatch ? 30.f : 58.f) * UIScale, 18.f, Pale, true);
 	}
 	if (bMatch)
 	{
@@ -803,7 +804,7 @@ void ATTHUD::DrawVehicleInfo(const APawn* Pawn)
 
 void ATTHUD::DrawPrompt(const ATTPlayerCharacter* Player, const APawn* Pawn)
 {
-	const FString Key = bGamepad ? TEXT("[Y]  ") : TEXT("[F]  ");
+	FString Key = bGamepad ? TEXT("[Y]  ") : TEXT("[F]  ");
 	if (Player->IsInVehicle())
 	{
 		Label(Key + TEXT("Get out"), Canvas->ClipX - 40.f * UIScale, Canvas->ClipY - 148.f * UIScale, 18.f, Dim, false, 1.f);
@@ -815,6 +816,11 @@ void ATTHUD::DrawPrompt(const ATTPlayerCharacter* Player, const APawn* Pawn)
 	if (What.IsEmpty() && Near)
 	{
 		What = Near->HasAIDriver() ? TEXT("Take this car") : Near->IsPolice() ? TEXT("Take the police car") : TEXT("Get in");
+	}
+	if (What.IsEmpty())
+	{
+		Key = bGamepad ? TEXT("[A]  ") : TEXT("[SPACE]  ");
+		What = Player->GetLeapHint();
 	}
 	if (!What.IsEmpty())
 	{

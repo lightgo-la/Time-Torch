@@ -112,7 +112,7 @@ bool FTTBag::Heal()
 	Owner->ShowMessage(Missing <= 0.f ? TEXT("YOU ARE NOT HURT") : TEXT("NO FIRST-AID KIT IN YOUR BAG"), 1.5f);
 	if (Owner->Effects)
 	{
-		Owner->Effects->Play2D(TEXT("S_Empty"), 0.6f);
+		Owner->Effects->Play2D(TEXT("S_No"), 0.7f);
 	}
 	return false;
 }
@@ -125,6 +125,10 @@ bool FTTBag::PutDown(TTBag::Good G)
 	}
 	Set(TTBag::Without(GetAll(), G));
 	ATTPickup::SpawnGood(Owner->GetWorld(), Owner->Story->PlaceForThing(), G, 0.f, true);
+	if (Owner->Effects)
+	{
+		Owner->Effects->Play2D(TEXT("S_Drop"), 0.7f);
+	}
 	return true;
 }
 

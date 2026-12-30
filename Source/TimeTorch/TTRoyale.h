@@ -37,8 +37,11 @@ protected:
 
 private:
 	TWeakObjectPtr<ATTRoyale> Match;
+	virtual void OnFell(float Drop) override;
 	float SeeTimer = 0.f;
 	float StuckFor = 0.f;
+	/** The flight during which it has looked for a place to hide. */
+	double Hid = -1.0;
 	float LastShot = -100.f;
 };
 
@@ -148,6 +151,7 @@ private:
 
 	TTRoyale::Match Match;
 	TArray<TWeakObjectPtr<ATTRival>> Bodies;
+	FTTProwlers Prowlers;
 	TArray<TWeakObjectPtr<ATTPickup>> Things;
 	int32 Said[static_cast<int32>(TTRoyale::Moment::Count)] = {};
 	bool bOn = false;

@@ -70,6 +70,8 @@ public:
 	UTTProfile* GetProfile() const { return Profile; }
 	bool IsExplorer() const;
 	/** The clock has stopped: no machines, no traffic, no police, but zombies. */
+	/** On the roof of a house: under the open sky, not in the shop below. */
+	bool IsOnRoof() const;
 	bool IsZombies() const;
 	bool IsRoyale() const;
 	/** No traffic, people or police: in the modes ZOMBIES and BATTLE ROYALE. */
@@ -264,6 +266,7 @@ private:
 	bool bStarted = false;
 	/** What belongs to the map: a sound from far away now and then, and after a while in the streets a second line of Wick. */
 	void HearMap(float RealSeconds);
+	bool bTorchLow = false; // it has been heard that the flame goes out soon
 	float FarIn = 12.f, SinceArrival = 0.f;
 	bool bMapTold = false;
 	/** Heist 0, explorer 1, zombies 2, battle royale 3: what the profile says, and what runs right now. */

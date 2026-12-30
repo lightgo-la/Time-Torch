@@ -169,6 +169,25 @@ return C;""", {'C': v, 'A': (v, 'A'), 'E': b.num('Emissive', 6)}, [('Rough', 1),
     return b.done()
 
 
+def detail():
+    """Small parts of houses. Vertex colour = paint; vertex alpha: 1 painted, 0.75 in the colour of the instance, 0.5 metal, 0 light source. Custom data per instance: colour, and 1 = all of it in that colour (plain cubes)."""
+    b = Builder('M_Detail')
+    v = b.node('VertexColor')
+    tint = b.node('PerInstanceCustomData3Vector', data_index=0, const_default_value=unreal.LinearColor(.6, .6, .6, 1))
+    whole = b.node('PerInstanceCustomData', data_index=3, const_default_value=0)
+    c = b.custom("""
+float all = step(.5, W), lamp = step(A, .25) * (1 - all), metal = step(A, .62) * (1 - lamp) * (1 - all), own = max(all, step(.62, A) * step(A, .88));
+float n = N_.fbm(P.xy * .012 + P.z * .015) - .5, g = N_.vn(float2(P.x + P.y, P.z) * .42) - .5;
+float up = smoothstep(.55, .8, Nv.z), lie = Snow * up * smoothstep(.36, .56, n + .5) * (1 - lamp);
+float3 col = lerp(C, T * lerp(C, 1, all), own) * (1 + n * .22 + g * .07 * (1 - metal));
+// Rain runs down from the edges and leaves dark streaks on plaster and stone.
+col *= 1 - .16 * all * (1 - up) * smoothstep(.55, .85, N_.vn(float2((P.x + P.y) * .09, P.z * .006)));
+Rough = lerp(lerp(.8, .34 + n * .2, metal), .75, lie); Metal = metal * .9 * (1 - lie); Glow = C * lamp * 6;
+return lerp(col, float3(.76, .79, .84), lie);""", {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'C': v, 'A': (v, 'A'), 'T': tint, 'W': whole, 'Snow': b.look('Snow')}, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'METALLIC', 'Metal'); b.out(c, 'EMISSIVE_COLOR', 'Glow')
+    return b.done()
+
+
 def ruin():
     """Pieces of broken walls. Custom data per instance: colour and roughness; the vertex colour makes each stone a little different."""
     b = Builder('M_Ruin')
@@ -764,6 +783,18 @@ Rough = rough; Metal = metal * .6; Glow = sum * warm * Light + glow;
 return c * .7;"""
 
 
+def shade():
+    """The soft shadow below furniture and people indoors, where no lamp throws one: a flat box over the floor that only darkens. Custom data per instance: half size x/y (cm), corner radius, how dark."""
+    b = Builder('M_Shade', blend='BLEND_TRANSLUCENT', shading='MSM_UNLIT')
+    c = b.custom("""
+const float soft = 30; float2 h = D.xy, p = abs(L.xy / 50 * (h + soft)) - (h - R);
+float d = length(max(p, 0)) + min(max(p.x, p.y), 0) - R;
+return Dark * pow(saturate(.5 - d / (2 * soft)), 1.4) * step(.5, Nv.z);""", {'L': b.node('LocalPosition'), 'D': b.node('PerInstanceCustomData3Vector', data_index=0, const_default_value=unreal.LinearColor(50, 50, 5, 1)),
+        'R': b.node('PerInstanceCustomData', data_index=2, const_default_value=5), 'Dark': b.node('PerInstanceCustomData', data_index=3, const_default_value=.5), 'Nv': b.node('VertexNormalWS')}, result=1)
+    b.out(b.node('Constant3Vector', constant=unreal.LinearColor(0, 0, 0, 1)), 'EMISSIVE_COLOR'); b.out(c, 'OPACITY')
+    return b.done()
+
+
 def interior():
     """The floors of the houses. Custom data per instance: middle of the room x/y and its floor, half size x/y, surface (0 furniture, 1 wall, 2 floor, 3 ceiling), kind of house, number of the house, floor.
     M_InteriorWall is for the walls of the upper floors: the same, but the panes of its windows are holes."""
@@ -811,6 +842,32 @@ return float3(sin(t) + .5 * sin(t * 2.7 + P.z * .02), cos(t * .9) * .7, sin(t * 
     b.done()
 
 
+# Folds in the clothes, in cm of the reference pose: where a sleeve or a leg bends, above the hems, and from the armpits down.
+FOLDS = """struct Cloth_
+{
+    float Fold(float3 L, float arm, float along, float cuff)
+    {
+        TTNoise N; float ax = abs(L.x), a = N.fbm(float2(L.x * .5 + L.y * .6, L.z * .32) * .22) - .5, b = N.fbm(float2(L.x * .6 - L.y * .4, L.z * .5) * .24 + 7.3), q = a * 7, h = 0;
+        if (arm > .5)
+        {
+            float e = (along - 24) / 7.5, s = along / 6.5;
+            h = .60 * abs(sin((along + L.y * .55 + q) * .62)) * exp(-e * e) + .48 * abs(sin((along - L.y * .45 + q) * .80)) * smoothstep(cuff - 17, cuff - 5, along) + .45 * abs(sin((along - L.y * .9 + q) * .40)) * exp(-s * s);
+        }
+        else if (L.z > 92)
+        {
+            float w = (L.z - 103) / 6.5, s = (L.z - 126) / 11;
+            h = .62 * abs(sin((L.z + q + L.x * .16) * .52)) * exp(-w * w) + .50 * abs(sin((L.z * .55 + ax * .85 + q) * .46)) * smoothstep(3, 14, ax) * exp(-s * s);
+        }
+        else
+        {
+            float k = (L.z - 50) / 8.5; float2 c = float2(ax, L.z - 87.5);
+            h = (.62 * abs(sin((L.z + L.y * .5 + q) * .54)) * exp(-k * k) * (L.y < 0 ? 1 : .6) + .70 * abs(sin((L.z + L.y * .25 + q) * .58)) * smoothstep(27, 13, L.z) + .50 * abs(sin((atan2(c.y, c.x + 2) + a * 1.4) * 5)) * exp(-dot(c, c) * .0075)) * 1.35;
+        }
+        return h * 1.4 * (.35 + 1.3 * b) + .5 * a;
+    }
+}; Cloth_ K_;"""
+
+
 def person(folder):
     """Dresses the mannequin: clothes and skin are zones of the reference pose."""
     b = Builder('M_Person', skeletal=True, blend='BLEND_MASKED', world_normal=True, two_sided=True)
@@ -820,7 +877,7 @@ def person(folder):
     nrm, mra = tex('Normal', 'SAMPLERTYPE_NORMAL'), tex('MRA', 'SAMPLERTYPE_MASKS')
     for node, path in ((nrm, f'{folder}/Manny/T_Manny_01_BN'), (mra, f'{folder}/Manny/T_Manny_01_MRA')):
         node.set_editor_property('texture', unreal.load_asset(path))
-    c = b.custom("""
+    c = b.custom(FOLDS + """
 float ax = abs(L.x); float3 col; float r = .82; float nl = 147.5 + ax * ax * .05 + 3.6 * smoothstep(1, -3, L.y) * smoothstep(12.5, 7, ax); bool suit = Suit > .5, front = L.y > 0; Soft = .25;
 float along = (ax - 18.5) * .643 - (L.z - 141) * .766;   /* from the shoulder down the arm */
 float arm = smoothstep(17.5, 19, ax - max(0, L.z - 138) * .3) * step(max(70, 110 - (ax - 17.5) * 1.3), L.z);
@@ -874,12 +931,29 @@ if (Piping > .5)   // earned clothes: bands around chest and arms, or lines alon
 if (Gloved > .5 && arm > .5 && along > 50) { col = Gloves; r = .8; Soft = .3; }
 if (OwnShoes > .5 && L.z <= 10.5 && arm < .5) { col = L.z < 2.2 ? float3(.65, .64, .6) : Shoes; r = .45; }
 float weave = N_.vn(float2(L.x + L.y, L.z) * 3.1) - .5; col *= 1 + weave * .16 * step(.8, r);
-float fold = N_.fbm(float2(L.x + L.y * .7, L.z * .45) * .16); if (r > .75) col *= .84 + .32 * fold;
+bool cloth = r > .75; H = K_.Fold(L, arm, along, lerp(48.6, 17.6, Sleeve));
+if (cloth)
+{
+    col *= .84 + .32 * H;   // less light reaches the bottom of a fold
+    if (arm < .5 && L.z < 92)
+    {
+        bool jeans = !suit && Pants.b > Pants.r * 1.8; float rub = N_.fbm(float2(L.x * .3 + L.y * .2, L.z * .2));
+        if (jeans) col = lerp(col, dot(col, float3(.3, .5, .2)) * 1.5 + col * .5, .18 + .5 * smoothstep(1, 7, abs(L.y)) * smoothstep(26, 0, abs(L.z - 66)) * rub);   // worn jeans
+        float sewn = smoothstep(.28, .10, abs(L.y)) * step(12, ax); float2 q = abs(float2(ax - 8, L.z - 80 + .1 * abs(ax - 8))) - float2(4, 4.8);
+        if (L.z > 70 && !suit) sewn = max(sewn, front ? smoothstep(.28, .10, abs(length(float2(ax - 15, L.z - 90)) - 7.8)) : smoothstep(.28, .10, abs(max(q.x, q.y))));
+        col = lerp(col, jeans ? col * 1.6 + float3(.10, .045, .01) : col * .6, .55 * sewn);
+    }
+    else if (L.z > 96)
+    {
+        col *= 1 - .4 * smoothstep(.40, .12, abs(ax - max(0, L.z - 138) * .3 - 18.2)) * step(116, L.z);   // where the sleeve begins
+        if (arm < .5) col *= 1 - .25 * smoothstep(.35, .10, abs(L.y)) * step(13, ax);
+    }
+}
 Rough = r; return col * lerp(1, M.b, .35);""",
                  {'L': vi, 'M': mra, 'Shirt': b.vec('Shirt', (.2, .35, .6)), 'Pants': b.vec('Pants', (.1, .1, .14)), 'Skin': b.vec('Skin', (.6, .4, .28)),
                   'Shoes': b.vec('Shoes', (.05, .05, .055)), 'Sleeve': b.num('ShortSleeves', 0), 'Suit': b.num('Suit', 0), 'Tie': b.vec('Tie', (.02, .02, .022)),
                   'Open': b.num('OpenJacket', 0), 'Inner': b.vec('Inner', (.6, .6, .58)),
-                  'Gloved': b.num('Gloved', 0), 'Gloves': b.vec('Gloves', (.1, .1, .1)), 'OwnShoes': b.num('OwnShoes', 0), 'Piping': b.num('Piping', 0), 'Trim': b.vec('Trim', (.7, .7, .7)), 'TrimGlow': b.num('TrimGlow', 0)}, [('Rough', 1), ('Soft', 1), ('Glow', 3)])
+                  'Gloved': b.num('Gloved', 0), 'Gloves': b.vec('Gloves', (.1, .1, .1)), 'OwnShoes': b.num('OwnShoes', 0), 'Piping': b.num('Piping', 0), 'Trim': b.vec('Trim', (.7, .7, .7)), 'TrimGlow': b.num('TrimGlow', 0)}, [('Rough', 1), ('Soft', 1), ('Glow', 3), ('H', 1)])
     b.out(c, 'EMISSIVE_COLOR', 'Glow')
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(b.num('Specular', .35), 'SPECULAR')
     # The mannequin has muscles. Cloth hides them: below clothes the normal comes from a smooth body (ellipses and
@@ -895,15 +969,17 @@ if (L.z > 84) { float w = lerp(17, 14.5, saturate(abs(L.z - 112) / 30)); I = flo
 else { float3 q = float3(L.x - sx * lerp(13.5, 9.5, saturate(L.z / 90)), L.y - lerp(-3.5, 0, saturate(L.z / 90)), 0); I = q; k = .8 * step(12, L.z) * smoothstep(84, 78, L.z); }
 I = lerp(normalize(I + 1e-4), normalize(Ia + 1e-4), arm); k = lerp(k, ka, arm);
 float3 n = normalize(lerp(normalize(Nl), normalize(I + 1e-4), k));
-float fold = N_.fbm(float2(L.x * .5 + L.y * .5, L.z * .22) * .55); float fx = N_.fbm(float2((L.x + .6) * .5 + L.y * .5, L.z * .22) * .55), fz = N_.fbm(float2(L.x * .5 + L.y * .5, (L.z + .9) * .22) * .55);
-n = normalize(n - float3(fx - fold, 0, fz - fold) * 1.6 * step(.01, k));   // soft folds in the cloth
 float3 lx = ddx(L), ly = ddy(L), wx = ddx(P), wy = ddy(P);
 float3 tl = normalize(lx + 1e-7), nl = normalize(cross(lx, ly) + 1e-9), tw = normalize(wx + 1e-7), nw = normalize(cross(wx, wy) + 1e-9);
 float3 bl = cross(nl, tl), bw = cross(nw, tw);
 float3 W = tw * dot(n, tl) + bw * dot(n, bl) + nw * dot(n, nl);
 bool ok = k > .01 && dot(wx, wx) > 1e-8 && dot(wy, wy) > 1e-8 && dot(W, Ng) > .35;   // never against the real surface
-return ok ? normalize(W) : Ng;""",
-                   {'L': vi, 'P': b.position(), 'Nw': b.node('VertexNormalWS'), 'Nl': vn2, 'Sleeve': b.num('ShortSleeves', 0)}), 'NORMAL')
+float3 N = ok ? normalize(W) : Ng;
+// The folds: turned as if the surface had this height, whatever pose the body is in.
+float3 u = cross(wy, N), v = cross(N, wx); float d = dot(wx, u);
+float3 F = abs(d) * N - sign(d) * (clamp(ddx(H), -.6, .6) * u + clamp(ddy(H), -.6, .6) * v) * step(.01, k);
+return dot(F, F) > 1e-12 ? normalize(F) : N;""",
+                   {'H': (c, 'H'), 'L': vi, 'P': b.position(), 'Nw': b.node('VertexNormalWS'), 'Nl': vn2, 'Sleeve': b.num('ShortSleeves', 0)}), 'NORMAL')
     # Cloth has volume: sleeves, trousers and the jacket stand off the body.
     w = b.custom("""
 float ax = abs(L.x); float arm = smoothstep(17.5, 21, ax - max(0, L.z - 138) * .3) * step(max(70, 110 - (ax - 17.5) * 1.3), L.z); float cuff = lerp(46.5, 29.5, Sleeve);
@@ -1069,7 +1145,7 @@ return col;""", inputs, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
 
 
 def build_all(textures):
-    for f in (look, solid, prop, ruin, paint, glass, road, marking, paving, grass, sand, water, pond, lava, part, far, weather, field, concrete, walls, drawn, facade, house_glass, interior, leaf, face, signal):
+    for f in (look, solid, prop, detail, ruin, paint, glass, road, marking, paving, grass, sand, water, pond, lava, part, far, weather, field, concrete, walls, drawn, facade, house_glass, interior, shade, leaf, face, signal):
         f()
         unreal.log(f'TTART material {f.__name__}')
     particles()

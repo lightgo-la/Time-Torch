@@ -36,6 +36,16 @@ public:
 	FVector Way(const FVector& From, const FVector& To);
 	/** How much of the way to the eye behind somebody is on their side of the walls (TTHouse::EyeShare). */
 	double EyeShare(const FVector& Where, const FVector& Eye) const;
+	/** The window that somebody jumps through who goes in this direction; only on floors that are there. */
+	/** Is that something that stands in a room, and not a wall? */
+	bool IsWood(const FVector& Where);
+	bool LeapAt(const FVector& Where, const FVector& Dir, TTHouse::Leap& Out, int32& House);
+	/** Where the eye of somebody is who leans out of a window upstairs or over the edge of a roof. */
+	bool LeanAt(const FVector& Where, const FVector& Dir, FVector& Eye);
+	/** The place in front of the nearest door of a house. */
+	FVector DoorOf(int32 House, const FVector& From) const;
+	/** The last floor that is there now, counted from the ground; the roof is the one after the last. */
+	int32 GetHighest(int32 House) const;
 	/** The window at which a ray has met a wall, if it comes out on the other side of the same one. Beyond: where it does. */
 	bool Through(const FHitResult& Hit, const FVector& Dir, FVector& Beyond, TTGlass::FPane& Pane) const;
 	/** Glass breaks when the first shot goes through; it is whole again when the player has been away. */
@@ -59,7 +69,7 @@ public:
 	TTHouse::Home& HomeOf(int32 House);
 	/** Height above the ground floor of the feet of somebody whose middle is at Z. */
 	static double AboveGround(double Z);
-	/** The floor of a house that somebody is on, 0 = the ground floor. */
+	/** The floor of a house that somebody is on, 0 = the ground floor, as many as there are floors = the roof. */
 	int32 LevelAt(int32 House, const FVector& Where) const;
 	/** So many floors of a house are there now. */
 	int32 GetFloorsBuilt(int32 House) const;
@@ -102,6 +112,8 @@ private:
 	void SendDown(int32 House) const;
 	void NoteTaken(FState& S) const;
 	void ShowBroken();
+	/** Soft shadows below those who are in the rooms close by. */
+	void ShadePeople(const FVector& Here);
 	/** Tells once that the houses can be entered. */
 	void Tell(const FVector& Here);
 

@@ -104,9 +104,7 @@ bool ATTPoliceOfficer::CanSee(const AActor* Target, float MaxDistance) const
 	{
 		return false;
 	}
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTCopSight), false, this);
-	Params.AddIgnoredActor(Target);
-	return TTGlass::Sees(this, Eye, Aim, Params);
+	return TTGlass::Spots(this, Target);
 }
 
 void ATTPoliceOfficer::Tick(float DeltaSeconds)
@@ -211,8 +209,8 @@ void ATTPoliceOfficer::ShootAt(APawn* Target, float Accuracy)
 {
 	UWorld* World = GetWorld();
 	// Rules use a fixed point in front of the chest; the tracer starts at the barrel.
-	const FVector Muzzle = GetActorLocation() + GetActorForwardVector() * 55.f + FVector(0.f, 0.f, 40.f);
-	FVector AimPoint = Target->GetActorLocation() + FVector(0.f, 0.f, 25.f);
+	const TTGlass::FAim Line = TTGlass::Aim(this, Target);
+	const FVector Muzzle = Line.From, AimPoint = Line.To;
 	const bool bLucky = FMath::FRand() < Accuracy;
 	FVector Dir = (AimPoint - Muzzle).GetSafeNormal();
 	if (!bLucky)

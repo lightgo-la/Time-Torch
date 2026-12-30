@@ -20,7 +20,7 @@ foreach ($Run in @{ Test = 'TimeTorch.Play'; Profile = '-SkipIntro', '-nosound' 
     @{ Test = 'TimeTorch.Zombies'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Walls'; Profile = '-SkipIntro', '-nosound' },
     @{ Test = 'TimeTorch.Street'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Houses'; Profile = '-SkipIntro', '-nosound' },
     @{ Test = 'TimeTorch.Folk'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Lessons'; Profile = '-SkipIntro', '-nosound' },
-    @{ Test = 'TimeTorch.Errands'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Blast'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Breach'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Shouts'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Royale'; Profile = '-SkipIntro', '-nosound' }) {
+    @{ Test = 'TimeTorch.Errands'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Blast'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Breach'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Roofs'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Shouts'; Profile = '-SkipIntro', '-nosound' }, @{ Test = 'TimeTorch.Royale'; Profile = '-SkipIntro', '-nosound' }) {
 $Log = Join-Path $Root "Saved\Logs\PlayTest-$($Run.Test).log"
 Remove-Item $Log -ErrorAction SilentlyContinue
 

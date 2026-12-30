@@ -9,6 +9,7 @@
 #include "TTCallLogic.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
+#include "TTHouses.h"
 #include "TTPickup.h"
 #include "TTPlayerCharacter.h"
 #include "TTShared.h"
@@ -105,6 +106,15 @@ void ATTZombie::SetupInStreet(TTWeapons::RobberType InType, const TTStory::Diffi
 	Post = Goal = GetActorLocation();
 }
 
+void ATTZombie::ComeOutOf(int32 House)
+{
+	if (const ATTHouses* Houses = ATTHouses::Get(this))
+	{
+		Post = Goal = Houses->DoorOf(House, GetActorLocation());
+		Prowl.Start(House);
+	}
+}
+
 void ATTZombie::UpdateLights()
 {
 	FTTStopped::LightEyes(Eyes, State == ETTRobberState::Hunt, State == ETTRobberState::Dead);
@@ -134,7 +144,7 @@ void ATTZombie::Tick(float DeltaSeconds)
 		TickStreet(DeltaSeconds);
 	}
 	// The arms go up when they come near.
-	bWantsAimPose = State == ETTRobberState::Hunt && FVector::Dist2D(GetActorLocation(), Target->GetActorLocation()) < 1000.f;
+	bWantsAimPose = Prowl.IsRaging() || (State == ETTRobberState::Hunt && FVector::Dist2D(GetActorLocation(), Target->GetActorLocation()) < 1000.f);
 	AimPitch = 0.f;
 	MoanIn -= DeltaSeconds;
 	if (MoanIn <= 0.f)
@@ -148,6 +158,10 @@ void ATTZombie::TickStreet(float DeltaSeconds)
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	APawn* Target = GM->GetPlayerPawn();
+	if (IsLeaping())
+	{
+		return;
+	}
 	SightTimer -= DeltaSeconds;
 	if (SightTimer <= 0.f)
 	{
@@ -157,6 +171,7 @@ void ATTZombie::TickStreet(float DeltaSeconds)
 	if (State == ETTRobberState::Hunt)
 	{
 		const float Distance = ReachTo(Target);
+		Prowl.End();
 		FaceTowards(LastKnown, DeltaSeconds);
 		if (bTargetVisible && Distance <= GetSpec().FireRange)
 		{
@@ -167,13 +182,25 @@ void ATTZombie::TickStreet(float DeltaSeconds)
 			}
 			return;
 		}
-		if (MoveTowards(LastKnown, DeltaSeconds) < 90.f || Now() - LastSeenTime > TTZombie::GiveUpSeconds)
+		// Where they were nobody is any more: it looks around in the house, or gives up.
+		const float Left = Prowl.Go(LastKnown, DeltaSeconds), Lost = Now() - LastSeenTime;
+		if (Lost > GetMind().Memory || (Lost > 1.5f && Left < 120.f && FMath::Abs(LastKnown.Z - GetActorLocation().Z) < 170.0))
 		{
-			if (Now() - LastSeenTime > TTZombie::GiveUpSeconds)
+			const FVector Was = LastKnown;
+			StopHunting();
+			if (!Prowl.Seek(Was))
 			{
-				StopHunting();
-				Post = Goal = GetActorLocation();
+				StayHere();
 			}
+		}
+		return;
+	}
+	if (Prowl.IsVisiting())
+	{
+		if (!Prowl.Step(DeltaSeconds))
+		{
+			StayHere();
+			GetCharacterMovement()->MaxWalkSpeed = GetPatrolSpeed();
 		}
 		return;
 	}

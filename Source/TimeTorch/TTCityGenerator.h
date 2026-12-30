@@ -5,6 +5,7 @@
 #include "TTBreachLogic.h"
 #include "TTCoreLogic.h"
 #include "TTHouseLogic.h"
+#include "TTTrimLogic.h"
 #include "TTMazeLogic.h"
 #include "TTStreetLogic.h"
 #include "TTCityGenerator.generated.h"
@@ -59,6 +60,8 @@ public:
 	static constexpr int32 OpenHouses = 2;
 	static constexpr int32 AlwaysBuilt = 2;
 	void BuildFloor(int32 Slot, int32 House, int32 Level);
+	/** Those who stand here in the rooms, so that they do not float over the floor. */
+	void ShadePeople(const TArray<FVector>& Feet);
 	void ClearFloors(int32 Slot);
 	/** Height of the floors in the houses. */
 	static constexpr double RoomFloor = TTLogic::SidewalkHeight + 6.0;
@@ -91,8 +94,11 @@ private:
 		UInstancedStaticMeshComponent* Glass = nullptr;
 		UInstancedStaticMeshComponent* Stops = nullptr;
 		UInstancedStaticMeshComponent* Lamps = nullptr;
-		UInstancedStaticMeshComponent* Furniture[TTHouse::Things] = {};
+		UInstancedStaticMeshComponent* Shades = nullptr; // the soft shadows below the furniture
+		UInstancedStaticMeshComponent* Decor[TTTrim::Decors] = {};
+		UInstancedStaticMeshComponent* Furniture[static_cast<int32>(TTHouse::Thing::Stairs) + 1] = {};
 	};
+	static constexpr int32 RoomThings = static_cast<int32>(TTHouse::Thing::Stairs) + 1; // the others only stand on roofs
 
 	/** One instanced component per mesh / material pair. They are kept alive as components of this actor. */
 	struct FLayers
@@ -126,12 +132,19 @@ private:
 		UInstancedStaticMeshComponent* Hydrant = nullptr;
 		UInstancedStaticMeshComponent* Planter = nullptr;
 		UInstancedStaticMeshComponent* BusStop = nullptr;
-		UInstancedStaticMeshComponent* RoofUnit = nullptr;
+		UInstancedStaticMeshComponent* Trim = nullptr;     // cubes in a colour of their own: walls round the roofs, the houses over the stairs
+		UInstancedStaticMeshComponent* TrimSoft = nullptr; // the same, but nobody runs into them
+		UInstancedStaticMeshComponent* RoofThings[TTHouse::Things] = {};
+		/** The soft shadows below people indoors. */
+		UInstancedStaticMeshComponent* Steps = nullptr;
+		/** What hangs on the fronts, in the order of TTTrim::Deco. */
+		UInstancedStaticMeshComponent* Trims[TTTrim::Decos] = {};
+		UInstancedStaticMeshComponent* HutFrame = nullptr;
+		UInstancedStaticMeshComponent* RoofPad = nullptr;
 		UInstancedStaticMeshComponent* Billboard = nullptr;
 		UInstancedStaticMeshComponent* Boards = nullptr;
 		UInstancedStaticMeshComponent* Shops = nullptr;
 		UInstancedStaticMeshComponent* Posters = nullptr;
-		UInstancedStaticMeshComponent* WaterTank = nullptr;
 		UInstancedStaticMeshComponent* Signal = nullptr;
 		UInstancedStaticMeshComponent* Houses[3] = {};
 		UInstancedStaticMeshComponent* FarTrees[3] = {};
@@ -187,8 +200,12 @@ private:
 	void NoteFront(UInstancedStaticMeshComponent* Layer, int32 Index, int32 House, const FVector& Around, bool bTop);
 	/** Tells the materials up to which floor the rooms of an open house are there. */
 	void NoteOpen(int32 Slot, const TTHouse::House* H, int32 Floors);
-	/** bUnits: with machinery; not where a tower goes on. */
-	void AddRoof(const FVector& Top, double SizeX, double SizeY, int32 Style, FRandomStream& Rng, bool bUnits = true);
+	/** The roof of a house in the colour of its front: the low wall round it, the house over the stairs and what stands there (TTHouse::Furniture). */
+	void AddRoof(const TTHouse::House& H, const FLinearColor& Color);
+	/** A cube of M_Detail. */
+	void AddTrim(const TTHouse::Box& B, double Z, const FLinearColor& Color, double Grow = 0.0, bool bSolid = true);
+	/** Roofs once were furnished by chance. The dice are still thrown, so that all that is built after them stays where it was. */
+	static void ThrowRoofDice(int32 Style, FRandomStream& Rng);
 	/** bGreen: not in a street. */
 	void AddTree(const FVector& Where, float Scale, FRandomStream& Rng, bool bGreen = false);
 	void AddSign(const FVector& Where, float Yaw, const TCHAR* Text, float Size, const FColor& Color, float VisibleTo = 0.f);
@@ -196,6 +213,11 @@ private:
 	int32 AddPanel(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, double Width, double Height, const TTStreet::Cell& Cell, float Glow) const;
 	/** Signs and posters at the shop windows of the two sides to the street, and on some low houses a billboard. */
 	void AddShops(const FVector& Base, const TTHouse::House& H);
+	/** A soft shadow on the floor: no lamp in the rooms throws one. */
+	void AddShade(UInstancedStaticMeshComponent* Layer, const FVector& Foot, double HalfX, double HalfY, double Round, double Dark);
+	UInstancedStaticMeshComponent* MakeShades(const TCHAR* Name);
+	/** Sills, awnings, drain pipes and so on, on all sides of the house that AddRoom has just taken into the list. */
+	void AddTrims(const TTHouse::House& H, const FLinearColor& Color);
 	static void Place(UInstancedStaticMeshComponent* Layer, const FVector& Where, float Yaw, float Scale);
 	/** Adds an axis-aligned box given its centre and full size in cm (unit cube mesh is 100 cm). */
 	static void AddBox(UInstancedStaticMeshComponent* Layer, const FVector& Center, const FVector& Size, float Yaw = 0.f);

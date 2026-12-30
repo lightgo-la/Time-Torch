@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "TTHumanBase.h"
+#include "TTMindLogic.h"
+#include "TTProwl.h"
 #include "TTStoryLogic.h"
 #include "TTRobber.generated.h"
 
@@ -59,10 +61,21 @@ public:
 	float ReachTo(const APawn* Target) const;
 	bool IsHunting() const { return State == ETTRobberState::Hunt; }
 	TTWeapons::RobberType GetType() const { return Type; }
+	/** How clever it is on the level that is played (TTMindLogic.h). */
+	const TTMind::Mind& GetMind() const;
+	/** Somebody whose time has stopped: no plan, no weapon, bare hands. */
+	bool IsZombie() const { return bReaches; }
+	virtual bool Drags() const override { return bReaches; }
+	/** What it does in the houses. */
+	FTTProwl Prowl{*this};
+	friend class FTTProwl;
 
 protected:
 	virtual void BeginPlay() override;
 	virtual void OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled) override;
+	virtual void OnFell(float Drop) override;
+	/** The sound and the dust of it. */
+	void Thud(float Drop);
 
 	virtual const TTWeapons::RobberSpec& GetSpec() const { return TTWeapons::Robber(Type); }
 	/** Guard machines hold the gate and do not follow into the city. */
@@ -82,6 +95,10 @@ protected:
 
 	void TickPatrol(float DeltaSeconds);
 	void TickHunt(float DeltaSeconds);
+	/** Nobody is where the player was: into the cells around it, one after the other. */
+	bool Search();
+	/** Badly hurt: around a corner for a moment, once in a while. True while it does that. */
+	bool Hides(float DeltaSeconds);
 	void TickCity(float DeltaSeconds);
 	/** Who the machine in the city fights: the nearest one it sees, the player or an officer. */
 	APawn* FindPrey(float& OutDistance) const;
@@ -122,6 +139,17 @@ protected:
 	/** In a robbery: until then this machine knows where the shots come from, also from far away. */
 	float ShooterKnownUntil = -1000.f;
 	bool bTargetVisible = false;
+	/** Which way the player went when it saw them last. */
+	FVector Goes = FVector::ZeroVector;
+	bool bGoes = false;
+	/** The cells of the maze it has looked at since. */
+	TArray<TTMaze::Cell> Looked;
+	bool bHides = false;
+	float HideUntil = 0.f, BraveUntil = 0.f;
+	/** In a robbery: the prey it has lost. */
+	bool bLost = false;
+	mutable int32 MindLevel = INDEX_NONE;
+	mutable TTMind::Mind Mind;
 	float TargetDistance = 0.f;
 	float SightTimer = 0.f;
 	float RepathTimer = 0.f;

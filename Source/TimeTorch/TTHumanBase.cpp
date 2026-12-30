@@ -18,6 +18,8 @@
 #include "TTEffects.h"
 #include "TTFolkLogic.h"
 #include "TTHouses.h"
+#include "TTPlayerCharacter.h"
+#include "TTStepLogic.h"
 #include "TTHumanAnim.h"
 #include "TTPhotoLogic.h"
 #include "TTShared.h"
@@ -512,6 +514,31 @@ void ATTHumanBase::FeelGround(float DeltaSeconds)
 	Feet = FVector2f(FMath::FInterpTo(Feet.X, Wanted.X, DeltaSeconds, 12.f), FMath::FInterpTo(Feet.Y, Wanted.Y, DeltaSeconds, 12.f));
 }
 
+void ATTHumanBase::Tread(float DeltaSeconds)
+{
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const APawn* Ear = PC ? PC->GetPawn() : nullptr;
+	if (!Ear || Ear == this || !Ear->IsA<ATTPlayerCharacter>() || bDead || IsDown() || IsHidden() || !GetCharacterMovement()->IsMovingOnGround())
+	{
+		return;
+	}
+	const FVector Off = GetActorLocation() - Ear->GetActorLocation();
+	const TTSteps::Tread T = TTSteps::TreadOf(IsMachine(), Drags());
+	if (Off.SizeSquared2D() > FMath::Square(TTSteps::Ears) || FMath::Abs(Off.Z) > TTSteps::EarsUp)
+	{
+		Trod = 0.f;
+		return;
+	}
+	Trod += static_cast<float>(GetVelocity().Size2D()) * DeltaSeconds;
+	ATTEffects* FX = Trod > T.Stride ? ATTEffects::Get(this) : nullptr;
+	if (FX)
+	{
+		Trod = 0.f;
+		const FVector Foot = GetActorLocation() - FVector(0.0, 0.0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+		FX->Tread(UTF8_TO_TCHAR(T.Step ? T.Step : FX->GroundAt(GetActorLocation(), Foot)), Foot, static_cast<float>(T.Loud * (FMath::Abs(Off.Z) > TTHouse::Storey * 0.5 ? TTSteps::ThroughFloor : 1.0)));
+	}
+}
+
 void ATTHumanBase::SetBodyColors(const FLinearColor& Shirt, const FLinearColor& Pants, const FLinearColor& Skin)
 {
 	ShirtColor = Shirt;
@@ -549,9 +576,76 @@ void ATTHumanBase::ApplyColors()
 	}
 }
 
+void ATTHumanBase::BeginLeap(const TTHouse::Leap& Through, int32 House)
+{
+	LeapWay = MakeShared<TTHouse::Leap>(Through);
+	LeapHouse = House;
+	LeapTime = 0.f;
+	bLeapBroke = false;
+	LeapBase = GetActorLocation().Z - Through.Z0;
+	AirTop = static_cast<float>(GetActorLocation().Z);
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+}
+
+void ATTHumanBase::MoveLeap(float DeltaSeconds)
+{
+	if (!LeapWay || bDead)
+	{
+		LeapWay.Reset();
+		return;
+	}
+	const TTHouse::Leap Way = *LeapWay;
+	LeapTime = FMath::Min(1.f, LeapTime + DeltaSeconds / static_cast<float>(TTHouse::Leap::Seconds));
+	const FVector Out = TT::ToVector(Way.Out()), At = TT::ToVector(Way.At(LeapTime), LeapBase + Way.Up(LeapTime));
+	SetActorLocationAndRotation(At, FMath::RInterpTo(GetActorRotation(), Out.Rotation(), DeltaSeconds, 14.f), false, nullptr, ETeleportType::TeleportPhysics);
+	if (!bLeapBroke && LeapTime >= TTHouse::Leap::Break)
+	{
+		bLeapBroke = true;
+		if (ATTHouses* Houses = ATTHouses::Get(this))
+		{
+			Houses->Shatter({{LeapHouse, Way.Level, Way.Side, Way.Sign, Way.Pane, At}});
+		}
+	}
+	if (LeapTime >= 1.f)
+	{
+		LeapWay.Reset();
+		GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+		GetCharacterMovement()->Velocity = Out * TTHouse::LeapSpeed;
+	}
+}
+
+bool ATTHumanBase::IsInAir() const { return IsLeaping() || GetCharacterMovement()->IsFalling(); }
+
+void ATTHumanBase::Landed(const FHitResult& Hit)
+{
+	Super::Landed(Hit);
+	const double Z = GetActorLocation().Z, Drop = AirTop - Z;
+	if (Drop > 100.0 && Cast<APawn>(Hit.GetActor()))
+	{
+		return; // on somebody's head or on a car: the fall is not over yet
+	}
+	AirTop = static_cast<float>(Z);
+	if (!bDead && Drop > TTHouse::SafeFall)
+	{
+		OnFell(static_cast<float>(Drop));
+	}
+}
+
+int32 ATTHumanBase::GetMarks(FVector (&Out)[3]) const
+{
+	const double Size = GetActorScale3D().Z;
+	Out[0] = GetActorLocation() + FVector(0.0, 0.0, 25.0 * Size);
+	Out[1] = GetActorLocation() + FVector(0.0, 0.0, 70.0 * Size);
+	return 2;
+}
+
 void ATTHumanBase::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	MoveLeap(DeltaSeconds);
+	const bool bOnSomebody = GetMovementBase() && Cast<APawn>(GetMovementBase()->GetOwner());
+	AirTop = IsInAir() || bOnSomebody ? FMath::Max(AirTop, static_cast<float>(GetActorLocation().Z)) : static_cast<float>(GetActorLocation().Z);
 	if (DropSpeed >= 0.f)
 	{
 		DropSpeed += 980.f * DeltaSeconds;
@@ -602,9 +696,10 @@ void ATTHumanBase::Tick(float DeltaSeconds)
 		{
 			PoseArms(Pose);
 		}
-		Pose.bInAir = GetCharacterMovement()->IsFalling();
+		Pose.bInAir = IsInAir();
 		Pose.bRising = Velocity.Z > 50.0;
 		FeelGround(DeltaSeconds);
+		Tread(DeltaSeconds);
 		Pose.FootLeft = Feet.X;
 		Pose.FootRight = Feet.Y;
 		Pose.bDown = bDead || DownTimer > 0.f;
@@ -767,6 +862,11 @@ void ATTHumanBase::Die(AController* Killer)
 	Health = 0.f;
 	bWantsAimPose = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
+	if (LeapWay)
+	{
+		LeapWay.Reset();
+		Move->SetMovementMode(MOVE_Falling); // out of the window all the same
+	}
 	DropToGround();
 	Move->StopMovementImmediately();
 	Move->DisableMovement();
@@ -778,6 +878,7 @@ void ATTHumanBase::Revive()
 {
 	bDead = false;
 	DropSpeed = -1.f;
+	LeapWay.Reset();
 	Health = MaxHealth;
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	GetCharacterMovement()->SetMovementMode(MOVE_Walking);
@@ -793,6 +894,10 @@ float ATTHumanBase::MoveTowards(const FVector& Target, float DeltaSeconds)
 	FVector To = Target - GetActorLocation();
 	To.Z = 0.f;
 	const float Dist = To.Size();
+	if (IsLeaping() || (IsInAir() && AirTop - GetActorLocation().Z > 100.0))
+	{
+		return Dist; // nobody walks there; from a kerb or a car one gets down again
+	}
 	if (Dist < 1.f && FMath::Abs(Target.Z - GetActorLocation().Z) < 200.0)
 	{
 		return Dist;

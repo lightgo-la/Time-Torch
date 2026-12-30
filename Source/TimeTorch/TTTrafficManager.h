@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "TTProwl.h"
 #include "GameFramework/Actor.h"
 #include "TTCoreLogic.h"
 #include "TTVehicle.h"
@@ -70,6 +71,7 @@ private:
 	void MaintainZombies();
 	void ClearWalkers();
 	TArray<TWeakObjectPtr<ATTZombie>> Walkers;
+	FTTProwlers Prowlers;
 	bool bEmpty = false;
 	int32 Walked = 0;
 	FVector PlayerLocation() const;

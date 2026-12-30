@@ -365,6 +365,17 @@ namespace TTHouse
 
 	/** The roof is the level above the last floor. A low wall runs round it, and a small house stands over the stairs; it is open where they end. */
 	constexpr double Parapet = 78.0, ParapetWide = 24.0, HutHigh = 236.0, HutWall = 12.0;
+	/** The billboard on the roof, where there is one: Out is its box above the roof. */
+	inline bool BoardOn(const House& H, Box& Out)
+	{
+		if (H.bHospital || H.bStation || TTStreet::BoardAt(H.Pick, H.Floors) < 0) return false;
+		const int Side = TTStreet::BoardSide(H.Pick);
+		const double Wide = std::min(1000.0, (Side ? H.SizeX : H.SizeY) * 0.62), Off = (Side ? H.SizeY : H.SizeX) * 0.5 - 90.0;
+		const Vec2 At = H.At + (Side ? Vec2(0.0, H.SignY * Off) : Vec2(H.SignX * Off, 0.0));
+		const double X = Side ? Wide * 0.5 : 12.0, Y = Side ? 12.0 : Wide * 0.5;
+		Out = {At.X - X, At.X + X, At.Y - Y, At.Y + Y, 0.128 * Wide, 0.628 * Wide};
+		return true;
+	}
 	/** The walls and the cover of the house over the stairs, heights above the roof. */
 	inline std::vector<Box> Hut(const House& Whole)
 	{
@@ -547,11 +558,14 @@ namespace TTHouse
 		const std::vector<Door> Open = Level ? std::vector<Door>() : Doors(H);
 		const int Most = Level ? SpotsUp : Spots;
 		const double RX = H.SizeX * 0.5 - Wall - 95.0, RY = H.SizeY * 0.5 - Wall - 95.0;
+		std::vector<Box> Full;
+		for (const Piece& F : Inside) Full.push_back(F.Space());
+		if (Box Board; Level >= Whole.Floors && BoardOn(Whole, Board)) Full.push_back(Board);
 		for (double X = -RX; X <= RX; X += 75.0) for (double Y = -RY; Y <= RY; Y += 75.0)
 		{
 			const Vec2 P = H.At + Vec2(X, Y);
 			bool bFree = true;
-			for (const Piece& F : Inside) { const Box B = F.Space(); if (P.X > B.X0 - 60 && P.X < B.X1 + 60 && P.Y > B.Y0 - 60 && P.Y < B.Y1 + 60) { bFree = false; break; } }
+			for (const Box& B : Full) if (P.X > B.X0 - 60 && P.X < B.X1 + 60 && P.Y > B.Y0 - 60 && P.Y < B.Y1 + 60) { bFree = false; break; }
 			for (const Door& D : Open) if ((P - D.At).Length() < 380.0) bFree = false;
 			if (bFree) Good.push_back(P);
 		}
@@ -790,10 +804,21 @@ namespace TTHouse
 		std::vector<Door> Open;
 		std::vector<Vec2> Lie; // where things can be found
 
+		/** Has a shot met what stands here? Up: cm above the floor. */
+		bool OnWood(Vec2 P, double Up) const
+		{
+			for (const Piece& F : Inside)
+			{
+				const Box B = F.Space();
+				if (F.What != Thing::Stairs && F.What != Thing::Plant && P.X > B.X0 - 4.0 && P.X < B.X1 + 4.0 && P.Y > B.Y0 - 4.0 && P.Y < B.Y1 + 4.0 && Up > 3.0 && Up < B.Z1 + 4.0) return true;
+			}
+			return false;
+		}
 		explicit Room(const House& In, int Level = 0) : H(PartOf(In, Level)), Inside(Furniture(In, Level)), Open(Level ? std::vector<Door>() : Doors(In)), Lie(SpotsOf(In, Inside, Level))
 		{
 			for (const Piece& P : Inside) Blocks.push_back(P.Space());
 			if (Level >= In.Floors) for (const Box& B : Hut(In)) if (B.Z0 < 1.0) Blocks.push_back(B); // the house over the stairs
+			if (Box Board; Level >= In.Floors && BoardOn(In, Board)) Blocks.push_back(Board);
 			NX = (int)std::ceil(H.SizeX / Cell);
 			NY = (int)std::ceil(H.SizeY / Cell);
 			Full.assign(NX * NY, 0);

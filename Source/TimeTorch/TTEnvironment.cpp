@@ -138,6 +138,7 @@ void ATTEnvironment::SetNight(bool bOn)
 	{
 		Weather->SetVisibility(!bOn); // nothing moves in a city that sleeps
 	}
+	SwitchLamps();
 	SetTorch(LastGlow, bLastCalm); // the colours belong to the mode as well
 }
 
@@ -245,16 +246,22 @@ void ATTEnvironment::SetMap(const ATTCityGenerator* InCity)
 		Weather->SetupAttachment(GetRootComponent());
 		Weather->RegisterComponent();
 	}
-	if (V.bNight && InCity)
+	SwitchLamps();
+	SetActorTickEnabled(Weather || LampLights.Num() > 0);
+}
+
+void ATTEnvironment::SwitchLamps()
+{
+	const bool bMap = TTMap::View().bNight, bOn = bMap || bNight;
+	if (bOn && LampLights.Num() == 0 && City.IsValid())
 	{
-		InCity->GetLamps(Lamps);
+		City->GetLamps(Lamps);
 		for (int32 K = 0; K < FMath::Min(NightLamps, Lamps.Num()); ++K)
 		{
 			UPointLightComponent* Light = NewObject<UPointLightComponent>(this);
 			Light->SetMobility(EComponentMobility::Movable);
 			Light->SetupAttachment(GetRootComponent());
 			Light->SetCastShadows(false);
-			Light->SetIntensity(90000.f);
 			Light->SetAttenuationRadius(1700.f);
 			Light->SetSourceRadius(20.f);
 			Light->SetLightColor(FLinearColor(1.f, 0.72f, 0.42f));
@@ -263,6 +270,15 @@ void ATTEnvironment::SetMap(const ATTCityGenerator* InCity)
 			LampLights.Add(Light);
 		}
 	}
+	for (UPointLightComponent* Light : LampLights)
+	{
+		Light->SetIntensity(bNight ? 45000.f : 90000.f);
+		if (!bOn)
+		{
+			Light->SetVisibility(false);
+		}
+	}
+	LookAround = 0.f;
 	SetActorTickEnabled(Weather || LampLights.Num() > 0);
 }
 
@@ -288,7 +304,7 @@ void ATTEnvironment::Tick(float DeltaSeconds)
 	{
 		KeepRoomsDry(Eye);
 	}
-	if (LampLights.Num() > 0)
+	if (LampLights.Num() > 0 && (bNight || TTMap::View().bNight))
 	{
 		LightLamps(Eye);
 	}

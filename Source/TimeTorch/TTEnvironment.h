@@ -57,6 +57,8 @@ protected:
 	void KeepRoomsDry(const FVector& Eye);
 	/** At night the street lamps closest to the camera light their street. */
 	void LightLamps(const FVector& Eye);
+	/** The street lamps give light: at night on a map of the night, and dimmer in the mode ZOMBIES. */
+	void SwitchLamps();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> Weather;

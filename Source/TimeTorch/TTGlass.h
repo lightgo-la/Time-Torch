@@ -5,6 +5,8 @@
 #include "CollisionQueryParams.h"
 #include "Engine/HitResult.h"
 
+class ATTHumanBase;
+
 namespace TTGlass
 {
 	/** The place at which a ray went through a window. */
@@ -27,6 +29,11 @@ namespace TTGlass
 	bool Trace(const UObject* WorldContext, FHitResult& Hit, const FVector& From, const FVector& To, const FCollisionObjectQueryParams& Objects, const FCollisionQueryParams& Params, TArray<FPane>* Panes = nullptr);
 	/** A bullet on its way: the glass breaks. Through: the windows it has gone through, added to what is in there. */
 	bool Shot(const UObject* WorldContext, FHitResult& Hit, const FVector& From, const FVector& To, const FCollisionQueryParams& Params, TArray<FPane>* Through = nullptr);
+	/** Where a shot of somebody at somebody else starts and where it goes: from the weapon, or from the eye when a sill is in the way of the weapon; at the chest, the head, or the head that looks out of a window. */
+	struct FAim { FVector From, To; };
+	FAim Aim(const ATTHumanBase* Shooter, const AActor* Target);
+	/** Does somebody see something of somebody else? */
+	bool Spots(const ATTHumanBase* Viewer, const AActor* Target);
 	/** Nothing of the city is between two places. */
 	bool Sees(const UObject* WorldContext, const FVector& From, const FVector& To, const FCollisionQueryParams& Params);
 }

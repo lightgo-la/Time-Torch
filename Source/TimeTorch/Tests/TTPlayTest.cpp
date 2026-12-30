@@ -5,6 +5,8 @@
 #include "Audio.h"
 #include "AudioDevice.h"
 #include "Engine/DamageEvents.h"
+#include "Algo/AnyOf.h"
+#include "Engine/OverlapResult.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -925,7 +927,8 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 	for (const TCHAR* Name : {TEXT("S_Claw"), TEXT("M_Still"), TEXT("S_UIMove"), TEXT("S_UIPick"), TEXT("S_Door"), TEXT("S_Horn"), TEXT("S_Horn2"), TEXT("S_HitBot"), TEXT("S_HitWall"), TEXT("S_HitCoat"), TEXT("S_Thud"), TEXT("S_Empty"), TEXT("S_Select"), TEXT("S_Alarm"), TEXT("S_Cuffs"), TEXT("S_Slide"), TEXT("S_Cloth"), TEXT("S_RingWarn"), TEXT("S_Lose"), TEXT("S_Champion"), TEXT("S_Freeze"), TEXT("S_Grass"), TEXT("S_Wood"),
 		TEXT("S_HitBrick3"), TEXT("S_HitHedge3"), TEXT("S_HitMetal3"), TEXT("S_HitGlass2"), TEXT("S_Crack2"), TEXT("S_CrackBrick2"), TEXT("S_CrackMetal2"), TEXT("S_CrackGlass2"), TEXT("S_CrackHedge2"), TEXT("S_Crumble2"), TEXT("S_CrumbleBrick3"), TEXT("S_CrumbleMetal2"), TEXT("S_CrumbleGlass2"), TEXT("S_CrumbleHedge2"),
 		TEXT("S_ReloadSMG"), TEXT("S_ReloadShotgun"), TEXT("S_ReloadRifle"), TEXT("S_ReloadGrenade"), TEXT("S_ReloadBazooka"), TEXT("S_Shell3"), TEXT("S_ShellShot"), TEXT("S_Ricochet3"), TEXT("S_Whizz3"), TEXT("S_Slash2"), TEXT("S_Jump2"), TEXT("S_Land2"),
-		TEXT("S_Tile3"), TEXT("S_Steel3"), TEXT("S_Snow3"), TEXT("S_Sand3"), TEXT("S_Rubble3"), TEXT("S_CarDoor"), TEXT("S_CarStart"), TEXT("S_City1"), TEXT("S_City5")})
+		TEXT("S_Tile3"), TEXT("S_Steel3"), TEXT("S_Snow3"), TEXT("S_Sand3"), TEXT("S_Rubble3"), TEXT("S_CarDoor"), TEXT("S_CarStart"), TEXT("S_City1"), TEXT("S_City5"),
+		TEXT("S_BotStep3"), TEXT("S_Drag3"), TEXT("S_Smash3"), TEXT("S_HitWood3"), TEXT("S_Fall"), TEXT("S_LandHard2"), TEXT("A_Roof"), TEXT("S_Wet3"), TEXT("S_Shutter"), TEXT("S_TorchLow"), TEXT("S_Drop"), TEXT("S_No"), TEXT("S_Dead1"), TEXT("S_Dead5")})
 	{
 		if (!ATTEffects::Sound(Name)) NoSound += FString(Name) + TEXT(" ");
 	}
@@ -1801,6 +1804,7 @@ bool FTTZombieTest::RunTest(const FString& Parameters)
 	Shot(TEXT("z2_near"));
 	Do(TEXT("bare hands"), 6.f, nullptr, [=]()
 	{
+		S->Check(TEXT("one hears how they drag their feet"), S->GM->Effects->WasPlayed(TEXT("S_Drag")), FString());
 		S->Check(TEXT("they hurt with bare hands"), S->Player()->GetHealth() < S->HealthMark, FString::Printf(TEXT("%.0f to %.0f"), S->HealthMark, S->Player()->GetHealth()));
 		S->Player()->SetCanBeDamaged(false);
 		if (One->IsValid())
@@ -4011,7 +4015,7 @@ bool FTTBagTest::RunTest(const FString& Parameters)
 		Story->ApplyHero();
 	});
 	Do(TEXT("backpack"), 0.6f, nullptr, [=]() { S->Check(TEXT("and with the backpack for five"), !N->Thing.IsValid() && S->GM->Bag.Count(Good::Kit) == 4 && S->GM->Bag.GetRoom() == 5, Say()); });
-	Do(TEXT("H"), 0.3f, [=]() { Tap(EKeys::H); }, [=]() { S->Check(TEXT("H does nothing at full health"), S->GM->Bag.Count(Good::Kit) == 4, Say()); });
+	Do(TEXT("H"), 0.3f, [=]() { S->GM->Effects->Forget(); Tap(EKeys::H); }, [=]() { S->Check(TEXT("H does nothing at full health"), S->GM->Bag.Count(Good::Kit) == 4 && S->GM->Effects->WasPlayed(TEXT("S_No")), Say()); });
 	Do(TEXT("H"), 0.3f, [=]() { Hurt(70.f); N->Health = S->Player()->GetHealth(); Tap(EKeys::H); }, [=]() { S->Check(TEXT("H uses a kit"), S->GM->Bag.Count(Good::Kit) == 3 && S->Player()->GetHealth() >= N->Health + 49.f, Say()); });
 	Do(TEXT("H"), 0.3f, [=]() { S->Player()->Heal(500.f); Who->Bag = 0x111113; Hurt(35.f); N->Health = S->Player()->GetHealth(); Tap(EKeys::Gamepad_DPad_Up); }, [=]()
 	{
@@ -4044,7 +4048,7 @@ bool FTTBagTest::RunTest(const FString& Parameters)
 	{
 		N->Thing = nullptr;
 		for (TActorIterator<ATTPickup> It(S->World); It; ++It) if (It->GetKind() == ETTPickupKind::Good && It->GetItem() == static_cast<int32>(Good::Vitamins) && FVector::Dist2D(It->GetActorLocation(), S->Player()->GetActorLocation()) < 200.0) N->Thing = *It;
-		S->Check(TEXT("G puts it on the ground"), N->Thing.IsValid() && S->GM->Bag.Count(Good::Vitamins) == 0 && PC->Menu.IsOpen(), Say());
+		S->Check(TEXT("G puts it on the ground"), N->Thing.IsValid() && S->GM->Effects->WasPlayed(TEXT("S_Drop")) && S->GM->Bag.Count(Good::Vitamins) == 0 && PC->Menu.IsOpen(), Say());
 	});
 	Do(TEXT("halves"), 0.4f, [=]() { Tap(EKeys::C); }, [=]() { S->Check(TEXT("C turns to the clothes"), PC->Menu.GetScreen() == ETTScreen::Things && PC->Menu.IsOpen(), FString()); });
 	Shot(TEXT("b_clothes"));
@@ -5344,6 +5348,340 @@ bool FTTBreachTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// ---- up to the roofs, out of the windows, and monsters in the houses -------------------------------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTRoofTest, "TimeTorch.Roofs.World",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTRoofTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	FPlay* S = P.Get();
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
+	FString Folder;
+	FParse::Value(FCommandLine::Get(), TEXT("Shots="), Folder);
+	ATTHouses* H = S->GM->Houses;
+	const std::vector<TTHouse::House>& All = S->GM->City->GetHouses();
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	auto Shot = [S, Folder](const FString& Name)
+	{
+		if (Folder.IsEmpty()) return;
+		S->Steps.Add({TEXT("picture"), [Folder, Name]() { FScreenshotRequest::RequestScreenshot(Folder / Name, true, false); }, 0.4f, nullptr});
+	};
+	const auto Tap = [S](const FKey& K) { S->Key(K, IE_Pressed); S->Key(K, IE_Released); };
+	const auto StandAt = [](int32 Level) { return ATTCityGenerator::RoomFloor + Level * TTHouse::Storey + 96.0; };
+	struct FNotes
+	{
+		int32 House = INDEX_NONE, Rounds = 0, Highest = 0, Inside = 0, Broken = 0;
+		float Health = 0.f, Least = 0.f;
+		double Top = 0.0;
+		bool bLeapt = false, bBegan = false, bEnded = false;
+		TTHouse::Home::Window Window;
+		TWeakObjectPtr<ATTHumanBase> One;
+		TWeakObjectPtr<ATTRobber> Monster;
+		TSet<int32> Floors;
+		int32 Visits = 0, Most = 0;
+	};
+	TSharedPtr<FNotes> N = MakeShared<FNotes>();
+
+	// Every roof: the flight to it is free, it carries at its places, and it is closed beside the hut.
+	{
+		int32 Blocked = 0, Full = 0, Holes = 0, Spots = 0, Open = 0, Shut = 0;
+		const FCollisionShape Body = FCollisionShape::MakeCapsule(34.f, 84.f);
+		for (int32 K = 0; K < H->Num(); ++K)
+		{
+			H->Open(K);
+			const int32 Top = All[K].Floors;
+			const double Z = ATTCityGenerator::RoomFloor + Top * TTHouse::Storey;
+			const TTHouse::Flight Up = TTHouse::StairsOf(All[K], Top - 1);
+			for (int32 Step = -1; Step <= 11; ++Step)
+			{
+				const TTLogic::Vec2 At = Up.At + Up.Front() * (TTHouse::Flight::HalfLong * (1.0 - Step * 0.2));
+				const FVector There = TT::ToVector(At, Z - TTHouse::Storey + Up.Rise(At) + 84.0 + 32.0);
+				if (S->World->OverlapAnyTestByObjectType(There, FQuat::Identity, TT::StaticObjects(), Body))
+				{
+					++Blocked;
+					TArray<FOverlapResult> By;
+					S->World->OverlapMultiByObjectType(By, There, FQuat::Identity, TT::StaticObjects(), Body);
+					if (Blocked < 12) UE_LOG(LogTemp, Display, TEXT("PLAYTEST blocked: house %d style %d of %d floors, step %d, %s"), K, All[K].Style, Top, Step, By.Num() ? *GetNameSafe(By[0].GetComponent()) : TEXT("-"));
+				}
+			}
+			FHitResult Hit;
+			for (const TTLogic::Vec2& At : H->HomeOf(K).On(Top).Lie)
+			{
+				++Spots;
+				if (S->World->OverlapAnyTestByObjectType(TT::ToVector(At, Z + 92.0), FQuat::Identity, TT::StaticObjects(), Body))
+				{
+					++Full;
+					TArray<FOverlapResult> By;
+					S->World->OverlapMultiByObjectType(By, TT::ToVector(At, Z + 92.0), FQuat::Identity, TT::StaticObjects(), Body);
+					if (Full < 12) UE_LOG(LogTemp, Display, TEXT("PLAYTEST full: house %d style %d of %d floors, %s"), K, All[K].Style, Top, By.Num() ? *GetNameSafe(By[0].GetComponent()) : TEXT("-"));
+				}
+				if (!S->World->LineTraceSingleByObjectType(Hit, TT::ToVector(At, Z + 60.0), TT::ToVector(At, Z - 60.0), TT::StaticObjects()) || FMath::Abs(Hit.ImpactPoint.Z - Z) > 4.0)
+				{
+					++Holes;
+					if (Holes < 12) UE_LOG(LogTemp, Display, TEXT("PLAYTEST hole: house %d style %d, the roof lies %.1f too high"), K, All[K].Style, Hit.bBlockingHit ? Hit.ImpactPoint.Z - Z : -999.0);
+				}
+			}
+			// The rim keeps feet on the roof, but nobody has to stop who jumps over it.
+			const TTHouse::House Part = TTHouse::PartOf(All[K], Top);
+			for (const FVector& Out : {FVector(1, 0, 0), FVector(-1, 0, 0), FVector(0, 1, 0), FVector(0, -1, 0)})
+			{
+				const FVector Edge = TT::ToVector(All[K].At, Z + 40.0) + FVector(Out.X * (Part.SizeX * 0.5 - 40.0), Out.Y * (Part.SizeY * 0.5 - 40.0), 0.0);
+				Open += !S->World->LineTraceSingleByObjectType(Hit, Edge, Edge + Out * 80.0, TT::StaticObjects());
+				const FVector Eye = Edge + FVector(0, 0, 90);
+				const FString By = S->World->LineTraceSingleByObjectType(Hit, Eye, Eye + Out * 80.0, TT::StaticObjects()) ? GetNameSafe(Hit.GetComponent()) : FString();
+				const bool bHut = Algo::AnyOf(TTHouse::Hut(All[K]), [&Eye](const TTHouse::Box& B) { return Eye.X > B.X0 - 90.0 && Eye.X < B.X1 + 90.0 && Eye.Y > B.Y0 - 90.0 && Eye.Y < B.Y1 + 90.0; });
+				if (!By.IsEmpty() && !bHut && !By.Contains(TEXT("Blocker")) && !By.Contains(TEXT("Billboard")) && Shut++ < 6) // the house over the stairs and a billboard are meant to be in the way
+				{
+					UE_LOG(LogTemp, Display, TEXT("PLAYTEST shut: house %d style %d of %d floors, %s at %.0f above the roof"), K, All[K].Style, Top, *By, Hit.ImpactPoint.Z - Z);
+				}
+			}
+		}
+		S->Check(TEXT("nothing stands on the way to the roofs"), Blocked == 0, FString::FromInt(Blocked));
+		S->Check(TEXT("nothing stands on the places of the roofs"), Full == 0 && Spots >= H->Num() * 2, FString::Printf(TEXT("%d of %d"), Full, Spots));
+		S->Check(TEXT("every roof carries"), Holes == 0, FString::FromInt(Holes));
+		S->Check(TEXT("every roof has a rim that one can look over"), Open == 0 && Shut == 0, FString::Printf(TEXT("%d open, %d shut"), Open, Shut));
+	}
+
+	// The nearest house of six to ten floors with a window to a street on each of the lower floors.
+	const auto WindowOf = [=](int32 K, int32 Level, TTHouse::Home::Window& Out)
+	{
+		for (const TTHouse::Home::Window& W : H->HomeOf(K).WindowsOn(Level))
+		{
+			const TTHouse::Leap Leap = H->HomeOf(K).LeapAt(W.In, Level * TTHouse::Storey, W.Side ? TTLogic::Vec2(0.0, W.Sign) : TTLogic::Vec2(W.Sign, 0.0));
+			if (W.bOut && Leap.bGo && TTHouse::ToStreet(All[K], W.Side, W.Sign)) { Out = W; return true; }
+		}
+		return false;
+	};
+	double Least = 1e12;
+	for (int32 K = 0; K < H->Num(); ++K)
+	{
+		const double Away = FVector::Dist2D(TT::ToVector(All[K].At), S->Player()->GetActorLocation());
+		bool bGood = Away < Least && All[K].Floors >= 6 && All[K].Floors <= 10;
+		for (int32 Level = 0; Level < 5 && bGood; ++Level) bGood = WindowOf(K, Level, N->Window);
+		if (bGood) { Least = Away; N->House = K; }
+	}
+	S->Check(TEXT("there is a house with windows to the street"), N->House != INDEX_NONE, FString::FromInt(N->House));
+	if (N->House == INDEX_NONE) return true;
+	const int32 Top = All[N->House].Floors;
+
+	// On foot from the last floor to the roof.
+	Do(TEXT("on the last floor"), 1.f, [=]() { H->Open(N->House); S->Teleport(TT::ToVector(H->HomeOf(N->House).On(Top - 1).Lie[0], StandAt(Top - 1)), 0.f); }, nullptr);
+	S->Steps.Add({TEXT("go"), [=]() { S->Key(EKeys::W, IE_Pressed); }, 0.05f, nullptr});
+	for (int32 K = 0; K < 140; ++K)
+	{
+		S->Steps.Add({TEXT("climb"), [=]()
+		{
+			const FVector At = S->Player()->GetActorLocation(), Aim = TT::ToVector(H->HomeOf(N->House).On(Top).Lie[0], StandAt(Top));
+			if (N->Rounds || (FVector::Dist2D(At, Aim) < 80.0 && FMath::Abs(At.Z - Aim.Z) < 40.0)) { if (!N->Rounds) { N->Rounds = K + 1; S->Key(EKeys::W, IE_Released); } return; }
+			S->World->GetFirstPlayerController()->SetControlRotation(FRotator(-8.f, static_cast<float>((H->Way(At, Aim) - At).Rotation().Yaw), 0.f));
+		}, 0.08f, nullptr});
+	}
+	Do(TEXT("on the roof"), 0.5f, nullptr, [=]()
+	{
+		S->Key(EKeys::W, IE_Released);
+		const FVector At = S->Player()->GetActorLocation();
+		S->Check(TEXT("the player walked up to the roof"), N->Rounds > 0 && H->LevelAt(N->House, At) == Top && FMath::Abs(ATTHouses::AboveGround(At.Z) - Top * TTHouse::Storey) < 8.0, FString::Printf(TEXT("level %d of %d after %.0f s, %s"), H->LevelAt(N->House, At), Top, N->Rounds * 0.08, *At.ToCompactString()));
+		int32 Things = 0;
+		for (int32 K = TTHouse::FirstSpot(Top); K < TTHouse::SpotsIn(All[N->House]); ++K) Things += H->GetThing(N->House, K) != nullptr;
+		S->Check(TEXT("the roof has its places"), TTHouse::SpotsIn(All[N->House]) > TTHouse::FirstSpot(Top), FString::Printf(TEXT("%d things lie there"), Things));
+	});
+	Shot(TEXT("r_roof.png"));
+
+	// Out of the windows of five floors, with the key only: what it costs grows with every floor.
+	for (int32 Level = 0; Level < 5; ++Level)
+	{
+		Do(TEXT("at a window"), 0.5f, [=]()
+		{
+			S->GM->Wanted->Clear(false);
+			S->Player()->SetCanBeDamaged(false);
+			S->Player()->Heal(1000.f);
+			H->Clear();
+			H->Open(N->House);
+			WindowOf(N->House, Level, N->Window);
+			const FVector Out = N->Window.Side ? FVector(0, N->Window.Sign, 0) : FVector(N->Window.Sign, 0, 0);
+			S->Teleport(TT::ToVector(N->Window.In, StandAt(Level)), static_cast<float>(Out.Rotation().Yaw));
+		}, nullptr);
+		if (Level == 2) Shot(TEXT("r_window.png"));
+		Do(TEXT("jump"), 0.3f, [=]()
+		{
+			S->Player()->SetCanBeDamaged(true);
+			N->Health = S->Player()->GetHealth() / S->Player()->GetMaxHealth();
+			const FString Hint = S->Player()->GetLeapHint();
+			S->Check(TEXT("the screen says what a jump does"), Hint == (Level > 4 ? TEXT("Too high to jump out") : Level > 2 ? TEXT("") : Level ? TEXT("Jump out: the fall will hurt") : TEXT("Jump out of the window")), Hint);
+			Tap(EKeys::SpaceBar);
+		}, [=]() { N->bLeapt = S->Player()->IsLeaping(); });
+		if (Level == 2) Shot(TEXT("r_leap.png"));
+		Do(TEXT("down"), 2.4f, nullptr, [=]()
+		{
+			const FVector At = S->Player()->GetActorLocation();
+			const float Now = S->Player()->GetHealth() / S->Player()->GetMaxHealth(), Lost = N->Health - Now;
+			const double Drop = Level * TTHouse::Storey + 20.0;
+			const double Low = Level ? TTHouse::FallShare(Drop) - 0.02 : -0.01, High = Level ? TTHouse::FallShare(Drop + 130.0) + 0.02 : 0.01;
+			S->Check(*FString::Printf(TEXT("out of a window of floor %d into the street"), Level + 1), N->bLeapt && H->At(At) == INDEX_NONE && At.Z < 160.0 && S->Player()->GetCharacterMovement()->IsMovingOnGround(), At.ToCompactString());
+			S->Check(TEXT("a deep fall ends with a heavy landing"), S->GM->Effects->WasPlayed(TEXT("S_LandHard")) == (Lost > 0.001f), FString::Printf(TEXT("%.3f"), Lost));
+			S->GM->Effects->Forget();
+			S->Check(TEXT("the glass is broken"), H->GetBroken() >= 1, FString::FromInt(H->GetBroken()));
+			S->Check(TEXT("the fall costs what it should"), S->Player()->IsDead() == (Level > 4) && Lost >= Low && Lost <= High, FString::Printf(TEXT("%.2f, between %.2f and %.2f"), Lost, Low, High));
+			S->Player()->SetCanBeDamaged(false);
+		});
+		if (Level == 1) Shot(TEXT("r_down.png"));
+	}
+
+	// Leaning out: the player sees and hits who stands right below, and can be hit there.
+	const auto Stand = [S](UClass* Class, const FVector& Where) -> ATTHumanBase*
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ATTHumanBase* One = S->World->SpawnActor<ATTHumanBase>(Class, Where, FRotator::ZeroRotator, Params);
+		One->SetActorTickEnabled(false);
+		One->GetCharacterMovement()->DisableMovement();
+		return One;
+	};
+	for (const int32 Level : {1, 3})
+	{
+		Do(TEXT("lean out"), 0.9f, [=]()
+		{
+			H->Open(N->House);
+			WindowOf(N->House, Level, N->Window);
+			const FVector Out = N->Window.Side ? FVector(0, N->Window.Sign, 0) : FVector(N->Window.Sign, 0, 0);
+			S->Teleport(TT::ToVector(N->Window.In, StandAt(Level)), static_cast<float>(Out.Rotation().Yaw));
+			N->One = Stand(ATTPoliceOfficer::StaticClass(), TT::ToVector(N->Window.In, StandAt(0)) + Out * 330.0);
+			S->Player()->Heal(1000.f);
+			Tap(EKeys::One);
+			S->Check(TEXT("nobody in the street sees who stands inside"), !TTGlass::Spots(N->One.Get(), S->Player()) || Level == 1, FString::FromInt(Level));
+			S->Key(EKeys::RightMouseButton, IE_Pressed);
+		}, [=]() { S->Check(TEXT("the player leans out"), S->Player()->IsLeaning(), S->World->GetFirstPlayerController()->PlayerCameraManager->GetCameraLocation().ToCompactString()); });
+		for (int32 K = 0; K < 8; ++K) S->Steps.Add({TEXT("aim"), [=]()
+		{
+			APlayerController* PC = S->World->GetFirstPlayerController();
+			if (N->One.IsValid()) PC->SetControlRotation((N->One->GetActorLocation() + FVector(0, 0, 25) - PC->PlayerCameraManager->GetCameraLocation()).Rotation());
+		}, 0.06f, nullptr});
+		Shot(FString::Printf(TEXT("r_lean%d.png"), Level));
+		Do(TEXT("fire"), 0.4f, [=]() { N->Health = N->One.IsValid() ? N->One->GetHealth() : 0.f; Tap(EKeys::LeftMouseButton); }, [=]()
+		{
+			const float Now = N->One.IsValid() ? N->One->GetHealth() : 0.f;
+			S->Check(TEXT("a shot down from the window hits"), Now < N->Health, FString::Printf(TEXT("%.0f of %.0f from floor %d"), Now, N->Health, Level + 1));
+		});
+		Do(TEXT("be hit"), 0.1f, nullptr, [=]()
+		{
+			if (!N->One.IsValid()) return;
+			const TTGlass::FAim Line = TTGlass::Aim(N->One.Get(), S->Player());
+			FHitResult Hit;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(TTRoofTest), false, N->One.Get());
+			TTGlass::Shot(S->World, Hit, Line.From, Line.From + (Line.To - Line.From).GetSafeNormal() * 4000.0, Params);
+			S->Check(TEXT("who stands below sees the head and can hit it"), TTGlass::Spots(N->One.Get(), S->Player()) && Hit.GetActor() == S->Player(), FString::Printf(TEXT("%s at %s"), *GetNameSafe(Hit.GetActor()), *Hit.ImpactPoint.ToCompactString()));
+			S->Key(EKeys::RightMouseButton, IE_Released);
+			N->One->Destroy();
+			S->GM->Wanted->Clear(false);
+		});
+	}
+	// The same at the edge of the roof.
+	Do(TEXT("over the edge"), 0.9f, [=]()
+	{
+		WindowOf(N->House, 0, N->Window);
+		const TTHouse::House Part = TTHouse::PartOf(All[N->House], Top);
+		const FVector Out = N->Window.Side ? FVector(0, N->Window.Sign, 0) : FVector(N->Window.Sign, 0, 0);
+		// Where nothing stands at the rim.
+		for (double Along = 0.0; Along < 900.0; Along += 60.0) for (const double Way : {1.0, -1.0})
+		{
+			const FVector At = TT::ToVector(All[N->House].At, StandAt(Top)) + Out * ((N->Window.Side ? Part.SizeY : Part.SizeX) * 0.5 - 95.0) + FVector(-Out.Y, Out.X, 0.0) * Along * Way;
+			if (Along < (N->Window.Side ? Part.SizeX : Part.SizeY) * 0.5 - 120.0 && !S->World->OverlapAnyTestByObjectType(At + FVector(0, 0, 4), FQuat::Identity, TT::StaticObjects(), FCollisionShape::MakeCapsule(38.f, 88.f)))
+			{
+				S->Teleport(At, static_cast<float>(Out.Rotation().Yaw));
+				Along = 1.0e6;
+				break;
+			}
+		}
+		S->Key(EKeys::RightMouseButton, IE_Pressed);
+	}, [=]()
+	{
+		S->Check(TEXT("the player leans over the edge of the roof"), S->Player()->IsLeaning(), S->Player()->GetActorLocation().ToCompactString());
+		S->World->GetFirstPlayerController()->SetControlRotation(FRotator(-55.f, S->World->GetFirstPlayerController()->GetControlRotation().Yaw, 0.f));
+	});
+	Do(TEXT("look down"), 0.3f, nullptr, nullptr);
+	Shot(TEXT("r_edge.png"));
+	Do(TEXT("back"), 0.4f, [=]() { S->Key(EKeys::RightMouseButton, IE_Released); }, [=]() { S->Check(TEXT("and stands up again"), !S->Player()->IsLeaning(), FString()); });
+
+	// The mode with the zombies: they go through the houses, break things, leave again, and jump after the player.
+	UTTProfile* Who = S->GM->Story->GetProfile();
+	Do(TEXT("zombies"), 8.f, [=]() { Who->bZombies = true; S->GM->Story->ApplyMode(); }, nullptr);
+	Do(TEXT("one goes in"), 0.5f, [=]()
+	{
+		// The player watches from across the street, so that nothing disturbs the visit.
+		const TTHouse::Door D = TTHouse::Doors(All[N->House])[0];
+		S->Teleport(TT::ToVector(D.Outside() + D.Out * 1300.0, 120.0), static_cast<float>(TT::ToVector(D.Out * -1.0).Rotation().Yaw));
+		H->Clear();
+		H->Open(N->House);
+		for (const TWeakObjectPtr<ATTZombie>& W : S->GM->Traffic->GetZombies()) if (W.IsValid() && !W->IsDead() && !N->Monster.IsValid()) N->Monster = W.Get();
+		if (!N->Monster.IsValid()) return;
+		N->Monster->SetActorLocation(TT::ToVector(D.Outside(), 120.0), false, nullptr, ETeleportType::TeleportPhysics);
+		N->bBegan = N->Monster->Prowl.Start(N->House);
+	}, nullptr);
+	for (int32 K = 0; K < 150; ++K)
+	{
+		S->Steps.Add({TEXT("rage"), nullptr, 0.4f, [=]()
+		{
+			int32 Now = 0;
+			for (const TWeakObjectPtr<ATTZombie>& W : S->GM->Traffic->GetZombies()) Now += W.IsValid() && !W->IsDead() && H->At(W->GetActorLocation()) != INDEX_NONE;
+			N->Most = FMath::Max(N->Most, Now);
+			const ATTRobber* Z = N->Monster.Get();
+			if (!Z || N->bEnded) return;
+			if (H->At(Z->GetActorLocation()) == N->House) { ++N->Inside; N->Floors.Add(H->LevelAt(N->House, Z->GetActorLocation())); }
+			N->Broken = FMath::Max(N->Broken, H->GetBroken());
+			N->Visits += Z->Prowl.IsRaging();
+			N->bEnded = !Z->Prowl.IsVisiting() || Z->IsHunting();
+		}});
+		if (K == 12 || K == 24) Shot(FString::Printf(TEXT("r_rage%d.png"), K));
+	}
+	Do(TEXT("after it"), 0.1f, nullptr, [=]()
+	{
+		S->Check(TEXT("a zombie goes into the house and rages there"), N->bBegan && N->Inside > 5 && N->Visits > 1 && S->GM->Effects->WasPlayed(TEXT("S_Smash")), FString::Printf(TEXT("%.0f s inside, on %d floors, %.0f s of blows, %d windows broken, over: %d"), N->Inside * 0.4, N->Floors.Num(), N->Visits * 0.4, N->Broken, N->bEnded));
+		S->Check(TEXT("others do it by themselves"), N->Most >= 2, FString::Printf(TEXT("up to %d inside at once"), N->Most));
+	});
+	Do(TEXT("one upstairs"), 0.3f, [=]()
+	{
+		H->Open(N->House);
+		WindowOf(N->House, 1, N->Window);
+		N->Monster.Reset();
+		for (const TWeakObjectPtr<ATTZombie>& W : S->GM->Traffic->GetZombies()) if (W.IsValid() && !W->IsDead() && !N->Monster.IsValid()) N->Monster = W.Get();
+		const FVector Out = N->Window.Side ? FVector(0, N->Window.Sign, 0) : FVector(N->Window.Sign, 0, 0);
+		S->Teleport(TT::ToVector(N->Window.In, StandAt(0)) + Out * 900.0, static_cast<float>((Out * -1.0).Rotation().Yaw));
+		if (!N->Monster.IsValid()) return;
+		N->Monster->Prowl.End();
+		N->Monster->SetActorLocation(TT::ToVector(N->Window.In, StandAt(1)) - Out * 60.0, false, nullptr, ETeleportType::TeleportPhysics);
+		N->Health = N->Monster->GetHealth();
+		N->bLeapt = false;
+	}, nullptr);
+	for (int32 K = 0; K < 60; ++K)
+	{
+		S->Steps.Add({TEXT("after the player"), [=]()
+		{
+			ATTRobber* Z = N->Monster.Get();
+			if (!Z) return;
+			if (K % 10 == 0) Z->Alert(S->Player()->GetActorLocation(), false);
+			N->bLeapt |= Z->IsLeaping();
+			N->Top = Z->IsLeaping() ? FMath::Max(N->Top, Z->GetActorLocation().Z) : N->Top;
+		}, 0.1f, nullptr});
+		if (K == 8) Shot(TEXT("r_chase.png"));
+	}
+	Do(TEXT("after the player"), 0.1f, nullptr, [=]()
+	{
+		const ATTRobber* Z = N->Monster.Get();
+		S->Check(TEXT("a zombie jumps out of the window after the player"), Z && N->bLeapt && H->At(Z->GetActorLocation()) == INDEX_NONE, Z ? Z->GetActorLocation().ToCompactString() : FString(TEXT("gone")));
+		S->Check(TEXT("the fall hurts it a little"), Z && Z->GetHealth() < N->Health && Z->GetHealth() > N->Health * 0.6f, Z ? FString::Printf(TEXT("%.0f of %.0f, leapt at %.0f"), Z->GetHealth(), N->Health, N->Top) : FString());
+	});
+
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
 // ---- voices of everybody, steps and weapons --------------------------------------------------------------
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTShoutsTest, "TimeTorch.Shouts.World",
@@ -5502,6 +5840,42 @@ bool FTTShoutsTest::RunTest(const FString& Parameters)
 		for (const TWeakObjectPtr<ATTGuest>& G : S->GM->Folk->GetPeople()) if (G.IsValid() && G->GetTask() == ETTTask::Keeper && G->GetHouse() == N->House) G->Panic(S->Player()->GetActorLocation(), 2.f);
 		S->Check(TEXT("and is afraid with the same voice"), FX->WasHeard(TEXT("K_HospitalFear")), TEXT(""));
 	}, nullptr);
+	Do(TEXT("wood"), 0.2f, [=]()
+	{
+		int32 Things = 0, Wrong = 0;
+		for (int32 K = 0; K < H->Num(); K += 5) for (int32 Level = 0; Level < 2; ++Level) for (const TTHouse::Piece& P : H->HomeOf(K).On(Level).Inside)
+		{
+			const TTHouse::Box B = P.Space();
+			const double Floor = ATTCityGenerator::RoomFloor + Level * TTHouse::Storey;
+			++Things;
+			Wrong += H->IsWood(TT::ToVector({B.X0, P.At.Y}, Floor + B.Z1 * 0.5)) != (P.What != TTHouse::Thing::Stairs && P.What != TTHouse::Thing::Plant) || H->IsWood(TT::ToVector(P.At, Floor));
+		}
+		S->Check(TEXT("a shot at furniture sounds of wood"), Things > 200 && Wrong == 0 && !H->IsWood(N->Street), FString::Printf(TEXT("%d things, %d wrong"), Things, Wrong));
+	}, nullptr);
+	Do(TEXT("others walk"), 4.f, [=]()
+	{
+		S->Teleport(N->Street, 0.f);
+		FX->Forget();
+		for (int32 K = 0; K < 5; ++K)
+		{
+			ATTPedestrian* One = Put(ATTPedestrian::StaticClass(), S->Player()->GetActorLocation() + FVector(300 + 60 * K, -260 + 130 * K, 0), TTFolk::Role::Citizen);
+			One->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+			One->SetActorTickEnabled(true);
+		}
+	}, [=]()
+	{
+		const FString Step = UTF8_TO_TCHAR(FX->GroundAt(S->Player()->GetActorLocation(), S->Player()->GetActorLocation() - FVector(0, 0, 88)));
+		S->Check(TEXT("the steps of others are heard"), FX->WasPlayed(TEXT("S_Step")) || FX->WasPlayed(Step), Step);
+		Sweep();
+	});
+	Do(TEXT("machines walk"), 0.f, [=]() { FX->Forget(); }, nullptr);
+	for (int32 Visit = 0; Visit < 6; ++Visit) Do(TEXT("machines walk"), 2.f, [=]() // some of them stand on guard
+	{
+		TArray<ATTRobber*> Bots;
+		for (TActorIterator<ATTRobber> It(S->World); It; ++It) if (!It->IsDead() && It->IsMachine() && M->IsInMaze(It->GetActorLocation())) Bots.Add(*It);
+		if (Bots.Num() && !FX->WasPlayed(TEXT("S_BotStep"))) S->Teleport(Bots[Visit % Bots.Num()]->GetActorLocation() + FVector(0, 0, 10), 0.f);
+	}, nullptr);
+	Do(TEXT("machines walk"), 0.f, nullptr, [=]() { S->Check(TEXT("feet of metal in the maze"), FX->WasPlayed(TEXT("S_BotStep")), FString()); });
 	Do(TEXT("maze"), 0.6f, [=]()
 	{
 		const TTMaze::Maze& Z = M->GetMaze();

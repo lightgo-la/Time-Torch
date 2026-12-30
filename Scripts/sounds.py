@@ -123,7 +123,7 @@ EFFECTS = {
     'S_Throw': (.8, .5, .5, False, 'A small metal safety pin is pulled with a tiny click and an arm throws something, short quick cloth swoosh, close, starts at once, no voices'),
     'S_Knock': (.6, .3, .6, False, 'One small heavy metal ball drops on concrete, a single short hard clink, close, dry, starts at once, then silence'),
     'S_Glass': (1.5, 1.2, .75, False, 'A window pane breaks at once, bright crash and many small pieces of glass fall on the floor, close, starts at once, no voices'),
-    'S_Reload': (1.5, 1.0, .6, False, 'Loud clear pistol magazine change: click, metal slide and firm clack, three distinct mechanical sounds right after each other, close microphone'),
+    'S_Reload': (1.5, 1.4, .6, False, 'Loud clear pistol magazine change: click, metal slide and firm clack, three distinct mechanical sounds right after each other, close microphone'),
     'S_Pickup': (.7, .5, .6, False, 'Picking up a small gear pouch: soft cloth and metal click with a short bright confirming note, game item pickup'),
     'S_SendHome': (1.6, 1.5, .7, False, 'Magical shimmer: a person dissolves into rising golden sparks, soft bells and airy whoosh, gentle'),
     'S_Engine': (4.0, 0, .7, True, 'Steady car engine at constant low revs, interior-exterior mix, no gear change, no acceleration, seamless constant hum'),
@@ -202,13 +202,42 @@ EFFECTS = {
     'S_City3': (7.0, 7.0, .5, False, 'An elevated train passes far away in a big city, wheels rattle over the rails and fade, no voices, no horn'),
     'S_City4': (7.0, 7.0, .5, False, 'A small plane flies high over a city, its engine hums and fades away, far away, no voices'),
     'S_City5': (6.0, 6.0, .5, False, 'Pigeons take off from a roof, many wings flap and fade between tall houses, a little echo, no voices, no traffic'),
+    # Those who come after the player, and what they do to a room.
+    'S_BotStep': (.8, .32, .5, False, 'One single step of a metal robot foot on tiles: bright hard clank of a steel plate with a tiny servo motor, close, dry, no bass, then silence'),
+    'S_Drag': (1.0, .55, .42, False, 'One slow dragging footstep: a worn shoe scrapes over a stone floor and is put down, close, no voice, then silence'),
+    'S_Smash': (2.0, 1.6, .85, False, 'A wooden shelf is knocked over: wood splinters, plates and small things crash on the floor, close, starts at once, no voices, no music'),
+    'S_HitWood': (.8, .4, .6, False, 'One bullet hits a wooden cupboard: dry splintering knock, close, starts at once, then silence'),
+    # Out of the window and up on the roof.
+    'S_Fall': (2.4, 2.2, .55, False, 'Strong air rushes past a microphone, one steady broad hiss of wind that swells louder and louder without a pause, close, no whistle, no bass, no voice, no impact, no music'),
+    'S_LandHard': (1.0, .7, .85, False, 'Somebody lands hard on asphalt after a deep fall: one heavy dull thud, clothes and gear rattle, close, starts at once, no voice'),
+    'A_Roof': (20.0, 0, .45, True, 'On the flat roof of a high house: steady wind, a ventilation unit hums softly nearby, the traffic of the city far below, no voices, no music'),
+    'S_Wet': (.7, .3, .42, False, 'One single footstep in a shallow puddle on asphalt, small wet splash, close, then silence'),
+    # Small things.
+    'S_Shutter': (.6, .3, .55, False, 'One shutter click of a camera: the mirror flips up and down, crisp, close, dry, starts at once'),
+    'S_TorchLow': (1.4, 1.2, .5, False, 'A torch flame flutters in the wind and nearly goes out: three soft breathy flaps of fire, each weaker, close, no crackle, no voices'),
+    'S_Drop': (.8, .5, .5, False, 'A small cloth bag with a few metal things is put down on stone, soft thump and a light clink, close, starts at once, no voices'),
+    'S_No': (.6, .3, .4, False, 'Two very short muted marimba notes, the second one lower, game interface: this is not possible, dry, starts at once'),
+    # From far away in the city in which the clocks have stopped.
+    'S_Dead1': (7.0, 6.9, .5, False, 'Far away in a dead silent city a crowd of zombies moans, long and hollow, echo between tall houses, no words, no music'),
+    'S_Dead2': (6.0, 5.9, .5, False, 'A big metal gate slams twice in the wind several streets away, muffled by distance, long dull echo in an empty city, no voices, no music'),
+    'S_Dead3': (6.0, 5.9, .5, False, 'Several streets away one window breaks, muffled by distance, soft echo between the houses of an empty silent city, then only light wind, no voices, no music'),
+    'S_Dead4': (6.0, 5.9, .5, False, 'One crow caws three times over an empty silent city and flies away, echo, light wind, no voices, no music'),
+    'S_Dead5': (7.0, 6.9, .5, False, 'An old clock tower far away tries to strike: one broken stuttering stroke of a bell that dies away slowly, wind, no voices, no music'),
 }
 # More takes of what is heard most often: S_Step2, S_Step3... The game chooses one and never the same twice in a row.
 TAKES = {'S_Blast': 2, 'S_Glass': 3, 'S_Knock': 2, 'S_Step': 4, 'S_Pistol': 3, 'S_SMG': 3, 'S_Shotgun': 3, 'S_Rifle': 3, 'S_Horn': 2, 'S_HitBot': 3, 'S_HitWall': 3, 'S_HitCoat': 2, 'S_Thud': 2, 'S_Grass': 3, 'S_Wood': 3,
          'S_HitBrick': 3, 'S_HitHedge': 3, 'S_HitMetal': 3, 'S_HitGlass': 2, 'S_Crack': 2, 'S_CrackBrick': 2, 'S_CrackMetal': 2, 'S_CrackGlass': 2, 'S_CrackHedge': 2,
          'S_Crumble': 2, 'S_CrumbleBrick': 3, 'S_CrumbleMetal': 2, 'S_CrumbleGlass': 2, 'S_CrumbleHedge': 2, 'S_Shell': 3, 'S_Ricochet': 3, 'S_Whizz': 3, 'S_Slash': 2,
-         'S_Jump': 2, 'S_Land': 2, 'S_Tile': 3, 'S_Steel': 3, 'S_Snow': 3, 'S_Sand': 3, 'S_Rubble': 3}
+         'S_Jump': 2, 'S_Land': 2, 'S_Tile': 3, 'S_Steel': 3, 'S_Snow': 3, 'S_Sand': 3, 'S_Rubble': 3,
+         'S_BotStep': 3, 'S_Drag': 3, 'S_Smash': 3, 'S_HitWood': 3, 'S_LandHard': 2, 'S_Wet': 3}
 EFFECTS.update({f'{name}{k}': EFFECTS[name] for name, count in TAKES.items() for k in range(2, count + 1)})
+# Their rumble took all the level, and an ordinary speaker cannot play it: everything below so many Hz goes, and what one hears gets the level instead.
+CLEAR = {**dict.fromkeys(('S_Grass', 'S_Grass2', 'S_Grass3', 'S_Wood3', 'S_Steel', 'S_BotStep', 'S_BotStep2', 'S_BotStep3'), 160), **dict.fromkeys(('A_Steel', 'A_Vault', 'A_Map10'), 110),
+         **dict.fromkeys(('A_Roof', 'A_Office', 'A_Map9', 'S_Map10', 'S_Fall', 'S_Dead2', 'S_No'), 90)}
+# One tiny peak decides how loud these are: it is rounded off, and the rest comes up.
+FIRM = {*(f'{n}{k}' for n in ('S_Grass', 'S_Wood', 'S_Steel', 'S_Rubble', 'S_Wet', 'S_Drag') for k in ('', 2, 3)), 'S_HitGlass', 'S_HitGlass2', 'S_HitWall2', 'S_Shell3', 'S_Reload'}
+# These come from some streets away.
+DISTANT = {name: 'lowpass=f=1800,lowpass=f=3000,aecho=0.8:0.7:190|430:0.4|0.25' for name in ('S_Dead2', 'S_Dead3')}
 for k in (2, 3):
     EFFECTS[f'S_SMG{k}'] = (.8, .4, .89, False, 'Single gunshot of a small calibre gun, close and loud, sharp punchy crack with a very short tail, one shot only, starts at once')
 # Name: (milliseconds, peak, description)
@@ -655,7 +684,8 @@ def cut(name):
     music, speech = name in MUSIC, name in SPEECH
     rate, channels = (44100, 2) if music else (32000, 1)
     _, keep, peak, loop, _ = (0, 0, MUSIC[name][1], True, '') if music else (0, 14 if name.startswith('E_') else 6 if '_Say' in name else 4, .8, False, '') if speech else EFFECTS[name]
-    data = subprocess.run(['ffmpeg', '-v', 'error', '-i', raw(name), *(['-af', SPEECH[name][1]] if speech else []), '-f', 'f32le', '-ar', str(rate), '-ac', str(channels), '-'], check=True, capture_output=True).stdout
+    treat = SPEECH[name][1] if speech else ','.join([*([f'highpass=f={CLEAR[name]}'] * 3 if name in CLEAR else []), *([DISTANT[name]] if name in DISTANT else [])])
+    data = subprocess.run(['ffmpeg', '-v', 'error', '-i', raw(name), *(['-af', treat] if treat else []), '-f', 'f32le', '-ar', str(rate), '-ac', str(channels), '-'], check=True, capture_output=True).stdout
     x = array.array('f', data)
     top = max(map(abs, x))
     loud = [k for k in range(0, len(x), channels) if abs(x[k]) > top * .03]
@@ -676,6 +706,9 @@ def cut(name):
         fade = min(len(x), int(.03 if speech else min(.12, keep * .3) * rate))
         for k in range(fade):
             x[-1 - k] *= k / fade
+        if name in FIRM:
+            top = max(map(abs, x))
+            x = array.array('f', (math.tanh(2.6 * v / top) for v in x))
     save(name, x, rate, channels, peak, '112k' if music else '64k')
     return f'{name:11} {len(x) / channels / rate:6.2f} s'
 

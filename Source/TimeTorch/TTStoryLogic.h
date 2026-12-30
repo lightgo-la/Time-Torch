@@ -15,6 +15,7 @@ namespace TTStory
 	constexpr double BurnSeconds = 5.0;         // full tank
 	constexpr double RefillSeconds = 14.0;
 	constexpr double MinFuelToLight = 0.12;     // prevents flickering on an empty tank
+	constexpr double LowFuel = 0.22;            // one hears that the flame goes out soon
 
 	struct Torch
 	{

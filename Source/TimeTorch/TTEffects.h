@@ -64,6 +64,10 @@ public:
 	void Play(const TCHAR* Name, const FVector& Where, float Volume = 1.f, float Pitch = 1.f, bool bFar = false);
 	void Play2D(const TCHAR* Name, float Volume = 1.f, float Pitch = 1.f);
 	/** The same after some seconds. */
+	/** Somebody else sets a foot down near the player. */
+	void Tread(const TCHAR* Step, const FVector& Foot, float Volume);
+	/** What lies below somebody, by the name of its step (TTStepLogic.h). */
+	const char* GroundAt(const FVector& Where, const FVector& Foot) const;
 	void PlayLater(const TCHAR* Name, const FVector& Where, float Wait, float Volume);
 	/** The empty shell of a shot falls on hard ground. */
 	void Shell(const FVector& Ground, TTWeapons::Weapon Weapon);
@@ -190,7 +194,7 @@ private:
 	TMap<FString, double> NextOfGroup;
 	TMap<FString, FIntPoint> Takes;
 	TMap<FString, int32> LastOfGroup;
-	double NextHit = 0.0, NextCrumble = 0.0, NextShell = 0.0, NextWhizz = 0.0, NextGlance = 0.0;
+	double NextTread = 0.0, NextHit = 0.0, NextCrumble = 0.0, NextShell = 0.0, NextWhizz = 0.0, NextGlance = 0.0;
 	double BurstAt = -100.0;
 	FVector BurstWhere = FVector::ZeroVector;
 	struct FLater

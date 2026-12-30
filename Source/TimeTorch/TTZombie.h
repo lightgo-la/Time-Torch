@@ -28,6 +28,8 @@ public:
 	virtual void Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, ATTMazeMission* InMission, const TTStory::Difficulty& InSkill, int32 InNumber = 0) override;
 	/** One in the city: no maze, walks around its place. */
 	void SetupInStreet(TTWeapons::RobberType InType, const TTStory::Difficulty& InSkill, int32 InNumber);
+	/** One that comes up in a house and rages there first. */
+	void ComeOutOf(int32 House);
 	virtual void Tick(float DeltaSeconds) override;
 
 protected:
@@ -46,6 +48,8 @@ protected:
 
 private:
 	void TickStreet(float DeltaSeconds);
+	/** Stays where it is now and walks around there. */
+	void StayHere() { Post = Goal = GetActorLocation(); }
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> Eyes;

@@ -997,6 +997,7 @@ void FTTMenu::TakePhoto()
 	{
 		Shared = Folder() / FString::Printf(TEXT("TimeTorch_Photo_%s.png"), *FDateTime::Now().ToString(TEXT("%Y%m%d-%H%M%S")));
 		HUD->SavePhoto(Shared, Photo.bStamp);
+		Sound(TEXT("S_Shutter"));
 		Story()->Note(&TTLesson::Deeds::Photos);
 		// For a side job: what is behind the player, and how high up it is.
 		if (const ATTGameMode* GM = ATTGameMode::Get(Owner); GM && GM->Errands && GM->Houses && GM->GetPlayerPawn() && Owner->PlayerCameraManager)

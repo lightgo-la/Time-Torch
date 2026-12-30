@@ -19,6 +19,10 @@
  TTStreetLogic.h  signs, posters, ──►  TTCityGenerator, TTHUD                     Scripts/pictures.py
                   icons
  TTHouseLogic.h   all floors      ──►  TTCityGenerator, TTHouses, TTHumanBase
+ TTMindLogic.h    who looks for   ──►  TTProwl, TTRobber, TTZombie, TTRoyale
+                  you, and how
+ TTTrimLogic.h    fronts, rugs,   ──►  TTCityGenerator
+                  pictures
  TTFolkLogic.h    people, shops,  ──►  TTFolk, TTPedestrian, TTMenu
                   money
  TTBagLogic.h     goods, room     ──►  TTBag, TTPickup, TTFolk, TTMenu, TTHUD
@@ -32,11 +36,11 @@
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of sixteen headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of 23 headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
 **Nothing is placed by hand.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
-meshes (about 70,000 instances in 37 layers). Rooms behind windows exist only in the shader.
+meshes (about 200,000 instances). Rooms behind windows exist only in the shader.
 
 **Eleven maps.** `TTMapLogic.h` holds every city as a plan of 17 lines with 17 letters (blocks, crossings and what lies between them: a street, a way for walkers, a lawn or a canal) and as a look: walls, trees,
 light, sky, mist, what falls and what lies around it. All other rules ask the plan: where a car may turn, where a signal stands, where a house has a door, where a musician finds listeners. The map is chosen before the
@@ -72,10 +76,19 @@ music from `ATTStoryDirector`. The lost song is one recording taken apart into i
 
 **Who calls out what.** `TTCalls` (`TTCallLogic.h`) lists the groups of recordings: whose voice, at which moment, how many takes and how many seconds until the next one. `ATTRobber::Cry` asks for a moment,
 `ATTEffects::Call` chooses a take that was not the last one. Passers-by, keepers and officers say through `CallOf` which voice is theirs, and `ATTFolk::Remark` lets whom the player passes have a word. Machines, people and police speak one at a time, zombies and the player beside them, and nobody speaks over the radio.
-`ATTStoryDirector::UpdateMusic` chooses the piece of music and, beside it, the air of the place: a room, the stopped city, the walls of a level, the edge of the ring, the own heart. `TTStepLogic.h` knows the ground under the feet. The browser reads the same list from `data.mjs`.
+`ATTStoryDirector::UpdateMusic` chooses the piece of music and, beside it, the air of the place: a room, the stopped city, the walls of a level, the edge of the ring, the own heart. `TTStepLogic.h` knows the ground under the feet, and how others are heard walking: with which step, how loud, how far and through a ceiling (`ATTHumanBase::Tread`, `treads` in `game.mjs`). Never more than one such step in 85 ms, so a horde does not use up the voices of the mixer. The browser reads the same list from `data.mjs`.
 
 **The city behind the windows.** From the second floor on the walls of a room are drawn with `M_InteriorWall`: the same code as `M_Interior`, but the panes are holes. Behind them would stand the inner side of the
 front, so `M_Facade` draws the inner sides of all fronts together into one point. What one sees is the real street with its cars. On the ground floor the windows are shop windows with a picture of the street, as before.
+
+**Roofs, windows and falls.** The roof is one more floor of `TTHouse::Home`, with a hut over the stairs and a rim one can look over. `LeapAt` finds the pane somebody would jump through, `FallShare` says what a fall costs: nothing up to 3 m, then more
+with every floor. Landing on a head or on a car does not end a fall. `WindowsOn` gives the windows as ways, so others use them too.
+
+**Monsters in the houses.** `TTMindLogic.h` holds one row of numbers for each level (how long they look for somebody, how far they think ahead, when they take cover, how many floors of a house they go through) and the order of the places they visit.
+`FTTProwl` carries it out for machines, zombies and rivals; `mind.mjs` and `prowl.mjs` do the same in the browser.
+
+**What hangs on the houses and in the rooms.** `TTTrimLogic.h` decides from the number of a house which of sixteen parts its front gets (sills, hoods, flowers, awnings, blinds, a porch, pipes, coolers, lamps, fire escapes, fins, belts, pillars, dishes, vents,
+spots) and which rugs, pictures and clocks the rooms have. Whatever hangs on a panel falls with it. Furniture and people have a soft shadow on the floor, one quad each (`M_Shade`), because the light of the rooms casts none. `trims.mjs` is the port, and one number proves that both agree.
 
 **Walls that break.** `TTBreachLogic.h` divides every front and every wall of the maze into panels, three rows high, and says how much each endures and what each weapon does to it. `ATTBreach` keeps only the walls
 that were hit. The city and the maze leave a hole in their own instances where a panel is gone (`M_Facade` cuts it out of the picture, the boxes of the collision become smaller ones around it); `ATTBreach` adds the broken edges, the cracks and the

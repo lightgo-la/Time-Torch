@@ -331,6 +331,18 @@ void ATTTrafficManager::Tick(float DeltaSeconds)
 	{
 		ClearWalkers();
 	}
+	if (bZombies)
+	{
+		TArray<ATTRobber*> Around;
+		for (const TWeakObjectPtr<ATTZombie>& Z : Walkers)
+		{
+			if (Z.IsValid())
+			{
+				Around.Add(Z.Get());
+			}
+		}
+		Prowlers.Update(this, DeltaSeconds, Around, [](const ATTRobber& One) { return !One.IsHunting(); });
+	}
 	MaintainTimer -= DeltaSeconds;
 	if (MaintainTimer <= 0.f)
 	{
@@ -426,6 +438,23 @@ void ATTTrafficManager::MaintainZombies()
 	const TTStory::Difficulty Skill = TTZombie::SkillFor(GM->Story->GetVault(), GM->Mission ? GM->Mission->GetLevel() : GM->Story->GetProfile()->Level);
 	for (int32 Attempt = 0, New = 0; Attempt < 60 && New < 3 && Walkers.Num() < TTZombie::InTheStreets; ++Attempt)
 	{
+		// Every third one comes up inside a house.
+		FVector Room;
+		int32 House = INDEX_NONE;
+		if (Walked % TTMind::InsideEvery == 1 && Attempt < 6 && FTTProwlers::Hideout(this, Room, House))
+		{
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
+			if (ATTZombie* Z = GetWorld()->SpawnActor<ATTZombie>(ATTZombie::StaticClass(), Room, FRotator(0.f, Rng.FRandRange(0.f, 360.f), 0.f), Params))
+			{
+				Z->SetupInStreet(Walked % 4 == 3 ? TTWeapons::RobberType::Rusher : TTWeapons::RobberType::Thug, Skill, Walked);
+				Z->ComeOutOf(House);
+				++Walked;
+				++New;
+				Walkers.Add(Z);
+			}
+			continue;
+		}
 		const std::vector<TTLogic::Vec2> Loop = TTLogic::BlockLoop(Rng.RandRange(0, TTLogic::Blocks - 1), Rng.RandRange(0, TTLogic::Blocks - 1));
 		const int32 C = Rng.RandRange(0, 3);
 		const FVector Loc = TT::ToVector(Loop[C] + (Loop[(C + 1) % 4] - Loop[C]) * Rng.FRandRange(0.1f, 0.9f), TTLogic::SidewalkHeight + 96.0);

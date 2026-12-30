@@ -70,8 +70,14 @@ void ATTRival::Tick(float DeltaSeconds)
 		R.bSeesPlayer = M->IsRunning() && SeesPlayer(Player);
 	}
 
+	// In the air, through a window.
+	if (IsLeaping())
+	{
+		R.At = TT::ToVec2(GetActorLocation());
+		return;
+	}
 	// Red lights: it is after the player.
-	const bool bHunt = R.Target == TTRoyale::Player;
+	const bool bHunt = R.Target == TTRoyale::Player, bWas = State == ETTRobberState::Hunt;
 	if (bHunt != (State == ETTRobberState::Hunt))
 	{
 		State = bHunt ? ETTRobberState::Hunt : ETTRobberState::Patrol;
@@ -82,7 +88,33 @@ void ATTRival::Tick(float DeltaSeconds)
 		}
 	}
 
-	bWantsAimPose = false;
+	const TTRoyale::Match& Rules = M->GetMatch();
+	if (R.Target != TTRoyale::Nobody)
+	{
+		Prowl.End();
+	}
+	else if (bWas && Player && !GM->GetPlayerCharacter()->IsDead())
+	{
+		Prowl.Seek(Player->GetActorLocation()); // it has lost the player in a house: it looks for them there
+	}
+	// Whoever runs for its life hides in a house.
+	if (!Prowl.IsVisiting() && !IsZombie() && R.FleeUntil > Rules.Time && Hid != R.FleeUntil && Rules.HasTime(R.At, 5.0))
+	{
+		Hid = R.FleeUntil;
+		Prowl.Shelter();
+	}
+	bWantsAimPose = Prowl.IsRaging() && IsZombie();
+	if (Prowl.IsVisiting())
+	{
+		GetCharacterMovement()->bOrientRotationToMovement = true;
+		if (!Rules.HasTime(R.At) || !Prowl.Step(DeltaSeconds))
+		{
+			Prowl.End();
+			M->GetMatch().Stuck(Number); // and on from the nearest corner
+		}
+		R.At = TT::ToVec2(GetActorLocation());
+		return;
+	}
 	GetCharacterMovement()->bOrientRotationToMovement = R.Target == TTRoyale::Nobody; // steps aside with its eyes on the other one
 	if (R.Target != TTRoyale::Nobody)
 	{
@@ -103,7 +135,8 @@ void ATTRival::Tick(float DeltaSeconds)
 		const ATTHouses* Houses = GM->Houses;
 		const FVector There = Player ? Player->GetActorLocation() : FVector::ZeroVector;
 		const bool bSame = bHunt && Player && Houses && Houses->At(There) != INDEX_NONE && Houses->At(TT::ToVector(R.Goal)) == Houses->At(There);
-		MoveTowards(TT::ToVector(R.Goal, bSame ? There.Z : 0.0), DeltaSeconds);
+		const FVector Goal = TT::ToVector(R.Goal, bSame ? There.Z : 0.0);
+		bHunt ? Prowl.Go(Goal, DeltaSeconds) : MoveTowards(Goal, DeltaSeconds);
 		StuckFor = GetVelocity().Size2D() < 0.35 * R.Speed ? StuckFor + DeltaSeconds : FMath::Max(0.f, StuckFor - DeltaSeconds);
 		if (StuckFor > 2.5f)
 		{
@@ -112,6 +145,17 @@ void ATTRival::Tick(float DeltaSeconds)
 		}
 	}
 	R.At = TT::ToVec2(GetActorLocation());
+}
+
+void ATTRival::OnFell(float Drop)
+{
+	if (ATTRoyale* M = Match.Get())
+	{
+		TTRoyale::Rival& R = M->GetMatch().Rivals[Number];
+		R.Health = TTMind::AfterFall(R.Health, R.MaxHealth, Drop);
+		Health = static_cast<float>(R.Health);
+	}
+	Thud(Drop);
 }
 
 float ATTRival::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
@@ -310,6 +354,23 @@ void ATTRoyale::Tick(float DeltaSeconds)
 		ChooseBodies();
 	}
 	Match.Update(DeltaSeconds);
+	// Those with nothing better to do look into the houses, but nobody whom the ring calls.
+	if (!bOver)
+	{
+		TArray<ATTRobber*> Around;
+		for (const TWeakObjectPtr<ATTRival>& Body : Bodies)
+		{
+			if (Body.IsValid())
+			{
+				Around.Add(Body.Get());
+			}
+		}
+		Prowlers.Update(this, DeltaSeconds, Around, [this](const ATTRobber& One)
+		{
+			const TTRoyale::Rival& R = Match.Rivals[One.GetNumber()];
+			return R.bHeld && R.Target == TTRoyale::Nobody && R.FleeUntil < Match.Time && R.HeardUntil < Match.Time && Match.HasTime(R.At, 20.0);
+		}, 0.5f);
+	}
 	HandleEvents();
 	if (!bOver)
 	{

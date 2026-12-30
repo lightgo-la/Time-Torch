@@ -606,6 +606,157 @@ def street():
 TINT = .75   # in the colour of the house, see M_Interior
 
 
+def roofs():
+    """What stands on the roofs (Thing in TTHouseLogic.h, the same shapes as in site/play/shapes.mjs): the front looks to +X, long along Y. Finish 0.75 = in the colour of the instance."""
+    tin, stone, cells, wood, own = (.46, .47, .48), (.36, .35, .33), (.012, .022, .06), (.32, .17, .075), .75
+    detail = ('M_Detail',)
+
+    m = Model()
+    for y in (-52, 52):
+        m.box((158, 100, 4), (0, y, 56), cells, METAL, rot=(0, -24, 0)).box((162, 104, 3), (.8, y, 53.5), tin, METAL, rot=(0, -24, 0))
+        for k in (-2, -1, 0, 1, 2): m.box((156, .9, .8), (-.9, y + k * 19.6, 58.2), tin, METAL, rot=(0, -24, 0))
+        for k in (-1, 0, 1): m.box((.9, 99, .8), (-.9 + k * 47, y, 58.2 - k * 20.9), tin, METAL, rot=(0, -24, 0))
+    for y in (-92, 0, 92):
+        m.box((5, 5, 84), (-58, y, 42), tin, METAL).box((5, 5, 34), (58, y, 17), tin, METAL).box((136, 6, 5), (0, y, 6), tin, METAL)
+        m.box((26, 22, 11), (-58, y, 5), stone).box((26, 22, 11), (58, y, 5), stone)
+    m.save('SM_RoofSolar', detail)
+
+    m = Model().box((90, 210, 42), (0, 0, 25), wood, bevel=2).box((78, 198, 4), (0, 0, 45), (.05, .035, .025))
+    for y in (-99, -33, 33, 99):
+        for x in (-44, 44): m.box((5, 7, 46), (x, y, 24), (.22, .12, .05))
+    for i in range(8):
+        y, x, bloom = -84 + i * 24, 14 if i % 2 else -14, ((.75, .1, .12), (.8, .55, .08), (.5, .2, .55), (.8, .75, .7))[i % 4]
+        m.ball(24, (x, y, 60), (.055 + i % 3 * .012, .15, .035), scale=(1, .95, .92 + i * 5 % 9 / 25), steps=5)
+        for k in range(3): m.ball(4.5, (x + math.cos(i + k * 2.1) * 13, y + math.sin(i + k * 2.1) * 13, 80 + k * 2), bloom, steps=2)
+    m.save('SM_RoofGarden', detail)
+
+    m = Model().box((50, 176, 46), (0, 18, 46), tin, METAL, bevel=2).box((50, 50, 62), (0, -88, 40), tin, METAL, bevel=2)
+    for y in (-58, 0, 58, 104): m.box((56, 5, 52), (0, y, 46), (.38, .39, .40), METAL)
+    for y in (-30, 34, 92): m.box((62, 7, 22), (0, y, 11), DARK, METAL)
+    m.box((3, 40, 36), (26, -88, 46), DARK, METAL)
+    for i in range(6): m.box((4, 40, 2), (28, -88, 32 + i * 6), tin, METAL, rot=(0, -32, 0))
+    m.cyl(17, 16, (0, 66, 68), tin, METAL, steps=12).ball(22, (0, 66, 88), (.55, .56, .57), METAL, scale=(1, 1, .64), steps=5)
+    m.save('SM_RoofDuct', detail)
+
+    m = Model().box((150, 240, 26), (0, 0, 13), stone, bevel=2)
+    for s in (-1, 1):
+        m.box((80, 226, 2.5), (s * 34, 0, 42), (.05, .075, .085), METAL, rot=(0, -s * 24, 0))
+        for y in (-114, -57, 0, 57, 114): m.box((80, 4, 5), (s * 34, y, 43), tin, METAL, rot=(0, -s * 24, 0))
+        m.box((70, 3, 20), (0, s * 113, 34), tin, METAL)
+    m.box((7, 232, 5), (0, 0, 59), tin, METAL)
+    m.save('SM_RoofSkylight', detail)
+
+    m = Model().box((96, 96, 14), (0, 0, 7), stone, bevel=2).cyl(9, 400, (0, 0, 12), tin, METAL, top=5, steps=8)
+    for a in (0, 2.1, 4.2):
+        m.box((7, 17, 96), (math.cos(a) * 26, math.sin(a) * 26, 330), (.72, .73, .74), bevel=2, rot=(0, 0, math.degrees(a)))
+        m.box((24, 4, 4), (math.cos(a) * 13, math.sin(a) * 13, 330), tin, METAL, rot=(0, 0, math.degrees(a)))
+    for z, y, s in ((210, 24, 30), (145, -22, 24)):
+        m.ball(s, (18, y, z), (.70, .71, .72), scale=(7 / s, 1, 1), steps=5).cyl(1.8, 24, (22, y, z), DARK, METAL, rot=(0, -90, 0), steps=6).box((20, 5, 5), (6, y / 2, z), tin, METAL)
+    for a in (.8, 2.9, 5): m.box((5, 5, 210), (math.cos(a) * 24, math.sin(a) * 24, 108), DARK, METAL, rot=(-math.sin(a) * 11, math.cos(a) * 11, 0))
+    m.ball(5.5, (0, 0, 417), (1, .05, .03), LAMP, steps=3)
+    m.save('SM_RoofMast', detail)
+
+    m = Model().cyl(500, 2.2, (0, 0, 0), (.075, .085, .085), steps=40)                                   # a place to land, 10 m wide
+    for i in range(40):
+        a = (i + .5) / 40 * 2 * math.pi
+        m.box((22, 64, .8), (math.cos(a) * 440, math.sin(a) * 440, 2.5), (.72, .60, .16), rot=(0, 0, math.degrees(a)))
+        if i % 5 == 0: m.cyl(9, 9, (math.cos(a) * 484, math.sin(a) * 484, 0), DARK, METAL, steps=8).ball(6, (math.cos(a) * 484, math.sin(a) * 484, 10), (1, .75, .3), LAMP, steps=3)
+    for y in (-110, 110): m.box((380, 46, .8), (0, y, 2.5), (.78, .78, .76))
+    m.box((46, 180, .8), (0, 0, 2.5), (.78, .78, .76))
+    m.save('SM_RoofPad', detail)
+
+    m = Model().box((12, 170, 8), (0, 0, 226), DARK, METAL).box((10, 60, 6), (10, 0, 221), (1, .85, .6), LAMP)   # round the way out of the house over the stairs
+    for s in (-1, 1): m.box((12, 8, 230), (0, s * 82, 115), DARK, METAL)
+    m.save('SM_HutFrame', detail)
+
+    # A table with a parasol, and an armchair with a cushion in the colour of the instance.
+    m = Model().cyl(52, 4, (0, 0, 70), wood, steps=24).cyl(5, 70, (0, 0, 0), DARK, METAL, steps=10).cyl(28, 4, (0, 0, 0), DARK, METAL).cyl(2.4, 165, (0, 0, 74), (.72, .70, .66), METAL, steps=8)
+    m.cyl(118, 34, (0, 0, 208), (.95, .95, .95), own, top=4, steps=8).cyl(5, 8, (0, 0, 240), wood, top=2, steps=8)
+    for s in (-1, 1): m.box((36, 40, 5), (0, s * 88, 44), wood, bevel=1).box((36, 4, 44), (0, s * 106, 66), wood, bevel=1).box((34, 36, 5), (0, s * 88, 48), (.9, .9, .9), own, bevel=2)
+    for s in (-1, 1):
+        for x in (-15, 15):
+            for y in (72, 104): m.box((4, 4, 43), (x, s * y, 21), DARK, METAL)
+    m.save('SM_RoofTable', detail)
+
+
+def trims():
+    """What hangs on the fronts of the houses (Deco in TTTrimLogic.h, the same shapes as in site/play/shapes.mjs): the wall is at x = 0, the front looks to +X, long along Y, the foot at z = 0. Finish 0.75 = in the colour of the instance."""
+    own, warm, pale, detail = .75, (1, .8, .52), (.82, .80, .74), ('M_Detail',)
+    tint, steel = (1, 1, 1), (.5, .5, .52)
+
+    Model().box((17, 100, 8), (5.5, 0, 4), tint, own).save('SM_TrimSill', detail)
+    Model().box((11, 100, 12), (4, 0, 6), tint, own).box((19, 100, 4.5), (7, 0, 13.7), tint, own).save('SM_TrimHood', detail)
+
+    m = Model().box((25, 110, 20), (15.5, 0, 10), tint, own, bevel=2).box((20, 104, 3), (15.5, 0, 19.5), (.06, .04, .03))
+    for k in range(7): m.ball(13, (14 + k * 5 % 7, -46 + k * 15.4, 25 + k * 7 % 5), (.055, .15 + k % 3 * .03, .035), scale=(.92, 1, .77), steps=3)
+    for k in range(15): m.ball(3.4, (18 + k * 7 % 10, -50 + k * 7.2, 31 + k * 5 % 7), ((.85, .12, .2), (.92, .88, .8), (.95, .6, .08))[k % 3], steps=2)
+    m.save('SM_TrimFlowers', detail)
+
+    m = Model()                                                                                         # cloth over a shop, open at the sides, on two thin arms
+    for k in range(8):
+        y, c, f = -43.75 + k * 12.5, pale if k % 2 else tint, PAINTED if k % 2 else own
+        m.box((146.5, 12.5, 1.6), (56, y, 19), c, f, rot=(0, 40, 0)).box((1.6, 12.5, 15), (112, y, -35), c, f).box((1.6, 6.5, 5), (112, y, -44.5), c, f)
+    for y in (-49, 49): m.box((112, .8, 2.6), (56, y, -26), DARK, METAL).box((3, .8, 92), (1.5, y, 20), DARK, METAL)
+    m.save('SM_TrimAwning', detail)
+
+    m = Model()
+    for k in range(6):                                                                                  # a quarter of a round
+        a, b = math.radians(k * 15), math.radians(k * 15 + 15)
+        x, z = (100 * math.sin(a), 100 * math.sin(b)), (-30 + 96 * math.cos(a), -30 + 96 * math.cos(b))
+        m.box((math.hypot(x[1] - x[0], z[1] - z[0]) + 1.6, 100, 1.6), ((x[0] + x[1]) / 2, 0, (z[0] + z[1]) / 2), tint, own, rot=(0, -math.degrees(math.atan2(z[1] - z[0], x[1] - x[0])), 0))
+    m.box((1.6, 100, 13), (100, 0, -36.5), tint, own).box((2, 100, 2.6), (100.4, 0, -41), pale)
+    for y in (-49.5, 49.5): m.box((98, .8, 2.6), (50, y, -30), DARK, METAL)
+    m.save('SM_TrimBlind', detail)
+
+    m = Model().box((108, 230, 9), (54, 0, 4.5), tint, own, bevel=1.5).box((3, 234, 15), (109, 0, 4), steel, METAL).box((104, 216, 1.2), (54, 0, 9.6), (.16, .17, .17)).box((12, 170, 2), (58, 0, -1), warm, LAMP)
+    for y in (-96, 96): m.box((106, 2.4, 2.4), (50, y, 32), steel, METAL, rot=(0, 27, 0)).box((3, 12, 12), (1.5, y, 57), steel, METAL).box((7, 7, 4), (97, y, 10), steel, METAL)
+    m.save('SM_TrimPorch', detail)
+
+    m = Model().cyl(5.5, 340, (10, 0, 0), tint, own, steps=10)
+    for z in (30, 200): m.cyl(7, 7, (10, 0, z), tint, own, steps=10).box((10, 3, 5), (4, 0, z + 3.5), tint, own)
+    m.save('SM_TrimPipe', detail)
+
+    m = Model().box((33, 80, 54), (20, 0, 31), tint, own, bevel=2).box((1, 74, 1.4), (37, 0, 12), DARK).cyl(21, 1.6, (36.2, -13, 32), (.03, .03, .032), rot=(0, 90, 0), steps=20).cyl(4, 2.4, (36.4, -13, 32), tint, own, rot=(0, 90, 0), steps=8)
+    for k in range(3): m.box((1.2, 42, 1.2), (38.2, -13, 32), tint, own, rot=(-k * 60, 0, 0))
+    for k in range(6): m.box((1.4, 20, 2), (36.6, 24, 17 + k * 6), (.1, .1, .1))
+    for y in (-28, 28): m.box((36, 4, 4), (18, y, 2), DARK, METAL).box((4, 4, 22), (2, y, -9), DARK, METAL).box((36, 3, 3), (17, y, -9), DARK, METAL, rot=(0, -32, 0))
+    m.save('SM_TrimCooler', detail)
+
+    m = Model().box((3, 11, 24), (1.5, 0, 17), tint, own, bevel=1).box((14, 3, 3), (9, 0, 27), tint, own).cyl(6, 15, (17, 0, 8), warm, LAMP, top=7, steps=8).cyl(9.5, 6, (17, 0, 23), tint, own, top=2.5, steps=8).cyl(6.6, 2, (17, 0, 6), tint, own, steps=8)
+    for x, y in ((10.5, 0), (23.5, 0), (17, 6.5), (17, -6.5)): m.box((.9, .9, 16), (x, y, 16), tint, own)
+    m.save('SM_TrimLamp', detail)
+
+    m = Model()                                                                                         # iron stairs: a landing of bars on every floor, a rail around it, a ladder up to the next
+    rail = lambda size, at, rot=(0, 0, 0): m.box(size, at, tint, own, rot=rot)
+    for k in range(12): rail((84, 2.4, 2.4), (42, -55 + k * 10, 0))
+    for x in (2, 42, 82): rail((4, 116, 5), (x, 0, -3))
+    for z in (50, 98):
+        rail((3, 116, 3), (83, 0, z))
+        for y in (-57, 57): rail((84, 3, 3), (42, y, z))
+    for k in range(9): rail((2, 2, 98), (83, -56 + k * 14, 49))
+    for y in (-57, 57):
+        for x in (4, 28, 56): rail((2, 2, 98), (x, y, 49))
+    for y in (-50, 50): rail((92, 3.4, 3.4), (40, y, -25), (0, -31, 0))
+    for y in (8, 46): rail((4, 2.4, 341), (48, y, 170), (0, -7, 0))
+    for k in range(11): rail((3, 38, 2.4), (67 - k * 3.75, 27, 18 + k * 30.5))
+    m.save('SM_TrimEscape', detail)
+
+    Model().box((14, 6, 100), (6, 0, 50), tint, own).save('SM_TrimFin', detail)
+    Model().box((10, 100, 12), (4, 0, 6), tint, own).box((17, 100, 6), (6.5, 0, 15), tint, own).save('SM_TrimBelt', detail)
+    Model().box((9, 34, 100), (3, 0, 50), tint, own).save('SM_TrimPier', detail)
+
+    m = Model().box((26, 4, 4), (13, 0, 18), DARK, METAL).box((4, 14, 18), (2, 0, 18), DARK, METAL).ball(30, (27, 0, 33), tint, own, scale=(7 / 30, 1, 1), steps=5).box((30, 1.6, 1.6), (44, 0, 20), DARK, METAL, rot=(0, -26, 0)).box((6, 7, 6), (57, 0, 28), (.3, .3, .3))
+    m.save('SM_TrimDish', detail)
+
+    m = Model().box((6, 90, 40), (2, 0, 20), tint, own).box((1, 82, 32), (5, 0, 20), (.012, .012, .012))
+    for k in range(5): m.box((6, 82, 1.4), (6, 0, 8 + k * 6.2), (.30, .31, .32), METAL, rot=(0, 35, 0))
+    m.save('SM_TrimVent', detail)
+
+    m = Model()
+    for y in (-130, 0, 130): m.box((3, 9, 9), (1.5, y, 22), tint, own).box((42, 2.6, 2.6), (20, y, 30), tint, own, rot=(0, -22, 0)).box((22, 2.6, 2.6), (49, y, 34), tint, own, rot=(0, 26, 0)).cyl(12, 13, (60, y, 14), tint, own, top=3.5, steps=12).cyl(9, 1.4, (60, y, 13), warm, LAMP, steps=12)
+    m.save('SM_TrimSpots', detail)
+
+
 def interior():
     """Ground floors of the houses. The front looks to +X, long along Y; sizes as in SizeOf (TTHouseLogic.h). The same shapes as in site/play/shapes.mjs."""
     wood, pale = (.36, .20, .09), (.62, .60, .55)
@@ -690,6 +841,28 @@ def interior():
     m.box((5, 158, 7), (277, 0, 437), wood).box((5, 158, 4), (277, 0, 350), DARK, METAL)
     for i in range(1, 6): m.box((3, 3, 94), (277, -77 + i * 25.7, 388), DARK, METAL)
     m.save('SM_InStairs', own)
+
+    # Rugs, pictures and clocks (Decor in TTTrimLogic.h): a rug lies with its middle at 0, the others hang on a wall at x = 0 with their middle at 0.
+    cream, east = (.78, .74, .66), (0, 90, 0)
+    m = Model().box((120, 200, 1), (0, 0, .5), (.42, .40, .40), TINT).box((108, 188, 1), (0, 0, .8), cream).box((102, 182, 1), (0, 0, 1.1), (.34, .32, .32), TINT)
+    for y in (-60, 0, 60): m.box((44, 44, 1), (0, y, 1.4), cream, rot=(0, 0, 45)).box((32, 32, 1), (0, y, 1.7), (.55, .52, .52), TINT, rot=(0, 0, 45))
+    for y in (-103, 103):
+        for k in range(15): m.box((2, 7, .5), (-56 + k * 8, y, .4), cream)
+    m.save('SM_InRug', own)
+
+    m = Model().box((4, 74, 94), (2, 0, 0), (.09, .05, .03), bevel=1).box((1, 66, 86), (4, 0, 0), (.80, .78, .73)).box((1, 46, 58), (4.4, 0, 4), (.50, .62, .68))
+    m.box((1, 46, 20), (4.8, 0, -15), (.6, .6, .6), TINT).box((1, 26, 26), (4.7, -8, -5), (.3, .3, .3), TINT, rot=(45, 0, 0)).cyl(7, 1, (4.6, 11, 20), (.92, .62, .18), rot=east, steps=20)
+    m.save('SM_InPicture', own)
+
+    m = Model().box((4, 98, 66), (2, 0, 0), (.50, .42, .30), bevel=1).box((1, 90, 58), (4, 0, 0), (.82, .80, .76))
+    for y, w, h, c, f in ((-32, 14, 40, (.1, .1, .12), PAINTED), (-14, 14, 26, (.8, .8, .8), TINT), (4, 14, 46, (.45, .45, .45), TINT), (22, 14, 32, (.85, .55, .12), PAINTED), (36, 6, 44, (.1, .1, .12), PAINTED)):
+        m.box((1, w, h), (4.4, y, (h - 48) / 2), c, f)
+    m.save('SM_InPrint', own)
+
+    m = Model().cyl(23, 5, (0, 0, 0), DARK, METAL, rot=east, steps=32).cyl(20.5, .6, (5, 0, 0), (.86, .85, .81), rot=east, steps=32)
+    for k in range(12): m.box((.6, 2 if k % 3 == 0 else 1, 4), (5.9, math.sin(math.radians(k * 30)) * 17, math.cos(math.radians(k * 30)) * 17), DARK, rot=(k * 30, 0, 0))
+    m.box((.6, 1.8, 13), (6.3, -4.4, 4), DARK, rot=(-48, 0, 0)).box((.6, 1.2, 18), (6.6, 4, 7), DARK, rot=(30, 0, 0)).cyl(1.8, 1.2, (6, 0, 0), (.75, .3, .06), rot=east, steps=12)
+    m.save('SM_InClock', own)
 
     m = Model().box((34, 150, 7), (0, 0, -4), (.6, .6, .6), METAL, bevel=1).box((27, 144, 2), (0, 0, -8), (1, .93, .8), LAMP)
     m.save('SM_InLamp', own)
@@ -1149,7 +1322,7 @@ def build_all():
     tree('SM_Tree2', 11, 600, 215, 6, 4200)
     tree('SM_Tree3', 29, 840, 235, 8, 5600)
     more_trees(); horizon(); landmarks(); weather()
-    grass_tuft(); hedge(); street(); interior(); cars(); wheel(); people_props(); people_heads(); smg(); blasts(); ruins(); wear(); machines()
+    grass_tuft(); hedge(); street(); roofs(); trims(); interior(); cars(); wheel(); people_props(); people_heads(); smg(); blasts(); ruins(); wear(); machines()
     house('SM_House1', (.62, .57, .48), (.24, .07, .045), (1000, 800), 1, True)
     house('SM_House2', (.50, .20, .13), (.09, .09, .10), (900, 760), 2, False)
     house('SM_House3', (.68, .68, .66), (.13, .15, .19), (1150, 820), 2, True)

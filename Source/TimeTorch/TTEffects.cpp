@@ -13,9 +13,13 @@
 #include "TTBreach.h"
 #include "TTBlastLogic.h"
 #include "TTCallLogic.h"
+#include "TTCityGenerator.h"
 #include "TTGameMode.h"
+#include "TTHouses.h"
+#include "TTMazeMission.h"
 #include "TTPlayerCharacter.h"
 #include "TTProfile.h"
+#include "TTStepLogic.h"
 #include "TTStoryDirector.h"
 #include "TTVehicle.h"
 
@@ -225,6 +229,10 @@ void ATTEffects::Hit(const FHitResult& Met, bool bSilent)
 		return;
 	}
 	const TCHAR* Sound = HitSound(What);
+	if (ATTHouses* Houses = FCString::Strcmp(Sound, TEXT("S_HitWall")) == 0 ? ATTHouses::Get(this) : nullptr; Houses && Houses->IsWood(Met.ImpactPoint))
+	{
+		Sound = TEXT("S_HitWood");
+	}
 	Impact(Met.ImpactPoint, Met.ImpactNormal, What && What->IsA<ATTHumanBase>(), bSilent ? nullptr : Sound);
 	if (!bSilent && FCString::Strcmp(Sound, TEXT("S_HitBot")) == 0)
 	{
@@ -645,6 +653,34 @@ void ATTEffects::Play(const TCHAR* Name, const FVector& Where, float Volume, flo
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, S, Where, Volume, Pitch * FMath::FRandRange(0.96f, 1.04f), 0.f, bFar ? FarAttenuation : Attenuation);
 	}
+}
+
+void ATTEffects::Tread(const TCHAR* Step, const FVector& Foot, float Volume)
+{
+	if (const double Time = GetWorld()->GetRealTimeSeconds(); Time >= NextTread)
+	{
+		NextTread = Time + TTSteps::Gap;
+		Play(Step, Foot, Volume);
+	}
+}
+
+const char* ATTEffects::GroundAt(const FVector& Where, const FVector& Foot) const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	if (const ATTBreach* Breach = ATTBreach::Get(this); Breach && Breach->IsOnRubble(Foot))
+	{
+		return TTSteps::Rubble;
+	}
+	if (GM && GM->Mission && GM->Mission->IsInMaze(Where))
+	{
+		return TTSteps::InMaze(GM->Mission->GetLevel() / TTStory::StepsPerTier);
+	}
+	if (const int32 House = GM && GM->Houses ? GM->Houses->At(Where) : INDEX_NONE; House != INDEX_NONE)
+	{
+		const TTHouse::House& H = GM->Houses->GetHouse(House);
+		return GM->Houses->LevelAt(House, Where) >= H.Floors ? TTSteps::Outside(TTMap::Now(), false) : TTSteps::InHouse(TTHouse::KindOf(H));
+	}
+	return TTSteps::Outside(TTMap::Now(), ATTCityGenerator::IsOnGrass(TT::ToVec2(Where)));
 }
 
 void ATTEffects::PlayLater(const TCHAR* Name, const FVector& Where, float Wait, float Volume) { Waiting.Add({Name, Where, Wait, Volume}); }

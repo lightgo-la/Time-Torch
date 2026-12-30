@@ -3,12 +3,14 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "TTPhotoLogic.h"
+#include "Templates/SharedPointer.h"
 #include "TTHumanBase.generated.h"
 
 class UMaterialInstanceDynamic;
 class UStaticMeshComponent;
 class ATTVehicle;
 namespace TTFolk { struct Dress; }
+namespace TTHouse { struct Leap; }
 enum class ETTAction : uint8;
 
 /** What the hand holds (only the look; the rules are in TTWeapons). */
@@ -61,6 +63,13 @@ public:
 	/** The ground under the feet of a standing person in cm (left, right). */
 	FVector2f GetFeet() const { return Feet; }
 
+	/** Out of a house through a window, or into it. Then the body falls. */
+	void BeginLeap(const TTHouse::Leap& Through, int32 House);
+	bool IsLeaping() const { return LeapWay.IsValid(); }
+	/** On the way through a window, or falling. */
+	bool IsInAir() const;
+	/** What others see of somebody and aim at: the chest, the head over the sill of a window, and the head of a player who leans out. Returns how many. */
+	virtual int32 GetMarks(FVector (&Out)[3]) const;
 	/** Knocked down or on the way up again. */
 	bool IsDown() const { return DownTimer > 0.f || RiseTimer > 0.f; }
 	/** Stands and breathes while the game waits: for the menu that shows the player. */
@@ -78,6 +87,11 @@ public:
 protected:
 	virtual void BeginPlay() override;
 
+	virtual void Landed(const FHitResult& Hit) override;
+	/** On the ground again after a fall that costs something. Drop: from the highest point, in cm. */
+	virtual void OnFell(float Drop) {}
+	/** The highest point since the feet left the ground. */
+	float AirTop = 0.f;
 	/** Hook for subclasses (crime reporting, panic). Called after health was reduced. */
 	virtual void OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled) {}
 
@@ -223,11 +237,23 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> VisorMID;
 
+	void MoveLeap(float DeltaSeconds);
+	TSharedPtr<TTHouse::Leap> LeapWay;
+	int32 LeapHouse = INDEX_NONE;
+	float LeapTime = 0.f;
+	double LeapBase = 0.0;
+	bool bLeapBroke = false;
+
 	float Talking = 0.f;
 	float NextFlinch = 0.f;
 	FVector2f Feet = FVector2f::ZeroVector;
 	/** Looks for the kerb, the step or the slope under each foot; only near the camera. */
 	void FeelGround(float DeltaSeconds);
+	/** Somebody near the player is heard walking. */
+	void Tread(float DeltaSeconds);
+	/** Drags the feet. */
+	virtual bool Drags() const { return false; }
+	float Trod = 0.f; // cm since the last step
 
 	/** Picks the falling animation from where the push came from. */
 	void ChooseDownVariant(const FVector& From);

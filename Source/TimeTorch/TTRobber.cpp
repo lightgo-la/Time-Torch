@@ -25,6 +25,8 @@
 #include "TTHumanAnim.h"
 #include "TTShared.h"
 
+#include <algorithm>
+
 namespace
 {
 	/** So far from the gate the guards still come out. */
@@ -57,6 +59,34 @@ ATTRobber::ATTRobber()
 }
 
 FString ATTRobber::GetVoice() const { return UTF8_TO_TCHAR(TTCalls::BotVoice(static_cast<int>(Type))); }
+
+const TTMind::Mind& ATTRobber::GetMind() const
+{
+	if (const int32 Level = FTTProwlers::LevelNow(this); Level != MindLevel)
+	{
+		MindLevel = Level;
+		Mind = TTMind::MindFor(Level, IsZombie());
+	}
+	return Mind;
+}
+
+void ATTRobber::Thud(float Drop)
+{
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		const FVector Foot = GetActorLocation() - FVector(0.0, 0.0, 86.0 * GetActorScale3D().Z);
+		FX->Play(TEXT("S_Thud"), Foot, 0.4f + 0.4f * FMath::Min(1.f, Drop / 700.f), 1.1f);
+		FX->Smoke(Foot, FVector(0.0, 0.0, 20.0), 22.f, 0.7f, 0.32f);
+	}
+}
+
+void ATTRobber::OnFell(float Drop)
+{
+	// It hurts them less than the player and never finishes them.
+	Health = static_cast<float>(TTMind::AfterFall(Health, MaxHealth, Drop));
+	Thud(Drop);
+	Flinch(GetActorLocation() + GetActorForwardVector() * 100.0);
+}
 
 void ATTRobber::Cry(const TCHAR* What, float Share) const
 {
@@ -135,6 +165,10 @@ void ATTRobber::Tick(float DeltaSeconds)
 		{
 			Cry(TEXT("Idle"));
 		}
+	}
+	if (IsLeaping())
+	{
+		return;
 	}
 	if (!bDead && Heist.IsValid())
 	{
@@ -230,12 +264,27 @@ void ATTRobber::TickCity(float DeltaSeconds)
 	bWantsAimPose = Target && Spec.Gun != TTWeapons::Weapon::Knife;
 	if (!Target)
 	{
-		if (FVector::Dist2D(GetActorLocation(), Post) > 100.f)
+		// Whoever has run into a house is looked for there. Later it goes back to the others.
+		if (bLost && !Prowl.IsVisiting())
 		{
-			MoveTowards(Post, DeltaSeconds);
+			Prowl.Seek(LastKnown);
+		}
+		bLost = false;
+		if (Prowl.IsVisiting())
+		{
+			Prowl.Step(DeltaSeconds);
+			return;
+		}
+		if (FVector::Dist2D(GetActorLocation(), Post) > 100.f || FMath::Abs(GetActorLocation().Z - Post.Z) > 170.0)
+		{
+			GetCharacterMovement()->MaxWalkSpeed = static_cast<float>(FMath::Min(760.0, Spec.RunSpeed * Skill.Speed));
+			Prowl.Go(Post, DeltaSeconds);
 		}
 		return;
 	}
+	Prowl.End();
+	bLost = Heist->IsFiring();
+	LastKnown = Target->GetActorLocation();
 	TargetDistance = static_cast<float>(FVector::Dist(GetActorLocation(), Target->GetActorLocation()));
 	AimPitch = static_cast<float>((Target->GetActorLocation() - GetActorLocation()).Rotation().Pitch);
 	FaceTowards(Target->GetActorLocation(), DeltaSeconds);
@@ -244,9 +293,10 @@ void ATTRobber::TickCity(float DeltaSeconds)
 		return;
 	}
 	const bool bCloser = Type == TTWeapons::RobberType::Rusher || (Type == TTWeapons::RobberType::Shotgunner && TargetDistance > 600.f) || TargetDistance > Spec.FireRange;
-	if (bCloser && FVector::Dist2D(Target->GetActorLocation(), Post) < 2600.f)
+	if (bCloser && FVector::Dist2D(Target->GetActorLocation(), Post) < 2600.f + 400.f * GetMind().Search)
 	{
-		MoveTowards(Target->GetActorLocation(), DeltaSeconds);
+		GetCharacterMovement()->MaxWalkSpeed = static_cast<float>(FMath::Min(760.0, Spec.RunSpeed * Skill.Speed));
+		Prowl.Go(Target->GetActorLocation(), DeltaSeconds);
 	}
 	// As in the maze, only some shoot at a time.
 	const ATTGameMode* GM = ATTGameMode::Get(this);
@@ -291,9 +341,7 @@ bool ATTRobber::CanSeeTarget(const APawn* Target, float& OutDistance) const
 			return false;
 		}
 	}
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTRobberSight), false, this);
-	Params.AddIgnoredActor(Target);
-	return TTGlass::Sees(this, Eye, Aim, Params);
+	return TTGlass::Spots(this, Target);
 }
 
 void ATTRobber::UpdatePerception()
@@ -318,6 +366,9 @@ void ATTRobber::UpdatePerception()
 		const bool bFirstSight = State != ETTRobberState::Hunt;
 		LastKnown = Target->GetActorLocation();
 		LastSeenTime = Now();
+		Goes = Target->GetVelocity();
+		bGoes = true;
+		Looked.Reset();
 		if (bFirstSight)
 		{
 			// Reaction time before the first shot, then call the others.
@@ -349,12 +400,16 @@ void ATTRobber::Inform(const FVector& Where)
 	}
 	LastKnown = Where;
 	LastSeenTime = Now();
+	bGoes = false;
+	Looked.Reset();
 }
 
 void ATTRobber::StopHunting()
 {
 	State = ETTRobberState::Patrol;
 	PathPoints.Reset();
+	Looked.Reset();
+	bGoes = bHides = false;
 	GetCharacterMovement()->MaxWalkSpeed = GetPatrolSpeed();
 	UpdateLights();
 }
@@ -383,6 +438,11 @@ void ATTRobber::Alert(const FVector& Where, bool bRadioOthers)
 	}
 	LastKnown = Where;
 	LastSeenTime = FMath::Max(LastSeenTime, Now());
+	if (!bTargetVisible)
+	{
+		bGoes = false;
+	}
+	Looked.Reset();
 	GetCharacterMovement()->MaxWalkSpeed = static_cast<float>(FMath::Min(760.0, GetSpec().RunSpeed * Skill.Speed));
 	RepathTimer = 0.f;
 	if (bRadioOthers && Mission.IsValid())
@@ -514,6 +574,12 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 	ATTGameMode* GM = ATTGameMode::Get(this);
 	APawn* Target = GM ? GM->GetPlayerPawn() : nullptr;
 	const TTWeapons::RobberSpec& Spec = GetSpec();
+	const TTMind::Mind& Clever = GetMind();
+	GetCharacterMovement()->bOrientRotationToMovement = true;
+	if (Hides(DeltaSeconds))
+	{
+		return;
+	}
 
 	const bool bBlade = Spec.Gun == TTWeapons::Weapon::Knife;
 	const float Reach = Target ? bBlade ? ReachTo(Target) : TargetDistance : 0.f;
@@ -547,6 +613,13 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 				MoveTowards(There, DeltaSeconds);
 			}
 		}
+		else if (Clever.Weave > 0.0 && !bBlade && Type != TTWeapons::RobberType::Boss)
+		{
+			// From side to side while it shoots.
+			const float Side = (FMath::FloorToInt32(Now() / 1.2f) + Number) % 2 ? 1.f : -1.f;
+			GetCharacterMovement()->bOrientRotationToMovement = false;
+			AddMovementInput(GetActorRightVector() * Side, static_cast<float>(Clever.Weave) / FMath::Max(1.f, GetCharacterMovement()->MaxWalkSpeed));
+		}
 		if (Now() >= NextShotTime && (Spec.Gun == TTWeapons::Weapon::Knife || !Mission.IsValid() || Mission->ClaimShot(this, Skill.Shooters)))
 		{
 			Attack(Target, Reach);
@@ -565,7 +638,13 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 	{
 		RepathTimer = 0.8f;
 		FVector Goal = LastKnown;
-		if (Skill.Tactics > 0 && Number % 2 == 1 && Type != TTWeapons::RobberType::Rusher && Mission.IsValid())
+		// They think ahead: not to where the player was, but to where the player must be by now.
+		if (TTMaze::Cell At; bGoes && Clever.Foresee > 0.0 && Mission.IsValid() && Mission->CellAt(LastKnown + Goes * Clever.Foresee, At))
+		{
+			LastKnown = Goal = Mission->CellWorld(At);
+		}
+		bGoes = false;
+		if (Looked.IsEmpty() && TTMind::IsOneOf(Number, Clever.Flank) && Type != TTWeapons::RobberType::Rusher && Mission.IsValid())
 		{
 			Mission->FindAmbush(LastKnown, 4 + Number % 5, Goal);
 		}
@@ -573,14 +652,109 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 	}
 	const bool bArrived = FollowPath(DeltaSeconds);
 	const float Unseen = Now() - LastSeenTime;
+	if (bArrived && Unseen > 1.5f && Unseen < Clever.Memory && Search())
+	{
+		return;
+	}
 	// In a crowd not everybody gets to the place where the player was.
-	if ((bArrived && Unseen > 10.f) || Unseen > 30.f)
+	if ((bArrived && Unseen > FMath::Min(10.0, Clever.Memory)) || Unseen > Clever.Memory + 20.0)
 	{
 		// Lost them: go back to patrolling around home.
 		OnLost();
 		StopHunting();
 		PatrolWait = 1.f;
 	}
+}
+
+bool ATTRobber::Search()
+{
+	const ATTMazeMission* M = Mission.Get();
+	TTMaze::Cell At;
+	if (!M || !M->CellAt(LastKnown, At))
+	{
+		return false;
+	}
+	if (Looked.IsEmpty())
+	{
+		Looked.Add(At);
+	}
+	if (Looked.Num() > GetMind().Search)
+	{
+		return false;
+	}
+	std::vector<TTMaze::Cell> Near = TTMaze::CellsWithin(M->GetMaze(), At, 3);
+	Near.erase(std::remove_if(Near.begin(), Near.end(), [this](const TTMaze::Cell& C) { return Looked.ContainsByPredicate([&C](const TTMaze::Cell& O) { return O.I == C.I && O.J == C.J; }); }), Near.end());
+	if (Near.empty())
+	{
+		return false;
+	}
+	const TTMaze::Cell C = Near[FMath::RandRange(0, static_cast<int32>(Near.size()) - 1)];
+	Looked.Add(C);
+	LastKnown = M->CellWorld(C);
+	RepathTimer = 0.8f;
+	SetPathTo(LastKnown);
+	return true;
+}
+
+bool ATTRobber::Hides(float DeltaSeconds)
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const APawn* Target = GM ? GM->GetPlayerPawn() : nullptr;
+	const ATTMazeMission* M = Mission.Get();
+	const TTMind::Mind& Clever = GetMind();
+	if (!Target || !M)
+	{
+		bHides = false;
+		return false;
+	}
+	const FVector There = Target->GetActorLocation();
+	if (!bHides)
+	{
+		TTMaze::Cell At, Its;
+		if (Clever.Cover <= 0.0 || GetSpec().Gun == TTWeapons::Weapon::Knife || Type == TTWeapons::RobberType::Boss || !bTargetVisible || Health > Clever.Cover * MaxHealth || Now() < BraveUntil || !M->CellAt(GetActorLocation(), At))
+		{
+			return false;
+		}
+		BraveUntil = Now() + static_cast<float>(TTMind::CoverAgain);
+		const bool bIn = M->CellAt(There, Its);
+		const TTMaze::Maze& Maze = M->GetMaze();
+		const std::vector<int> Way = TTMaze::Distances(Maze, At);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(TTCover), false, this);
+		Params.AddIgnoredActor(Target);
+		int32 Least = MAX_int32;
+		TTMaze::Cell Best;
+		for (const TTMaze::Cell& C : TTMaze::CellsWithin(Maze, At, 4))
+		{
+			const int32 Far = Way[Maze.Index(C)];
+			if (Far > 0 && Far < Least && !(bIn && C.I == Its.I && C.J == Its.J) && !TTGlass::Sees(this, There + FVector(0.0, 0.0, 60.0), M->CellWorld(C) + FVector(0.0, 0.0, 40.0), Params))
+			{
+				Least = Far;
+				Best = C;
+			}
+		}
+		if (Least == MAX_int32)
+		{
+			return false;
+		}
+		bHides = true;
+		HideUntil = Now() + static_cast<float>(TTMind::CoverSeconds) + Least * 1.2f;
+		SetPathTo(M->CellWorld(Best));
+		bWantsAimPose = false;
+	}
+	if (Now() > HideUntil)
+	{
+		bHides = false;
+		RoundsInMag = TTWeapons::Spec(GetSpec().Gun).MagSize;
+		RepathTimer = 0.f;
+		PathPoints.Reset();
+		return false;
+	}
+	if (FollowPath(DeltaSeconds))
+	{
+		FaceTowards(There, DeltaSeconds);
+		HideUntil = FMath::Min(HideUntil, Now() + static_cast<float>(TTMind::CoverSeconds));
+	}
+	return true;
 }
 
 void ATTRobber::OnStrike()
@@ -629,8 +803,8 @@ void ATTRobber::Attack(APawn* Target, float Distance)
 	// Robbers fire slower than the player so fights stay readable.
 	NextShotTime = Now() + static_cast<float>(WSpec.Interval * Skill.Cadence) * 2.5f * FMath::FRandRange(0.8f, 1.3f);
 
-	const FVector Muzzle = GetActorLocation() + (GetActorForwardVector() * 55.f + FVector(0.f, 0.f, 40.f)) * GetActorScale3D().Z;
-	const FVector AimPoint = Target->GetActorLocation() + FVector(0.f, 0.f, 25.f);
+	const TTGlass::FAim Line = TTGlass::Aim(this, Target);
+	const FVector Muzzle = Line.From, AimPoint = Line.To;
 	const FVector AimDir = (AimPoint - Muzzle).GetSafeNormal();
 	ATTEffects* FX = ATTEffects::Get(this);
 	ShowShot();

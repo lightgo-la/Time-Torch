@@ -441,6 +441,14 @@ void ATTStoryDirector::UpdateTorch(float RealSeconds)
 	{
 		GM->Effects->Play2D(Torch.bLit ? TEXT("S_TorchOn") : TEXT("S_TorchOff"), 0.8f);
 	}
+	if (const bool bLow = Torch.bLit && Torch.Fuel < TTStory::LowFuel; bLow != bTorchLow)
+	{
+		bTorchLow = bLow;
+		if (bLow && GM && GM->Effects)
+		{
+			GM->Effects->Play2D(TEXT("S_TorchLow"), 0.8f);
+		}
+	}
 	const float Before = Glow;
 	Glow = FMath::FInterpConstantTo(Glow, Torch.bLit ? 1.f : 0.f, RealSeconds, 5.f);
 	if (Glow != Before)
@@ -1057,6 +1065,10 @@ bool ATTStoryDirector::PutDown(int32 Item)
 	ApplyHero();
 	Profile->Save();
 	ATTPickup::SpawnClothes(GetWorld(), PlaceForThing(), C.A, 0.f, true);
+	if (GM->Effects)
+	{
+		GM->Effects->Play2D(TEXT("S_Drop"), 0.7f);
+	}
 	GM->ShowFound(FString::Printf(TEXT("YOU PUT DOWN: %s"), UTF8_TO_TCHAR(C.Name)), 2.f, FLinearColor(0.93f, 0.72f, 1.f), C.A);
 	return true;
 }
@@ -1238,11 +1250,19 @@ bool ATTStoryDirector::IsHunted() const
 	return false;
 }
 
+bool ATTStoryDirector::IsOnRoof() const
+{
+	const ATTGameMode* GM = GameMode();
+	const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
+	const int32 House = Player && GM->Houses ? GM->Houses->At(Player->GetActorLocation()) : INDEX_NONE;
+	return House != INDEX_NONE && GM->Houses->LevelAt(House, Player->GetActorLocation()) >= GM->Houses->GetHouse(House).Floors;
+}
+
 void ATTStoryDirector::HearMap(float RealSeconds)
 {
 	const ATTGameMode* GM = GameMode();
 	const int32 Map = TTMap::Chosen();
-	if (!bStarted || GetWorld()->IsPaused() || VaultMix > 0.1f || (GM && GM->Folk && GM->Folk->GetInside() != INDEX_NONE))
+	if (!bStarted || GetWorld()->IsPaused() || VaultMix > 0.1f || (GM && GM->Folk && GM->Folk->GetInside() != INDEX_NONE && !IsOnRoof()))
 	{
 		return;
 	}
@@ -1251,8 +1271,9 @@ void ATTStoryDirector::HearMap(float RealSeconds)
 		FarIn = FMath::FRandRange(static_cast<float>(TTMap::FarLeast), static_cast<float>(TTMap::FarMost));
 		if (GM && GM->Effects)
 		{
-			// The first city has five of them.
-			GM->Effects->Play2D(*(Map ? FString::Printf(TEXT("S_Map%d"), Map) : FString::Printf(TEXT("S_City%d"), FMath::RandRange(1, 5))), FMath::FRandRange(0.3f, 0.5f));
+			// The first city has five of them, and so has every city in which the clocks have stopped.
+			const TCHAR* Kind = IsZombies() && (Map == 0 || FMath::RandBool()) ? TEXT("S_Dead") : Map ? nullptr : TEXT("S_City");
+			GM->Effects->Play2D(*(Kind ? FString::Printf(TEXT("%s%d"), Kind, FMath::RandRange(1, 5)) : FString::Printf(TEXT("S_Map%d"), Map)), FMath::FRandRange(0.3f, 0.5f));
 		}
 	}
 	if (Map == 0 || bMapTold || IsRoyale() || IsHunted() || IsWanted() || (SinceArrival += RealSeconds) < TTMap::LaterSeconds || !Queue.IsEmpty() || LineLeft > 0.f)
@@ -1295,11 +1316,12 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 		}
 	};
 	// The shops and the battle royale have their own music, in place of that of the city.
-	const FString Shop = GM && GM->Folk ? GM->Folk->GetMusic() : FString();
+	const bool bRoof = IsOnRoof();
+	const FString Shop = GM && GM->Folk && !bRoof ? GM->Folk->GetMusic() : FString();
 	const FString Place = !GM ? FString() : !bStarted ? FString(TEXT("M_Title")) : IsRoyale() ? FString(Left <= 10 ? TEXT("M_Final") : TEXT("M_Royale")) : HuntLeft > 0.f && !Shop.StartsWith(TEXT("M_Song")) ? HuntPiece
 		: Shop.IsEmpty() && TTMap::Chosen() != 0 && !IsZombies() ? FString::Printf(TEXT("M_Map%d"), TTMap::Chosen()) : Shop;
 	// The air of the map, in the houses only a little of it.
-	const bool bIndoors = GM && GM->Folk && GM->Folk->GetInside() != INDEX_NONE;
+	const bool bIndoors = GM && GM->Folk && !bRoof && GM->Folk->GetInside() != INDEX_NONE;
 	const FString Land = TTMap::Chosen() != 0 ? FString::Printf(TEXT("A_Map%d"), TTMap::Chosen()) : FString();
 	const float LandLoudness = 0.6f * (1.f - VaultMix) * (bIndoors ? 0.2f : IsZombies() ? 0.7f : 1.f);
 	// What is heard beside the music: the air of a room, of the stopped city or between the walls of some levels; the edge of the ring and the own heart.
@@ -1309,7 +1331,7 @@ void ATTStoryDirector::UpdateMusic(float RealSeconds)
 	TArray<FString> Airs;
 	if (bStarted && Hero)
 	{
-		Airs = {Land, GM->Folk ? GM->Folk->GetAir() : FString(), bVault ? Walls : IsZombies() ? FString(TEXT("A_Still")) : FString()};
+		Airs = {Land, bRoof ? FString(IsZombies() ? TEXT("") : TEXT("A_Roof")) : GM->Folk ? GM->Folk->GetAir() : FString(), bVault ? Walls : IsZombies() ? FString(TEXT("A_Still")) : FString()};
 		if (!Hero->IsDead())
 		{
 			Airs.Add(GM->Royale && GM->Royale->IsRunning() && GM->Royale->IsPlayerOutside() ? TEXT("S_RingBurn") : TEXT(""));

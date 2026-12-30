@@ -1,5 +1,7 @@
 #include "TTPlayerCharacter.h"
 
+#include "Engine/DamageEvents.h"
+
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PointLightComponent.h"
@@ -11,6 +13,7 @@
 #include "GameFramework/DamageType.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "Components/AudioComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "TimeTorch.h"
@@ -60,6 +63,16 @@ ATTPlayerCharacter::ATTPlayerCharacter()
 	FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
 	FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 	FollowCamera->bUsePawnControlRotation = false;
+
+	LeanHead = CreateDefaultSubobject<UCapsuleComponent>(TEXT("LeanHead"));
+	LeanHead->SetupAttachment(GetCapsuleComponent());
+	LeanHead->InitCapsuleSize(24.f, 33.f);
+	LeanHead->SetUsingAbsoluteLocation(true);
+	LeanHead->SetCollisionObjectType(ECC_Pawn);
+	LeanHead->SetCollisionResponseToAllChannels(ECR_Ignore);
+	LeanHead->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	LeanHead->SetGenerateOverlapEvents(false);
+	LeanHead->SetCanEverAffectNavigation(false);
 
 	TorchLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("TorchLight"));
 	TorchLight->SetupAttachment(GetCapsuleComponent());
@@ -224,9 +237,125 @@ void ATTPlayerCharacter::OnLookStick(const FInputActionValue& Value)
 
 void ATTPlayerCharacter::OnJumpStarted(const FInputActionValue& Value)
 {
-	if (!bDead)
+	if (bDead || IsLeaping())
+	{
+		return;
+	}
+	// Right at a window the jump leads through it: where they are going, or where they look.
+	const FVector Going = GetLastMovementInputVector();
+	if (!TryLeap(Going.SizeSquared2D() > 0.01 ? Going : FRotator(0.0, GetControlRotation().Yaw, 0.0).Vector()))
 	{
 		Jump();
+	}
+}
+
+bool ATTPlayerCharacter::TryLeap(const FVector& Dir)
+{
+	ATTHouses* Houses = ATTHouses::Get(this);
+	TTHouse::Leap Way;
+	int32 House = INDEX_NONE;
+	if (bDead || IsInVehicle() || IsInAir() || !Houses || !Houses->LeapAt(GetActorLocation(), Dir, Way, House))
+	{
+		return false;
+	}
+	BeginLeap(Way, House);
+	++Leaps;
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(TEXT("S_Jump"), Feet(), 0.35f);
+	}
+	return true;
+}
+
+FString ATTPlayerCharacter::GetLeapHint() const
+{
+	ATTHouses* Houses = ATTHouses::Get(this);
+	TTHouse::Leap Way;
+	int32 House = INDEX_NONE;
+	if (bDead || IsInVehicle() || IsInAir() || IsLeaping() || !Houses || !Houses->LeapAt(GetActorLocation(), FRotator(0.0, GetControlRotation().Yaw, 0.0).Vector(), Way, House) || !Way.bOut)
+	{
+		return FString();
+	}
+	const double Share = TTHouse::FallShare(Way.Sill + TTLogic::SidewalkHeight); // over the sill, and down to the street
+	if (Share * GetMaxHealth() >= GetHealth() && !IsUnarmed())
+	{
+		return TEXT("Too high to jump out");
+	}
+	return Leaps >= 3 ? FString() : Share > 0.0 ? TEXT("Jump out: the fall will hurt") : TEXT("Jump out of the window");
+}
+
+float ATTPlayerCharacter::GetLowestPitch() const
+{
+	return !IsInVehicle() && GetActorLocation().Z > ATTCityGenerator::RoomFloor + 260.0 ? -85.f : -65.f;
+}
+
+void ATTPlayerCharacter::MoveLean(float DeltaSeconds)
+{
+	// Who takes aim right at a window upstairs or at the edge of a roof leans out and sees what is below.
+	ATTHouses* Houses = bAiming && !bDead && !IsInVehicle() && !IsInAir() && GetActorLocation().Z > ATTCityGenerator::RoomFloor + 260.0 ? ATTHouses::Get(this) : nullptr;
+	FVector Eye;
+	const bool bLeans = Houses && Houses->LeanAt(GetActorLocation(), FRotator(0.0, GetControlRotation().Yaw, 0.0).Vector(), Eye);
+	if (bLeans)
+	{
+		LeansTo = Eye;
+	}
+	Lean = FMath::Clamp(Lean + (bLeans ? 6.f : -6.f) * DeltaSeconds, 0.f, 1.f);
+	const bool bOut = IsLeaning();
+	if (bOut)
+	{
+		LeanHead->SetWorldLocation(LeansTo - FVector(0.0, 0.0, 12.0));
+	}
+	if (bOut != (LeanHead->GetCollisionEnabled() != ECollisionEnabled::NoCollision))
+	{
+		LeanHead->SetCollisionEnabled(bOut ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+	}
+}
+
+void ATTPlayerCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+	Super::CalcCamera(DeltaTime, OutResult);
+	OutResult.Location = FMath::Lerp(OutResult.Location, LeansTo, static_cast<double>(FMath::SmoothStep(0.f, 1.f, Lean)));
+	// With a wall right behind the player the eye would be in the head: then the body is not drawn for it.
+	if (const bool bClose = FVector::Dist(OutResult.Location, GetActorLocation() + FVector(0.0, 0.0, 65.0)) < 62.0; bClose != bUnseen)
+	{
+		bUnseen = bClose;
+		ForEachComponent<UPrimitiveComponent>(true, [bClose](UPrimitiveComponent* Part) { Part->SetOwnerNoSee(bClose); });
+	}
+}
+
+int32 ATTPlayerCharacter::GetMarks(FVector (&Out)[3]) const
+{
+	const int32 Count = Super::GetMarks(Out);
+	if (!IsLeaning())
+	{
+		return Count;
+	}
+	Out[Count] = LeansTo;
+	return Count + 1;
+}
+
+void ATTPlayerCharacter::OnFell(float Drop)
+{
+	// One floor hurts, six floors cost everything. Explorers always get up again, and a vest does not help against the ground.
+	float Damage = static_cast<float>(TTHouse::FallShare(Drop)) * MaxHealth;
+	if (IsUnarmed())
+	{
+		Damage = FMath::Min(Damage, Health - static_cast<float>(TTHouse::FallLeaves) * MaxHealth);
+	}
+	if (Damage > 0.f)
+	{
+		ATTHumanBase::TakeDamage(Damage, FDamageEvent(), nullptr, nullptr);
+		HealthRegenDelay = 6.f;
+		Shake(FMath::Min(1.f, Drop / 1200.f));
+		Loud(GetActorLocation(), 800.f);
+		if (ATTEffects* FX = ATTEffects::Get(this))
+		{
+			FX->Play2D(TEXT("S_LandHard"), 0.8f);
+			if (!bDead)
+			{
+				FX->CallOwn(TEXT("Hurt"));
+			}
+		}
 	}
 }
 
@@ -540,7 +669,18 @@ FVector ATTPlayerCharacter::AimFrom(FVector& AimDir) const
 FVector ATTPlayerCharacter::HandAt() const
 {
 	const FRotator Yaw(0.f, GetControlRotation().Yaw, 0.f);
-	return GetActorLocation() + Yaw.RotateVector(FVector(60.f, 18.f, 46.f));
+	return IsLeaning() ? MuzzleAt() : GetActorLocation() + Yaw.RotateVector(FVector(60.f, 18.f, 46.f));
+}
+
+FVector ATTPlayerCharacter::MuzzleAt() const
+{
+	if (!IsLeaning())
+	{
+		return GetActorLocation() + GetActorForwardVector() * 60.f + FVector(0.f, 0.f, 40.f);
+	}
+	// The weapon is outside as well.
+	const FRotationMatrix View(GetControlRotation());
+	return LeansTo + View.GetScaledAxis(EAxis::X) * 50.0 + View.GetScaledAxis(EAxis::Y) * 16.0 - FVector(0.0, 0.0, 14.0);
 }
 
 void ATTPlayerCharacter::LaunchOne(const FVector& Start, const FVector& AimDir, const FVector& Muzzle)
@@ -624,7 +764,7 @@ void ATTPlayerCharacter::FireOnce()
 	FVector AimDir;
 	const FVector Start = AimFrom(AimDir);
 	SetActorRotation(FRotator(0.f, AimDir.Rotation().Yaw, 0.f));
-	const FVector Muzzle = GetActorLocation() + GetActorForwardVector() * 60.f + FVector(0.f, 0.f, 40.f);
+	const FVector Muzzle = MuzzleAt();
 	const float Spread = FMath::DegreesToRadians(static_cast<float>(Spec.SpreadDeg) * (bAiming ? 0.5f : 1.f));
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPlayerShot), false, this);
 	ATTEffects* FX = ATTEffects::Get(this);
@@ -662,20 +802,35 @@ void ATTPlayerCharacter::FireOnce()
 	{
 		const FVector Dir = Spread > 0.f ? FMath::VRandCone(AimDir, Spread) : AimDir;
 		FHitResult Hit;
-		bool bHit = TTGlass::Trace(this, Hit, Start, Start + Dir * Range, TT::ShotObjects(), Params);
+		TArray<TTGlass::FPane> Seen, Broken;
+		bool bHit = TTGlass::Trace(this, Hit, Start, Start + Dir * Range, TT::ShotObjects(), Params, &Seen);
 		FVector Impact = bHit ? FVector(Hit.ImpactPoint) : Start + Dir * Range;
 
 		// The bullet really leaves from the gun: anything between gun and aim point is hit first.
 		FHitResult MuzzleHit;
-		if (TTGlass::Shot(this, MuzzleHit, Muzzle, Impact + Dir * 5.f, Params, &Panes))
+		FVector From = IsLeaning() ? Muzzle : GetMuzzleLocation();
+		if (TTGlass::Shot(this, MuzzleHit, Muzzle, Impact + Dir * 5.f, Params, &Broken))
 		{
-			Hit = MuzzleHit;
-			bHit = true;
-			Impact = MuzzleHit.ImpactPoint;
+			if (!Seen.IsEmpty() && Broken.IsEmpty() && FVector::Dist(Muzzle, MuzzleHit.ImpactPoint) < FVector::Dist(Muzzle, Impact) - 30.0)
+			{
+				// Out of a window it goes where the eye looks: the sill below hides much from the lower weapon.
+				From = Seen[0].Beyond;
+				Broken = Seen;
+				if (ATTHouses* Houses = ATTHouses::Get(this))
+				{
+					Houses->Shatter(Seen);
+				}
+			}
+			else
+			{
+				Hit = MuzzleHit;
+				bHit = true;
+				Impact = MuzzleHit.ImpactPoint;
+			}
 		}
+		Panes.Append(Broken);
 
 		// Some bullets go through one wall and on behind it, weaker.
-		FVector From = GetMuzzleLocation();
 		double Damage = Spec.Damage;
 		for (int32 Walls = 0; Walls < 2; ++Walls)
 		{
@@ -762,6 +917,16 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 			FX->TimeBurst(GetActorLocation() - FVector(0.f, 0.f, 50.f), 2);
 		}
 	}
+	if (const bool bRush = !bDead && !IsInVehicle() && !GetCharacterMovement()->IsMovingOnGround() && GetVelocity().Z < -TTSteps::Rush; bRush != bRushes)
+	{
+		bRushes = bRush;
+		if (IsValid(Wind))
+		{
+			Wind->FadeOut(0.08f, 0.f);
+		}
+		USoundBase* Sound = bRush ? ATTEffects::Sound(TEXT("S_Fall")) : nullptr;
+		Wind = Sound ? UGameplayStatics::SpawnSound2D(this, Sound, 0.8f) : nullptr;
+	}
 	if (bDead || IsInVehicle())
 	{
 		NearbyVehicle.Reset();
@@ -824,6 +989,7 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 	CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetArm, DeltaSeconds, 10.f);
 	const FVector TargetOffset = bAiming ? FVector(0.f, 65.f, 15.f) : FVector(0.f, 55.f, 20.f);
 	CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetOffset, DeltaSeconds, 10.f);
+	MoveLean(DeltaSeconds);
 	MoveCamera(DeltaSeconds);
 }
 
@@ -891,21 +1057,8 @@ void ATTPlayerCharacter::OnDamaged(float Amount, AController* EventInstigator, A
 
 const char* ATTPlayerCharacter::Ground() const
 {
-	const ATTGameMode* GM = ATTGameMode::Get(this);
-	const FVector Here = GetActorLocation();
-	if (const ATTBreach* Breach = ATTBreach::Get(this); Breach && Breach->IsOnRubble(Feet()))
-	{
-		return TTSteps::Rubble;
-	}
-	if (GM && GM->Mission && GM->Mission->IsInMaze(Here))
-	{
-		return TTSteps::InMaze(GetLevel() / TTStory::StepsPerTier);
-	}
-	if (const int32 House = GM && GM->Houses ? GM->Houses->At(Here) : INDEX_NONE; House != INDEX_NONE)
-	{
-		return TTSteps::InHouse(TTHouse::KindOf(GM->Houses->GetHouse(House)));
-	}
-	return TTSteps::Outside(TTMap::Now(), ATTCityGenerator::IsOnGrass(TT::ToVec2(Here)));
+	const ATTEffects* FX = ATTEffects::Get(this);
+	return FX ? FX->GroundAt(GetActorLocation(), Feet()) : TTSteps::Stone;
 }
 
 void ATTPlayerCharacter::OnJumped_Implementation()
@@ -931,7 +1084,7 @@ void ATTPlayerCharacter::Landed(const FHitResult& Hit)
 void ATTPlayerCharacter::EnterVehicle(ATTVehicle* Vehicle)
 {
 	APlayerController* PC = Cast<APlayerController>(GetController());
-	if (!PC || !Vehicle || bDead || IsInVehicle() || Vehicle->HasPlayerDriver())
+	if (!PC || !Vehicle || bDead || IsInVehicle() || IsLeaping() || Vehicle->HasPlayerDriver())
 	{
 		return;
 	}
@@ -1071,6 +1224,8 @@ void ATTPlayerCharacter::RespawnAt(const FVector& Location, float Yaw)
 		}
 	}
 	SetActorLocationAndRotation(Free, Facing, false, nullptr, ETeleportType::TeleportPhysics);
+	AirTop = static_cast<float>(Free.Z);
+	Lean = 0.f;
 	GetCharacterMovement()->StopMovementImmediately();
 	if (APlayerController* PC = GetOwningPlayerController())
 	{

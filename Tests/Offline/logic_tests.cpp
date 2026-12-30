@@ -13,6 +13,7 @@
 #include "../../Source/TimeTorch/TTFolkLogic.h"
 #include "../../Source/TimeTorch/TTErrandLogic.h"
 #include "../../Source/TimeTorch/TTHouseLogic.h"
+#include "../../Source/TimeTorch/TTTrimLogic.h"
 #include "../../Source/TimeTorch/TTBlastLogic.h"
 #include "../../Source/TimeTorch/TTBreachLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
@@ -1561,6 +1562,7 @@ static void TestHouses()
 				const Box& B = R.Blocks[A];
 				CHECK((B.X0 >= X0 && B.X1 <= X1 && B.Y0 >= Y0 && B.Y1 <= Y1), ("furniture stands in the room, floor " + std::to_string(L) + " of " + Name).c_str());
 				CHECK(((R.Inside[A].What == Thing::Stairs) == (A < (L && !bRoof ? 2u : 1u))), "the stairs come first");
+				if (Box Board; bRoof && A && BoardOn(H, Board)) CHECK((B.X0 > Board.X1 || B.X1 < Board.X0 || B.Y0 > Board.Y1 || B.Y1 < Board.Y0), "nothing stands in the billboard");
 				if (bRoof && A) for (const Box& O : Hut(H)) CHECK((B.X0 > O.X1 || B.X1 < O.X0 || B.Y0 > O.Y1 || B.Y1 < O.Y0), "nothing stands in the house over the stairs");
 				CHECK((bRoof || R.Inside[A].What <= Thing::Stairs), "machinery stands on the roof");
 				for (size_t C = A + 1; C < R.Inside.size(); ++C) { const Box& O = R.Blocks[C]; CHECK((B.X0 > O.X1 - 1e-6 || B.X1 < O.X0 + 1e-6 || B.Y0 > O.Y1 - 1e-6 || B.Y1 < O.Y0 + 1e-6), "furniture overlaps"); }
@@ -1792,6 +1794,77 @@ static void TestHouses()
 
 /** Windows are at the same places outside and inside, and nothing high stands before those to the street. */
 /** How clever they are, and what they do in the houses. */
+/** What hangs on the fronts: on every house, in its place, and never in the way. */
+static void TestTrims()
+{
+	using namespace TTTrim;
+	TTMaze::Rng Rng(5);
+	size_t Most = 0, Together = 0;
+	int Kinds[Decos] = {}, Accents[Decors] = {}, Houses = 0;
+	for (int I = 0; I < 240; ++I)
+	{
+		House H;
+		H.SizeX = 1560.0 + 240.0 * Rng.Unit();
+		H.SizeY = 1560.0 + 240.0 * Rng.Unit();
+		H.SignX = I % 2 ? 1 : -1;
+		H.SignY = I / 2 % 2 ? 1 : -1;
+		H.Pick = TTLogic::Hash(I, 7, 1337);
+		H.Floors = 3 + Rng.Range(I % 5 ? 12 : 30);
+		H.Style = I % 4;
+		const std::vector<Ornament> All = TrimsOf(H);
+		++Houses;
+		Most = std::max(Most, All.size());
+		Together += All.size();
+		int Bare = 0, Named = 0;
+		for (const Ornament& O : All)
+		{
+			++Kinds[static_cast<int>(O.What)];
+			const TTHouse::Glass G = TTHouse::GlassOf(H, O.Level, O.Side);
+			CHECK((std::fabs(O.Along) + O.Wide * 0.5 < G.Width * 0.5 + 13.0), "nothing hangs beside a front");
+			CHECK((O.Level >= 0 && O.Level < H.Floors && O.Up >= 0.0 && O.Level * 340.0 + O.Up + O.High <= H.Floors * 340.0 + 40.0), "nothing hangs above a front");
+			CHECK((O.Paint >= 0 && O.Paint < Paints && O.Wide > 0.0 && O.High > 0.0), "size and colour");
+			for (const TTHouse::Door& D : TTHouse::Doors(H))
+				if (!O.Level && D.Side == O.Side && (O.Side ? D.Out.Y : D.Out.X) * O.Sign > 0.0 && std::fabs(O.Along - D.Along) < O.Wide * 0.5 + TTHouse::DoorWidth * 0.5) CHECK((O.Up >= TTHouse::DoorHeight), "nothing hangs in a door");
+			// One looks, shoots and jumps through the windows: only flowers, and cloth from above, are in front of the glass.
+			const int Pane = TTHouse::PaneAt(H, O.Level, O.Side, O.Along, O.Up + O.High * 0.5);
+			CHECK((Pane < 0 || O.What == Deco::Flowers || O.What == Deco::Fin || O.What == Deco::Awning || O.What == Deco::Blind), "windows stay free");
+			// The places for names: a name, or cloth.
+			if (O.What == Deco::Awning || O.What == Deco::Blind)
+			{
+				const int K = static_cast<int>(std::floor((O.Along + G.Width * 0.5) / G.Bay));
+				const bool bSign = O.Sign == (O.Side ? H.SignY : H.SignX);
+				Named += bSign && TTStreet::ShopAt(H.Pick, O.Side, K) >= 0;
+				Bare += bSign;
+			}
+			CHECK((!Falls(O, O.Level + 1, -9000.0, 9000.0, 0.0, 340.0)), "only its own floor");
+		}
+		CHECK((Named == 0), "no awning over a name");
+		for (int Level = 0; Level < H.Floors; ++Level)
+		{
+			const std::vector<TTHouse::Piece> Inside = TTHouse::Furniture(H, Level);
+			int Clocks = 0;
+			for (const Accent& A : AccentsOf(H, Level, Inside))
+			{
+				++Accents[static_cast<int>(A.What)];
+				Clocks += A.What == Decor::Clock;
+				const TTHouse::House P = TTHouse::PartOf(H, Level);
+				CHECK((std::fabs(A.At.X - P.At.X) <= P.SizeX * 0.5 - TTHouse::Wall + 0.1 && std::fabs(A.At.Y - P.At.Y) <= P.SizeY * 0.5 - TTHouse::Wall + 0.1), "rugs and pictures are in the room");
+				if (A.Side < 0) continue;
+				CHECK((TTHouse::PaneAt(H, Level, A.Side, A.Along - 37.0, A.Up) < 0 && TTHouse::PaneAt(H, Level, A.Side, A.Along + 37.0, A.Up) < 0), "no picture before a window");
+			}
+			CHECK((Clocks < 2), "one clock is enough");
+		}
+		for (int Side = 0; Side < 2; ++Side) for (int K = 0; K < TTHouse::GlassOf(H, 0, Side).Bays; ++K) Bare -= K != TTHouse::DoorBay(H, Side) && TTStreet::ShopAt(H.Pick, Side, K) < 0;
+		CHECK((Bare == 0), "no bare board without a name");
+	}
+	for (int K = 0; K < Decos; ++K) CHECK((Kinds[K] > 20), ("too few of " + std::to_string(K)).c_str());
+	std::printf("Fronts: %d pieces on a house, at most %d; by kind", static_cast<int>(Together / Houses), static_cast<int>(Most));
+	for (int K : Kinds) std::printf(" %d", K / Houses);
+	std::printf("; in the rooms");
+	for (int K : Accents) { CHECK((K > 100), "every kind of picture"); std::printf(" %.1f", double(K) / Houses); }
+	std::printf("\n");
+}
+
 static void TestMinds()
 {
 	using namespace TTHouse;
@@ -2107,7 +2180,38 @@ static void TestCalls()
 	for (int T = 0; T < TTStory::TierCount; ++T) Steps.insert(TTSteps::InMaze(T));
 	for (int K = 0; K < TTHouse::Kinds; ++K) Steps.insert(TTSteps::InHouse(static_cast<TTHouse::Kind>(K)));
 	for (int K = 0; K < TTMap::Count; ++K) for (const bool bGrass : {false, true}) Steps.insert(TTSteps::Outside(TTMap::At(K), bGrass));
-	CHECK(Steps.size() == 8, "eight grounds");
+	for (const bool bZombie : {false, true}) for (const bool bMachine : {false, true})
+	{
+		const TTSteps::Tread T = TTSteps::TreadOf(bMachine, bZombie);
+		if (T.Step) Steps.insert(T.Step);
+		CHECK((T.Step == nullptr) == (!bZombie && !bMachine) && T.Stride > 40.0 && T.Loud > 0.1 && T.Loud <= 0.6, "only people sound like the ground");
+	}
+	CHECK(Steps.size() == 11, "nine grounds, feet of metal and feet that drag");
+	for (int K = 0; K < TTMap::Count; ++K) CHECK((std::string(TTSteps::Outside(TTMap::At(K), false)) == "S_Wet") == (TTMap::At(K).View.Weather == TTMap::Air::Rain), "it splashes where it rains");
+	{
+		// A shot at what stands in a room sounds of wood, one at the wall, at the floor or above a table does not.
+		int Things = 0;
+		for (int K = 0; K < 12; ++K) for (int Level = 0; Level < 2; ++Level)
+		{
+			TTHouse::House H;
+			H.At = {K * 4000.0, -3000.0};
+			H.SizeX = 1400.0 + 40.0 * K;
+			H.SizeY = 1300.0 + 30.0 * K;
+			H.Floors = 3 + K % 4;
+			H.Style = K % 4;
+			H.Pick = 977 * K + 13;
+			const TTHouse::Room Room(H, Level);
+			for (const TTHouse::Piece& P : Room.Inside)
+			{
+				const TTHouse::Box B = P.Space();
+				const bool bWood = P.What != TTHouse::Thing::Stairs && P.What != TTHouse::Thing::Plant;
+				Things += bWood;
+				if (bWood) CHECK(Room.OnWood({B.X0, P.At.Y}, B.Z1 * 0.5) && Room.OnWood(P.At, B.Z1) && !Room.OnWood(P.At, B.Z1 + 20.0) && !Room.OnWood(P.At, 0.0), "wood");
+			}
+			CHECK(!Room.OnWood({H.At.X - Room.H.SizeX * 0.5 + 5.0, H.At.Y}, 260.0), "a wall is no wood");
+		}
+		CHECK(Things > 10, "rooms are furnished");
+	}
 	for (const std::string& Step : Steps) CHECK(Has(Step) && Has(Step + "2") && Has(Step + "3"), "and three steps for each");
 	CHECK(TTSteps::IsHard("S_Tile") && TTSteps::IsHard("S_Rubble") && !TTSteps::IsHard("S_Snow"), "shells ring where it is hard");
 	CHECK(std::string(TTSteps::Outside(TTMap::At(1), false)) == "S_Snow" && std::string(TTSteps::Outside(TTMap::At(4), true)) == "S_Sand" && std::string(TTSteps::Outside(TTMap::At(0), true)) == "S_Grass", "winter, desert and lawn");
@@ -2440,6 +2544,7 @@ int main(int argc, char** argv)
 		{"TestHouses", TestHouses},
 		{"TestWindows", TestWindows},
 		{"TestMinds", TestMinds},
+		{"TestTrims", TestTrims},
 		{"TestBlast", TestBlast},
 		{"TestBreach", TestBreach},
 		{"TestCalls", TestCalls},

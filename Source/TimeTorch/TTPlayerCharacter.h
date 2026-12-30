@@ -84,12 +84,23 @@ public:
 	void Loud(const FVector& Where, float Far) const;
 	/** The picture trembles after a blast. Strength: 0 to 1. */
 	void Shake(float Strength);
+	virtual void CalcCamera(float DeltaTime, struct FMinimalViewInfo& OutResult) override;
+	virtual int32 GetMarks(FVector (&Out)[3]) const override;
+	/** Out of a window or over the edge of a roof with head and weapon. */
+	bool IsLeaning() const { return Lean > 0.6f; }
+	/** How far down the player may look: straight down only from above. */
+	float GetLowestPitch() const;
+	/** Through the window in front of the player, if there is one. */
+	bool TryLeap(const FVector& Dir);
+	/** What the screen says to somebody who stands at a window upstairs and looks out: the first times that one can jump, and always when the fall would be too much. Empty otherwise. */
+	FString GetLeapHint() const;
 	/** Player controller currently driving this character, also while sitting in a vehicle. */
 	APlayerController* GetOwningPlayerController() const;
 
 protected:
 	virtual void BeginPlay() override;
 	virtual void OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled) override;
+	virtual void OnFell(float Drop) override;
 
 	void OnMove(const FInputActionValue& Value);
 	void OnLook(const FInputActionValue& Value);
@@ -125,6 +136,9 @@ protected:
 	/** Where the ray of the camera starts: level with the character, so that nothing behind the player is hit. */
 	FVector AimFrom(FVector& AimDir) const;
 	FVector HandAt() const;
+	/** Where shots leave the weapon. */
+	FVector MuzzleAt() const;
+	void MoveLean(float DeltaSeconds);
 	/** The dots of the way a grenade would take. */
 	void ShowThrow();
 	void UpdateMovementMode();
@@ -177,6 +191,16 @@ protected:
 	virtual void Landed(const FHitResult& Hit) override;
 	bool bAiming = false;
 	bool bSprinting = false;
+	float Lean = 0.f; // 0 to 1
+	int32 Leaps = 0;  // so often they have jumped through a window
+	/** The wind in the ears of somebody who falls. */
+	UPROPERTY() TObjectPtr<class UAudioComponent> Wind;
+	bool bRushes = false;
+	bool bUnseen = false;
+	FVector LeansTo = FVector::ZeroVector;
+	/** The head that looks out: it can be hit there. */
+	UPROPERTY(VisibleAnywhere, Category = "Body")
+	TObjectPtr<class UCapsuleComponent> LeanHead;
 	float NextShotTime = 0.f;
 	/** The trigger was pulled on foot, not in the car that the player just left. */
 	bool bTrigger = false;

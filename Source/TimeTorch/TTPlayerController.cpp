@@ -3,6 +3,7 @@
 #include "TTGameMode.h"
 #include "TTErrands.h"
 #include "TTHeistQuest.h"
+#include "TTPlayerCharacter.h"
 
 #include "EnhancedInputSubsystems.h"
 #include "InputKeyEventArgs.h"
@@ -273,7 +274,8 @@ void ATTPlayerController::ApplyLook(float YawDelta, float PitchDelta)
 	PitchDelta *= LookSpeed * (bInvertY ? -1.f : 1.f);
 	FRotator Rot = GetControlRotation();
 	Rot.Yaw = FRotator::NormalizeAxis(Rot.Yaw + YawDelta);
-	Rot.Pitch = FMath::Clamp<double>(FRotator::NormalizeAxis(Rot.Pitch + PitchDelta), -65.0, 55.0);
+	const ATTPlayerCharacter* Walker = Cast<ATTPlayerCharacter>(GetPawn());
+	Rot.Pitch = FMath::Clamp<double>(FRotator::NormalizeAxis(Rot.Pitch + PitchDelta), Walker ? Walker->GetLowestPitch() : -65.0, 55.0);
 	Rot.Roll = 0.f;
 	SetControlRotation(Rot);
 }
