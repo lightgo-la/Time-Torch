@@ -149,7 +149,8 @@ on 6 of the 25 levels with key presses. `Scripts/balance_test.ps1` prints how of
 It showed that nobody beats forty machines in one go, so on Very Hard and Master a machine that was switched off stays off after a
 rewind (`Level::bStaysHome`, `TTMazeMission::SentHome`). On Hard 1 it needed one try in nine of fifteen vaults, but seven and more in two unlucky mazes:
 it wore the vault guard down again and again, and every rewind made it whole. So the others keep their damage as well (`TTMazeMission::Worn`), and on the lower
-levels both start with the third try (`TTStory::StaysHome`). Then 14 of the hardest mazes took four tries at most. A restarted vault has its whole crew again.
+levels both start with the third try (`TTStory::StaysHome`). A restarted vault has its whole crew again.
+Its last results, tries per vault on average: 1.1 on Normal 1, 1.7 on Hard 1, 2.2 on Very Hard 1 (ten vaults each), 3.5 on Master 1 (eight) and 4.3 on Master 5 (only three).
 The browser edition has a quicker one, `Tests/Web/heist_bot.mjs`, with five kinds of players from the first day to a tournament (reaction, aim, speed of the hand). The numbers of the levels in `TTStoryLogic.h` come from its results.
 
 **Light.** Lumen and virtual shadow maps need Shader Model 6, so `DefaultEngine.ini` asks for it. Without that line the engine silently

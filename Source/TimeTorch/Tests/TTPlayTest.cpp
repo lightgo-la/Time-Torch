@@ -1672,11 +1672,12 @@ bool FTTLessonTest::RunTest(const FString& Parameters)
 	{
 		S->Check(TEXT("nobody at the gate moves"), Story->IsPractice() && Awake() == 0, FString::Printf(TEXT("%d awake"), Awake()));
 		S->Teleport(S->GM->Mission->GetEntranceLocation(), 0.f);
+		Tap(EKeys::One); // whatever was found in the house before: a shotgun or a sniper rifle is too slow for these three shots
 		S->Key(EKeys::RightMouseButton, IE_Pressed);
 	});
 	Do(TEXT("aim"), 1.4f, nullptr, [=]() { Is(TEXT("the right mouse button aims"), Step::Fire); });
 	Shot(TEXT("l_weapons"));
-	for (int32 K = 0; K < 4; ++K) Do(TEXT("fire"), 0.5f, [=]() { Tap(EKeys::LeftMouseButton); }, nullptr); // one more than needed: a slow frame may swallow one
+	for (int32 K = 0; K < 3; ++K) Do(TEXT("fire"), 0.5f, [=]() { Tap(EKeys::LeftMouseButton); }, nullptr);
 	Do(TEXT("reload"), 0.4f, nullptr, [=]() { Is(TEXT("three shots"), Step::Reload); S->Check(TEXT("they sleep through the shots"), Awake() == 0, FString::Printf(TEXT("%d awake"), Awake())); Tap(EKeys::R); });
 	Do(TEXT("change"), 1.4f, nullptr, [=]() { Is(TEXT("R reloads"), Step::Change); Tap(EKeys::Two); });
 	Do(TEXT("awake"), 1.6f, nullptr, [=]()
