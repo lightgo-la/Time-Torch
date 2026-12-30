@@ -189,6 +189,45 @@ function street() {
   m = all.tank = new Model().cyl(130, 250, [0, 0, 150], [0.2, 0.115, 0.06], OF.wood, {steps: 20}).cyl(140, 80, [0, 0, 400], [0.1, 0.1, 0.1], M, {top: 8, steps: 20});
   for (const z of [180, 260, 350]) m.cyl(133, 6, [0, 0, z], DARK, M, {steps: 20});
   for (const x of [-80, 80]) for (const y of [-80, 80]) m.box([12, 12, 152], [x, y, 76], DARK, M);
+  // On the roofs (SIZES in houses.mjs): the front looks to +x, long along y.
+  const TIN = [0.46, 0.47, 0.48], KERB_STONE = [0.36, 0.35, 0.33], CELLS = [0.012, 0.022, 0.06];
+  m = all.solar = new Model();
+  for (const y of [-52, 52]) {
+    m.box([158, 100, 4], [0, y, 56], CELLS, OF.glass, [0, 24, 0]).box([162, 104, 3], [0.8, y, 53.5], TIN, M, [0, 24, 0]);
+    for (const k of [-2, -1, 0, 1, 2]) m.box([156, 0.9, 0.8], [-0.9, y + k * 19.6, 58.2], TIN, M, [0, 24, 0]);
+    for (const k of [-1, 0, 1]) m.box([0.9, 99, 0.8], [-0.9 + k * 47, y, 58.2 - k * 20.9], TIN, M, [0, 24, 0]);
+  }
+  for (const y of [-92, 0, 92]) m.box([5, 5, 84], [-58, y, 42], TIN, M).box([5, 5, 34], [58, y, 17], TIN, M).box([136, 6, 5], [0, y, 6], TIN, M).box([26, 22, 11], [-58, y, 5], KERB_STONE).box([26, 22, 11], [58, y, 5], KERB_STONE);
+  all.seat = all.bench;
+  m = all.garden = new Model().box([90, 210, 42], [0, 0, 25], WOOD, OF.wood, ZERO, 2).box([78, 198, 4], [0, 0, 45], [0.05, 0.035, 0.025]);
+  for (const y of [-99, -33, 33, 99]) for (const x of [-44, 44]) m.box([5, 7, 46], [x, y, 24], WOOD.map(v => v * 0.7), OF.wood);
+  for (let i = 0; i < 8; ++i) {
+    const y = -84 + i * 24, x = i % 2 ? 14 : -14, bloom = [[0.75, 0.1, 0.12], [0.8, 0.55, 0.08], [0.5, 0.2, 0.55], [0.8, 0.75, 0.7]][i % 4];
+    m.ball([25, 23, 22 + i * 5 % 9], [x, y, 60], [0.055 + i % 3 * 0.012, 0.15, 0.035], OF.leaf, {sides: 9, rings: 6, rough: 0.22, seed: i * 1.3});
+    for (const k of [0, 1, 2]) m.ball(4.5, [x + Math.cos(i + k * 2.1) * 13, y + Math.sin(i + k * 2.1) * 13, 80 + k * 2], bloom, 0, {sides: 6, rings: 4});
+  }
+  m = all.duct = new Model().box([50, 176, 46], [0, 18, 46], TIN, M, ZERO, 2).box([50, 50, 62], [0, -88, 40], TIN, M, ZERO, 2);
+  for (const y of [-58, 0, 58, 104]) m.box([56, 5, 52], [0, y, 46], [0.38, 0.39, 0.4], M);
+  for (const y of [-30, 34, 92]) m.box([62, 7, 22], [0, y, 11], DARK, M);
+  m.box([3, 40, 36], [26, -88, 46], DARK, M);
+  for (let i = 0; i < 6; ++i) m.box([4, 40, 2], [28, -88, 32 + i * 6], TIN, M, [0, 32, 0]);
+  m.cyl(17, 16, [0, 66, 68], TIN, M, {steps: 12}).ball([22, 22, 14], [0, 66, 88], [0.55, 0.56, 0.57], M, {sides: 12, rings: 6});
+  m = all.skylight = new Model().box([150, 240, 26], [0, 0, 13], KERB_STONE, 0, ZERO, 2).box([80, 226, 2.5], [-34, 0, 42], [0.2, 0.26, 0.28], OF.glass, [0, -24, 0]).box([80, 226, 2.5], [34, 0, 42], [0.2, 0.26, 0.28], OF.glass, [0, 24, 0]).box([7, 232, 5], [0, 0, 59], TIN, M);
+  for (const y of [-114, -57, 0, 57, 114]) m.box([80, 4, 5], [-34, y, 43], TIN, M, [0, -24, 0]).box([80, 4, 5], [34, y, 43], TIN, M, [0, 24, 0]);
+  for (const y of [-113, 113]) m.box([70, 3, 20], [0, y, 34], TIN, M);
+  m = all.mast = new Model().box([96, 96, 14], [0, 0, 7], KERB_STONE, 0, ZERO, 2).cyl(9, 400, [0, 0, 12], TIN, M, {top: 5, steps: 8});
+  for (const [z, a] of [[330, 0], [330, 2.1], [330, 4.2]]) m.box([7, 17, 96], [Math.cos(a) * 26, Math.sin(a) * 26, z], [0.72, 0.73, 0.74], 0, [0, 0, a * 180 / Math.PI], 2).box([24, 4, 4], [Math.cos(a) * 13, Math.sin(a) * 13, z], TIN, M, [0, 0, a * 180 / Math.PI]);
+  for (const [z, y, s] of [[210, 24, 30], [145, -22, 24]]) m.ball([7, s, s], [18, y, z], [0.7, 0.71, 0.72], 0, {sides: 14, rings: 8}).cyl(1.8, 24, [22, y, z], DARK, M, {rot: [0, 90, 0], steps: 6}).box([20, 5, 5], [6, y / 2, z], TIN, M);
+  for (const a of [0.8, 2.9, 5]) m.box([5, 5, 210], [Math.cos(a) * 24, Math.sin(a) * 24, 108], DARK, M, [Math.sin(a) * 11, -Math.cos(a) * 11, 0]);
+  m.ball(5.5, [0, 0, 417], [1, 0.05, 0.03], OF.lamp, {sides: 10, rings: 6});
+  // A place to land, 10 m wide.
+  m = all.pad = new Model().cyl(500, 2.2, [0, 0, 0], [0.075, 0.085, 0.085], 0, {steps: 40});
+  for (let i = 0; i < 40; ++i) { const a = (i + 0.5) / 40 * 2 * Math.PI; m.box([22, 64, 0.8], [Math.cos(a) * 440, Math.sin(a) * 440, 2.5], [0.72, 0.6, 0.16], 0, [0, 0, a * 180 / Math.PI]); if (i % 5 === 0) m.cyl(9, 9, [Math.cos(a) * 484, Math.sin(a) * 484, 0], DARK, M, {steps: 8}).ball(6, [Math.cos(a) * 484, Math.sin(a) * 484, 10], [1, 0.75, 0.3], OF.lamp, {sides: 8, rings: 5}); }
+  for (const y of [-110, 110]) m.box([380, 46, 0.8], [0, y, 2.5], [0.78, 0.78, 0.76]);
+  m.box([46, 180, 0.8], [0, 0, 2.5], [0.78, 0.78, 0.76]);
+  // The house over the stairs: a frame round the way out, and a lamp above it.
+  m = all.hutframe = new Model().box([12, 170, 8], [0, 0, 226], DARK, M).box([10, 60, 6], [10, 0, 221], [1, 0.85, 0.6], OF.lamp);
+  for (const s of [-1, 1]) m.box([12, 8, 230], [0, s * 82, 115], DARK, M);
   // Traffic light: the lamps face +x, the arm goes along +y.
   m = all.signal = new Model().cyl(13, 12, [0, 0, 0], DARK, M).cyl(7.5, 590, [0, 0, 10], DARK, M, {top: 6, steps: 8}).box([7, 350, 7], [0, 172, 585], DARK, M, ZERO, 2);
   for (const [y, z] of [[330, 560], [0, 330]]) {

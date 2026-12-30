@@ -43,7 +43,7 @@ static void InTurns(size_t Count, const std::function<void(size_t)>& Job)
 {
 	std::atomic<size_t> Next{0};
 	std::vector<std::thread> Hands;
-	for (unsigned K = 0; K < std::max(1u, std::min(6u, std::thread::hardware_concurrency() / 2)); ++K) Hands.emplace_back([&]() { for (size_t N; (N = Next++) < Count;) Job(N); });
+	for (unsigned K = 0; K < std::max(1u, std::min(10u, std::thread::hardware_concurrency() / 2)); ++K) Hands.emplace_back([&]() { for (size_t N; (N = Next++) < Count;) Job(N); });
 	for (std::thread& Hand : Hands) Hand.join();
 }
 
@@ -1456,6 +1456,7 @@ static void TestHouses()
 			H.SignY = J % 2 ? 1 : -1;
 			H.Pick = TTLogic::Hash(I, J, 1337);
 			H.Floors = 2 + Rng.Range(41);
+			H.Style = (I + J) % 4;
 			All.push_back(H);
 		}
 	House Hospital, Station;
@@ -1477,11 +1478,12 @@ static void TestHouses()
 	std::set<int> SeenKinds, SeenThings;
 	int Places = 0, Full = 0, Pieces = 0, FloorCount = 0, UpperPieces = 0;
 	double Longest = 0.0, TopWay = 0.0;
+	int RoofPieces[Roofs] = {}, Leaps = 0, Ins = 0, Blind = 0, FrontCount = 0;
 	std::mutex Notes; // the numbers of all houses together
 	auto Test = [&](const House& H)
 	{
 		{ const std::lock_guard<std::mutex> Lock(Notes); SeenKinds.insert(static_cast<int>(KindOf(H))); }
-		int Places1 = 0, Full1 = 0, FloorCount1 = 0, UpperPieces1 = 0;
+		int Places1 = 0, Full1 = 0, FloorCount1 = 0, UpperPieces1 = 0, Roofs1[Roofs] = {}, Leaps1 = 0, Back1 = 0, Blind1 = 0, Fronts1 = 0;
 		double Longest1 = 0.0, TopWay1 = 0.0;
 		const std::vector<Door> Open = Doors(H);
 		CHECK((Open.size() == (H.SignY ? 2u : 1u)), "doors");
@@ -1522,23 +1524,26 @@ static void TestHouses()
 		Home Whole(H);
 		const std::string Name = "house " + std::to_string(&H - &All[0]) + ", " + std::to_string(H.Floors) + " floors";
 		const int Low = LowFloors(H.Floors);
-		CHECK((Whole.Floors() == H.Floors && (int)Whole.Flights.size() == H.Floors - 1 && Low <= H.Floors && (Low == H.Floors) == (H.Floors <= 18) && (Low == H.Floors || Low % 2 == 0)), Name.c_str());
+		CHECK((Whole.Floors() == H.Floors && (int)Whole.Flights.size() == H.Floors && Low <= H.Floors && (Low == H.Floors) == (H.Floors <= 18) && (Low == H.Floors || Low % 2 == 0)), Name.c_str());
 		CHECK((Inside[0].What == Thing::Stairs && Floor.Steps(Open[0].Inside(), Whole.Flights[0].Foot()) > 0 && Floor.Steps(Open[0].Inside(), KeeperAt(H).Front) > 0), "the stairs and the counter can be reached");
-		// Everything solid of a floor: its walls, what is below it, the furniture and the sides of the flight that leads on.
-		std::vector<std::vector<Box>> Built(H.Floors);
-		for (int L = 0; L < H.Floors; ++L)
+		// Everything solid of a floor: its walls, what is below it, the furniture and the sides of the flight that leads on. The last one is the roof.
+		std::vector<std::vector<Box>> Built(H.Floors + 1);
+		for (int L = 0; L <= H.Floors; ++L)
 		{
+			const bool bRoof = L == H.Floors;
 			const House Part = PartOf(H, L);
 			const double X0 = Part.At.X - Part.SizeX * 0.5 + Wall, X1 = Part.At.X + Part.SizeX * 0.5 - Wall, Y0 = Part.At.Y - Part.SizeY * 0.5 + Wall, Y1 = Part.At.Y + Part.SizeY * 0.5 - Wall;
 			auto Build = [&](const Box& B, double Lift) { Box Q = B; Q.Z0 += Lift; Q.Z1 += Lift; Built[L].push_back(Q); };
 			const std::vector<Box> Closed = Walls(Part, 0.0, Wall, Storey, L == 0);
 			CHECK((L == 0 || Closed.size() == 4), "no doors upstairs");
-			for (const Box& B : Closed) Build(B, L * Storey);
+			for (const Box& B : bRoof ? Rim(Part) : Closed) Build(B, L * Storey);
+			if (bRoof) for (const Box& B : Hut(H)) Build(B, L * Storey);
 			Room& R = Whole.On(L);
 			FloorCount1 += 1;
-			UpperPieces1 += L > 1 ? (int)R.Inside.size() : 0;
+			UpperPieces1 += L > 1 && !bRoof ? (int)R.Inside.size() : 0;
 			CHECK(((int)R.Lie.size() == (L ? SpotsUp : Spots)), ("places on floor " + std::to_string(L) + " of " + Name).c_str());
-			CHECK((R.Inside.size() >= (L ? 8u : 6u)), ("floor " + std::to_string(L) + " is furnished, " + Name + ": " + std::to_string(R.Inside.size())).c_str());
+			if (bRoof) Roofs1[static_cast<int>(RoofOf(H))] += (int)R.Inside.size();
+			CHECK((R.Inside.size() >= (bRoof ? 2u : L ? 8u : 6u)), ("floor " + std::to_string(L) + " is furnished, " + Name + ": " + std::to_string(R.Inside.size())).c_str());
 			if (L)
 			{
 				const std::vector<Box> Slab = Slabs(H, L), Under = Slabs(H, L, Wall, true);
@@ -1550,15 +1555,17 @@ static void TestHouses()
 				const House Below = PartOf(H, L - 1);
 				CHECK((Near(Area, (Below.SizeX - 2 * Wall) * (Below.SizeY - 2 * Wall) - 160.0 * 560.0, 1.0)), "and in every ceiling");
 			}
-			for (size_t A = 0; A < R.Blocks.size(); ++A)
+			for (size_t A = 0; A < R.Inside.size(); ++A)
 			{
 				const Box& B = R.Blocks[A];
 				CHECK((B.X0 >= X0 && B.X1 <= X1 && B.Y0 >= Y0 && B.Y1 <= Y1), ("furniture stands in the room, floor " + std::to_string(L) + " of " + Name).c_str());
-				CHECK(((R.Inside[A].What == Thing::Stairs) == (A < (L ? L + 1 < H.Floors ? 2u : 1u : 1u))), "the stairs come first");
-				for (size_t C = A + 1; C < R.Blocks.size(); ++C) { const Box& O = R.Blocks[C]; CHECK((B.X0 > O.X1 - 1e-6 || B.X1 < O.X0 + 1e-6 || B.Y0 > O.Y1 - 1e-6 || B.Y1 < O.Y0 + 1e-6), "furniture overlaps"); }
+				CHECK(((R.Inside[A].What == Thing::Stairs) == (A < (L && !bRoof ? 2u : 1u))), "the stairs come first");
+				if (bRoof && A) for (const Box& O : Hut(H)) CHECK((B.X0 > O.X1 || B.X1 < O.X0 || B.Y0 > O.Y1 || B.Y1 < O.Y0), "nothing stands in the house over the stairs");
+				CHECK((bRoof || R.Inside[A].What <= Thing::Stairs), "machinery stands on the roof");
+				for (size_t C = A + 1; C < R.Inside.size(); ++C) { const Box& O = R.Blocks[C]; CHECK((B.X0 > O.X1 - 1e-6 || B.X1 < O.X0 + 1e-6 || B.Y0 > O.Y1 - 1e-6 || B.Y1 < O.Y0 + 1e-6), "furniture overlaps"); }
 				if (R.Inside[A].What != Thing::Stairs) Build(B, L * Storey);
 			}
-			if (L + 1 < H.Floors)
+			if (!bRoof)
 			{
 				const Flight& F = Whole.Flights[L];
 				CHECK((F.From == L && Near(F.Rise(F.Foot()), 0, 1e-9) && Near(F.Rise(F.Top()), Storey, 1e-9) && Near(F.Rise(F.At), Storey * 0.5, 1e-9) && F.On(F.At) && !F.On(F.Foot()) && !F.On(F.Top())), "a flight of stairs");
@@ -1580,15 +1587,15 @@ static void TestHouses()
 					CHECK((B.X1 > B.X0 && B.Y1 > B.Y0 && B.Z1 > B.Z0 && B.Z1 <= H.Floors * Storey + 1e-6 && B.Z0 >= Storey - 1e-6), "the front");
 					if (K >= 4) Area += (B.X1 - B.X0) * (B.Y1 - B.Y0);
 				}
-			const double Over = Low < H.Floors ? 0.0 : (H.SizeX - 36.0) * (H.SizeY - 36.0), InTip = (H.SizeX * Narrow - 36.0) * (H.SizeY * Narrow - 36.0);
-			CHECK((Near(Area, Low < H.Floors ? (H.SizeX - 36.0) * (H.SizeY - 36.0) - InTip + InTip : Over, 1.0) && Near(Front[0].Z1, Low * Storey, 1e-6)), "the roofs");
+			// The step of a tower and its top have the size of the whole house together.
+			CHECK((Near(Area, (H.SizeX - 36.0) * (H.SizeY - 36.0) - 160.0 * 560.0, 1.0) && Near(Front[0].Z1, Low * Storey, 1e-6)), "the roofs, with one opening for the stairs");
 		}
 		// Heights as for a body: what ends below the knee or begins over the head does not stop anybody.
 		auto Hits = [&](const Vec2& P, double Z)
 		{
 			const double R = Body - 8.0;
 			const int At = Whole.LevelAt(Z);
-			for (int L = std::max(0, At - 1); L <= std::min(H.Floors - 1, At + 1); ++L)
+			for (int L = std::max(0, At - 1); L <= std::min(H.Floors, At + 1); ++L)
 				for (const Box& B : Built[L]) if (B.Z1 > Z + 45.0 && B.Z0 < Z + 170.0 && P.X > B.X0 - R && P.X < B.X1 + R && P.Y > B.Y0 - R && P.Y < B.Y1 + R) return true;
 			return false;
 		};
@@ -1607,10 +1614,10 @@ static void TestHouses()
 			return false;
 		};
 		const Vec2 Street = H.At + Vec2(H.SignX * (H.SizeX * 0.5 + 300.0), -H.SizeY * 0.3);
-		const Vec2 Highest = Whole.On(H.Floors - 1).Lie[0];
-		CHECK((Climb(Street, 0, Highest, (H.Floors - 1) * Storey)), ("from the street to the last floor, " + Name).c_str());
-		CHECK((Climb(Highest, (H.Floors - 1) * Storey, Street, 0)), ("from the last floor to the street, " + Name).c_str());
-		for (int L = 1; L < H.Floors; ++L)
+		const Vec2 Highest = Whole.On(H.Floors).Lie[0];
+		CHECK((Climb(Street, 0, Highest, H.Floors * Storey)), ("from the street to the roof, " + Name).c_str());
+		CHECK((Climb(Highest, H.Floors * Storey, Street, 0)), ("from the roof to the street, " + Name).c_str());
+		for (int L = 1; L <= H.Floors; ++L)
 		{
 			const Flight& F = Whole.Flights[L - 1];
 			const Room &Up = Whole.On(L), &Down = Whole.On(L - 1);
@@ -1624,9 +1631,61 @@ static void TestHouses()
 			CHECK((Climb(Up.Lie[0], L * Storey, F.At, (L - 0.5) * Storey) && Climb(Down.Lie[0], (L - 1) * Storey, F.At, (L - 0.5) * Storey)), ("to somebody on the stairs to floor " + std::to_string(L) + " of " + Name).c_str());
 		}
 		// Every place has its number, and something lies on the last floor.
-		CHECK((SpotsIn(H) == Spots + SpotsUp * (H.Floors - 1) && LevelOfSpot(SpotsIn(H) - 1) == H.Floors - 1 && LevelOfSpot(FirstSpot(H.Floors - 1)) == H.Floors - 1 && LevelOfSpot(FirstSpot(1) - 1) == 0), "the numbers of the places");
-		if (H.Floors > 2) for (int K = FirstSpot(H.Floors - 1); K < SpotsIn(H); ++K)
-			CHECK((LootAt(H, K, 3, true, false, 39).What != Find::Nothing && LootAt(H, K, 4, false, false, 0).What != Find::Nothing && LootAt(H, K, 5, true, true, 20).What != Find::Nothing), "something lies on the last floor");
+		CHECK((SpotsIn(H) == Spots + SpotsUp * H.Floors && LevelOfSpot(SpotsIn(H) - 1) == H.Floors && LevelOfSpot(FirstSpot(H.Floors - 1)) == H.Floors - 1 && LevelOfSpot(FirstSpot(1) - 1) == 0), "the numbers of the places");
+		for (int K = FirstSpot(H.Floors > 2 ? H.Floors - 1 : H.Floors); K < SpotsIn(H); ++K)
+			CHECK((LootAt(H, K, 3, true, false, 39).What != Find::Nothing && LootAt(H, K, 4, false, false, 0).What != Find::Nothing && LootAt(H, K, 5, true, true, 20).What != Find::Nothing), "something lies on the last floor and on the roof");
+		// Who moves towards a window from right before it jumps through it, on every floor and on all sides, and lands on the other side in the open.
+		for (int L = 0; L < H.Floors; ++L)
+		{
+			const House Part = PartOf(H, L);
+			int Ways[4] = {0, 0, 0, 0};
+			for (int Side = 0; Side < 2; ++Side) for (int Sign = -1; Sign <= 1; Sign += 2)
+			{
+				const Vec2 Out = Side ? Vec2(0, Sign) : Vec2(Sign, 0);
+				const double Face = (Side ? Part.SizeY : Part.SizeX) * 0.5, Wide = (Side ? Part.SizeX : Part.SizeY) * 0.5;
+				const Glass G = GlassOf(H, L, Side);
+				for (double Along = -Wide + 80.0; Along < Wide - 80.0; Along += 60.0) for (double Back : {45.0, 125.0, 150.0})
+				{
+					const Vec2 P = H.At + Out * (Face - Wall - Back) + (Side ? Vec2(Along, 0) : Vec2(0, Along));
+					const Leap J = Whole.LeapAt(P, L * Storey, Out);
+					CHECK((!Whole.LeapAt(P, L * Storey, Out * -1.0).bGo || Back > 1000.0), "nobody jumps through a window behind them");
+					Vec2 Eye;
+					double Up = 0.0;
+					if (Whole.LeanAt(P, L * Storey, Out, Eye, Up)) CHECK((L > 0 && !Contains(Part, Eye) && PaneAt(H, L, Side, Side ? Eye.X - H.At.X : Eye.Y - H.At.Y, Up - L * Storey) >= 0), "who leans out looks through the window");
+					if (!J.bGo) continue;
+					Ways[Side * 2 + (Sign + 1) / 2] += 1;
+					++Leaps1;
+					const double Put = Side ? J.To.X - H.At.X : J.To.Y - H.At.Y;
+					CHECK((Back < 140.0 && J.bOut && J.Level == L && J.Side == Side && J.Sign == Sign && !Contains(Part, J.To) && (J.To - J.From).Length() < 330.0), "a jump out of a window");
+					CHECK((PaneAt(H, L, Side, Put, G.Z0 + 40.0) == J.Pane && PaneAt(H, L, Side, Put - 38.0, G.Z0 + 40.0) == J.Pane && PaneAt(H, L, Side, Put + 38.0, G.Z0 + 40.0) == J.Pane), "a body fits through the window");
+					CHECK((J.At(0.0).X == P.X && J.At(0.0).Y == P.Y && Near(J.Up(0.0), L * Storey, 1e-9) && (J.At(1.0) - J.To).Length() < 1e-9 && Near(J.Up(1.0), L * Storey + G.Z0 + 6.0, 1e-9)), "from the floor over the sill");
+					for (double T = 0.0; T <= 1.0; T += 0.05) if (const double N = (J.At(T) - H.At).Dot(Out); N > Face - Wall - 10.0) CHECK((J.Up(T) > L * Storey + G.Z0 * 0.8), "not through the wall below it");
+					// And back in where one can stand outside.
+					if (L == 0 || (L == Low && Low < H.Floors))
+					{
+						const Leap In = Whole.LeapAt(J.To, L * Storey, Out * -1.0);
+						if (In.bGo) { ++Back1; CHECK((!In.bOut && Contains(Part, In.To) && In.Pane == J.Pane && !Hits(In.To, L * Storey)), "a jump in through a window"); }
+					}
+				}
+			}
+			for (int K = 0; K < 4; ++K) Blind1 += !Ways[K];
+			Fronts1 += 4;
+			CHECK((Ways[0] + Ways[1] + Ways[2] + Ways[3] > 6), ("a way out of the windows of floor " + std::to_string(L) + " of " + Name + ": " + std::to_string(Ways[0]) + " " + std::to_string(Ways[1]) + " " + std::to_string(Ways[2]) + " " + std::to_string(Ways[3])).c_str());
+		}
+		// At the edge of the roof one looks down over the low wall, and not in the middle.
+		{
+			const House Part = PartOf(H, H.Floors);
+			Vec2 Eye;
+			double Up = 0.0;
+			const Vec2 Edge = H.At + Vec2(H.SignX ? H.SignX * (Part.SizeX * 0.5 - 70.0) : 0.0, H.SignX ? 0.0 : H.SignY * (Part.SizeY * 0.5 - 70.0)), Out = H.SignX ? Vec2(H.SignX, 0) : Vec2(0, H.SignY);
+			CHECK((Whole.LeanAt(Edge, H.Floors * Storey, Out, Eye, Up) && !Contains(Part, Eye) && Near(Up, H.Floors * Storey + 150.0, 1e-9) && !Whole.LeanAt(Edge, H.Floors * Storey, Out * -1.0, Eye, Up) && !Whole.LeanAt(H.At, H.Floors * Storey, Out, Eye, Up)), "leaning over the edge of the roof");
+			CHECK((!Whole.LeapAt(Edge, H.Floors * Storey, Out).bGo), "there are no windows on the roof");
+			if (Low < H.Floors)
+			{
+				const Vec2 Step = H.At + Vec2(H.SignX * (H.SizeX * 0.5 - 60.0), 0); // the stairs are on the other side
+				CHECK((Whole.OnStep(Step, H.Floors * Storey) && Near(Whole.Floor(Step, (H.Floors - 2) * Storey), Low * Storey, 1e-9) && !Whole.OnStep(Step, 0) && Near(Whole.Floor(Step, Storey), Storey, 1e-9)), "beside the upper part of a tower is the roof of the lower one");
+			}
+		}
 		const std::vector<Vec2>& Lie = Floor.Lie;
 		CHECK(((int)Lie.size() == Spots), ("places for things " + std::to_string(Lie.size())).c_str());
 		for (const Vec2& P : Lie) CHECK((!Solid(P, 40.0) && Floor.Steps(Open[0].Inside(), P) > 0), "a thing can be reached");
@@ -1665,6 +1724,9 @@ static void TestHouses()
 		}
 		const std::lock_guard<std::mutex> Lock(Notes);
 		for (const Piece& P : Inside) SeenThings.insert(static_cast<int>(P.What));
+		for (const Piece& P : Whole.On(H.Floors).Inside) SeenThings.insert(static_cast<int>(P.What));
+		for (int K = 0; K < Roofs; ++K) RoofPieces[K] += Roofs1[K];
+		Leaps += Leaps1; Ins += Back1; Blind += Blind1; FrontCount += Fronts1;
 		Pieces += (int)Inside.size();
 		Places += Places1; Full += Full1; FloorCount += FloorCount1; UpperPieces += UpperPieces1;
 		Longest = std::max(Longest, Longest1); TopWay = std::max(TopWay, TopWay1);
@@ -1711,6 +1773,11 @@ static void TestHouses()
 	CHECK((SeenKinds.size() == Kinds && SeenThings.size() == Things), ("every kind of house and of furniture is used " + std::to_string(SeenKinds.size()) + " " + std::to_string(SeenThings.size())).c_str());
 	std::printf("Houses: %d, %.1f pieces of furniture, %.0f%% of the places hold something on NORMAL, longest way %.0f m\n", (int)All.size(), double(Pieces) / All.size(), 100.0 * Full / Places, Longest / 100.0);
 	std::printf("Floors: %d, %.1f pieces of furniture on each above the second, longest way from the street to the last one %.0f m\n", FloorCount, double(UpperPieces) / (FloorCount - 2 * (int)All.size()), TopWay / 100.0);
+	std::printf("Jumps: %d out of the windows, %d in again, %d of %d fronts without a way out; things on the roofs %d %d %d %d %d %d\n", Leaps, Ins, Blind, FrontCount, RoofPieces[0], RoofPieces[1], RoofPieces[2], RoofPieces[3], RoofPieces[4], RoofPieces[5]);
+	CHECK((Blind * 10 < FrontCount && *std::min_element(RoofPieces, RoofPieces + Roofs) > 10), "nearly every front has a window to jump through, and every kind of roof is used");
+	// Falls: a kerb, a jump and a window of the ground floor cost nothing, the floor above it something, and six floors everything.
+	CHECK((FallShare(140.0) == 0.0 && FallShare(118.0 + 170.0) == 0.0 && FallShare(Storey + 16.0) > 0.1 && FallShare(Storey + 124.0) < 0.25 && FallShare(2 * Storey) > 0.3 && FallShare(3 * Storey + 124.0) < 0.7 && FallShare(4 * Storey + 124.0) < 1.0 && FallShare(5 * Storey + 30.0) == 1.0), "what a fall costs");
+	for (double D = 0.0; D < 3000.0; D += 10.0) CHECK((FallShare(D + 10.0) >= FallShare(D)), "the higher, the worse");
 	int Before = 101;
 	for (int Level : {0, 20, 39})
 	{

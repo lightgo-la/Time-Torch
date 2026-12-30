@@ -601,7 +601,7 @@ export class Traffic {
   chase(o, dt) {
     const g = this.game, p = g.player;
     if (!this.level || g.respawn > 0) { o.engaged = o.aiming = false; this.settle(o); return; }
-    const d = Math.hypot(p.x - o.x, p.y - o.y), free = g.walls.sees(o.x, o.y, 1.55 + o.z, p.x, p.y, 1.2 + p.z), armed = this.level >= 2, sees = free && d < 22;
+    const d = Math.hypot(p.x - o.x, p.y - o.y), free = g.sighted(o.x, o.y, 1.55 + o.z), armed = this.level >= 2, sees = free && d < 22;
     o.aiming = armed && sees;
     if (sees && this.time >= (o.callAt || 0)) { o.callAt = this.time + 3; this.shout(o, 'Halt'); }
     o.pitch = Math.atan2(-0.25, d);
@@ -632,11 +632,11 @@ export class Traffic {
     this.step(o, x, y, dt, 5.4, z);
   }
   shoot(o) {
-    const g = this.game, p = g.player, c = Math.cos(o.yaw), s = Math.sin(o.yaw), x = o.x + c * 0.6 - s * 0.12, y = o.y + s * 0.6 + c * 0.12, z = 1.42;
+    const g = this.game, p = g.player, {from: [x, y, z], to: at} = g.aimed(o, p, 1.05);
     o.shotAt = this.time;
     g.tell('shot', {weapon: 0, x, y, z});
     if (Math.random() < 0.25) this.shout(o, 'Fire');
-    const ex = p.x - x, ey = p.y - y, ez = (p.car ? 1 : 1.2) + p.z - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l], d = Math.random() < 0.45 ? aim : cone(...aim, 6), glass = [], hit = g.trace(x, y, z, ...d, 25, true, o, glass), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
+    const ex = at[0] - x, ey = at[1] - y, ez = at[2] - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l], d = Math.random() < 0.45 ? aim : cone(...aim, 6), glass = [], hit = g.trace(x, y, z, ...d, 25, true, o, glass), to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
     g.streak([x, y, z], to, {police: true});
     if (glass.length) g.shatter(glass);
     if (hit.player) g.hurtPlayer(7, o);

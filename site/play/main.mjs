@@ -3,7 +3,7 @@ import {BAG, ERRAND, FOLK, HEIST, HERO, LEARN, PHOTO, REGIONS, ROYALE, SHARE, TE
 import {shareCard, shareLink, shareText} from './share.mjs';
 import {BODY, PLACE, SELFIE, nextPose, photoCard, photoWords, stance} from './photo.mjs';
 import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, cleanName, clock as time, jobFor, linesFor, nextSeed, personal, regionFor} from './rules.mjs';
-import {Game, LESSONS} from './game.mjs';
+import {Game, LESSONS, lowest} from './game.mjs';
 import {GOOD_OF, checkedUpgrades} from './folk.mjs';
 import * as Lessons from './lessons.mjs';
 import {placeOf} from './clothes.mjs';
@@ -789,7 +789,7 @@ document.addEventListener('pointerlockchange', () => {
   if (wasLocked && !locked() && mode === 'play') pause();
   wasLocked = locked();
 });
-const turnBy = (dx, dy) => { if (dx || dy) lookedAt = performance.now(); look.yaw += dx; look.pitch = clamp(look.pitch - dy * (state.invert ? -1 : 1), -1.2, 1.1); };
+const turnBy = (dx, dy) => { if (dx || dy) lookedAt = performance.now(); look.yaw += dx; look.pitch = clamp(look.pitch - dy * (state.invert ? -1 : 1), lowest(game.player), 1.1); };
 
 addEventListener('keydown', e => {
   if (mode !== 'play') {
@@ -1223,7 +1223,7 @@ function drawHud(dt) {
   const near = game.folk.near(), talk = near && (near.talk && game.errands.prompt(near.talk) || near.shop ? near.talk ? game.errands.prompt(near.talk) : `${[0, 1, 3].includes(near.shop.house.kind) ? 'Buy something' : 'Ask for help'}: ${FOLK.keepers[near.shop.house.kind].place}` : c ? '' : 'Talk');
   const inside = p.car ? null : game.indoors.at(p.x, p.y), level = inside ? game.indoors.level(inside, p.foot ?? p.z) : 0;
   $('floor').hidden = !level;
-  if (level) write('floor', `FLOOR ${level + 1} OF ${inside.plan.floors}`);
+  if (level) write('floor', level < inside.plan.floors ? `FLOOR ${level + 1} OF ${inside.plan.floors}` : 'ROOF');
   $('prompt').hidden = !c && !talk;
   if (c || talk) { const t = `<b>[${usingPad ? 'Y' : 'F'}]</b>  ${talk ? talk : c.police ? 'Take the police car' : c.driver ? 'Take this car' : 'Get in'}`; if ($('prompt').dataset.t !== t) $('prompt').innerHTML = $('prompt').dataset.t = t; }
   $('tCar').hidden = !c && !p.car && !talk;

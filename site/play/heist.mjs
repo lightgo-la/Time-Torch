@@ -199,7 +199,7 @@ export class Heist {
         const away = Math.hypot(o.x - m.x, o.y - m.y), d = away * (o === p ? HEIST.weight : 1);
         const known = o === p && this.fire && g.time < (m.provoked || 0);
         if (known) { m.prey = p; break; }
-        if (o.dead || o.down > 0 || d >= least || away > m.spec.sight * m.skill.sight || (o === p && !this.fire) || !g.walls.sees(m.x, m.y, 1.5 * m.size + m.z, o.x, o.y, 1.2 + o.z)) continue;
+        if (o.dead || o.down > 0 || d >= least || away > m.spec.sight * m.skill.sight || (o === p && !this.fire) || !g.sighted(m.x, m.y, 1.5 * m.size + m.z, o)) continue;
         least = d;
         m.prey = o;
       }
@@ -208,7 +208,7 @@ export class Heist {
     m.aiming = !!o && m.type !== 3;
     if (!o) { if (Math.hypot(m.stand[0] - m.x, m.stand[1] - m.y) > 0.8) g.walk(m, ...m.stand, dt, 2.5, true); return; }
     const d = Math.hypot(o.x - m.x, o.y - m.y), run = Math.min(7.6, m.spec.speed * m.skill.speed), home = Math.hypot(o.x - m.stand[0], o.y - m.stand[1]);
-    m.pitch = Math.atan2(1.2 - 1.4 * m.size, d);
+    m.pitch = Math.atan2(1.2 + o.z - 1.4 * m.size - m.z, d);
     m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt);
     if (!this.fire) return;
     if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6) || d > Math.max(m.spec.range, 2)) { if (home < 26) g.walk(m, o.x, o.y, dt, run, false, o.z); }

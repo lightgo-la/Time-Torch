@@ -342,7 +342,7 @@ export class Royale {
     }
     for (const m of this.near) if (!m.dead && (m.sightIn -= dt) <= 0) {
       m.sightIn = 0.2;
-      M.rivals[m.rival].seesPlayer = !p.dead && Math.hypot(m.x - p.x, m.y - p.y) < m.spec.sight * m.skill.sight && g.walls.sees(m.x, m.y, 1.5 * m.size + m.z, p.x, p.y, 1.2 + p.z);
+      M.rivals[m.rival].seesPlayer = !p.dead && Math.hypot(m.x - p.x, m.y - p.y) < m.spec.sight * m.skill.sight && g.sighted(m.x, m.y, 1.5 * m.size + m.z);
     }
     M.update(dt);
     for (const m of this.bodies) if (!m.dead) this.move(m, M.rivals[m.rival], dt);
@@ -369,7 +369,7 @@ export class Royale {
     const o = r.target >= 0 ? this.body(r.target) : m.hunting ? p : null, d = o ? Math.hypot(o.x - m.x, o.y - m.y) : 0;
     m.aiming = !!o && !m.blade && d < m.spec.range;
     m.reach = m.zombie && !!o && d < 10;
-    if (o) { m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt); m.pitch = Math.atan2(1.2 - 1.4 * m.size, Math.max(1, d)); }
+    if (o) { m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt); m.pitch = Math.atan2(1.2 + (o.z || 0) - 1.4 * m.size - m.z, Math.max(1, d)); }
     if (!r.held) {
       // By the rules only, smoothly from one step to the next.
       const x = X(r.x), y = Y(r.y), k = Math.min(1, 12 * dt), dx = (x - m.x) * k, dy = (y - m.y) * k;

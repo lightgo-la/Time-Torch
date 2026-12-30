@@ -497,7 +497,14 @@ void main() {
   if (vCut > 0.5) { vec3 c = torn(style, vPos, N); oColor = vec4(haze(lit(vPos, N, c, 0.95, 0.0, 0.75), vPos), 1.0); return; }
   if (style == 4 || N.z > 0.5) { // roofs and the edge around them
     float f = texture(uNoise, vPos.xy * 0.05).r;
-    vec3 c = style == 4 ? C : vec3(0.17, 0.165, 0.16);
+    vec3 c = C;
+    if (style != 4) { // sheets of roofing felt with tar between them, and where the water stands after the rain
+      float way = step(0.5, fract(vSize.w * 0.37)), across = mix(vPos.x, vPos.y, way), along = mix(vPos.y, vPos.x, way), sheet = floor(across / 1.05), wide = max(fwidth(across), 0.004);
+      float seam = 1.0 - smoothstep(0.012, 0.03 + wide, min(fract(across / 1.05), 1.0 - fract(across / 1.05)) * 1.05), joint = 1.0 - smoothstep(0.012, 0.03 + wide, abs(fract((along + one(vec2(sheet, vSize.w)) * 7.0) / 7.0) - 0.5) * 7.0);
+      float pool = smoothstep(0.56, 0.72, texture(uNoise, vPos.xy * 0.011 + vSize.w * 0.13).g), grit = texture(uNoise, vPos.xy * 0.4).b;
+      c = mix(vec3(0.15, 0.147, 0.145), vec3(0.27, 0.25, 0.225), fract(vSize.w * 0.61)) * (0.9 + 0.2 * one(vec2(sheet, vSize.w + 3.0))) * (0.82 + 0.36 * grit);
+      c = mix(c, vec3(0.045), max(seam, joint) * 0.7 * clamp(1.2 - wide * 6.0, 0.0, 1.0)) * (1.0 - 0.38 * pool);
+    }
     if (N.z > 0.5) c = mix(c, vec3(0.62, 0.645, 0.68), uWeather.y * smoothstep(0.2, 0.5, f));
     oColor = vec4(haze(lit(vPos, N, c * (0.75 + f * 0.5), 0.9, 0.0, 1.0), vPos), 1.0);
     return;

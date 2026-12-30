@@ -84,7 +84,9 @@ test('the solid floors come and go with the player and leave nothing behind', ()
   assert.deepEqual([g.indoors.built.from, g.indoors.built.to], [10, 14]);
   const twelve = count();
   go(h, h.plan.floors - 1);
-  assert.equal(g.indoors.built.to, h.plan.floors - 1);
+  assert.equal(g.indoors.built.to, h.plan.floors, 'the roof as well');
+  go(h, h.plan.floors);
+  assert.deepEqual([g.indoors.built.from, g.indoors.built.to], [h.plan.floors - 2, h.plan.floors]);
   go(h, 12);
   assert.equal(count(), twelve);
   if (low) { go(low, 1); assert.equal(g.indoors.built, null); }

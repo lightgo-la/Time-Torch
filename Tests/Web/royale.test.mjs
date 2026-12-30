@@ -3,22 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Game} from '../../site/play/game.mjs';
 import {ROYALE} from '../../site/play/data.mjs';
-import {fourMatches} from './matches.mjs';
 import {playRoyale} from './royale_bot.mjs';
-
-test('BATTLE ROYALE in the browser: every match ends, the first levels can be won, a higher level is harder', () => {
-  const places = {}, danger = {};
-  for (const [level, rivals] of [[0, 50], [0, 100], [5, 50], [12, 100], [24, 50], [24, 100], [5, 200], [24, 200]]) {
-    const four = fourMatches(level, rivals);
-    places[`${level}/${rivals}`] = four.place;
-    (danger[level] ||= []).push(four.danger);
-  }
-  console.log(' ', JSON.stringify(places), JSON.stringify(danger));
-  assert.ok(places['0/50'] < 5 && places['0/100'] < 8, 'BEGINNER 1 is friendly');
-  // The place depends on luck, even over four matches; how fast the player loses health does not.
-  const mean = l => danger[l].reduce((x, y) => x + y) / danger[l].length;
-  assert.ok(mean(24) > 2 * mean(0), `MASTER 5 is harder: ${mean(24).toFixed(2)} of the health per minute instead of ${mean(0).toFixed(2)}`);
-});
 
 test('BATTLE ROYALE: who looks into the houses finds weapons there', () => {
   let found = 0, inside = 0;

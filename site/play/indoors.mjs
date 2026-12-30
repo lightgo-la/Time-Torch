@@ -50,9 +50,9 @@ export class Indoors {
     const h = this.at(x, y);
     return h ? KERB + homeOf(h).floor([x * 100, y * 100], (z - KERB) * 100) / 100 : groundAt(x, y);
   }
-  /** Makes the floors around one of a house solid, from the third on; those of the house before go. */
+  /** Makes the floors around one of a house solid, from the third on, and the roof; those of the house before go. */
   build(h, level) {
-    const g = this.game, from = h ? Math.max(ALWAYS, level - AROUND) : 0, to = h ? Math.min(h.plan.floors - 1, level + AROUND) : -1, b = this.built;
+    const g = this.game, from = h ? Math.max(ALWAYS, level - AROUND) : 0, to = h ? Math.min(h.plan.floors, level + AROUND) : -1, b = this.built;
     if (h && to >= from ? b && b.house === h && b.from === from && b.to === to && b.walls === g.walls : !b) return;
     if (b) b.walls.remove(b.solids);
     this.built = null;
@@ -76,8 +76,22 @@ export class Indoors {
     if (here && !this.at(x0, y0) && !(house && yardAt(house.x, house.y) === here)) aim = here.way(p, aim).next;
     return [aim[0] / 100, aim[1] / 100];
   }
+  /** The window that somebody jumps through who is at a place and moves in this direction, or null (houses.mjs). */
+  leapAt(x, y, z, dx, dy) {
+    const h = this.at(x, y, 1.4), l = Math.hypot(dx, dy), leap = h && l > 1e-6 ? homeOf(h).leapAt([x * 100, y * 100], (z - KERB) * 100, [dx / l, dy / l]) : null;
+    if (!leap || !this.shown(h.n, leap.level)) return null;
+    // Not into a tree or a wall that stands right outside.
+    const to = {x: leap.to[0] / 100, y: leap.to[1] / 100, z: KERB + leap.sill / 100}, was = [to.x, to.y];
+    if (leap.out) { this.game.walls.move(to, 0, 0, 0.3); if (Math.hypot(to.x - was[0], to.y - was[1]) > 0.25) return null; }
+    return Object.assign(leap, {n: h.n, t: 0});
+  }
+  /** Where the eye of somebody is who leans out of a window or over the edge of a roof, or null. */
+  leanAt(x, y, z, dx, dy) {
+    const h = this.at(x, y), l = Math.hypot(dx, dy), eye = h && l > 1e-6 ? homeOf(h).leanAt([x * 100, y * 100], (z - KERB) * 100, [dx / l, dy / l]) : null;
+    return eye && [eye[0] / 100, eye[1] / 100, KERB + eye[2] / 100];
+  }
   /** How much of the way to the eye behind somebody whose feet are at z is on their side of the walls. */
-  eyeShare(x, y, ex, ey, z = KERB) { const h = this.at(x, y) || this.at(ex, ey, 0.2); return h ? eyeShare(partOf(h.plan, this.level(h, z)), [x * 100, y * 100], [ex * 100, ey * 100]) : 1; }
+  eyeShare(x, y, ex, ey, z = KERB) { const h = this.at(x, y) || this.at(ex, ey, 0.2); return h && this.level(h, z) < h.plan.floors ? eyeShare(partOf(h.plan, this.level(h, z)), [x * 100, y * 100], [ex * 100, ey * 100]) : 1; }
   /** In front of the door that is closest to a place. */
   door(h, x, y) {
     const far = d => Math.hypot(d.outside[0] / 100 - x, d.outside[1] / 100 - y);
@@ -146,7 +160,7 @@ export class Indoors {
           continue;
         }
         // Higher up things lie only around the player.
-        for (let level = ALWAYS; level < h.plan.floors; ++level) {
+        for (let level = ALWAYS; level <= h.plan.floors; ++level) {
           const off = h === home ? Math.abs(level - mine) : Infinity;
           if (off <= REACH && !s.floors.has(level)) this.lay(h, s, level); else if (off > REACH + 1 && s.floors.has(level)) this.lift(s, level);
         }

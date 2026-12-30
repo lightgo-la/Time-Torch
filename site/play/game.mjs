@@ -14,16 +14,19 @@ import {Clothes} from './clothes.mjs';
 import {Folk, VEST, VEST_HEALTH, burnScale, checkedUpgrades, forVault, stepOf, upgraded} from './folk.mjs';
 import {Errands} from './errands.mjs';
 import {Indoors} from './indoors.mjs';
+import {FALL_LEAVES, LEAP, fallShare, leapWay} from './houses.mjs';
 import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
 import {BAG, BLADE, BREACH, FOLK, GUNS, MAZE_SUPPLIES, ROYALE, SHOUTS, STEPS, VOICES, WARDROBE} from './data.mjs';
 import {weaponIcon} from './street.mjs';
-import {START, HOSPITAL_DOOR, STATION_DOOR, groundAt, mapNumber, onGrass} from './city.mjs';
+import {KERB, START, HOSPITAL_DOOR, STATION_DOOR, groundAt, mapNumber, onGrass} from './city.mjs';
 
 const {WEAPONS, ROBBERS, ZOMBIES} = R;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
 const turn = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * Math.min(1, share);
 const PLAYER_RADIUS = 0.34;
+/** How far down the player can look: from upstairs nearly to the foot of the house. */
+export const lowest = p => p.z > 1.7 && !p.car ? -1.5 : -1.2;
 const PIVOT = 1.55; // height of the point the camera turns around
 const GUARD_SEES = 8.5; // the machines in front of the gate notice the player late, so that there is time to look and to aim
 const DOORSTEP = [-1.6, 0];
@@ -330,7 +333,7 @@ export class Game {
     p.own += p.ownStep = dt;
     p.turned += Math.abs(Math.atan2(Math.sin(input.yaw - p.yaw), Math.cos(input.yaw - p.yaw))) + Math.abs(input.pitch - p.pitch);
     p.yaw = input.yaw;
-    p.pitch = clamp(input.pitch, -1.2, 1.1);
+    p.pitch = clamp(input.pitch, lowest(p), 1.1);
     p.quiet -= dt;
     if (p.quiet <= 0 && p.health < most) p.health = Math.min(most, p.health + 5 * dt);
   }
@@ -344,9 +347,50 @@ export class Game {
     c.siren = c.police && this.traffic.level > 0;
     if (this.real - (p.skidAt ?? -9) > 0.5 && c.slip > 4.2) { p.skidAt = this.real; this.tell('skid'); }
   }
+  /** The next part of a jump through a window, for the player and for everybody else. True when it is over: then they fall. */
+  leap(o, dt) {
+    const l = o.leap, x = o.x, y = o.y;
+    l.t = Math.min(1, l.t + dt / LEAP.seconds);
+    const [a, b, up] = leapWay(l, l.t);
+    o.x = a / 100; o.y = b / 100; o.z = KERB + up / 100;
+    o.speed = Math.hypot(o.x - x, o.y - y) / dt;
+    o.top = Math.max(o.top ?? o.z, o.z);
+    if (!l.broke && l.t >= LEAP.break) { l.broke = true; this.shatter([{n: l.n, side: l.side, sign: l.sign, level: l.level, pane: l.pane, x: o.x, y: o.y, z: o.z + 1}]); }
+    if (l.t < 1) return false;
+    o.leap = null;
+    const way = l.out ? l.sign : -l.sign, v = LEAP.speed / 100;
+    o.vx = l.side ? 0 : way * v; o.vy = l.side ? way * v : 0;
+    o.falls = true;
+    o.rise = -0.01;
+    return true;
+  }
+  /** Somebody in the air without a floor below them: down, along the walls. Returns how deep the fall was in cm when they land, else 0. */
+  fall(o, dt, radius) {
+    o.z += o.rise * dt;
+    o.rise -= 9.8 * dt;
+    o.top = Math.max(o.top ?? o.z, o.z);
+    const floor = this.indoors.floor(o.x, o.y, o.z);
+    if (o.z > floor || o.rise > 0) return 0;
+    o.z = floor;
+    o.rise = 0;
+    o.falls = false;
+    this.walls.move(o, 0, 0, radius); // not into something that stands there
+    const deep = (o.top - floor) * 100;
+    o.top = undefined;
+    return Math.max(1, deep);
+  }
   movePlayer(dt, input) {
     const p = this.player;
     this.look(dt, input);
+    if (p.leap) {
+      p.aiming = p.sprinting = false;
+      p.combat = p.ready = !this.explorer && !p.sprinting;
+      p.face = turn(p.face, p.leap.side ? (p.leap.out ? p.leap.sign : -p.leap.sign) * Math.PI / 2 : p.leap.sign > 0 === p.leap.out ? 0 : Math.PI, 14 * dt);
+      this.leap(p, dt);
+      p.foot = p.z;
+      p.jumped = !!input.brake;
+      return;
+    }
     p.aiming = !!input.aim && !this.explorer;
     p.combat = !this.explorer && (p.aiming || !!input.fire || p.own - p.lastShot < 0.8);
     let f = input.forward || 0, r = input.right || 0;
@@ -361,7 +405,7 @@ export class Game {
     p.vx += ((f * c - r * s) * speed - p.vx) * k;
     p.vy += ((f * s + r * c) * speed - p.vy) * k;
     const x = p.x, y = p.y;
-    if (!(Math.abs(p.foot - p.z) < 1.5)) p.foot = p.z; // somewhere else at once
+    if (p.falls || !(Math.abs(p.foot - p.z) < 1.5)) p.foot = p.z; // in the air, or somewhere else at once
     this.walls.move(p, p.vx * dt, p.vy * dt, PLAYER_RADIUS);
     for (const m of this.closeMachines) {
       if (m.dead || Math.abs((m.z || 0) - p.z) > 1.7) continue;
@@ -376,9 +420,20 @@ export class Game {
     p.steps = steps;
     if (p.ready) p.face = turn(p.face, p.yaw, 18 * dt); else if (moved > 0.2 * dt) p.face = turn(p.face, Math.atan2(p.vy, p.vx), 11 * dt);
     const floor = p.foot = this.indoors.floor(p.x, p.y, p.foot);
-    if (input.brake && !p.jumped && !p.rise) { p.rise = 4.2; this.tell('jump'); }
+    if (input.brake && !p.jumped && !p.rise) {
+      // Right at a window the jump leads through it: where they are going, or where they look.
+      const way = l > 0.1 ? [f * c - r * s, f * s + r * c] : [c, s], leap = this.indoors.leapAt(p.x, p.y, p.z, ...way);
+      this.tell('jump');
+      if (leap) { p.leap = leap; p.top = p.z; p.jumped = true; this.learn.note('leaps'); return; }
+      p.rise = 4.2;
+    }
     p.jumped = !!input.brake;
-    if (p.rise) {
+    if (!p.falls && p.z - floor > 0.6 && (!p.rise || p.z - floor > 1.2)) { p.falls = true; p.rise = p.rise || -0.01; } // over an edge
+    if (p.falls) {
+      const deep = this.fall(p, dt, PLAYER_RADIUS);
+      p.foot = p.z;
+      if (deep) this.landed(deep);
+    } else if (p.rise) {
       p.z += p.rise * dt;
       p.rise = (p.rise - 9.8 * dt) || -0.01;
       if (p.z <= floor && p.rise < 0) { p.z = floor; p.rise = 0; this.tell('land'); this.tell('step', {loud: 0.8, ground: this.ground}); }
@@ -387,6 +442,21 @@ export class Game {
     if (here >= 0) this.seen[here] = 1;
   }
 
+  /** The player comes down from somewhere: a fall from the first floor above the ground costs health, one from six floors costs all of it. */
+  landed(deep) {
+    const p = this.player, share = fallShare(deep);
+    this.tell('land', {hard: Math.min(1, deep / 700)});
+    this.tell('step', {loud: 1, ground: this.ground});
+    if (!share) return;
+    const most = this.explorer ? Math.max(0, p.health - FALL_LEAVES * p.maxHealth) : Infinity, damage = Math.min(most, share * p.maxHealth);
+    this.fell = {at: this.real, deep, share};
+    if (!(damage > 0)) return;
+    const tough = p.toughUntil;
+    p.toughUntil = -9; // a vest does not help against the ground
+    this.hurtPlayer(damage, {x: p.x + Math.cos(p.yaw), y: p.y + Math.sin(p.yaw), fall: true});
+    p.toughUntil = tough;
+    this.loud(p.x, p.y, 8);
+  }
   camera(dt) {
     const p = this.player, k = Math.min(1, 10 * dt), pivot = p.car ? 1.8 + p.z : PIVOT + p.z;
     p.arm += ((p.car ? 7.2 : p.aiming ? 1.9 : 3.8) - p.arm) * k;
@@ -399,6 +469,15 @@ export class Game {
     p.room += ((p.car ? 1 : this.indoors.eyeShare(p.x, p.y, p.x + off[0], p.y + off[1], p.z)) - p.room) * k;
     p.zoom = want < p.zoom ? want : Math.min(want, p.zoom + 2.5 * dt);
     this.cam = {x: p.x + off[0] * p.zoom, y: p.y + off[1] * p.zoom, z: Math.max(0.25 + p.z, pivot + off[2] * p.zoom), forward, right, up, distance: l * p.zoom};
+    // Who takes aim right at a window upstairs or at the edge of a roof leans out and sees what is below.
+    const eye = p.aiming && !p.falls && p.z > 1.7 ? this.indoors.leanAt(p.x, p.y, p.z, c, s) : null;
+    if (eye) p.leansTo = eye;
+    p.lean = clamp((p.lean || 0) + (eye ? 6 : -6) * dt, 0, 1);
+    if (p.lean > 0 && p.leansTo) {
+      const q = p.lean * p.lean * (3 - 2 * p.lean), to = p.leansTo;
+      this.cam.x += (to[0] - this.cam.x) * q; this.cam.y += (to[1] - this.cam.y) * q; this.cam.z += (to[2] - this.cam.z) * q;
+      this.cam.distance *= 1 - q;
+    }
   }
 
   // ---- the player's weapons --------------------------------------------------------------------
@@ -474,12 +553,22 @@ export class Game {
       return;
     }
     for (let k = 0; k < w.pellets; ++k) {
-      let d = cone(...f, spread), hit = this.trace(sx, sy, sz, ...d, w.range);
+      const seen = [];
+      let d = cone(...f, spread), hit = this.trace(sx, sy, sz, ...d, w.range, false, null, seen);
+      const free = {d, hit};
       // The bullet leaves the gun: what stands between the gun and the aim is hit first.
       const ex = sx + d[0] * hit.t - mx, ey = sy + d[1] * hit.t - my, ez = sz + d[2] * hit.t - mz, l = Math.hypot(ex, ey, ez);
       let ox = mx, oy = my, oz = mz;
       const glass = [];
       if (l > 0.1) { d = [ex / l, ey / l, ez / l]; hit = this.trace(mx, my, mz, ...d, l + 0.1, false, null, glass); } else { ox = sx; oy = sy; oz = sz; }
+      // Out of a window it goes where the eye looks: the sill below hides much from the lower weapon.
+      if (seen.length && !glass.length && hit.n && hit.t < l - 0.3) {
+        const q = seen[0].t;
+        ({d, hit} = free);
+        hit = {...hit, t: hit.t - q};
+        ox = sx + d[0] * q; oy = sy + d[1] * q; oz = sz + d[2] * q;
+        glass.push(...seen);
+      }
       panes.push(...glass);
       let from = [mx, my, mz], start = [ox, oy, oz], damage = w.damage;
       for (let walls = 0; walls < 2; ++walls) {
@@ -514,7 +603,9 @@ export class Game {
   }
   /** Where a shot leaves the weapon. */
   muzzle() {
-    const p = this.player, c = Math.cos(p.yaw), s = Math.sin(p.yaw), out = p.weapon ? 0.25 : 0.22;
+    const p = this.player, {x, y, z, forward: f, right: r} = this.cam || {};
+    if (p.lean > 0.6 && p.leansTo) return [x + f[0] * 0.5 + r[0] * 0.16, y + f[1] * 0.5 + r[1] * 0.16, z + f[2] * 0.5 - 0.14]; // the weapon is outside as well
+    const c = Math.cos(p.yaw), s = Math.sin(p.yaw), out = p.weapon ? 0.25 : 0.22;
     return [p.x + c * 0.78 - s * out, p.y + s * 0.78 + c * out, 1.36 + p.z + Math.sin(p.pitch) * 0.5];
   }
   /** The way of somebody else's bullet. Close to the head of the player it is heard. */
@@ -561,6 +652,15 @@ export class Game {
     this.walls.ray(x, y, z, ...d.map(v => v / l), l, true, panes);
     if (panes.length) this.shatter(panes);
   }
+  /** What others see of somebody and aim at: the chest, the head over the sill of a window, and the head of a player who leans out. */
+  marks(p) { const z = p.z || 0, all = [[p.x, p.y, z + 1.15], [p.x, p.y, z + 1.6]]; if (p.lean > 0.6 && p.leansTo) all.push(p.leansTo); return all; }
+  sighted(x, y, z, p = this.player) { return this.marks(p).some(q => this.walls.sees(x, y, z, ...q)); }
+  /** Where a shot at somebody starts and where it goes: from the weapon, or from the eye when a sill is in the way of the weapon. */
+  aimed(m, p, size = m.size || 1) {
+    const c = Math.cos(m.yaw), s = Math.sin(m.yaw), z = m.z || 0, marks = this.marks(p);
+    for (const from of [[m.x + c * 0.6 * size, m.y + s * 0.6 * size, z + 1.35 * size], [m.x + c * 0.35 * size, m.y + s * 0.35 * size, z + 1.62 * size]]) for (const to of marks) if (this.walls.sees(...from, ...to)) return {from, to};
+    return {from: [m.x + c * 0.6 * size, m.y + s * 0.6 * size, z + 1.35 * size], to: marks[0]};
+  }
   /** First thing on the way of a bullet: {t, n} for a wall, or {t} with machine, car, person or player. */
   trace(x, y, z, dx, dy, dz, range, atPlayer = false, except = null, panes = null) {
     let best = this.walls.ray(x, y, z, dx, dy, dz, range, true, panes);
@@ -571,7 +671,7 @@ export class Game {
     }
     if (Math.min(x, x + dx * best.t) < 12) best = this.traffic.trace(x, y, z, dx, dy, dz, best, except);
     if (atPlayer && !this.player.car) {
-      const t = rayBody(x, y, z, dx, dy, dz, this.player, PLAYER_RADIUS, 1.8);
+      const p = this.player, out = p.lean > 0.6 && p.leansTo, t = Math.min(rayBody(x, y, z, dx, dy, dz, p, PLAYER_RADIUS, 1.8), out ? rayBody(x, y, z, dx, dy, dz, {x: out[0], y: out[1], z: out[2] - 0.45}, 0.26, 0.65) : Infinity);
       if (t < best.t) best = {t, player: true};
     }
     if (panes) for (let k = panes.length - 1; k >= 0; --k) if (panes[k].t > best.t) panes.splice(k, 1);
@@ -633,7 +733,7 @@ export class Game {
     if (m.zombie && !m.hunting && this.glow > 0.5 && d < ZOMBIES.light) this.alert(m, p.x, p.y, true);
     m.visible = d <= m.spec.sight * m.skill.sight
       && (m.hunting || !m.post || d <= GUARD_SEES) && (m.hunting || d <= 4 || (dx * Math.cos(m.yaw) + dy * Math.sin(m.yaw)) / d >= Math.cos(75 * Math.PI / 180))
-      && this.walls.sees(m.x, m.y, 1.5 * m.size, p.x, p.y, 1.2);
+      && this.sighted(m.x, m.y, 1.5 * m.size + (m.z || 0));
     if (this.learn.practice && !m.street) m.visible = false;
     if (!m.visible) return;
     if (m.type === 4 && !m.zombie) this.guard(false);
@@ -730,7 +830,7 @@ export class Game {
     if (m.visible && d <= Math.max(m.spec.range, m.blade ? 4 : 0)) {
       let around = false; // they see the player through a hole that is too high to climb through
       m.aiming = !m.blade;
-      m.pitch = Math.atan2(1.2 - 1.4 * m.size, d);
+      m.pitch = Math.atan2(1.2 + p.z - 1.4 * m.size - (m.z || 0), d);
       m.yaw = turn(m.yaw, Math.atan2(dy, dx), 12 * dt);
       // Blades and shotguns keep closing in; the others hold their place, on the hardest levels they come closer as well.
       if ((m.blade && d > 1) || (m.type === 1 && d > 5) || (m.skill.tactics > 1 && d > 9)) {
@@ -797,10 +897,10 @@ export class Game {
     --m.mag;
     m.nextShot = this.time + g.interval * m.skill.cadence * 2.5 * rand(0.8, 1.3);
     m.shotAt = this.time;
-    const x = m.x + Math.cos(m.yaw) * 0.6 * m.size, y = m.y + Math.sin(m.yaw) * 0.6 * m.size, z = 1.35 * m.size + (m.z || 0);
+    const {from: [x, y, z], to: at} = this.aimed(m, p);
     this.tell('shot', {weapon: m.spec.gun, x, y, z});
     this.cry(m, 'Fire', VOICES.fire);
-    const ex = p.x - x, ey = p.y - y, ez = 1.15 + (p.z || 0) - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l];
+    const ex = at[0] - x, ey = at[1] - y, ez = at[2] - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l];
     const chance = Math.min(0.95, R.hitChance(m.type, distance) * m.skill.accuracy * R.evadeScale(p.speed));
     let hurt = 0;
     for (let k = 0; k < g.pellets; ++k) {
@@ -857,7 +957,7 @@ export class Game {
     this.wake = null;
     this.blasts.clear();
     this.traffic.clear(false);
-    Object.assign(p, {x, y, z: groundAt(x, y), yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, rise: 0, health: p.maxHealth, dead: false, quiet: 0, reloadEnd: 0, aiming: false, combat: false, zoom: 1});
+    Object.assign(p, {x, y, z: groundAt(x, y), leap: null, falls: false, lean: 0, top: undefined, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, rise: 0, health: p.maxHealth, dead: false, quiet: 0, reloadEnd: 0, aiming: false, combat: false, zoom: 1});
     p.ammo[0] = {mag: WEAPONS[0].mag, reserve: -1};
     if (this.state !== 'complete') { this.breaches.mendMaze(); this.populate(); }
     this.tell('turn', {yaw: 0, pitch: -0.08});

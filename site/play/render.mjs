@@ -45,7 +45,7 @@ const CHUNK = CELL * 8;
 /** The light in the houses, by their kind. */
 const ROOM_LIGHT = [[1.0, 0.88, 0.70], [1.0, 0.74, 0.48], [0.95, 0.93, 0.88], [0.92, 0.84, 0.68], [0.90, 1.0, 0.98], [0.86, 0.94, 1.05]];
 /** How far the things of the street are drawn, and their radius. */
-const REACH = {doorframe: [130, 2], shelf: [38, 1.6], island: [38, 1.6], counter: [38, 1.6], table: [38, 1.4], sofa: [38, 1.4], crates: [38, 1.4], plant: [38, 1.2], bed: [38, 1.4], locker: [38, 1.6], ceilinglamp: [46, 1], lamp: [190, 8], bin: [55, 1], hydrant: [70, 1], bollard: [90, 1], busstop: [130, 3], bench: [70, 1.5], cross: [400, 2], canopy: [300, 6], band: [400, 8], hedge: [110, 1.8], planter: [120, 1.5], signal: [200, 7], billboard: [420, 8], unit: [200, 2], tank: [420, 5]};
+const REACH = {doorframe: [130, 2], shelf: [38, 1.6], island: [38, 1.6], counter: [38, 1.6], table: [38, 1.4], sofa: [38, 1.4], crates: [38, 1.4], plant: [38, 1.2], bed: [38, 1.4], locker: [38, 1.6], ceilinglamp: [46, 1], lamp: [190, 8], bin: [55, 1], hydrant: [70, 1], bollard: [90, 1], busstop: [130, 3], bench: [70, 1.5], cross: [400, 2], canopy: [300, 6], band: [400, 8], hedge: [110, 1.8], planter: [120, 1.5], signal: [200, 7], billboard: [420, 8], unit: [200, 2], tank: [420, 5], solar: [240, 1.8], seat: [90, 1.4], garden: [170, 1.6], duct: [170, 1.6], skylight: [170, 1.7], mast: [420, 3], pad: [420, 6], hutframe: [150, 2]};
 
 /** How the walls look where they break: the mesh along the edge of a hole, its colour, that of the pieces that fly, and how light the dust is. */
 const RUINS = {
@@ -113,7 +113,6 @@ function storey(b, h, level, place, broken = []) {
   });
   for (const s of level ? House.slabs(q, level, 18) : [{x0: q.x - q.sx / 2 + House.WALL, x1: q.x + q.sx / 2 - House.WALL, y0: q.y - q.sy / 2 + House.WALL, y1: q.y + q.sy / 2 - House.WALL}]) flat(s, z + 0.02, 1, KIND.floor);
   for (const s of House.slabs(q, level + 1, 18, true)) flat(s, up, -1, KIND.ceiling);
-  if (level + 1 >= q.floors) return;
   const s = House.space(House.stairs(q, level)), [x0, x1, y0, y1] = [s.x0 / 100, s.x1 / 100, s.y0 / 100, s.y1 / 100];
   b.quad([[x0, y0, up], [x1, y0, up], [x1, y0, next], [x0, y0, next]], [0, 1, 0], KIND.ceiling, color, place);
   b.quad([[x0, y1, up], [x1, y1, up], [x1, y1, next], [x0, y1, next]], [0, -1, 0], KIND.ceiling, color, place);
@@ -468,11 +467,15 @@ export class Renderer {
       item(i.kind, i.x, i.y, i.z, i.yaw, i.size);
       if (i.kind === 'signal') out[out.length - 1].light = i;
     }
-    for (const r of plan.roofs) {
-      for (const [x, y, size, way] of r.units) item('unit', x, y, r.z + 0.5, way * Math.PI / 2, size);
-      if (r.tank) item('tank', ...r.tank, r.z + 0.5, 0.3, 0.85);
+    for (const h of plan.houses) {
+      for (const [level, inside] of [h.inside, h.above].entries()) out.push(...furnish(h, level, inside));
+      // The roof: seen from the street, from other roofs and by whoever has climbed up there.
+      const q = h.plan, z = floorAt(q.floors), part = House.partOf(q, q.floors), way = House.stairs(q, q.floors - 1), top = House.top(way), foot = House.foot(way), tone = [[0.9, 0.35, 0.25], [0.35, 0.6, 0.75], [0.85, 0.65, 0.3], [0.45, 0.6, 0.4]][h.n % 4];
+      for (const p of House.furniture(q, q.floors)) if (p.what !== House.STAIRS) { const name = House.THINGS[p.what], [reach, r] = REACH[name][0] > 60 ? REACH[name] : [90, 1.5]; out.push({name, row: made(frame(p.x / 100, p.y / 100, z, p.turn * Math.PI / 2, 1), tone), x: p.x / 100, y: p.y / 100, z: z + (name === 'mast' || name === 'tank' ? 2 : 0.6), reach, r}); }
+      const yaw = Math.atan2(top[1] - foot[1], top[0] - foot[0]), l = Math.hypot(top[0] - foot[0], top[1] - foot[1]), out1 = House.HALF_LONG / 100 + 0.06;
+      item('hutframe', way.x / 100 + (top[0] - foot[0]) / l * out1, way.y / 100 + (top[1] - foot[1]) / l * out1, z, yaw);
+      if (House.roofOf(q) === House.LANDING) item('pad', h.x, h.y, z + 0.004, h.n % 2 * Math.PI / 2, Math.min(1, part.sx / 1700, part.sy / 1700));
     }
-    for (const h of plan.houses) for (const [level, inside] of [h.inside, h.above].entries()) out.push(...furnish(h, level, inside));
     for (const t of plan.trees) out.push(this.tree(t));
     return out;
   }
@@ -571,11 +574,17 @@ export class Renderer {
         part([(b.x0 - q.x) / h.sx / 50, (b.y0 - q.y) / h.sy / 50, (b.z0 / 100 - lift) / h.h], [(b.x1 - q.x) / h.sx / 50, (b.y1 - q.y) / h.sy / 50, (b.z1 / 100 - lift) / h.h]);
       }
     }
-    for (const f of C.cityPlan().roofs) {
-      const plate = (x0, x1, y0, y1) => put1((x0 + x1) / 2, (y0 + y1) / 2, f.z - 0.12, 0.62, x1 - x0, y1 - y0, 4, 0, [0.30, 0.29, 0.27], 0), X = f.sx / 2 + 0.17, Y = f.sy / 2 + 0.17;
-      if (!f.ring) { plate(f.x - X, f.x + X, f.y - Y, f.y + Y); continue; }
-      const u = f.ring[0] / 2 - 0.05, v = f.ring[1] / 2 - 0.05; // the tower goes on in the middle
-      plate(f.x - X, f.x - u, f.y - Y, f.y + Y); plate(f.x + u, f.x + X, f.y - Y, f.y + Y); plate(f.x - u, f.x + u, f.y - Y, f.y - v); plate(f.x - u, f.x + u, f.y + v, f.y + Y);
+    // Round every roof runs a low wall with a coping of stone; a cornice below it closes the front. The house over the stairs has the colour of the building.
+    for (const h of C.cityPlan().houses) {
+      const q = h.plan, low = House.lowFloors(q.floors), {color, style} = C.cityPlan().buildings.find(b => b.house === h) || {color: [0.3, 0.29, 0.27], style: 0}, stone = style === 1 || style === 3 ? color.map(v => v * 0.55 + 0.06) : [0.50, 0.48, 0.44];
+      const block = (b, z, tone, grow = 0) => put1((b.x0 + b.x1) / 200, (b.y0 + b.y1) / 200, z + b.z0 / 100, (b.z1 - b.z0) / 100, (b.x1 - b.x0) / 100 + 2 * grow, (b.y1 - b.y0) / 100 + 2 * grow, 4, 0, tone, 0);
+      for (const level of low < q.floors ? [low, q.floors] : [low]) for (const b of House.rim(level < q.floors ? q : House.partOf(q, level))) {
+        const z = floorAt(level);
+        block(b, z, color.map(v => v * 0.92));
+        block({...b, z0: b.z1 - 7, z1: b.z1 + 1}, z, stone, 0.05);
+        block({...b, z0: -26, z1: -10}, z, stone, 0.09);
+      }
+      for (const [k, b] of House.hut(q).entries()) block(b, floorAt(q.floors), k < 3 ? color.map(v => v * 0.85 + 0.02) : stone);
     }
     const close = houses.length / 20, woods = [];
     const free = (x, y, m) => x > north + m || Math.abs(y) > side + m;
@@ -687,7 +696,7 @@ export class Renderer {
     if (this.upper && this.upper.world && !built) { this.gl.deleteVertexArray(this.upper.world.vao); this.upper.world.buffers.forEach(x => this.gl.deleteBuffer(x)); }
     if (!built) { this.upper = {built, holes, world: null, items: []}; return; }
     const b = new Builder(), items = [];
-    for (let k = built.from; k <= built.to; ++k) { storey(b, built.house, k, 'floor' + k, broken.filter(f => f.top === k >= House.lowFloors(built.house.plan.floors))); Object.assign(b.chunks.get('floor' + k), {house: built.house, level: k}); items.push(...furnish(built.house, k, homeOf(built.house).on(k).inside)); }
+    for (let k = built.from; k <= Math.min(built.to, built.house.plan.floors - 1); ++k) { storey(b, built.house, k, 'floor' + k, broken.filter(f => f.top === k >= House.lowFloors(built.house.plan.floors))); Object.assign(b.chunks.get('floor' + k), {house: built.house, level: k}); items.push(...furnish(built.house, k, homeOf(built.house).on(k).inside)); }
     this.upper = {built, holes, world: this.solid(b, this.upper && this.upper.world), items};
   }
   /** Walls with holes are taken out of the meshes of the city; what is left of them is drawn from others, which are made again whenever a piece falls. */

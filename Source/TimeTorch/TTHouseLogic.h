@@ -42,7 +42,8 @@ namespace TTHouse
 	inline House PartOf(const House& H, int Level)
 	{
 		House P = H;
-		if (Level >= LowFloors(H.Floors)) { P.SizeX *= Narrow; P.SizeY *= Narrow; }
+		const int Low = LowFloors(H.Floors);
+		if (Low < H.Floors && Level >= Low) { P.SizeX *= Narrow; P.SizeY *= Narrow; }
 		return P;
 	}
 
@@ -185,12 +186,13 @@ namespace TTHouse
 
 	// ---- furniture -----------------------------------------------------------------------------------------------------------
 
-	enum class Thing : uint8_t { Shelf, Island, Counter, Table, Sofa, Crates, Plant, Bed, Locker, Stairs };
-	constexpr int Things = 10;
+	enum class Thing : uint8_t { Shelf, Island, Counter, Table, Sofa, Crates, Plant, Bed, Locker, Stairs, Unit, Tank, Solar, Seat, Garden, Duct, Skylight, Mast };
+	constexpr int Things = 18; // those from Unit on stand on the roofs
 	struct Size { double Along, Deep, High; };
 	inline const Size& SizeOf(Thing T)
 	{
-		static const Size All[Things] = {{200, 45, 205}, {200, 90, 145}, {220, 70, 106}, {190, 80, 76}, {190, 85, 80}, {150, 95, 150}, {60, 60, 150}, {205, 95, 78}, {200, 50, 195}, {160, 560, 340}};
+		static const Size All[Things] = {{200, 45, 205}, {200, 90, 145}, {220, 70, 106}, {190, 80, 76}, {190, 85, 80}, {150, 95, 150}, {60, 60, 150}, {205, 95, 78}, {200, 50, 195}, {160, 560, 340},
+			{120, 200, 128}, {260, 260, 470}, {210, 150, 96}, {180, 62, 88}, {210, 90, 96}, {230, 70, 74}, {240, 150, 62}, {110, 110, 420}};
 		return All[static_cast<int>(T)];
 	}
 	/** Turn: quarter turns; with 0 its front looks to +X and it is long along Y. */
@@ -303,7 +305,7 @@ namespace TTHouse
 			return All;
 		}
 	};
-	/** The flight from a floor to the next one. It stands within the walls of both. */
+	/** The flight from a floor to the next one, or from the last floor to the roof. It stands within the walls of both. */
 	inline Flight StairsOf(const House& Whole, int From = 0)
 	{
 		const House H = PartOf(Whole, From + 1);
@@ -319,13 +321,11 @@ namespace TTHouse
 	}
 	/**
 	 * What is between a floor (from 1 on) and the one below, with the opening above the flight: boxes inside the walls, heights above the floor below.
-	 * Deep: how deep the walls are. bBelow: as large as the floor below, for its ceiling. Above the last floor there is no opening.
+	 * Deep: how deep the walls are. bBelow: as large as the floor below, for its ceiling. Above the last floor is the way to the roof.
 	 */
 	inline std::vector<Box> Slabs(const House& Whole, int Level = 1, double Deep = Wall, bool bBelow = false)
 	{
-		const House H = PartOf(Whole, bBelow || Level >= Whole.Floors ? Level - 1 : Level);
-		if (Level >= Whole.Floors)
-			return {{H.At.X - H.SizeX * 0.5 + Deep, H.At.X + H.SizeX * 0.5 - Deep, H.At.Y - H.SizeY * 0.5 + Deep, H.At.Y + H.SizeY * 0.5 - Deep, Ceiling, Storey}};
+		const House H = PartOf(Whole, bBelow ? Level - 1 : Level);
 		const Box S = StairsOf(Whole, Level - 1).Space();
 		const double X0 = H.At.X - H.SizeX * 0.5 + Deep, X1 = H.At.X + H.SizeX * 0.5 - Deep, Y0 = H.At.Y - H.SizeY * 0.5 + Deep, Y1 = H.At.Y + H.SizeY * 0.5 - Deep;
 		std::vector<Box> All;
@@ -336,7 +336,7 @@ namespace TTHouse
 
 	/**
 	 * The front above the ground floor, heights above that floor: the walls up to the roof and the flat roof itself, as thick as Thick and 10 cm.
-	 * bTop: the narrower part of a tower. The roof below that part is a ring around it.
+	 * bTop: the narrower part of a tower. The roof below that part is a ring around it; the one at the top has the opening for the stairs.
 	 */
 	inline std::vector<Box> Shell(const House& Whole, double Thick, bool bTop = false)
 	{
@@ -346,7 +346,13 @@ namespace TTHouse
 		std::vector<Box> All = Walls(H, 0.0, Thick, To - From, false);
 		for (Box& B : All) { B.Z0 += From; B.Z1 += From; }
 		const double X = H.SizeX * 0.5 - Thick, Y = H.SizeY * 0.5 - Thick, CX = H.At.X, CY = H.At.Y;
-		if (bTop || Low == Whole.Floors) { All.push_back({CX - X, CX + X, CY - Y, CY + Y, Flat, To}); return All; }
+		if (bTop || Low == Whole.Floors)
+		{
+			const Box S = StairsOf(Whole, Whole.Floors - 1).Space();
+			for (const Box& B : {Box{CX - X, S.X0, CY - Y, CY + Y, Flat, To}, Box{S.X1, CX + X, CY - Y, CY + Y, Flat, To}, Box{S.X0, S.X1, CY - Y, S.Y0, Flat, To}, Box{S.X0, S.X1, S.Y1, CY + Y, Flat, To}})
+				if (B.X1 - B.X0 > 0.5 && B.Y1 - B.Y0 > 0.5) All.push_back(B);
+			return All;
+		}
 		const double U = Whole.SizeX * Narrow * 0.5 - Thick, V = Whole.SizeY * Narrow * 0.5 - Thick;
 		All.push_back({CX - X, CX - U, CY - Y, CY + Y, Flat, To});
 		All.push_back({CX + U, CX + X, CY - Y, CY + Y, Flat, To});
@@ -355,19 +361,61 @@ namespace TTHouse
 		return All;
 	}
 
+	// ---- the roof ------------------------------------------------------------------------------------------------------------
+
+	/** The roof is the level above the last floor. A low wall runs round it, and a small house stands over the stairs; it is open where they end. */
+	constexpr double Parapet = 78.0, ParapetWide = 24.0, HutHigh = 236.0, HutWall = 12.0;
+	/** The walls and the cover of the house over the stairs, heights above the roof. */
+	inline std::vector<Box> Hut(const House& Whole)
+	{
+		const Flight F = StairsOf(Whole, Whole.Floors - 1);
+		constexpr double L = Flight::HalfLong, W = Flight::HalfWide;
+		return {F.Across(-L, L + HutWall, W, W + HutWall, 0, HutHigh), F.Across(-L, L + HutWall, -W - HutWall, -W, 0, HutHigh), F.Across(L, L + HutWall, -W, W, 0, HutHigh),
+			F.Across(-L - 30.0, L + HutWall + 8.0, -W - HutWall - 8.0, W + HutWall + 8.0, HutHigh, HutHigh + 14.0)};
+	}
+	/** The low walls round a roof of this size, heights above it. */
+	inline std::vector<Box> Rim(const House& H)
+	{
+		const double X = H.SizeX * 0.5 + 5.0, Y = H.SizeY * 0.5 + 5.0, W = ParapetWide, CX = H.At.X, CY = H.At.Y;
+		return {{CX + X - W, CX + X, CY - Y, CY + Y, -12.0, Parapet}, {CX - X, CX - X + W, CY - Y, CY + Y, -12.0, Parapet},
+			{CX - X + W, CX + X - W, CY + Y - W, CY + Y, -12.0, Parapet}, {CX - X + W, CX + X - W, CY - Y, CY - Y + W, -12.0, Parapet}};
+	}
+	/** What stands on the roofs: machinery, solar cells, gardens, and terraces with seats. By the front and the kind of the house. */
+	constexpr int Roofs = 6;
+	enum class Roof : uint8_t { Machines, Solar, Garden, Terrace, Tank, Landing };
+	inline Roof RoofOf(const House& H)
+	{
+		if (H.bHospital || (H.Floors > 24 && H.Pick % 3 != 0)) return Roof::Landing;
+		const uint32_t Dice = H.Pick / 97u % 10u;
+		if (H.Style == 2) return Dice < 4 ? Roof::Tank : Dice < 7 ? Roof::Garden : Roof::Terrace;
+		if (H.Style == 1) return Dice < 5 ? Roof::Solar : Dice < 8 ? Roof::Machines : Roof::Terrace;
+		return Dice < 3 ? Roof::Machines : Dice < 5 ? Roof::Solar : Dice < 8 ? Roof::Garden : Roof::Terrace;
+	}
+	inline const Style& StyleOnRoof(Roof R)
+	{
+		static const Style All[Roofs] = {
+			{{Thing::Unit, Thing::Duct, Thing::Mast}, Thing::Unit, 2},
+			{{Thing::Unit, Thing::Duct, Thing::Duct}, Thing::Solar, 3},
+			{{Thing::Garden, Thing::Seat, Thing::Garden}, Thing::Garden, 2},
+			{{Thing::Garden, Thing::Sofa, Thing::Plant}, Thing::Table, 2},
+			{{Thing::Tank, Thing::Unit, Thing::Duct}, Thing::Skylight, 1},
+			{{Thing::Duct, Thing::Mast, Thing::Unit}, Thing::Unit, 0}};
+		return All[static_cast<int>(R)];
+	}
+
 	/** Nothing high stands before the windows to the street: who is outside sees and shoots into the house, and out of it. */
 	constexpr double LowThing = 110.0;
 	inline Thing AtWindow(Thing T) { return SizeOf(T).High > LowThing && T != Thing::Plant ? Thing::Table : T; }
 	/** The halls and the public buildings have streets on all sides. */
 	inline bool ToStreet(const House& H, int Side, int Sign) { return Sign == (Side ? H.SignY : H.SignX) || H.SizeX >= 3000.0; }
 
-	/** What stands on a floor. The stairs come first: the flight that comes up from below, then the one that leads on. */
+	/** What stands on a floor, or on the roof (Level = Floors). The stairs come first: the flight that comes up from below, then the one that leads on. */
 	inline std::vector<Piece> Furniture(const House& Whole, int Level = 0)
 	{
 		const House H = PartOf(Whole, Level);
 		std::vector<Piece> All;
 		std::vector<Box> Taken;
-		for (int From = std::max(0, Level - 1); From <= Level && (From + 1 < Whole.Floors || From == 0); ++From)
+		for (int From = std::max(0, Level - 1); From <= std::min(Level, Whole.Floors - 1); ++From)
 		{
 			const Flight F = StairsOf(Whole, From);
 			const double End = From < Level ? -1.0 : 1.0;
@@ -376,7 +424,14 @@ namespace TTHouse
 			Taken.push_back(F.Across(End * Flight::HalfLong, End * (Flight::HalfLong + 150.0), -Flight::HalfWide - 25.0, Flight::HalfWide + 25.0, 0, 0));
 		}
 		const Kind K = KindOf(Whole);
-		const Style& S = StyleAt(Whole, Level);
+		const bool bRoof = Level >= Whole.Floors;
+		const Style& S = bRoof ? StyleOnRoof(RoofOf(Whole)) : StyleAt(Whole, Level);
+		if (bRoof)
+		{
+			for (const Box& B : Hut(Whole)) Taken.push_back(B);
+			// Between the house over an inner flight and the edge there is a passage, open at both ends.
+			if (Whole.Floors % 2 == 0) Taken.push_back(StairsOf(Whole, Whole.Floors - 1).Across(-Flight::HalfLong - 150.0, Flight::HalfLong + 150.0, -3.0 * Flight::HalfWide, 3.0 * Flight::HalfWide, 0, 0));
+		}
 		const std::vector<Door> Open = Level ? std::vector<Door>() : Doors(H);
 		const double RX = H.SizeX * 0.5 - Wall, RY = H.SizeY * 0.5 - Wall;
 		TTMaze::Rng R(H.Pick * 2654435761u + 11u + static_cast<uint32_t>(Level * 1000));
@@ -407,13 +462,15 @@ namespace TTHouse
 		// Along the walls, one beside the other.
 		for (int Side = 0; Side < 2; ++Side) for (int Sign = -1; Sign <= 1; Sign += 2)
 		{
-			const double Long = (Side ? RX : RY) - (Side ? 100.0 : 0.0), Deep = Side ? RY : RX;
+			// On a roof the edges to the street stay free: for the billboards, and for whoever looks down.
+			if (bRoof && Sign == (Side ? H.SignY : H.SignX)) continue;
+			const double Long = (Side ? RX : RY) - (Side ? (bRoof ? 290.0 : 100.0) : 0.0), Deep = Side ? RY : RX;
 			double A = -Long + 8.0;
 			while (A < Long)
 			{
 				const bool bBehind = !Level && Side == Back && Sign == BackSign && A < 160.0 && A > -330.0;
 				const Thing Any = bBehind ? (K == Kind::Hospital || K == Kind::Station ? Thing::Locker : Thing::Shelf) : S.Walls[R.Range(3)];
-				const Thing T = ToStreet(Whole, Side, Sign) && !(Side == Back && Sign == BackSign) ? AtWindow(Any) : Any;
+				const Thing T = !bRoof && ToStreet(Whole, Side, Sign) && !(Side == Back && Sign == BackSign) ? AtWindow(Any) : Any;
 				const Size& Z = SizeOf(T);
 				if (A + Z.Along > Long) break;
 				Piece P;
@@ -422,9 +479,23 @@ namespace TTHouse
 				const double M = A + Z.Along * 0.5, N = Sign * (Deep - Z.Deep * 0.5 - 2.0);
 				P.At = H.At + (Side ? Vec2(M, N) : Vec2(N, M));
 				if (Free(P.Space())) All.push_back(P);
-				A += Z.Along + (T == Thing::Shelf || T == Thing::Locker ? 6.0 : 40.0 + 10.0 * R.Range(6));
+				A += Z.Along + (T == Thing::Shelf || T == Thing::Locker ? 6.0 : 40.0 + 10.0 * R.Range(6)) + (bRoof ? 160.0 : 0.0);
 			}
 		}
+		// No roof stays bare: pipes where there is room, a step away from everything else, and only at the corners of a place to land.
+		if (bRoof) for (int K1 = 0; K1 < 25 && All.size() < 3; ++K1)
+		{
+			Piece P;
+			P.What = Thing::Duct;
+			P.Turn = 1;
+			P.At = H.At + Vec2((K1 % 5 - 2) * 0.5 * (RX - 210.0), (K1 / 5 - 2) * 0.5 * (RY - 210.0));
+			Box B = P.Space();
+			B.X0 -= 95; B.X1 += 95; B.Y0 -= 95; B.Y1 += 95;
+			bool bRoom = (S.Rows > 0 || (K1 % 20 == 0 || K1 % 20 == 4)) && Free(B);
+			for (const Piece& O : All) { const Box C = O.Space(); if (B.X0 < C.X1 && B.X1 > C.X0 && B.Y0 < C.Y1 && B.Y1 > C.Y0) bRoom = false; }
+			if (bRoom) All.push_back(P);
+		}
+		if (!S.Rows) return All; // a place to land
 		// In the middle: rows with room to walk on all sides.
 		const Size& Z = SizeOf(S.Middle);
 		const double StepA = Z.Along + 150.0, StepD = Z.Deep + 190.0, RoomA = RX - 210.0, RoomD = RY - 210.0;
@@ -463,9 +534,9 @@ namespace TTHouse
 		return P;
 	}
 
-	/** Places on the ground floor and on every floor above it. They are counted from the ground up. */
+	/** Places on the ground floor, on every floor above it and on the roof. They are counted from the ground up. */
 	constexpr int Spots = 3, SpotsUp = 2;
-	inline int SpotsIn(const House& H) { return Spots + SpotsUp * std::max(0, H.Floors - 1); }
+	inline int SpotsIn(const House& H) { return Spots + SpotsUp * H.Floors; }
 	inline int LevelOfSpot(int Spot) { return Spot < Spots ? 0 : 1 + (Spot - Spots) / SpotsUp; }
 	inline int FirstSpot(int Level) { return Level ? Spots + SpotsUp * (Level - 1) : 0; }
 	/** Places on a floor where things lie: nothing stands there, away from the doors and from each other. */
@@ -508,7 +579,7 @@ namespace TTHouse
 	/**
 	 * What lies on a place of a house. Round changes when a house is filled again. bArmed: false in explorer mode, where nothing is for a fight.
 	 * bRoyale: more of it, because there everybody begins with a pistol. Level: 0 = the easiest; the harder, the emptier. Less of the places
-	 * upstairs are empty, and none on the last floor of a house that has more than two.
+	 * upstairs are empty, and none on the roof or on the last floor of a house that has more than two.
 	 */
 	inline Loot LootAt(const House& H, int Spot, int Round, bool bArmed, bool bRoyale, int Level)
 	{
@@ -518,7 +589,7 @@ namespace TTHouse
 		const Kind K = KindOf(H);
 		const auto Good = [&](TTBag::Good G) { return Loot{Find::Good, TTWeapons::Weapon::Pistol, 1, G}; };
 		const Loot Cash{Find::Cash, TTWeapons::Weapon::Pistol, 5 + 5 * (Which % 4)};
-		const bool bLast = H.Floors > 2 && LevelOfSpot(Spot) == H.Floors - 1;
+		const bool bLast = LevelOfSpot(Spot) >= H.Floors - (H.Floors > 2 ? 1 : 0);
 		if (!bArmed && Dice >= 34 && Dice < 48) return Good(K == Kind::Hospital ? TTBag::Good::Vitamins : K == Kind::Cafe || Which < 50 ? TTBag::Good::Coffee : TTBag::Good::Oil);
 		if (!bArmed) return Dice < 34 ? Loot{Find::Clothes, TTWeapons::Weapon::Pistol, 1} : Dice >= 66 || bLast ? Cash : Loot{};
 		if (!bRoyale && Dice >= 78) return Cash; // nobody sells anything in a battle royale
@@ -722,6 +793,7 @@ namespace TTHouse
 		explicit Room(const House& In, int Level = 0) : H(PartOf(In, Level)), Inside(Furniture(In, Level)), Open(Level ? std::vector<Door>() : Doors(In)), Lie(SpotsOf(In, Inside, Level))
 		{
 			for (const Piece& P : Inside) Blocks.push_back(P.Space());
+			if (Level >= In.Floors) for (const Box& B : Hut(In)) if (B.Z0 < 1.0) Blocks.push_back(B); // the house over the stairs
 			NX = (int)std::ceil(H.SizeX / Cell);
 			NY = (int)std::ceil(H.SizeY / Cell);
 			Full.assign(NX * NY, 0);
@@ -858,26 +930,56 @@ namespace TTHouse
 		}
 	};
 
-	/** All floors of a house, and the way between them. Heights are those above the ground floor. */
+	// ---- out of the windows, and down ----------------------------------------------------------------------------------------
+
+	/**
+	 * What a fall costs, as a share of the whole health: nothing from a window of the ground floor, some from the floor above it, more from every
+	 * other one; nobody survives six floors. Drop: from the highest point to the ground.
+	 */
+	constexpr double SafeFall = 300.0;
+	inline double FallShare(double Drop) { return Drop <= SafeFall ? 0.0 : std::min(1.0, 0.1 + (Drop - SafeFall) / 1500.0); }
+	/** Who only explores does not die of it: so much is always left. */
+	constexpr double FallLeaves = 0.1;
+
+	/** A jump through a window: out of a floor, or in from the ground or from the step of a tower. */
+	struct Leap
+	{
+		bool bGo = false, bOut = true;
+		int Level = 0, Side = 0, Sign = 1, Pane = -1;
+		Vec2 From, To;               // where the body begins, and where it is when it is through
+		double Z0 = 0.0, Sill = 0.0; // heights of the feet above the ground floor: at the begin, and on the way through
+		static constexpr double Seconds = 0.5, Break = 0.4; // the glass breaks after this share of the time
+		static double Soft(double T) { const double Q = std::max(0.0, std::min(1.0, T)); return Q * Q * (3.0 - 2.0 * Q); }
+		Vec2 At(double T) const { return From + (To - From) * Soft((T - 0.1) / 0.9); }
+		double Up(double T) const { return Z0 + (Sill - Z0) * Soft(T / 0.45); }
+		Vec2 Out() const { const double D = bOut ? Sign : -Sign; return Side ? Vec2(0, D) : Vec2(D, 0); }
+	};
+	constexpr double LeapReach = 135.0, LeapSpeed = 280.0; // how far from the wall one can jump, and how fast one leaves it
+	constexpr double LeanReach = 155.0;
+
+	/** All floors of a house and its roof, and the way between them. Heights are those above the ground floor. */
 	class Home
 	{
 	public:
 		House H;
-		std::vector<Flight> Flights; // from every floor to the next one
-		explicit Home(const House& In) : H(In), Rooms(std::max(1, In.Floors))
+		std::vector<Flight> Flights; // from every floor to the next one, the last one to the roof
+		explicit Home(const House& In) : H(In), Rooms(std::max(1, In.Floors) + 1)
 		{
-			for (int K = 0; K + 1 < In.Floors; ++K) Flights.push_back(StairsOf(In, K));
+			for (int K = 0; K < Floors(); ++K) Flights.push_back(StairsOf(In, K));
 		}
 
-		int Floors() const { return static_cast<int>(Rooms.size()); }
-		/** A floor; it is furnished when somebody asks for it. */
+		int Floors() const { return static_cast<int>(Rooms.size()) - 1; }
+		/** A floor, or the roof above the last one; it is furnished when somebody asks for it. */
 		Room& On(int Level)
 		{
-			std::unique_ptr<Room>& R = Rooms[std::max(0, std::min(Floors() - 1, Level))];
-			if (!R) R = std::make_unique<Room>(H, Level);
+			const int K = std::max(0, std::min(Floors(), Level));
+			std::unique_ptr<Room>& R = Rooms[K];
+			if (!R) R = std::make_unique<Room>(H, K);
 			return *R;
 		}
-		int LevelAt(double Z) const { return std::max(0, std::min(Floors() - 1, (int)std::floor(Z / Storey + 0.5))); }
+		int LevelAt(double Z) const { return std::max(0, std::min(Floors(), (int)std::floor(Z / Storey + 0.5))); }
+		/** Somebody is within the walls of a tower but beside its upper part, on or above the roof of the lower one. */
+		bool OnStep(const Vec2& P, double Z) const { return Contains(H, P) && !Contains(PartOf(H, LevelAt(Z)), P); }
 		/** The flight that somebody is on, -1 = none. */
 		int FlightAt(const Vec2& P, double Z) const
 		{
@@ -907,8 +1009,94 @@ namespace TTHouse
 		/** Height of the floor below somebody who is at Z in the house. */
 		double Floor(const Vec2& P, double Z) const
 		{
+			if (OnStep(P, Z)) return LowFloors(H.Floors) * Storey;
 			const int K = FlightAt(P, Z);
 			return K < 0 ? LevelAt(Z) * Storey : K * Storey + Flights[K].Rise(P);
+		}
+
+		/** The window that somebody jumps through who moves in this direction, a unit vector. */
+		Leap LeapAt(const Vec2& P, double Z, const Vec2& Dir)
+		{
+			Leap Best;
+			const int Level = LevelAt(Z);
+			if (Level >= Floors()) return Best;
+			const House Part = PartOf(H, Level);
+			const bool bIn = Contains(Part, P);
+			// From outside only where one can stand: on the ground, and on the step of a tower.
+			if (bIn ? FlightAt(P, Z) >= 0 : Level && !(OnStep(P, Z) && Level == LowFloors(H.Floors))) return Best;
+			double Short = LeapReach;
+			for (int Side = 0; Side < 2; ++Side) for (int Sign = -1; Sign <= 1; Sign += 2)
+			{
+				const Vec2 Out = Side ? Vec2(0, Sign) : Vec2(Sign, 0);
+				if (Dir.Dot(Out) * (bIn ? 1.0 : -1.0) < 0.5) continue;
+				const double Face = (Side ? Part.SizeY : Part.SizeX) * 0.5, Far = (P - H.At).Dot(Out), Gap = bIn ? Face - Wall - Far : Far - Face;
+				if (Gap < 0.0 || Gap > Short) continue;
+				const double Along = Side ? P.X - H.At.X : P.Y - H.At.Y;
+				const Glass G = GlassOf(H, Level, Side);
+				const int K = std::max(0, std::min(G.Bays - 1, (int)std::floor((Along + G.Width * 0.5) / G.Bay)));
+				const double Middle = (K + 0.5) * G.Bay - G.Width * 0.5, Free = std::max(0.0, G.Half - G.Frame - 40.0), Put = std::max(Middle - Free, std::min(Middle + Free, Along));
+				if (std::fabs(Put - Along) > 75.0 || std::fabs(Put) > G.Width * 0.5 - Wall - 40.0) continue;
+				bool bDoor = false;
+				if (!Level) for (const Door& D : Doors(H)) bDoor |= D.Side == Side && (Side ? D.Out.Y : D.Out.X) == Sign && std::fabs(Put - D.Along) < DoorWidth * 0.5 + 45.0;
+				if (bDoor) continue;
+				const auto Point = [&](double N) { return H.At + Out * N + (Side ? Vec2(Put, 0) : Vec2(0, Put)); };
+				const std::vector<Box>& Blocks = On(Level).Blocks;
+				Vec2 To = Point(Face + 56.0);
+				bool bFree = bIn;
+				// Inside there may be a table or a sofa below the window: then behind it.
+				for (double N = 56.0; !bIn && !bFree && N < 230.0; N += 34.0)
+				{
+					To = Point(Face - Wall - N);
+					bFree = std::none_of(Blocks.begin(), Blocks.end(), [&](const Box& B) { return To.X > B.X0 - 36.0 && To.X < B.X1 + 36.0 && To.Y > B.Y0 - 36.0 && To.Y < B.Y1 + 36.0; });
+				}
+				if (!bFree || std::any_of(Blocks.begin(), Blocks.end(), [&](const Box& B) { return B.Z1 > 120.0 && Enters(B, 10.0, P, To) < 1.5; })) continue;
+				Short = Gap;
+				Best.bGo = true;
+				Best.bOut = bIn;
+				Best.Level = Level;
+				Best.Side = Side;
+				Best.Sign = Sign;
+				Best.Pane = K;
+				Best.From = P;
+				Best.To = To;
+				Best.Z0 = Z;
+				Best.Sill = std::max(Z, Level * Storey + G.Z0 + 6.0);
+			}
+			return Best;
+		}
+		/**
+		 * Who takes aim right at a window upstairs or at the edge of a roof leans out: the eye is there, so that they see and hit what is below them.
+		 * The sill hides that from everybody who stands back. False = they do not; Up: above the ground floor.
+		 */
+		bool LeanAt(const Vec2& P, double Z, const Vec2& Dir, Vec2& Eye, double& Up) const
+		{
+			const int Level = LevelAt(Z);
+			const House Part = PartOf(H, Level);
+			if (!Level || !Contains(Part, P) || FlightAt(P, Z) >= 0) return false;
+			const bool bRoof = Level >= Floors();
+			double Short = LeanReach;
+			bool bLeans = false;
+			for (int Side = 0; Side < 2; ++Side) for (int Sign = -1; Sign <= 1; Sign += 2)
+			{
+				const Vec2 Out = Side ? Vec2(0, Sign) : Vec2(Sign, 0);
+				const double Face = (Side ? Part.SizeY : Part.SizeX) * 0.5, Gap = Face - (P - H.At).Dot(Out) - (bRoof ? ParapetWide : Wall);
+				if (Dir.Dot(Out) < 0.5 || Gap > Short) continue;
+				double Put = Side ? P.X - H.At.X : P.Y - H.At.Y, High = 150.0;
+				if (!bRoof)
+				{
+					const Glass G = GlassOf(H, Level, Side);
+					const double Middle = (std::max(0, std::min(G.Bays - 1, (int)std::floor((Put + G.Width * 0.5) / G.Bay))) + 0.5) * G.Bay - G.Width * 0.5, Free = G.Half - G.Frame - 18.0;
+					const double At = std::max(Middle - Free, std::min(Middle + Free, Put));
+					if (std::fabs(At - Put) > 60.0 || std::fabs(At) > G.Width * 0.5 - Wall - 18.0) continue;
+					Put = At;
+					High = std::max(G.Z0 + 34.0, std::min(G.Z1 - 26.0, High));
+				}
+				Short = Gap;
+				bLeans = true;
+				Eye = H.At + Out * (Face + (bRoof ? 24.0 : 16.0)) + (Side ? Vec2(Put, 0) : Vec2(0, Put));
+				Up = Level * Storey + High;
+			}
+			return bLeans;
 		}
 
 	private:

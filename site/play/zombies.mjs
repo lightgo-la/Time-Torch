@@ -46,7 +46,7 @@ export class Streets {
     if ((m.sightIn -= dt) <= 0) {
       m.sightIn = 0.2;
       const near = d <= m.spec.sight * m.skill.sight && (m.hunting || d <= 4 || (dx * Math.cos(m.yaw) + dy * Math.sin(m.yaw)) / d >= Math.cos(75 * Math.PI / 180));
-      m.visible = !p.dead && near && g.walls.sees(m.x, m.y, 1.5 * m.size + m.z, p.x, p.y, 1.2 + p.z);
+      m.visible = !p.dead && near && g.sighted(m.x, m.y, 1.5 * m.size + m.z);
       if (m.visible || (!p.dead && g.glow > 0.5 && d < ZOMBIES.light)) this.notice(m, p.x, p.y);
     }
     m.reach = m.hunting && d < 10;

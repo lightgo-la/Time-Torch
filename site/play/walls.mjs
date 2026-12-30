@@ -72,13 +72,13 @@ export class Walls {
 
   /** Moves a round body and slides along what it touches. The hedge around the world holds everybody. What is over the head or below the knee does not count. */
   move(o, dx, dy, r) {
-    const feet = o.foot ?? o.z ?? 0, head = feet + 1.7, knee = feet + 0.45;
+    const feet = o.foot ?? o.z ?? 0, head = feet + 1.7, knee = feet + 0.45, over = (o.z ?? 0) + 0.45;
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / (r * 0.7)));
     for (let s = 0; s < steps; ++s) {
       o.x = clamp(o.x + dx / steps, SOUTH + 1, this.north - 1);
       o.y = clamp(o.y + dy / steps, -SIDE + 1, SIDE - 1);
       for (let pass = 0; pass < 2; ++pass) for (const b of this.near(o.x, o.y)) {
-        if (b.low > head || b.h < knee || b.kind === 'steps') continue;
+        if (b.low > head || b.h < (b.kind === 'rim' ? over : knee) || b.kind === 'steps' || b.kind === 'house') continue; // a jump leads over the edge of a roof
         const px = clamp(o.x, b.x0, b.x1), py = clamp(o.y, b.y0, b.y1), ex = o.x - px, ey = o.y - py, d = Math.hypot(ex, ey);
         if (d >= r) continue;
         if (d > 1e-6) { o.x = px + ex / d * r; o.y = py + ey / d * r; continue; }
@@ -109,7 +109,7 @@ export class Walls {
       if (list === last) { if (flat < 1e-6) break; continue; }
       last = list;
       for (const b of list) {
-        if (!thin && b.kind === 'post') continue;
+        if ((!thin && b.kind === 'post') || b.kind === 'house') continue;
         const low = b.low || 0;
         let a = 0, e = t, axis = -1, sign = 0;
         if (Math.abs(dx) < 1e-9) { if (x < b.x0 || x > b.x1) continue; } else {
@@ -147,10 +147,14 @@ export class Walls {
 export function rayBody(x, y, z, dx, dy, dz, b, radius, height) {
   z -= b.z || 0;
   const ex = x - b.x, ey = y - b.y, a = dx * dx + dy * dy, h = ex * dx + ey * dy, c = ex * ex + ey * ey - radius * radius, q = h * h - a * c;
-  if (q < 0 || a < 1e-9) return Infinity;
-  if (c < 0) return z >= 0 && z <= height ? 0.001 : Infinity; // starts inside
+  if (a < 1e-9) return c < 0 && dz < 0 && z > height ? z - height : Infinity; // straight down
+  if (q < 0) return Infinity;
+  if (c < 0 && z >= 0 && z <= height) return 0.001; // starts inside
   const t = (-h - Math.sqrt(q)) / a, top = z + dz * t;
-  return t > 0 && top >= 0 && top <= height ? t : Infinity;
+  if (t > 0 && top >= 0 && top <= height) return t;
+  // From above, through the top of the head.
+  const down = dz < 0 && top > height ? (height - z) / dz : 0;
+  return down > 0 && down <= (-h + Math.sqrt(q)) / a ? down : Infinity;
 }
 
 /** A random direction in a cone around a unit vector. */

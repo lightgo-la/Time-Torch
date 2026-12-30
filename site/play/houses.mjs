@@ -6,9 +6,11 @@ import {shopIndex} from './street.mjs';
 
 export const WALL = 30, DOOR = 170, DOOR_HIGH = 245, STOREY = 340, CEILING = 316, BODY = 42;
 export const KINDS = ['shop', 'cafe', 'lobby', 'store', 'hospital', 'station'];
-export const THINGS = ['shelf', 'island', 'counter', 'table', 'sofa', 'crates', 'plant', 'bed', 'locker', 'stairs'];
+/** Those from unit on stand on the roofs. */
+export const THINGS = ['shelf', 'island', 'counter', 'table', 'sofa', 'crates', 'plant', 'bed', 'locker', 'stairs', 'unit', 'tank', 'solar', 'seat', 'garden', 'duct', 'skylight', 'mast'];
 /** Along the wall, deep, high. */
-export const SIZES = [[200, 45, 205], [200, 90, 145], [220, 70, 106], [190, 80, 76], [190, 85, 80], [150, 95, 150], [60, 60, 150], [205, 95, 78], [200, 50, 195], [160, 560, 340]];
+export const SIZES = [[200, 45, 205], [200, 90, 145], [220, 70, 106], [190, 80, 76], [190, 85, 80], [150, 95, 150], [60, 60, 150], [205, 95, 78], [200, 50, 195], [160, 560, 340],
+  [120, 200, 128], [260, 260, 470], [210, 150, 96], [180, 62, 88], [210, 90, 96], [230, 70, 74], [240, 150, 62], [110, 110, 420]];
 const SHOP = 0, CAFE = 1, LOBBY = 2, STORE = 3, HOSPITAL = 4, STATION = 5;
 const BY_SHOP = [SHOP, CAFE, SHOP, CAFE, SHOP, STORE, CAFE, SHOP, CAFE, SHOP, CAFE, SHOP, CAFE, LOBBY, LOBBY, SHOP, STORE, SHOP];
 
@@ -16,7 +18,7 @@ const BY_SHOP = [SHOP, CAFE, SHOP, CAFE, SHOP, STORE, CAFE, SHOP, CAFE, SHOP, CA
 export const NARROW = 0.72;
 export const lowFloors = floors => floors > 18 ? 2 * Math.floor(floors * 0.31 + 0.5) : floors;
 /** The house with the size it has on a floor. */
-export const partOf = (h, level) => level >= lowFloors(h.floors) ? {...h, sx: h.sx * NARROW, sy: h.sy * NARROW} : h;
+export const partOf = (h, level) => lowFloors(h.floors) < h.floors && level >= lowFloors(h.floors) ? {...h, sx: h.sx * NARROW, sy: h.sy * NARROW} : h;
 
 export const baysOf = wide => Math.max(1, Math.floor(wide / 480 + 0.5));
 /** A house: {x, y, sx, sy, signX, signY, pick, floors, hospital, station, style}; style: the front, 0 plaster, 1 glass, 2 brick, 3 concrete. */
@@ -62,6 +64,15 @@ export function walls(h, from, to, high, open = doors(h)) {
 
 const SHELF = 0, ISLAND = 1, COUNTER = 2, TABLE = 3, SOFA = 4, CRATES = 5, PLANT = 6, BED = 7, LOCKER = 8;
 export const STAIRS = 9;
+const UNIT = 10, TANK = 11, SOLAR = 12, SEAT = 13, GARDEN = 14, DUCT = 15, SKYLIGHT = 16, MAST = 17;
+/** What stands on the roofs: machinery, solar cells, gardens, terraces with seats, water, and a place to land. By the front and the kind of the house. */
+export const LANDING = 5;
+export function roofOf(h) {
+  if (h.hospital || (h.floors > 24 && h.pick % 3)) return LANDING;
+  const dice = Math.floor(h.pick / 97) % 10;
+  return h.style === 2 ? (dice < 4 ? 4 : dice < 7 ? 2 : 3) : h.style === 1 ? (dice < 5 ? 1 : dice < 8 ? 0 : 3) : dice < 3 ? 0 : dice < 5 ? 1 : dice < 8 ? 2 : 3;
+}
+const ON_ROOF = [[[UNIT, DUCT, MAST], UNIT, 2], [[UNIT, DUCT, DUCT], SOLAR, 3], [[GARDEN, SEAT, GARDEN], GARDEN, 2], [[GARDEN, SOFA, PLANT], TABLE, 2], [[TANK, UNIT, DUCT], SKYLIGHT, 1], [[DUCT, MAST, UNIT], UNIT, 0]];
 const STYLES = [[[SHELF, SHELF, SHELF], ISLAND, 2], [[SOFA, SHELF, PLANT], TABLE, 3], [[SOFA, PLANT, SOFA], SOFA, 1], [[CRATES, SHELF, CRATES], CRATES, 2], [[BED, LOCKER, BED], SOFA, 2], [[LOCKER, LOCKER, SOFA], TABLE, 2]];
 /** Upstairs: a stock room, more seats, offices, a larger stock room, the ward, the offices of the police. */
 const STYLES_UP = [[[SHELF, CRATES, SHELF], CRATES, 2], [[SOFA, PLANT, SOFA], TABLE, 3], [[LOCKER, SHELF, PLANT], TABLE, 3], [[CRATES, CRATES, SHELF], ISLAND, 2], [[BED, LOCKER, BED], BED, 2], [[LOCKER, SHELF, SOFA], TABLE, 2]];
@@ -74,6 +85,7 @@ export function lookOf(h, level) { const k = kindOf(h); return level < 2 || k ==
 const UPPER = [[[LOCKER, SHELF, PLANT], TABLE, 3], [[SOFA, SHELF, PLANT], TABLE, 2], [[LOCKER, PLANT, SOFA], TABLE, 3], [[BED, SHELF, SOFA], SOFA, 1],
   [[PLANT, SOFA, LOCKER], TABLE, 2], [[BED, LOCKER, PLANT], BED, 2], [[SHELF, LOCKER, SHELF], ISLAND, 2], [[CRATES, SHELF, CRATES], CRATES, 2]];
 function styleAt(h, level) {
+  if (level >= h.floors) return ON_ROOF[roofOf(h)];
   const k = kindOf(h);
   return !level ? STYLES[k] : level === 1 ? STYLES_UP[k] : k === HOSPITAL || k === STATION ? STYLES_UP[level % 2 ? k : LOBBY] : UPPER[upperFloor(h, level)];
 }
@@ -82,11 +94,11 @@ export function space(p) {
   const [along, deep, high] = SIZES[p.what], x = (p.turn % 2 ? along : deep) * 0.5, y = (p.turn % 2 ? deep : along) * 0.5;
   return {x0: p.x - x, x1: p.x + x, y0: p.y - y, y1: p.y + y, z0: 0, z1: high};
 }
-const HALF_LONG = SIZES[STAIRS][1] * 0.5, HALF_WIDE = SIZES[STAIRS][0] * 0.5;
+export const HALF_LONG = SIZES[STAIRS][1] * 0.5, HALF_WIDE = SIZES[STAIRS][0] * 0.5;
 const cross = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
 
 /**
- * The straight flight from a floor to the next one. Its front is the lower end; its heights are those above the floor it starts on. The flights
+ * The straight flight from a floor to the next one, or from the last floor to the roof. Its front is the lower end; its heights are those above the floor it starts on. The flights
  * lie in two lanes side by side, along a wall without a door, and go up in turns to one end and to the other: who comes up one stands beside
  * the foot of the next.
  */
@@ -124,26 +136,42 @@ export function rails(s) {
 }
 /**
  * What is between a floor (from 1 on) and the one below, with the opening above the flight: boxes inside the walls, heights above the floor below.
- * to: how deep the walls are. below: as large as the floor below, for its ceiling. Above the last floor there is no opening.
+ * to: how deep the walls are. below: as large as the floor below, for its ceiling. Above the last floor is the way to the roof.
  */
 export function slabs(whole, level = 1, to = WALL, below = false) {
-  const last = level >= whole.floors, h = partOf(whole, below || last ? level - 1 : level), x0 = h.x - h.sx * 0.5 + to, x1 = h.x + h.sx * 0.5 - to, y0 = h.y - h.sy * 0.5 + to, y1 = h.y + h.sy * 0.5 - to;
-  if (last) return [{x0, x1, y0, y1, z0: CEILING, z1: STOREY}];
-  const s = space(stairs(whole, level - 1));
-  return [{x0, x1: s.x0, y0, y1}, {x0: s.x1, x1, y0, y1}, {x0: s.x0, x1: s.x1, y0, y1: s.y0}, {x0: s.x0, x1: s.x1, y0: s.y1, y1}].filter(b => b.x1 - b.x0 > 0.5 && b.y1 - b.y0 > 0.5).map(b => ({...b, z0: CEILING, z1: STOREY}));
+  const h = partOf(whole, below ? level - 1 : level), x0 = h.x - h.sx * 0.5 + to, x1 = h.x + h.sx * 0.5 - to, y0 = h.y - h.sy * 0.5 + to, y1 = h.y + h.sy * 0.5 - to;
+  return round({x0, x1, y0, y1}, space(stairs(whole, level - 1))).map(b => ({...b, z0: CEILING, z1: STOREY}));
 }
+/** What is left of a rectangle around an opening in it. */
+const round = ({x0, x1, y0, y1}, s) => [{x0, x1: s.x0, y0, y1}, {x0: s.x1, x1, y0, y1}, {x0: s.x0, x1: s.x1, y0, y1: s.y0}, {x0: s.x0, x1: s.x1, y0: s.y1, y1}].filter(b => b.x1 - b.x0 > 0.5 && b.y1 - b.y0 > 0.5);
 /**
  * The front above the ground floor, heights above that floor: the walls up to the roof and the flat roof itself, 10 cm thick.
- * top: the narrower part of a tower. The roof below that part is a ring around it.
+ * top: the narrower part of a tower. The roof below that part is a ring around it; the one at the top has the opening for the stairs.
  */
 export function shell(whole, thick, top = false) {
   const low = lowFloors(whole.floors), h = partOf(whole, top ? low : 0), from = top ? low * STOREY : STOREY, z1 = (top ? whole.floors : low) * STOREY, z0 = z1 - 10;
   const all = walls(h, 0, thick, z1 - from, []).map(b => ({...b, z0: b.z0 + from, z1: b.z1 + from}));
   const x = h.sx * 0.5 - thick, y = h.sy * 0.5 - thick, cx = h.x, cy = h.y, flat = (x0, x1, y0, y1) => all.push({x0, x1, y0, y1, z0, z1, side: -1, sign: 0});
-  if (top || low === whole.floors) { flat(cx - x, cx + x, cy - y, cy + y); return all; }
+  if (top || low === whole.floors) { for (const b of round({x0: cx - x, x1: cx + x, y0: cy - y, y1: cy + y}, space(stairs(whole, whole.floors - 1)))) flat(b.x0, b.x1, b.y0, b.y1); return all; }
   const u = whole.sx * NARROW * 0.5 - thick, v = whole.sy * NARROW * 0.5 - thick;
   flat(cx - x, cx - u, cy - y, cy + y); flat(cx + u, cx + x, cy - y, cy + y); flat(cx - u, cx + u, cy - y, cy - v); flat(cx - u, cx + u, cy + v, cy + y);
   return all;
+}
+
+// ---- the roof ------------------------------------------------------------------------------------
+
+/** The roof is the level above the last floor. A low wall runs round it, and a small house stands over the stairs; it is open where they end. */
+export const PARAPET = 78, PARAPET_WIDE = 24, HUT_HIGH = 236, HUT_WALL = 12;
+/** The walls and the cover of the house over the stairs, heights above the roof. */
+export function hut(whole) {
+  const f = stairs(whole, whole.floors - 1), l = HALF_LONG, w = HALF_WIDE, t = HUT_WALL;
+  return [across(f, -l, l + t, w, w + t, 0, HUT_HIGH), across(f, -l, l + t, -w - t, -w, 0, HUT_HIGH), across(f, l, l + t, -w, w, 0, HUT_HIGH), across(f, -l - 30, l + t + 8, -w - t - 8, w + t + 8, HUT_HIGH, HUT_HIGH + 14)];
+}
+/** The low walls round a roof of this size, heights above it. */
+export function rim(h) {
+  const x = h.sx * 0.5 + 5, y = h.sy * 0.5 + 5, w = PARAPET_WIDE, z = {z0: -12, z1: PARAPET};
+  return [{x0: h.x + x - w, x1: h.x + x, y0: h.y - y, y1: h.y + y, ...z}, {x0: h.x - x, x1: h.x - x + w, y0: h.y - y, y1: h.y + y, ...z},
+    {x0: h.x - x + w, x1: h.x + x - w, y0: h.y + y - w, y1: h.y + y, ...z}, {x0: h.x - x + w, x1: h.x + x - w, y0: h.y - y, y1: h.y - y + w, ...z}];
 }
 
 // ---- windows -------------------------------------------------------------------------------------
@@ -171,36 +199,49 @@ const atWindow = what => SIZES[what][2] > 110 && what !== PLANT ? TABLE : what;
 /** The halls and the public buildings have streets on all sides. */
 const toStreet = (h, side, sign) => sign === (side ? h.signY : h.signX) || h.sx >= 3000;
 
-/** What stands on a floor: {what, x, y, turn}; with turn 0 its front looks to +X. The stairs come first: the flight that comes up from below, then the one that leads on. */
+/** What stands on a floor, or on the roof (level = floors): {what, x, y, turn}; with turn 0 its front looks to +X. The stairs come first: the flight that comes up from below, then the one that leads on. */
 export function furniture(whole, level = 0) {
-  const h = partOf(whole, level), all = [], kind = kindOf(whole), [along, middle, rows] = styleAt(whole, level), open = level ? [] : doors(h), rx = h.sx * 0.5 - WALL, ry = h.sy * 0.5 - WALL;
+  const h = partOf(whole, level), roof = level >= whole.floors, all = [], kind = kindOf(whole), [along, middle, rows] = styleAt(whole, level), open = level ? [] : doors(h), rx = h.sx * 0.5 - WALL, ry = h.sy * 0.5 - WALL;
   const r = new Rng((Math.imul(h.pick, 2654435761) + 11 + level * 1000) >>> 0);
   for (let i = 0; i < 3; ++i) r.next();
   const ways = open.map(d => {
     const ex = d.x - d.ox * (WALL + 260), ey = d.y - d.oy * (WALL + 260), w = DOOR * 0.5 + 25;
     return {x0: Math.min(d.x, ex) - (d.side ? w : 0), x1: Math.max(d.x, ex) + (d.side ? w : 0), y0: Math.min(d.y, ey) - (d.side ? 0 : w), y1: Math.max(d.y, ey) + (d.side ? 0 : w)};
   });
-  for (let from = Math.max(0, level - 1); from <= level && (from + 1 < whole.floors || !from); ++from) {
+  for (let from = Math.max(0, level - 1); from <= Math.min(level, whole.floors - 1); ++from) {
     const f = stairs(whole, from), end = from < level ? -1 : 1;
     all.push(f);
     ways.push(space(f), across(f, end * HALF_LONG, end * (HALF_LONG + 150), -HALF_WIDE - 25, HALF_WIDE + 25, 0, 0));
+  }
+  if (roof) {
+    ways.push(...hut(whole));
+    // Between the house over an inner flight and the edge there is a passage, open at both ends.
+    if (whole.floors % 2 === 0) ways.push(across(stairs(whole, whole.floors - 1), -HALF_LONG - 150, HALF_LONG + 150, -3 * HALF_WIDE, 3 * HALF_WIDE, 0, 0));
   }
   const free = b => !ways.some(w => cross(b, w));
   const back = h.signY ? 1 : 0, backSign = back ? -h.signY : h.signX ? -h.signX : 1, desk = (back ? ry : rx) - 45 - 85 - 35;
   if (!level) all.push({what: COUNTER, turn: back ? (backSign > 0 ? 3 : 1) : backSign > 0 ? 2 : 0, x: h.x + (back ? 0 : backSign * desk), y: h.y + (back ? backSign * desk : 0)});
   for (const side of [0, 1]) for (const sign of [-1, 1]) {
-    const long = (side ? rx : ry) - (side ? 100 : 0), deep = side ? ry : rx;
+    // On a roof the edges to the street stay free: for the billboards, and for whoever looks down.
+    if (roof && sign === (side ? h.signY : h.signX)) continue;
+    const long = (side ? rx : ry) - (side ? roof ? 290 : 100 : 0), deep = side ? ry : rx;
     let a = -long + 8;
     while (a < long) {
       const behind = !level && side === back && sign === backSign && a < 160 && a > -330;
       const any = behind ? (kind === HOSPITAL || kind === STATION ? LOCKER : SHELF) : along[r.range(3)];
-      const what = toStreet(whole, side, sign) && !(side === back && sign === backSign) ? atWindow(any) : any, size = SIZES[what];
+      const what = !roof && toStreet(whole, side, sign) && !(side === back && sign === backSign) ? atWindow(any) : any, size = SIZES[what];
       if (a + size[0] > long) break;
       const m = a + size[0] * 0.5, n = sign * (deep - size[1] * 0.5 - 2), p = {what, turn: side ? (sign > 0 ? 3 : 1) : sign > 0 ? 2 : 0, x: h.x + (side ? m : n), y: h.y + (side ? n : m)};
       if (free(space(p))) all.push(p);
-      a += size[0] + (what === SHELF || what === LOCKER ? 6 : 40 + 10 * r.range(6));
+      a += size[0] + (what === SHELF || what === LOCKER ? 6 : 40 + 10 * r.range(6)) + (roof ? 160 : 0);
     }
   }
+  // No roof stays bare: pipes where there is room, a step away from everything else, and only at the corners of a place to land.
+  if (roof) for (let k = 0; k < 25 && all.length < 3; ++k) {
+    const p = {what: DUCT, turn: 1, x: h.x + (k % 5 - 2) * 0.5 * (rx - 210), y: h.y + (Math.floor(k / 5) - 2) * 0.5 * (ry - 210)}, b = space(p), wide = {x0: b.x0 - 95, x1: b.x1 + 95, y0: b.y0 - 95, y1: b.y1 + 95};
+    if ((rows || k % 20 === 0 || k % 20 === 4) && free(wide) && !all.some(o => cross(wide, space(o)))) all.push(p);
+  }
+  if (!rows) return all; // a place to land
   const size = SIZES[middle], stepA = size[0] + 150, stepD = size[1] + 190, roomA = rx - 210, roomD = ry - 210;
   const na = Math.max(1, Math.min(4, Math.floor((2 * roomA + 150) / stepA))), nd = Math.max(1, Math.min(rows, Math.floor((2 * roomD + 190) / stepD)));
   for (let i = 0; i < na; ++i) for (let j = 0; j < nd; ++j) {
@@ -218,8 +259,8 @@ export function keeperAt(h) {
 }
 
 export const SPOTS = 3, SPOTS_UP = 2, REFILL = 240;
-/** The places are counted from the ground up. */
-export const spotsIn = h => SPOTS + SPOTS_UP * Math.max(0, h.floors - 1), levelOfSpot = k => k < SPOTS ? 0 : 1 + Math.floor((k - SPOTS) / SPOTS_UP), firstSpot = level => level ? SPOTS + SPOTS_UP * (level - 1) : 0;
+/** The places are counted from the ground up to the roof. */
+export const spotsIn = h => SPOTS + SPOTS_UP * h.floors, levelOfSpot = k => k < SPOTS ? 0 : 1 + Math.floor((k - SPOTS) / SPOTS_UP), firstSpot = level => level ? SPOTS + SPOTS_UP * (level - 1) : 0;
 /** Places on a floor where things lie. */
 export function spotsOf(whole, inside, level = 0) {
   const h = partOf(whole, level), good = [], out = [], open = level ? [] : doors(h), most = level ? SPOTS_UP : SPOTS, boxes = inside.map(space), rx = h.sx * 0.5 - WALL - 95, ry = h.sy * 0.5 - WALL - 95;
@@ -236,13 +277,13 @@ export function spotsOf(whole, inside, level = 0) {
   }
   return out;
 }
-/** What lies there: null, {what: 'health' | 'ammo' | 'clothes' | 'cash', gun, amount}. Less of the places upstairs are empty, and none on the last floor of a house that has more than two. */
+/** What lies there: null, {what: 'health' | 'ammo' | 'clothes' | 'cash', gun, amount}. Less of the places upstairs are empty, and none on the roof or on the last floor of a house that has more than two. */
 export function lootAt(h, spot, round, armed, royale, level) {
   const r = new Rng((Math.imul(h.pick, 2654435761) + spot * 977 + round * 7919 + 31) >>> 0);
   for (let i = 0; i < 4; ++i) r.next();
   const dice = r.range(100), which = r.range(100), other = r.range(100), kind = kindOf(h), good = k => ({what: 'good', gun: 0, amount: 1, good: k});
   const cash = () => ({what: 'cash', gun: 0, amount: 5 + 5 * (which % 4)});
-  const last = h.floors > 2 && levelOfSpot(spot) === h.floors - 1;
+  const last = levelOfSpot(spot) >= h.floors - (h.floors > 2 ? 1 : 0);
   if (!armed && dice >= 34 && dice < 48) return good(kind === HOSPITAL ? VITAMINS : kind === CAFE || which < 50 ? COFFEE : OIL);
   if (!armed) return dice < 34 ? {what: 'clothes', gun: 0, amount: 1} : dice >= 66 || last ? cash() : null;
   if (!royale && dice >= 78) return cash(); // nobody sells anything in a battle royale
@@ -358,6 +399,7 @@ export class Room {
     const h = this.h = partOf(whole, level);
     this.inside = furniture(whole, level);
     this.blocks = this.inside.map(space);
+    if (level >= whole.floors) this.blocks.push(...hut(whole).filter(b => b.z0 < 1)); // the house over the stairs
     this.open = level ? [] : doors(whole);
     this.lie = spotsOf(whole, this.inside, level);
     this.whole = {x0: h.x - h.sx * 0.5, x1: h.x + h.sx * 0.5, y0: h.y - h.sy * 0.5, y1: h.y + h.sy * 0.5};
@@ -444,17 +486,33 @@ export class Room {
   }
 }
 
-/** All floors of a house, and the way between them. Heights are those above the ground floor. */
+// ---- out of the windows, and down ----------------------------------------------------------------
+
+/**
+ * What a fall costs, as a share of the whole health: nothing from a window of the ground floor, some from the floor above it, more from every
+ * other one; nobody survives six floors. drop: from the highest point to the ground, in cm.
+ */
+export const SAFE_FALL = 300, FALL_LEAVES = 0.1; // who only explores does not die of it: so much is always left
+export const fallShare = drop => drop <= SAFE_FALL ? 0 : Math.min(1, 0.1 + (drop - SAFE_FALL) / 1500);
+/** A jump through a window: out of a floor, or in from the ground or from the step of a tower. See leapAt. */
+export const LEAP = {seconds: 0.5, break: 0.4, reach: 135, speed: 280, lean: 155}; // the glass breaks after this share of the time; reach: from the wall; speed: how fast one leaves it
+const soft = t => { const q = Math.max(0, Math.min(1, t)); return q * q * (3 - 2 * q); };
+/** Where the feet are after a share of the time: up first, then across. */
+export const leapWay = (l, t) => { const q = soft((t - 0.1) / 0.9); return [l.from[0] + (l.to[0] - l.from[0]) * q, l.from[1] + (l.to[1] - l.from[1]) * q, l.z0 + (l.sill - l.z0) * soft(t / 0.45)]; };
+
+/** All floors of a house and its roof, and the way between them. Heights are those above the ground floor. */
 export class Home {
   constructor(h) {
     this.h = h;
     this.floors = Math.max(1, h.floors);
-    this.rooms = new Array(this.floors).fill(null);
-    this.flights = Array.from({length: this.floors - 1}, (_, k) => stairs(h, k)); // from every floor to the next one
+    this.rooms = new Array(this.floors + 1).fill(null);
+    this.flights = Array.from({length: this.floors}, (_, k) => stairs(h, k)); // from every floor to the next one, the last one to the roof
   }
-  /** A floor; it is furnished when somebody asks for it. */
-  on(level) { const k = Math.max(0, Math.min(this.floors - 1, level)); return this.rooms[k] || (this.rooms[k] = new Room(this.h, k)); }
-  levelAt(z) { return Math.max(0, Math.min(this.floors - 1, Math.floor(z / STOREY + 0.5))); }
+  /** A floor, or the roof above the last one; it is furnished when somebody asks for it. */
+  on(level) { const k = Math.max(0, Math.min(this.floors, level)); return this.rooms[k] || (this.rooms[k] = new Room(this.h, k)); }
+  levelAt(z) { return Math.max(0, Math.min(this.floors, Math.floor(z / STOREY + 0.5))); }
+  /** Somebody is within the walls of a tower but beside its upper part, on or above the roof of the lower one. */
+  onStep(p, z) { return contains(this.h, p) && !contains(partOf(this.h, this.levelAt(z)), p); }
   /** The flight that somebody is on, -1 = none. */
   flightAt(p, z) {
     const l = this.levelAt(z);
@@ -474,5 +532,60 @@ export class Home {
     return walk(up ? foot(f) : top(f));
   }
   /** Height of the floor below somebody who is at z in the house. */
-  floor(p, z) { const k = this.flightAt(p, z); return k < 0 ? this.levelAt(z) * STOREY : k * STOREY + rise(this.flights[k], p); }
+  floor(p, z) {
+    if (this.onStep(p, z)) return lowFloors(this.h.floors) * STOREY;
+    const k = this.flightAt(p, z);
+    return k < 0 ? this.levelAt(z) * STOREY : k * STOREY + rise(this.flights[k], p);
+  }
+  /** The window that somebody jumps through who moves in this direction, a unit vector: {out, level, side, sign, pane, from, to, z0, sill}, or null. */
+  leapAt(p, z, dir) {
+    const {h} = this, level = this.levelAt(z);
+    if (level >= this.floors) return null;
+    const part = partOf(h, level), here = contains(part, p);
+    // From outside only where one can stand: on the ground, and on the step of a tower.
+    if (here ? this.flightAt(p, z) >= 0 : level && !(this.onStep(p, z) && level === lowFloors(h.floors))) return null;
+    let best = null, short = LEAP.reach;
+    for (const side of [0, 1]) for (const sign of [-1, 1]) {
+      const [ox, oy] = side ? [0, sign] : [sign, 0];
+      if ((dir[0] * ox + dir[1] * oy) * (here ? 1 : -1) < 0.5) continue;
+      const face = (side ? part.sy : part.sx) * 0.5, far = (p[0] - h.x) * ox + (p[1] - h.y) * oy, gap = here ? face - WALL - far : far - face;
+      if (gap < 0 || gap > short) continue;
+      const along = side ? p[0] - h.x : p[1] - h.y, g = glassOf(h, level, side), k = Math.max(0, Math.min(g.bays - 1, Math.floor((along + g.wide * 0.5) / g.bay)));
+      const middle = (k + 0.5) * g.bay - g.wide * 0.5, free = Math.max(0, g.half - g.frame - 40), put = Math.max(middle - free, Math.min(middle + free, along));
+      if (Math.abs(put - along) > 75 || Math.abs(put) > g.wide * 0.5 - WALL - 40) continue;
+      if (!level && doors(h).some(d => d.side === side && (side ? d.oy : d.ox) === sign && Math.abs(put - d.along) < DOOR * 0.5 + 45)) continue;
+      const point = n => [h.x + ox * n + (side ? put : 0), h.y + oy * n + (side ? 0 : put)], {blocks} = this.on(level);
+      let to = point(face + 56), open = here;
+      // Inside there may be a table or a sofa below the window: then behind it.
+      for (let n = 56; !here && !open && n < 230; n += 34) { to = point(face - WALL - n); open = !blocks.some(b => to[0] > b.x0 - 36 && to[0] < b.x1 + 36 && to[1] > b.y0 - 36 && to[1] < b.y1 + 36); }
+      if (!open || blocks.some(b => b.z1 > 120 && enters(b, 10, p, to) < 1.5)) continue;
+      short = gap;
+      best = {out: here, level, side, sign, pane: k, from: p, to, z0: z, sill: Math.max(z, level * STOREY + g.z0 + 6)};
+    }
+    return best;
+  }
+  /**
+   * Who takes aim right at a window upstairs or at the edge of a roof leans out: the eye is there, so that they see and hit what is below them.
+   * The sill hides that from everybody who stands back. Null: they do not; else [x, y, height above the ground floor].
+   */
+  leanAt(p, z, dir) {
+    const {h} = this, level = this.levelAt(z), part = partOf(h, level);
+    if (!level || !contains(part, p) || this.flightAt(p, z) >= 0) return null;
+    const roof = level >= this.floors;
+    let eye = null, short = LEAP.lean;
+    for (const side of [0, 1]) for (const sign of [-1, 1]) {
+      const [ox, oy] = side ? [0, sign] : [sign, 0], face = (side ? part.sy : part.sx) * 0.5, gap = face - (p[0] - h.x) * ox - (p[1] - h.y) * oy - (roof ? PARAPET_WIDE : WALL);
+      if (dir[0] * ox + dir[1] * oy < 0.5 || gap > short) continue;
+      let put = side ? p[0] - h.x : p[1] - h.y, high = 150;
+      if (!roof) {
+        const g = glassOf(h, level, side), middle = (Math.max(0, Math.min(g.bays - 1, Math.floor((put + g.wide * 0.5) / g.bay))) + 0.5) * g.bay - g.wide * 0.5, free = g.half - g.frame - 18, at = Math.max(middle - free, Math.min(middle + free, put));
+        if (Math.abs(at - put) > 60 || Math.abs(at) > g.wide * 0.5 - WALL - 18) continue;
+        put = at;
+        high = Math.max(g.z0 + 34, Math.min(g.z1 - 26, high));
+      }
+      short = gap;
+      eye = [h.x + ox * (face + (roof ? 24 : 16)) + (side ? put : 0), h.y + oy * (face + (roof ? 24 : 16)) + (side ? 0 : put), level * STOREY + high];
+    }
+    return eye;
+  }
 }

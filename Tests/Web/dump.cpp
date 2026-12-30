@@ -696,7 +696,7 @@ int main(int Argc, char** Argv)
 			{
 				for (const TTHouse::Box& B : All) { Houses.Add(City::Vec2(B.X0, B.Y0)); Houses.Add(City::Vec2(B.X1, B.Y1)); Houses.Add((uint32_t)B.Z0); Houses.Add((uint32_t)B.Z1); }
 			};
-			for (int Level = 1; Level < H.Floors; ++Level)
+			for (int Level = 1; Level <= H.Floors; ++Level)
 			{
 				const std::vector<TTHouse::Piece> Inside = TTHouse::Furniture(H, Level);
 				for (const TTHouse::Piece& P : Inside) { Houses.Add((uint32_t)P.What); Houses.Add((uint32_t)P.Turn); Houses.Add(P.At); }
@@ -715,9 +715,28 @@ int main(int Argc, char** Argv)
 			}
 			const int Low = TTHouse::LowFloors(H.Floors);
 			Boxes(TTHouse::Slabs(H, Low, 18.0, true));
-			Boxes(TTHouse::Slabs(H, H.Floors, 18.0));
+			Boxes(TTHouse::Hut(H));
+			Boxes(TTHouse::Rim(TTHouse::PartOf(H, H.Floors)));
 			Boxes(TTHouse::Shell(H, 18.0));
 			if (Low < H.Floors) Boxes(TTHouse::Shell(H, 18.0, true));
+			// Through the windows, out of them and down.
+			for (int A = 0; A < 96; ++A)
+			{
+				const int Level = A < 16 ? 0 : A * 7 % (H.Floors + 1), Side = A % 2, Sign = A / 2 % 2 ? 1 : -1;
+				const TTHouse::House Part = TTHouse::PartOf(H, Level);
+				const double Far = (Side ? Part.SizeY : Part.SizeX) * 0.5 + (A < 16 || Level == Low ? 90.0 - A * 37 % 220 : -40.0 - A * 23 % 130), Along = ((A * 13 % 41) / 41.0 - 0.5) * (Side ? Part.SizeX : Part.SizeY);
+				const City::Vec2 P = H.At + (Side ? City::Vec2(Along, Sign * Far) : City::Vec2(Sign * Far, Along)), D(std::cos(A * 0.4), std::sin(A * 0.4));
+				const City::Vec2 To = City::Vec2(Side ? D.X * 0.3 : Sign, Side ? Sign : D.Y * 0.3).Normal() * (Far > (Side ? Part.SizeY : Part.SizeX) * 0.5 ? -1.0 : 1.0);
+				const TTHouse::Leap L = Home.LeapAt(P, Level * 340.0 + A % 3 * 20.0, To);
+				Houses.Add((uint32_t)(L.bGo ? 1 + L.Pane + 100 * L.Side + 1000 * (L.Sign > 0) + 10000 * L.bOut : 0));
+				if (L.bGo) { Houses.Add(L.At(A / 96.0)); Houses.Add((uint32_t)std::floor(L.Up(A / 96.0) + 0.5)); }
+				City::Vec2 Eye;
+				double Up = 0.0;
+				const bool bLeans = Home.LeanAt(P, Level * 340.0, To, Eye, Up);
+				Houses.Add(bLeans ? 1u : 0u);
+				if (bLeans) { Houses.Add(Eye); Houses.Add((uint32_t)std::floor(Up + 0.5)); }
+				Houses.Add((uint32_t)std::floor(TTHouse::FallShare(A * 25.0) * 1000.0 + 0.5));
+			}
 			const TTHouse::Post Post = TTHouse::KeeperAt(H);
 			Houses.Add(Post.At);
 			Houses.Add(Post.Front);
@@ -726,7 +745,7 @@ int main(int Argc, char** Argv)
 			{
 				auto Place = [&](int K) { return H.At + City::Vec2((K % 5 - 2) * H.SizeX * 0.23, (K / 5 - 2) * H.SizeY * 0.23); };
 				const City::Vec2 From = Place(A % 25), To = Place((A * 7 + I) % 25);
-				const int Here = A < 25 ? A % 2 : (A * 5 + J) % H.Floors, There = A < 25 ? (A / 2) % 2 : (A * 11 + I) % H.Floors;
+				const int Here = A < 25 ? A % 2 : (A * 5 + J) % (H.Floors + 1), There = A < 25 ? (A / 2) % 2 : (A * 11 + I) % (H.Floors + 1);
 				const double Z = Here * 340.0, ToZ = There * 340.0 + (A % 3 == 2 ? 150.0 : 0.0);
 				Houses.Add(Home.Next(From, Z, To, ToZ));
 				Houses.Add((uint32_t)std::floor(Home.Floor(From, Z) + 0.5));

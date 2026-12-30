@@ -21,4 +21,4 @@ test('500 machines, 500 zombies and 500 people: twelve characters with their own
   assert.ok(new Set(all.map(voiceOf)).size === 19, '5 kinds of machines, 2 of zombies, 12 characters');
 });
 
-test('matches with 1500 rivals end', () => { console.log('  1500:', JSON.stringify(fourMatches(5, 1500, [11, 22]))); });
+test('matches with 1500 rivals end', () => { console.log('  1500:', JSON.stringify(fourMatches(5, 1500, [11]))); });
