@@ -88,6 +88,8 @@ void ATTRival::Tick(float DeltaSeconds)
 		}
 	}
 
+	Watch(Player, bHunt && R.bSeesPlayer, DeltaSeconds);
+
 	const TTRoyale::Match& Rules = M->GetMatch();
 	if (R.Target != TTRoyale::Nobody)
 	{
@@ -122,7 +124,7 @@ void ATTRival::Tick(float DeltaSeconds)
 		const FVector At = bHunt && Player ? Player->GetActorLocation() : Other ? Other->GetActorLocation() : TT::ToVector(M->GetMatch().Rivals[FMath::Max(0, R.Target)].At, GetActorLocation().Z);
 		const FVector To = At - GetActorLocation();
 		AimPitch = static_cast<float>(To.Rotation().Pitch);
-		FaceTowards(At, DeltaSeconds);
+		bFaces = FaceTowards(At, DeltaSeconds);
 		// The arms of a zombie go up when it comes near.
 		bWantsAimPose = bReaches ? To.Size() < 1000.f : GetSpec().Gun != TTWeapons::Weapon::Knife && To.Size() < GetSpec().FireRange;
 		AimPitch = bReaches ? 0.f : AimPitch;
@@ -176,7 +178,7 @@ float ATTRival::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, 
 
 void ATTRival::AttackPlayer(APawn* Target)
 {
-	if (bDead || !Target)
+	if (bDead || !Target || !bFaces) // still turning round
 	{
 		return;
 	}

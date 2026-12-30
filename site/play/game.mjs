@@ -19,7 +19,7 @@ import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
 import {BAG, BLADE, BREACH, FOLK, GUNS, HEARD, MAZE_SUPPLIES, ROYALE, SHOUTS, STEPS, VOICES, WARDROBE, ZOOM} from './data.mjs';
 import {weaponIcon} from './street.mjs';
 import {Prowl} from './prowl.mjs';
-import {MIND, isOneOf} from './mind.mjs';
+import {HAND, MIND, beside, burstFor, isOneOf, nextRound, normal, readOn, wanderFor} from './mind.mjs';
 import {KERB, START, HOSPITAL_DOOR, STATION_DOOR, groundAt, mapNumber, onGrass} from './city.mjs';
 
 const {WEAPONS, ROBBERS, ZOMBIES} = R;
@@ -48,6 +48,7 @@ class Machine {
     this.wait = rand(0.5, 3); this.sightIn = rand(0, 0.2); this.repath = 0;
     this.path = []; this.known = null;
     this.nextShot = 0; this.lastSeen = -99; this.lastReport = -99;
+    this.since = -1; this.sawAt = -99; this.reads = [0, 0]; this.burst = 0; this.side = 1; this.sideUntil = 0; // see watch() and attack()
     this.walked = rand(0, 2); this.speed = 0; this.pitch = 0; this.shotAt = -9; this.hitAt = -9; this.deadAt = 0;
   }
 }
@@ -75,6 +76,7 @@ export class Game {
     this.bag = new Bag(this, bag);
     this.indoors = new Indoors(this);
     this.blasts = new Blasts(this);
+    this.blows = []; // arms that have gone up: {m, p, damage, at}
     this.breaches = new Breaches(this);
     this.prowl = new Prowl(this);
     this.broken = new Map(); // windows without glass
@@ -337,6 +339,7 @@ export class Game {
     if (playing && !p.car) this.weapons(input);
     this.blasts.update(world);
     for (const m of this.machines) if (!m.dead) this.think(m, world);
+    if (this.blows.length) this.land();
     if (this.machines.length > this.alive) this.machines = this.machines.filter(m => {
       if (!m.dead || this.time - m.deadAt < 1.6) return true;
       this.tell('sentHome', {x: m.x, y: m.y, size: m.size});
@@ -745,7 +748,7 @@ export class Game {
     if (m.health > 0 && m.street) { if (m.wild) this.streets.notice(m, this.player.x, this.player.y); return; }
     if (m.health > 0) {
       if (R.staysHome(this.level, this.rewinds)) this.worn.set(m.number, Math.max(0.05, m.health / m.maxHealth));
-      this.alert(m, this.player.x, this.player.y, true);
+      this.alert(m, ...(m.visible ? [this.player.x, this.player.y] : this.about(m, this.player.x, this.player.y)), true);
       return;
     }
     m.dead = true;
@@ -801,14 +804,52 @@ export class Game {
     m.looked = null;
     m.lastSeen = this.time;
     if (first) {
-      m.nextShot = Math.max(m.nextShot, this.time + m.spec.reaction * m.skill.reaction);
+      m.nextShot = Math.max(m.nextShot, this.time + m.spec.reaction * m.skill.reaction * rand(0.85, 1.3));
       this.alert(m, p.x, p.y, true);
     } else if (m.skill.tactics > 0 && this.time - m.lastReport > 1) {
       m.lastReport = this.time;
       for (const o of this.machines) if (o !== m && !o.dead && Math.hypot(o.x - p.x, o.y - p.y) <= m.skill.radio) {
-        if (o.hunting) { o.known = {x: p.x, y: p.y}; o.goes = null; o.looked = null; o.lastSeen = this.time; } else this.alert(o, p.x, p.y, false);
+        const [x, y] = this.about(o, p.x, p.y);
+        if (o.hunting) { if (!o.visible) o.known = {x, y}; o.goes = null; o.looked = null; o.lastSeen = this.time; } else this.alert(o, x, y, false);
       }
     }
+  }
+  /** Where they believe that somebody is of whom they have only heard: more or less there. */
+  about(m, x, y) {
+    const a = Math.random() * 2 * Math.PI, r = this.prowl.hand(m).guess * Math.sqrt(Math.random()), at = [x + Math.cos(a) * r, y + Math.sin(a) * r];
+    return this.maze.at(...at) >= 0 === this.maze.at(x, y) >= 0 ? at : [x, y];
+  }
+  /** Eyes like those of a person: whoever comes back into view has to be found first, and a movement has to be read before a shot can lead it. */
+  watch(m, o, sees, dt) {
+    if (!sees) { if (m.since >= 0 && this.time - m.sawAt > HAND.blink) { m.since = -1; m.burst = 0; } return; }
+    const h = this.prowl.hand(m);
+    if (m.since < 0 || m.on !== o) {
+      m.since = this.time;
+      m.on = o;
+      m.reads = [0, 0];
+      m.burst = 0;
+      m.nextShot = Math.max(m.nextShot, this.time + h.again * rand(0.8, 1.4));
+    }
+    m.sawAt = this.time;
+    m.waited = 0;
+    m.reads = readOn(h, m.reads, this.moves(o), dt);
+  }
+  /** m/s, also in a car. */
+  moves(o) { const c = o.car; return c ? [Math.cos(c.yaw) * (c.fast || 0), Math.sin(c.yaw) * (c.fast || 0)] : o.vx === undefined ? [Math.cos(o.yaw) * (o.speed || 0), Math.sin(o.yaw) * (o.speed || 0)] : [o.vx, o.vy]; }
+  /** Turns as fast as a person can. True when it looks there well enough to shoot or to strike. */
+  face(m, x, y, dt) {
+    const off = Math.atan2(Math.sin(Math.atan2(y - m.y, x - m.x) - m.yaw), Math.cos(Math.atan2(y - m.y, x - m.x) - m.yaw)), most = this.prowl.hand(m).turn * Math.PI / 180 * dt, by = clamp(off * Math.min(1, 12 * dt), -most, most);
+    m.yaw += by;
+    return Math.abs(off - by) < (m.blade ? HAND.blade : HAND.facing) * Math.PI / 180;
+  }
+  /** To one side for a while, then perhaps to the other: never in time with anything. */
+  sidestep(m) { if (this.time > m.sideUntil) { m.side = Math.random() < 0.5 ? -1 : 1; m.sideUntil = this.time + rand(...HAND.step); } return m.side; }
+  /** The way to somebody; the better ones without a gun do not run straight into an aim. */
+  swerve(m, p, d) {
+    const from = Math.atan2(m.y - p.y, m.x - p.x);
+    if (d < 3.5 || !p.aiming || Math.cos(from - p.yaw) < 0.985 || !isOneOf(m.number + 3, this.prowl.hand(m).swerve)) return [p.x, p.y];
+    const a = from + Math.PI + 0.75 * this.sidestep(m);
+    return [m.x + Math.cos(a) * 3, m.y + Math.sin(a) * 3];
   }
   calm(m) { m.hunting = false; m.path = []; m.aiming = false; m.looked = m.hide = m.goes = null; }
   alert(m, x, y, tellOthers) {
@@ -824,7 +865,7 @@ export class Game {
   }
   alertNear(x, y, radius, except, announce) {
     let n = 0;
-    for (const o of this.machines) if (o !== except && !o.dead && !o.hunting && Math.hypot(o.x - x, o.y - y) <= radius) { this.alert(o, x, y, false); ++n; }
+    for (const o of this.machines) if (o !== except && !o.dead && !o.hunting && Math.hypot(o.x - x, o.y - y) <= radius) { this.alert(o, ...this.about(o, x, y), false); ++n; }
     if (announce && n) this.tell('called', {n});
   }
   pathTo(m, x, y) {
@@ -889,24 +930,25 @@ export class Game {
     const p = this.player, run = Math.min(7.6, m.spec.speed * m.skill.speed), dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy);
     const mind = this.prowl.mind(m);
     m.reach = m.zombie && d < 10;
+    this.watch(m, p, m.visible, dt);
     if (this.hides(m, dt, run, mind)) return;
     if (m.visible && d <= Math.max(m.spec.range, m.blade ? 4 : 0)) {
       let around = false; // they see the player through a hole that is too high to climb through
       m.aiming = !m.blade;
       m.pitch = Math.atan2(1.2 + p.z - 1.4 * m.size - (m.z || 0), d);
-      m.yaw = turn(m.yaw, Math.atan2(dy, dx), 12 * dt);
+      const faces = this.face(m, p.x, p.y, dt);
       // Blades and shotguns keep closing in; the others hold their place, on the hardest levels they come closer as well.
       if ((m.blade && d > 1) || (m.type === 1 && d > 5) || (m.skill.tactics > 1 && d > 9)) {
         // Guard machines hold the gate: they come as far as the ground in front of it.
         if (m.zombie || m.rival !== undefined || this.maze.at(p.x, p.y) >= 0 || Math.hypot(p.x - DOORSTEP[0], p.y - DOORSTEP[1]) < 12) {
-          if (this.breaches.faces.size && this.maze.inside(m.x, m.y, 1) && !this.walls.sees(m.x, m.y, 0.7, p.x, p.y, 0.7)) around = true; else this.walk(m, p.x, p.y, dt, run, false);
+          if (this.breaches.faces.size && this.maze.inside(m.x, m.y, 1) && !this.walls.sees(m.x, m.y, 0.7, p.x, p.y, 0.7)) around = true; else this.walk(m, ...(m.blade ? this.swerve(m, p, d) : [p.x, p.y]), dt, run, false);
         }
       } else if (mind.weave && !m.blade && m.type !== 4) {
-        // From side to side while it shoots.
-        const side = (Math.floor(this.time / 1.2) + m.number) % 2 ? 1 : -1;
-        this.walk(m, m.x - Math.sin(m.yaw) * side, m.y + Math.cos(m.yaw) * side, dt, mind.weave, false);
+        // From side to side between the shots; the good ones stand still for a burst.
+        const side = this.sidestep(m);
+        this.walk(m, m.x - Math.sin(m.yaw) * side, m.y + Math.cos(m.yaw) * side, dt, m.burst > 0 && m.skill.tactics > 0 ? 0.25 * mind.weave : mind.weave, false);
       }
-      if (this.time >= m.nextShot && this.respawn <= 0 && (m.blade ? !around : this.mayShoot(m))) this.attack(m, d);
+      if (faces && this.time >= m.nextShot && this.respawn <= 0 && (m.blade ? !around : this.mayShoot(m))) this.attack(m, d);
       if (around) {
         if ((m.repath -= dt) <= 0) { m.repath = 0.8; this.pathTo(m, p.x, p.y); }
         this.follow(m, dt, run);
@@ -917,6 +959,9 @@ export class Game {
       return;
     }
     m.aiming = false;
+    // Nobody in sight: a moment to load.
+    if (!m.blade && m.mag < m.gun.mag * this.prowl.hand(m).early && this.time - m.lastSeen > 1 && this.time >= m.nextShot) this.load(m);
+    if (this.gathers(m, dt, mind)) return;
     m.repath -= dt;
     if (m.repath <= 0) {
       m.repath = 0.8;
@@ -931,6 +976,19 @@ export class Game {
     const lost = this.time - m.lastSeen, there = this.follow(m, dt, run);
     if (there && lost > 1.5 && lost < mind.memory && this.search(m, mind)) return;
     if ((there && lost > Math.min(10, mind.memory)) || lost > mind.memory + 20) { this.calm(m); m.wait = 1; if (!m.zombie) this.cry(m, 'Lost'); }
+  }
+  /** Not one after the other into somebody's fire: around the last corner they wait for each other, with the weapon up, and then come together. True while it waits. */
+  gathers(m, dt, mind) {
+    if (mind.team < 2 || m.rival !== undefined || m.looked || (m.waited || 0) > MIND.gather || !m.known) return false;
+    const {x, y} = m.known, d = Math.hypot(x - m.x, y - m.y);
+    if (d > MIND.gatherFar || d < MIND.gatherNear) return false;
+    let here = 1, coming = 0;
+    for (const o of this.machines) if (o !== m && !o.dead && o.hunting) { if (Math.hypot(o.x - m.x, o.y - m.y) < MIND.gatherHere) ++here; else if (Math.hypot(o.x - x, o.y - y) < MIND.gatherComing) ++coming; }
+    if (here >= mind.team || !coming) return false;
+    m.waited = (m.waited || 0) + dt;
+    m.aiming = !m.blade;
+    this.face(m, x, y, dt);
+    return true;
   }
   /** Nobody is where the player was: into the cells around it, one after the other. */
   search(m, mind) {
@@ -947,11 +1005,11 @@ export class Game {
     this.pathTo(m, m.known.x, m.known.y);
     return true;
   }
-  /** Badly hurt: around a corner for a moment, once in a while. True while it does that. */
+  /** Badly hurt, or with an empty weapon: around a corner for a moment, once in a while. True while it does that. */
   hides(m, dt, run, mind) {
     const p = this.player;
     if (!m.hide) {
-      if (!mind.cover || m.blade || m.type === 4 || !m.visible || m.health > mind.cover * m.maxHealth || this.time < (m.brave || 0)) return false;
+      if (!mind.cover || m.blade || m.type === 4 || !m.visible || (m.health > mind.cover * m.maxHealth && m.mag > 0) || this.time < (m.brave || 0)) return false;
       m.brave = this.time + MIND.coverAgain;
       const maze = this.maze, at = maze.at(m.x, m.y);
       if (at < 0) return false;
@@ -960,6 +1018,7 @@ export class Game {
       m.hide = {until: this.time + MIND.coverSeconds + way[out] * 1.2};
       this.pathTo(m, maze.x(out), maze.y(out));
       m.aiming = false;
+      if (m.mag <= 0) this.tell('reload', {weapon: m.spec.gun, x: m.x, y: m.y, far: true});
     }
     if (this.time > m.hide.until) { m.hide = null; m.mag = m.gun.mag; m.repath = 0; return false; }
     if (this.follow(m, dt, run)) { m.yaw = turn(m.yaw, Math.atan2(p.y - m.y, p.x - m.x), 6 * dt); m.hide.until = Math.min(m.hide.until, this.time + MIND.coverSeconds); }
@@ -988,28 +1047,31 @@ export class Game {
   }
   /** At the player, or at an officer (target) in the city. */
   attack(m, distance, target = this.player) {
-    const g = m.gun, damage = g.damage * m.spec.damage * m.skill.damage, p = target;
+    const g = m.gun, damage = g.damage * m.spec.damage * m.skill.damage, p = target, h = this.prowl.hand(m);
     if (!g.mag) {
       if (distance > g.range || Math.abs((p.z || 0) - (m.z || 0)) > 1.7) return;
-      m.nextShot = this.time + g.interval * m.skill.cadence;
+      m.nextShot = this.time + Math.max(h.raise + 0.25, g.interval * m.skill.cadence);
       m.shotAt = this.time;
       this.tell('slash', {x: m.x, y: m.y, zombie: m.zombie});
       if (m.zombie) this.cry(m, 'Grab');
-      if (p === this.player) this.hurtPlayer(damage, m); else this.traffic.hurt(p, damage, m.x, m.y, false, false);
+      this.blows.push({m, p, damage: damage * h.blow, at: this.time + h.raise});
       return;
     }
-    if (m.mag <= 0) { this.tell('reload', {weapon: m.spec.gun, x: m.x, y: m.y, far: true}); m.mag = g.mag; m.nextShot = m.loadEnd = this.time + g.reload * Math.max(0.6, m.skill.cadence); m.loadAt = this.time; return; }
+    if (m.mag <= 0) { this.load(m); return; }
     --m.mag;
-    m.nextShot = this.time + g.interval * m.skill.cadence * 2.5 * rand(0.8, 1.3);
+    if (m.burst <= 0) m.burst = m.burstOf = burstFor(h, g, distance / m.spec.range);
+    const shot = m.burstOf - m.burst--;
+    m.nextShot = this.time + nextRound(g, m.skill.cadence, m.burstOf, m.burst, rand(0.8, 1.3));
     m.shotAt = this.time;
     const {from: [x, y, z], to: at} = this.aimed(m, p);
     this.tell('shot', {weapon: m.spec.gun, x, y, z});
     this.cry(m, 'Fire', VOICES.fire);
-    const ex = at[0] - x, ey = at[1] - y, ez = at[2] - z, l = Math.hypot(ex, ey, ez) || 1, aim = [ex / l, ey / l, ez / l];
-    const chance = Math.min(0.95, R.hitChance(m.type, distance) * m.skill.accuracy * R.evadeScale(p.speed));
+    // Like a hand: behind somebody who changes direction, wide at first, surer after a moment.
+    const off = beside(h, m.reads, this.moves(p)), ex = at[0] + off[0] - x, ey = at[1] + off[1] - y, wander = wanderFor(h, m.spec.accuracy * m.skill.accuracy, m.since >= 0 ? this.time - m.since : 1, shot, m.speed) * Math.PI / 180;
+    const yaw = Math.atan2(ey, ex) + wander * normal(), pitch = Math.atan2(at[2] - z, Math.hypot(ex, ey)) + HAND.upright * wander * normal(), wide = g.pellets > 1 ? g.spread * Math.PI / 360 : 0;
     let hurt = 0;
     for (let k = 0; k < g.pellets; ++k) {
-      const d = Math.random() < chance ? aim : cone(...aim, 7), glass = [], hit = this.trace(x, y, z, ...d, g.range, true, m, glass);
+      const a = yaw + wide * normal(), b = pitch + wide * normal(), d = [Math.cos(a) * Math.cos(b), Math.sin(a) * Math.cos(b), Math.sin(b)], glass = [], hit = this.trace(x, y, z, ...d, g.range, true, m, glass);
       const to = [x + d[0] * hit.t, y + d[1] * hit.t, z + d[2] * hit.t];
       this.streak([x, y, z], to);
       if (glass.length) this.shatter(glass);
@@ -1017,6 +1079,18 @@ export class Game {
       else if (hit.player) hurt += damage; else if (hit.person && m.street) this.traffic.hurt(hit.person, damage, m.x, m.y, false, false); else if (hit.car) { if (hit.car.player) hurt += damage * 0.6; this.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); }
     }
     if (hurt) this.hurtPlayer(hurt, m);
+  }
+  load(m) { this.tell('reload', {weapon: m.spec.gun, x: m.x, y: m.y, far: true}); m.mag = m.gun.mag; m.burst = 0; m.nextShot = m.loadEnd = this.time + m.gun.reload * Math.max(0.6, m.skill.cadence); m.loadAt = this.time; }
+  /** A blow lands a moment after the arm went up: whoever has stepped back by then is not hit. */
+  land() {
+    for (const b of this.blows) {
+      const {m, p} = b;
+      if (this.time < b.at) continue;
+      b.done = true;
+      if (m.dead || p.dead || (p.car && m.zombie) || Math.hypot(p.x - m.x, p.y - m.y) > m.gun.range + HAND.lunge || Math.abs((p.z || 0) - (m.z || 0)) > 1.7 || !this.walls.sees(m.x, m.y, 1.1 + (m.z || 0), p.x, p.y, 1.1 + (p.z || 0))) continue;
+      if (p === this.player) this.hurtPlayer(b.damage, m); else this.traffic.hurt(p, b.damage, m.x, m.y, false, false);
+    }
+    this.blows = this.blows.filter(b => !b.done);
   }
   hurtPlayer(damage, from) {
     const p = this.player;
@@ -1061,6 +1135,7 @@ export class Game {
     if (p.car) this.traffic.leave();
     this.wake = null;
     this.blasts.clear();
+    this.blows = [];
     this.traffic.clear(false);
     Object.assign(p, {x, y, z: groundAt(x, y), leap: null, falls: false, lean: 0, top: undefined, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, rise: 0, health: p.maxHealth, dead: false, quiet: 0, reloadEnd: 0, aiming: false, combat: false, zoom: 1});
     p.ammo[0] = {mag: WEAPONS[0].mag, reserve: -1};

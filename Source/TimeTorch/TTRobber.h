@@ -60,9 +60,15 @@ public:
 	/** Hand to body: from skin to skin on the ground, so that a giant reaches as far as the others. */
 	float ReachTo(const APawn* Target) const;
 	bool IsHunting() const { return State == ETTRobberState::Hunt; }
+	/** The arm is up and has not come down yet. */
+	bool IsStriking() const { return BlowTime >= 0.f; }
 	TTWeapons::RobberType GetType() const { return Type; }
 	/** How clever it is on the level that is played (TTMindLogic.h). */
 	const TTMind::Mind& GetMind() const;
+	/** What it can do with eyes and hands on that level: like a person (TTMindLogic.h). */
+	const TTMind::Hand& GetHand() const;
+	/** Where it believes that somebody is of whom it has only heard: more or less there. */
+	FVector About(const FVector& Where) const;
 	/** Somebody whose time has stopped: no plan, no weapon, bare hands. */
 	bool IsZombie() const { return bReaches; }
 	virtual bool Drags() const override { return bReaches; }
@@ -97,7 +103,9 @@ protected:
 	void TickHunt(float DeltaSeconds);
 	/** Nobody is where the player was: into the cells around it, one after the other. */
 	bool Search();
-	/** Badly hurt: around a corner for a moment, once in a while. True while it does that. */
+	/** Not one after the other into somebody's fire: around the last corner they wait for each other, with the weapon up, and then come together. True while it waits. */
+	bool Gathers(float DeltaSeconds);
+	/** Badly hurt, or with an empty weapon: around a corner for a moment, once in a while. True while it does that. */
 	bool Hides(float DeltaSeconds);
 	void TickCity(float DeltaSeconds);
 	/** Who the machine in the city fights: the nearest one it sees, the player or an officer. */
@@ -108,8 +116,18 @@ protected:
 	/** Walks the current path; returns true when it is finished. */
 	bool FollowPath(float DeltaSeconds);
 	void Attack(APawn* Target, float Distance);
+	void Reload();
+	/** Eyes like those of a person: whoever comes back into view has to be found first, and a movement has to be read before a shot can lead it. */
+	void Watch(APawn* Target, bool bSees, float DeltaSeconds);
+	/** To one side for a while (-1 or 1), then perhaps to the other: never in time with anything. */
+	float Sidestep();
+	/** The way to somebody; the better ones without a gun do not run straight into an aim. */
+	FVector Swerve(const APawn* Target, float Distance);
+	/** A blow lands a moment after the arm went up: whoever has stepped back by then is not hit. */
+	void Land();
 	void StopHunting();
-	void FaceTowards(const FVector& Where, float DeltaSeconds);
+	/** Turns as fast as a person can. True when it looks there well enough to shoot or to strike. */
+	bool FaceTowards(const FVector& Where, float DeltaSeconds);
 	float Now() const;
 
 	virtual float GetAimPitch() const override { return AimPitch; }
@@ -150,6 +168,19 @@ protected:
 	bool bLost = false;
 	mutable int32 MindLevel = INDEX_NONE;
 	mutable TTMind::Mind Mind;
+	mutable TTMind::Hand Hand;
+	/** Whom it has in sight, since when, and what it makes of the movement; see Watch() and Attack(). */
+	TWeakObjectPtr<APawn> Watched;
+	float SeenSince = -1.f;
+	float SawAt = -1000.f;
+	TTLogic::Vec2 Reads;
+	int32 BurstLeft = 0, BurstSize = 0;
+	float Side = 1.f, SideUntil = 0.f;
+	/** So long it has waited for the others. */
+	float Waited = 0.f;
+	/** The arm that has gone up. */
+	TWeakObjectPtr<APawn> BlowAt;
+	float BlowTime = -1.f, BlowDamage = 0.f;
 	float TargetDistance = 0.f;
 	float SightTimer = 0.f;
 	float RepathTimer = 0.f;

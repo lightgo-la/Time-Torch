@@ -233,7 +233,7 @@ export class Match {
     const dead = this.rivals[r.target].zombie, sides = !this.zombies ? 1 : r.zombie ? this.tilt() : dead ? 1 / this.tilt() : Math.min(1, this.tilt());
     const chance = Math.min(0.95, hitChance(s, d) * this.skill.accuracy * pace * sides), whom = r.target;
     let damage = 0;
-    for (let p = 0; p < w.pellets; ++p) if (this.rng.unit() < chance) damage += w.damage * s.damage * this.skill.damage * 1.5;
+    for (let p = 0; p < w.pellets; ++p) if (this.rng.unit() < chance) damage += w.damage * s.damage * this.skill.damage * (w.mag ? 1 : 2) * ROYALE.among;
     this.events.push({what: 'shot', who: r.number, whom, hit: damage > 0});
     // The better ones know that who fights does not look around: every third of them comes. Zombies come to every noise.
     if (this.skill.follow > 0 || (this.zombies > 0 && w.mag > 0)) for (const q of this.rivals) if (!q.dead && q.target === NOBODY && q.heardUntil < this.time && q.fleeUntil < this.time && (q.number + r.number) % 3 === 0 && q.number !== whom && len(q.x - r.x, q.y - r.y) < (q.zombie ? w.mag > 0 ? ROYALE.ears : 0 : this.skill.follow)) Object.assign(q, {hx: r.x, hy: r.y, heardUntil: this.time + 8});
@@ -393,7 +393,8 @@ export class Royale {
     const o = r.target >= 0 ? this.body(r.target) : m.hunting ? p : null, d = o ? Math.hypot(o.x - m.x, o.y - m.y) : 0;
     m.aiming = !!o && !m.blade && d < m.spec.range;
     if (!m.visit) m.reach = m.zombie && !!o && d < 10;
-    if (o) { m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt); m.pitch = Math.atan2(1.2 + (o.z || 0) - 1.4 * m.size - m.z, Math.max(1, d)); }
+    if (r.held) g.watch(m, p, m.hunting && r.seesPlayer, dt);
+    if (o) { m.faces = g.face(m, o.x, o.y, dt); m.pitch = Math.atan2(1.2 + (o.z || 0) - 1.4 * m.size - m.z, Math.max(1, d)); }
     if (!r.held) {
       // By the rules only, smoothly from one step to the next.
       const x = X(r.x), y = Y(r.y), k = Math.min(1, 12 * dt), dx = (x - m.x) * k, dy = (y - m.y) * k;
@@ -423,7 +424,7 @@ export class Royale {
     const g = this.game, p = g.player, m = this.body(e.who);
     switch (e.what) {
       case 'atPlayer':
-        if (!m || p.dead) return;
+        if (!m || p.dead || !m.faces) return; // still turning round
         m.mag = 99;
         g.attack(m, Math.hypot(p.x - m.x, p.y - m.y));
         if (p.dead && m.who >= 0) g.cry(m, 'Won');

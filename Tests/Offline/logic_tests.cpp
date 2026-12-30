@@ -783,7 +783,7 @@ static void TestProgress()
 	{
 		const Difficulty A = ForVault(V), B = ForVault(V + 1);
 		CHECK(B.Robbers >= A.Robbers && B.Accuracy >= A.Accuracy && B.Reaction <= A.Reaction && B.Damage >= A.Damage, "vaults never get easier");
-		CHECK(A.Robbers >= 6 && A.Robbers <= 10 && A.Reaction > 0.3 && A.Accuracy <= 1.2, "difficulty stays playable");
+		CHECK(A.Robbers >= 6 && A.Robbers <= 10 && A.Reaction > 0.3 && A.Accuracy <= 1.4, "difficulty stays playable");
 		const std::vector<TTWeapons::RobberType> C = Crew(V);
 		CHECK((int)C.size() == A.Robbers && C[0] == TTWeapons::RobberType::Boss, "the guard is always there");
 	}
@@ -1865,15 +1865,41 @@ static void TestTrims()
 	std::printf("\n");
 }
 
+/** They play like people: every level a little better than the one before, and nobody better than a person can be. */
+static void TestHand(const TTMind::Hand& H, const TTMind::Hand& W, int L)
+{
+	using namespace TTMind;
+	CHECK(H.Again <= W.Again && H.Turn >= W.Turn && H.First <= W.First && H.Settle <= W.Settle && H.Delay <= W.Delay && H.Lead >= W.Lead && H.Read <= W.Read && H.Kick <= W.Kick && H.Burst >= W.Burst && H.Guess <= W.Guess && H.Raise <= W.Raise && H.Early >= W.Early && H.Swerve >= W.Swerve, "every level is at least as good as the one before");
+	CHECK(H.Again >= 0.2 && H.Turn <= 600.0 && H.Settle >= 0.3 && H.Delay >= 0.12 && H.Lead < 1.0 && H.Read >= 0.2 && H.Kick > 0.0 && H.Guess >= 100.0 && H.Raise >= 0.2 && H.Early < 0.8 && H.Swerve < 1.0, "nobody is quicker or surer than a person");
+	// The first shots go wide, calm ones are the best, a long burst and running spoil the aim.
+	const double Best = TTStory::ForVault(9, L).Accuracy * TTWeapons::Robber(TTWeapons::RobberType::Rifleman).Accuracy, Calmly = WanderFor(H, Best, 9.0, 0, 0.0);
+	CHECK(WanderFor(H, Best, 0.0, 0, 0.0) > 1.5 * Calmly && WanderFor(H, Best, 9.0, H.Burst - 1, 0.0) > Calmly && Near(WanderFor(H, Best, 9.0, 0, RunsAt), 2.0 * Calmly, 0.02 * Calmly), "what spoils an aim");
+	CHECK(Calmly > 1.0 && HitShare(Calmly, 2000.0) < 0.75 && HitShare(Calmly, 500.0) > HitShare(Calmly, 1500.0), "even the best ones miss");
+	// Somebody walks to one side for some time: they read it. Then the way changes, and they are behind.
+	const Vec2 Goes(0.0, 400.0);
+	Vec2 Read;
+	double Before = 1e9;
+	for (int K = 0; K < 60; ++K) { Read = ReadOn(H, Read, Goes, 0.05); const double Off = Beside(H, Read, Goes).Length(); CHECK(Off <= Before + 1e-9, "they learn"); Before = Off; }
+	const double Turned = Beside(H, Read, Goes * -1.0).Length();
+	CHECK(Before < 90.0 && Turned > 60.0 && Turned > 1.5 * Before && HitShare(Calmly, 1000.0, Turned) < 0.6 * HitShare(Calmly, 1000.0), "who changes direction is missed");
+	// Bursts: as many rounds in a minute as single shots.
+	const TTWeapons::WeaponSpec &Rifle = TTWeapons::Spec(TTWeapons::Weapon::Rifle), &Pistol = TTWeapons::Spec(TTWeapons::Weapon::Pistol);
+	const int Burst = BurstFor(H, Rifle, 0.2);
+	double Sum = 0.0;
+	for (int K = Burst - 1; K >= 0; --K) Sum += NextRound(Rifle, 1.0, Burst, K, 1.05);
+	CHECK(Near(Sum, Burst * Rifle.Interval * Pace * 1.05, 1e-9) && Burst >= 2 && Burst <= 5 && BurstFor(H, Rifle, 0.9) < Burst + 1 && BurstFor(H, Pistol, 0.1) == 1 && Near(NextRound(Pistol, 1.0, 1, 0, 1.0), Pace * Pistol.Interval, 1e-9), "short bursts, then a pause");
+}
+
 static void TestMinds()
 {
 	using namespace TTHouse;
 	for (const bool bZombie : {false, true}) for (int L = 0; L < TTStory::LevelCount; ++L)
 	{
 		const TTMind::Mind M = TTMind::MindFor(L, bZombie), W = TTMind::MindFor(std::max(0, L - 1), bZombie);
-		CHECK(M.Memory >= W.Memory && M.Search >= W.Search && M.Foresee >= W.Foresee && M.Cover >= W.Cover && M.Weave >= W.Weave && M.Flank >= W.Flank && M.Homes >= W.Homes && M.Floors >= W.Floors && M.Rage <= W.Rage && M.bWindows >= W.bWindows, "every level is at least as clever as the one before");
-		CHECK(M.Memory >= 6.0 && M.Memory < 25.0 && M.Search >= 1 && M.Foresee < 2.0 && M.Cover < 0.5 && M.Weave < 200.0 && M.Flank < 0.7 && M.Homes < 0.6 && M.Floors <= 5 && M.Rage > 1.0, "nobody is perfect");
-		if (bZombie) CHECK(M.Foresee == 0.0 && M.Cover == 0.0 && M.Weave == 0.0 && M.Flank == 0.0 && M.Search <= TTMind::MindFor(L, false).Search, "zombies have no plan");
+		CHECK(M.Memory >= W.Memory && M.Search >= W.Search && M.Foresee >= W.Foresee && M.Cover >= W.Cover && M.Weave >= W.Weave && M.Flank >= W.Flank && M.Team >= W.Team && M.Homes >= W.Homes && M.Floors >= W.Floors && M.Rage <= W.Rage && M.bWindows >= W.bWindows, "every level is at least as clever as the one before");
+		CHECK(M.Memory >= 6.0 && M.Memory < 25.0 && M.Search >= 1 && M.Foresee < 2.0 && M.Cover < 0.5 && M.Weave < 300.0 && M.Flank < 0.7 && M.Homes < 0.6 && M.Floors <= 5 && M.Rage > 1.0, "nobody is perfect");
+		if (bZombie) CHECK(M.Cover == 0.0 && M.Weave == 0.0 && (L >= 2 * TTStory::StepsPerTier || (M.Foresee == 0.0 && M.Flank == 0.0)) && M.Foresee < TTMind::MindFor(L, false).Foresee + 1e-9 && M.Flank <= TTMind::MindFor(L, false).Flank && M.Search <= TTMind::MindFor(L, false).Search, "zombies learn later and less");
+		TestHand(TTMind::HandFor(L, bZombie), TTMind::HandFor(std::max(0, L - 1), bZombie), L);
 	}
 	CHECK(TTMind::MindFor(0, false).Flank == 0.0 && !TTMind::MindFor(4, false).bWindows && TTMind::MindFor(5, true).bWindows, "beginners meet simple ones");
 	int Some = 0;

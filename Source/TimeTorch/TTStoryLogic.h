@@ -109,15 +109,16 @@ namespace TTStory
 	inline const Level& LevelFor(int L)
 	{
 		// The first step of every tier and the very last level; the steps between them are mixed.
+		// They hit like people do (TTMindLogic.h): about 28 of 100 shots on NORMAL, 46 on MASTER. So a hit has to count: from NORMAL on their weapons are nearly as strong as those of the player.
 		struct Row { int At; double V[19]; };
 		static const Row Rows[TierCount + 1] = {
 			//    crew  max elites accur react damage par  score refill regen  size health speed cadence sight radio  braid  branch  own
-			{0,  {  3,   6,  1,    0.55, 1.60, 0.50, 1.50, 0.6,  0.60, 1.00,  0.92, 0.80, 0.85, 1.30,   0.80, 1200, 0.160, 0.00, 200}},
-			{5,  {  6,  10,  1,    1.00, 1.00, 1.00, 1.00, 1.0,  1.00, 0.60,  1.00, 1.00, 1.00, 1.00,   1.00, 1800, 0.080, 0.00, 150}},
-			{10, { 13,  20,  1,    1.07, 0.86, 1.06, 0.96, 1.9,  1.07, 0.52,  1.14, 1.08, 1.05, 0.94,   1.07, 2300, 0.068, 0.04, 145}},
-			{15, { 24,  34,  2,    1.12, 0.76, 1.11, 0.92, 3.2,  1.14, 0.46,  1.28, 1.12, 1.10, 0.90,   1.14, 2800, 0.058, 0.07, 140}},
-			{20, { 39,  50,  3,    1.16, 0.67, 1.16, 0.87, 5.0,  1.22, 0.39,  1.42, 1.20, 1.14, 0.86,   1.21, 3300, 0.048, 0.10, 135}},
-			{24, { 54,  70,  5,    1.20, 0.60, 1.21, 0.82, 7.0,  1.30, 0.32,  1.55, 1.26, 1.18, 0.82,   1.30, 3800, 0.040, 0.12, 130}}};
+			{0,  {  3,   6,  1,    0.60, 1.60, 0.90, 1.50, 0.6,  0.60, 1.00,  0.92, 0.80, 0.85, 1.25,   0.80, 1200, 0.160, 0.00, 200}},
+			{5,  {  6,  10,  1,    1.10, 0.90, 2.40, 1.00, 1.0,  1.00, 0.60,  1.00, 1.15, 1.00, 0.97,   1.00, 1800, 0.080, 0.00, 150}},
+			{10, { 13,  20,  1,    1.13, 0.80, 2.60, 0.96, 1.9,  1.07, 0.52,  1.14, 1.18, 1.05, 0.96,   1.07, 2300, 0.068, 0.04, 145}},
+			{15, { 24,  34,  2,    1.15, 0.75, 2.62, 0.92, 3.2,  1.14, 0.46,  1.28, 1.20, 1.10, 0.95,   1.14, 2800, 0.058, 0.07, 140}},
+			{20, { 39,  50,  3,    1.17, 0.70, 2.64, 0.87, 5.0,  1.22, 0.39,  1.42, 1.21, 1.14, 0.94,   1.21, 3300, 0.048, 0.10, 135}},
+			{24, { 54,  70,  5,    1.19, 0.66, 2.66, 0.82, 7.0,  1.30, 0.32,  1.55, 1.22, 1.18, 0.93,   1.30, 3800, 0.040, 0.12, 130}}};
 		struct Table
 		{
 			Level All[LevelCount];
@@ -126,11 +127,11 @@ namespace TTStory
 			{
 				static const char* Tiers[TierCount] = {"BEGINNER", "NORMAL", "HARD", "VERY HARD", "MASTER"};
 				static const char* About[TierCount] = {
-					"They shoot slowly and badly. More time, a faster torch and more recovery.",
-					"The game as it is meant to be played.",
-					"They share what they see and cut off your way. More dead ends.",
-					"Two vault guards and a crew that closes in while it shoots. What you switch off stays off.",
-					"Giants, a squad of vault guards, hardly any recovery. What you switch off stays off."};
+					"They play like people on their first day. More time, a faster torch and more recovery.",
+					"They play like people who do this now and then: the game as it is meant to be.",
+					"They play like good players: they share what they see and cut off your way. More dead ends.",
+					"They play like very good players and close in while they shoot. What you switch off stays off.",
+					"Giants who play like people at a tournament, hardly any recovery. What you switch off stays off."};
 				Words.reserve(2 * LevelCount); // the levels point into it
 				for (int L = 0; L < LevelCount; ++L)
 				{
@@ -143,7 +144,7 @@ namespace TTStory
 					X.Robbers = (int)(V[0] + 0.5);
 					X.MaxRobbers = (int)(V[1] + 0.5);
 					X.Elites = (int)(V[2] + 0.01);
-					X.Shooters = L < StepsPerTier ? 2 : L < LevelCount - 1 ? 3 : 4;
+					X.Shooters = L < StepsPerTier ? 2 : 3;
 					X.Tactics = std::max(0, std::min(2, L / StepsPerTier - 1));
 					X.bStaysHome = L >= 3 * StepsPerTier;
 					X.Cells = 13 + 2 * L;
@@ -192,9 +193,6 @@ namespace TTStory
 		int Shooters = 3;
 		int Tactics = 0;
 	};
-
-	/** Who runs or steps aside is harder to hit. Speeds in cm/s. */
-	inline double EvadeScale(double Speed) { return 1.0 - 0.4 * std::max(0.0, std::min(1.0, (Speed - 120.0) / 480.0)); }
 
 	/** A new maze for a level. */
 	inline TTMaze::Maze MazeFor(uint32_t Seed, int LevelIndex = NormalLevel)

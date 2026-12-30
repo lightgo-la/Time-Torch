@@ -22,9 +22,9 @@ namespace TTZombie
 	/** Thug = the slow ones, Rusher = the quick ones, Boss = the giant next to the coin. All fight with bare hands. */
 	inline const TTWeapons::RobberSpec& Spec(RobberType T)
 	{
-		static const TTWeapons::RobberSpec Slow = {"Sleepwalker", Weapon::Knife, 75.0, 250.0, 1800.0, 160.0, 0.9, 0.5, 0.45};
-		static const TTWeapons::RobberSpec Quick = {"Runner", Weapon::Knife, 45.0, 520.0, 2200.0, 160.0, 0.9, 0.3, 0.40};
-		static const TTWeapons::RobberSpec Giant = {"Giant", Weapon::Knife, 420.0, 300.0, 2200.0, 160.0, 0.9, 0.6, 1.0};
+		static const TTWeapons::RobberSpec Slow = {"Sleepwalker", Weapon::Knife, 75.0, 250.0, 1800.0, 160.0, 0.9, 0.5, 0.26};
+		static const TTWeapons::RobberSpec Quick = {"Runner", Weapon::Knife, 45.0, 520.0, 2200.0, 160.0, 0.9, 0.3, 0.24};
+		static const TTWeapons::RobberSpec Giant = {"Giant", Weapon::Knife, 420.0, 300.0, 2200.0, 160.0, 0.9, 0.6, 0.6};
 		return T == RobberType::Boss ? Giant : T == RobberType::Rusher ? Quick : Slow;
 	}
 

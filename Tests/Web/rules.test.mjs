@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as R from '../../site/play/rules.mjs';
+import {handFor, wanderFor, readOn, beside, burstFor, nextRound} from '../../site/play/mind.mjs';
 
 const golden = JSON.parse(fs.readFileSync(new URL('golden.json', import.meta.url)));
 const hash = numbers => {
@@ -34,7 +35,9 @@ test('100 mazes with crews, supplies, key cards and results equal the C++ versio
     for (const key of ['accuracy', 'reaction', 'damage']) near(d[key], g[key], `${at}: ${key}`);
     assert.equal(R.rankFor(seconds, par, k % 3), g.rank, `${at}: rank`);
     assert.equal(R.scoreFor(g.vault, seconds, par, k, k % 3, g.level), g.score, `${at}: score`);
-    near(R.hitChance(k % 4, 3 * (k + 1)) * R.evadeScale(1.5 * k), g.hit, `${at}: hit chance`);
+    near(R.hitChance(k % 4, 3 * (k + 1)), g.hit, `${at}: hit chance`);
+    const h = handFor(g.level, k % 2 === 1), moves = [1.2 * k, 3 - 0.9 * k], read = readOn(h, [0.5 * k, -0.8], moves, 0.1 + 0.2 * k), w = R.WEAPONS[k % 4], burst = burstFor(h, w, 0.25 * k), cadence = R.forVault(g.vault, g.level).cadence;
+    [wanderFor(h, 0.3 + 0.1 * k, 0.4 * k, k, 0.9 * k), read[0], beside(h, read, moves)[1], burst, nextRound(w, cadence, burst, 0, 0.8 + 0.1 * k), nextRound(w, cadence, burst, 1, 1)].forEach((v, n) => assert.ok(Math.abs(v - g.hand[n]) < 2e-3, `${at}: hand ${n}: ${v}, ${g.hand[n]}`));
   }
 });
 

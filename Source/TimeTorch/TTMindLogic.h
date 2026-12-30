@@ -2,12 +2,14 @@
 // How clever the others are on every level, and what they do in the houses. Plain C++, the same for both editions:
 // machines, zombies and rivals look for somebody they have lost, think ahead, step out of the line of fire, cut off the way,
 // go into the houses, rage there from floor to floor, and leave through a window if that is shorter.
+// They also see, aim and strike like people who play at that level (Hand): nobody is quicker, surer or better informed than a person can be.
 
 #include "TTHouseLogic.h"
 #include "TTMazeLogic.h"
 #include "TTStoryLogic.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -23,13 +25,14 @@ namespace TTMind
 		double Cover;   // below this share of their health they step out of the line of fire for a moment
 		double Weave;   // cm/s from side to side while they shoot
 		double Flank;   // share of a crew that cuts off the way
+		int Team;       // so many come together: around the last corner they wait for each other
 		double Homes;   // share of those in the streets who go into the houses
 		int Floors;     // so many floors of a house they go through
 		double Rage;    // seconds between two blows at what stands in a room
 		bool bWindows;  // they jump through windows
 	};
 
-	/** Beginners meet simple ones, and every level adds a little. Zombies have no plan, but they do not give up either. */
+	/** Beginners meet simple ones, and every level adds a little. Zombies learn later and less: from the third tier on they come from more than one side. */
 	inline Mind MindFor(int LevelIndex, bool bZombie)
 	{
 		const int L = std::max(0, std::min(TTStory::LevelCount - 1, LevelIndex));
@@ -37,21 +40,105 @@ namespace TTMind
 		Mind M;
 		M.Memory = bZombie ? 6.0 + 0.35 * L : 8.0 + 0.6 * L;
 		M.Search = 1 + L / (bZombie ? 8 : 5);
-		M.Foresee = bClever ? 0.4 + 0.05 * L : 0.0;
+		const bool bCunning = bZombie && L >= 2 * TTStory::StepsPerTier;
+		M.Foresee = bClever ? 0.4 + 0.05 * L : bCunning ? 0.02 * L : 0.0;
 		M.Cover = bClever ? 0.25 + 0.01 * L : 0.0;
-		M.Weave = bClever ? 90.0 + 4.0 * L : 0.0;
-		M.Flank = bZombie || L < 3 ? 0.0 : L < 2 * TTStory::StepsPerTier ? 0.1 + 0.05 * (L - 3) : 0.5 + 0.01 * (L - 10);
+		M.Weave = bClever ? 120.0 + 7.0 * L : 0.0;
+		M.Flank = bZombie ? (bCunning ? 0.015 * L : 0.0) : L < 3 ? 0.0 : L < 2 * TTStory::StepsPerTier ? 0.1 + 0.05 * (L - 3) : 0.5 + 0.01 * (L - 10);
+		M.Team = !bClever ? 0 : L <= 2 * TTStory::StepsPerTier ? 2 : 3;
 		M.Homes = 0.3 + 0.01 * L;
 		M.Floors = 1 + L / 6;
 		M.Rage = 2.5 - 0.05 * L;
 		M.bWindows = L >= TTStory::StepsPerTier;
 		return M;
 	}
+	// ---- how they play: like people ------------------------------------------------------------------------------------------
+	/** What somebody can do with eyes and hands, from the first day (level 0) to a tournament (the last one). */
+	struct Hand
+	{
+		double Again;  // seconds until they shoot at somebody who comes back into view
+		double Turn;   // degrees per second they turn at most
+		double First;  // how much further off the first shots are, as a share of a calm one
+		double Settle; // seconds in which this goes down to a third
+		double Delay;  // seconds they are behind what they see
+		double Lead;   // share of a movement they make up for, once they have read it
+		double Read;   // seconds they need to read a new movement: who changes direction is missed
+		double Kick;   // how much further off every round of a burst is than the one before, as a share of a calm one
+		int Burst;     // rounds in one go with an automatic weapon
+		double Guess;  // cm they may be wrong about where a shot or a call came from
+		double Raise;  // seconds between raising the arm and the blow: time to step back
+		double Early;  // in a quiet moment they reload when less than this share is left
+		double Blow;   // how hard the blows of zombies are: each hand counts for more on the harder levels
+		double Swerve; // share of those without a gun who do not run straight into somebody's aim
+	};
+	inline Hand HandFor(int LevelIndex, bool bZombie)
+	{
+		const int L = std::max(0, std::min(TTStory::LevelCount - 1, LevelIndex));
+		const double T = (double)L / (TTStory::LevelCount - 1);
+		auto Mix = [T](double From, double To) { return From + (To - From) * T; };
+		Hand H;
+		H.Again = Mix(0.65, 0.24);
+		H.Turn = Mix(200.0, 560.0);
+		H.First = Mix(1.8, 0.8);
+		H.Settle = Mix(0.9, 0.35);
+		H.Delay = Mix(0.30, 0.15);
+		H.Lead = Mix(0.35, 0.90);
+		H.Read = Mix(0.70, 0.25);
+		H.Kick = Mix(0.35, 0.12);
+		H.Burst = 2 + L / 7;
+		H.Guess = Mix(500.0, 120.0);
+		H.Raise = Mix(0.50, 0.22);
+		H.Blow = bZombie ? Mix(0.6, 1.8) : 1.0;
+		H.Early = L < TTStory::StepsPerTier ? 0.0 : Mix(0.2, 0.65);
+		H.Swerve = L < (bZombie ? 2 : 1) * TTStory::StepsPerTier ? 0.0 : Mix(0.1, bZombie ? 0.5 : 0.9);
+		return H;
+	}
+	constexpr double Degree = 0.017453292519943295;
+	/** Degrees to the side that a calm shot of somebody with the accuracy 1 is off (standard deviation), and how much less that is up and down. */
+	constexpr double Calm = 1.15, Upright = 0.6;
+	/** Nobody shoots as fast as the weapon can: so much slower. */
+	constexpr double Pace = 2.1;
+	/** Whoever runs at this speed (cm/s) aims half as well. */
+	constexpr double RunsAt = 800.0;
+	/** Out of sight for so long, and they have to find somebody again. */
+	constexpr double Blink = 0.35;
+	/** They shoot, or strike, when they look at least so far in that direction (degrees). */
+	constexpr double Facing = 12.0, FacingBlade = 50.0;
+	/** Seconds they step to one side before they think of something else: never in time with anything. */
+	constexpr double StepLeast = 0.35, StepMost = 1.3;
+	/** So much further than the arm reaches a blow still lands when somebody steps back (cm). */
+	constexpr double Lunge = 35.0;
+	/** How far off they are, in degrees to the side. Accuracy: of the type, the level and the vault together. Seen: seconds since they have had somebody in sight. Shot: which one of the burst. Speed: their own. */
+	inline double WanderFor(const Hand& H, double Accuracy, double Seen, int Shot, double Speed)
+	{
+		return Calm / std::max(0.1, Accuracy) * (1.0 + H.First * std::exp(-std::max(0.0, Seen) / H.Settle) + H.Kick * Shot + Speed / RunsAt);
+	}
+	/** What they make of a movement after some more seconds. */
+	inline Vec2 ReadOn(const Hand& H, const Vec2& Read, const Vec2& Moves, double Seconds) { return Read + (Moves * H.Lead - Read) * (1.0 - std::exp(-Seconds / H.Read)); }
+	/** So far beside somebody they aim, in the same unit as the movement per second. */
+	inline Vec2 Beside(const Hand& H, const Vec2& Read, const Vec2& Moves) { return (Read - Moves) * H.Delay; }
+	/** Rounds in one go; at somebody far away single ones. */
+	inline int BurstFor(const Hand& H, const TTWeapons::WeaponSpec& W, double DistanceShare) { return !W.bAutomatic ? 1 : DistanceShare > 0.6 ? std::max(1, H.Burst / 2) : H.Burst; }
+	/** Seconds until the next round. Left: how many of the burst are still to come. The pause makes up for the quick rounds: as many in a minute as single shots. Dice: 0.8 to 1.3. */
+	inline double NextRound(const TTWeapons::WeaponSpec& W, double Cadence, int Burst, int Left, double Dice)
+	{
+		const double Quick = 1.15 * W.Interval;
+		return Left > 0 ? Quick : std::max(Quick, Burst * W.Interval * Cadence * Pace * Dice - (Burst - 1) * Quick);
+	}
+	/** The share of shots that hit a standing person (35 cm to each side, 90 up and down) when they are so far off. For the tests and for whoever wants to change the numbers. */
+	inline double HitShare(double Wander, double Distance, double Aside = 0.0)
+	{
+		const double Side = std::tan(Wander * Degree) * Distance * std::sqrt(2.0), Up = Side * Upright;
+		return 0.5 * (std::erf((35.0 - Aside) / Side) + std::erf((35.0 + Aside) / Side)) * std::erf(90.0 / Up);
+	}
+
 	/** Is this one of the share? Always the same ones, spread over the crew. */
 	inline bool IsOneOf(int Number, double Share) { return (Number * 7 + 3) % 20 < Share * 20.0 - 1e-9; }
 
 	/** Out of the line of fire: once in a while, and for so long. */
 	constexpr double CoverSeconds = 3.0, CoverAgain = 20.0;
+	/** They wait for each other at most so long (seconds), at this distance from where somebody must be; who is within Beside counts as here (cm). */
+	constexpr double GatherSeconds = 4.0, GatherNear = 500.0, GatherFar = 1500.0, GatherHere = 700.0, GatherComing = 3200.0;
 	/** From floors up to this one they jump. A fall hurts them less than the player and never finishes them. */
 	constexpr int JumpsFrom = 1, ZombieJumpsFrom = 2;
 	constexpr double FallScale = 0.6;

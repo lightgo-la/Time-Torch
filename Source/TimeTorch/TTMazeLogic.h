@@ -505,7 +505,7 @@ namespace TTWeapons
 			{"Thug", Weapon::Pistol, 90.0, 430.0, 2600.0, 2200.0, 0.40, 0.55, 0.35},
 			{"Shotgunner", Weapon::Shotgun, 120.0, 400.0, 2200.0, 1300.0, 0.55, 0.65, 0.35},
 			{"Rifleman", Weapon::Rifle, 90.0, 380.0, 3600.0, 3200.0, 0.50, 0.75, 0.30},
-			{"Rusher", Weapon::Knife, 70.0, 620.0, 2400.0, 160.0, 0.90, 0.25, 0.60},
+			{"Rusher", Weapon::Knife, 70.0, 620.0, 2400.0, 160.0, 0.90, 0.25, 0.30},
 			{"Vault Guard", Weapon::Rifle, 300.0, 360.0, 3000.0, 2800.0, 0.55, 0.45, 0.35},
 		};
 		const int I = (int)T;

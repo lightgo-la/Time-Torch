@@ -87,6 +87,11 @@ with every floor. Landing on a head or on a car does not end a fall. `WindowsOn`
 **Monsters in the houses.** `TTMindLogic.h` holds one row of numbers for each level (how long they look for somebody, how far they think ahead, when they take cover, how many floors of a house they go through) and the order of the places they visit.
 `FTTProwl` carries it out for machines, zombies and rivals; `mind.mjs` and `prowl.mjs` do the same in the browser.
 
+**How they see, aim and strike.** Nobody rolls dice for a hit any more: `TTMind::HandFor` says for each level what eyes and hands can do, from the first day to a tournament, and a shot goes where that hand points. Whoever comes back into view has to be found again (0.65 to 0.24 s).
+They turn 200 to 560 degrees a second and shoot only when they look there. They follow what they saw 0.3 to 0.15 s ago and need a moment to read a movement, so somebody who keeps changing direction is missed (`ReadOn`, `Beside`). The first shots are wide, a burst climbs, and running makes both worse (`WanderFor`).
+A blow lands 0.5 to 0.22 s after the arm went up, if somebody is still there. A shot or a call tells them only roughly where to go (`Guess`), an empty weapon is loaded around a corner, and from Normal on two or three wait for each other before they come (`Team`).
+`ATTRobber` (`Watch`, `FaceTowards`, `Attack`, `Land`, `Gathers`) carries it out for all of them, `game.mjs` in the browser. `Tests/Web/hands.test.mjs` checks what it feels like, `rules.test.mjs` that both editions calculate the same.
+
 **What hangs on the houses and in the rooms.** `TTTrimLogic.h` decides from the number of a house which of sixteen parts its front gets (sills, hoods, flowers, awnings, blinds, a porch, pipes, coolers, lamps, fire escapes, fins, belts, pillars, dishes, vents,
 spots) and which rugs, pictures and clocks the rooms have. Whatever hangs on a panel falls with it. Furniture and people have a soft shadow on the floor, one quad each (`M_Shade`), because the light of the rooms casts none. `trims.mjs` is the port, and one number proves that both agree.
 
@@ -145,6 +150,7 @@ It showed that nobody beats forty machines in one go, so on Very Hard and Master
 rewind (`Level::bStaysHome`, `TTMazeMission::SentHome`). On Hard 1 it needed one try in nine of fifteen vaults, but seven and more in two unlucky mazes:
 it wore the vault guard down again and again, and every rewind made it whole. So the others keep their damage as well (`TTMazeMission::Worn`), and on the lower
 levels both start with the third try (`TTStory::StaysHome`). Then 14 of the hardest mazes took four tries at most. A restarted vault has its whole crew again.
+The browser edition has a quicker one, `Tests/Web/heist_bot.mjs`, with five kinds of players from the first day to a tournament (reaction, aim, speed of the hand). The numbers of the levels in `TTStoryLogic.h` come from its results.
 
 **Light.** Lumen and virtual shadow maps need Shader Model 6, so `DefaultEngine.ini` asks for it. Without that line the engine silently
 falls back to distance field shadows, which leave streaks behind fast cars.

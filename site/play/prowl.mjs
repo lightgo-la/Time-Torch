@@ -2,7 +2,7 @@
 // The rules are in mind.mjs (TTMindLogic.h); this is what TTProwl.cpp does in the Windows edition. Metres.
 import {KERB, groundAt} from './city.mjs';
 import {ALWAYS, floorAt, homeOf} from './indoors.mjs';
-import {MIND, afterFall, mindFor, roundsIn} from './mind.mjs';
+import {MIND, afterFall, handFor, mindFor, roundsIn} from './mind.mjs';
 
 const turn = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * Math.min(1, share);
 const cm = v => v / 100;
@@ -11,6 +11,7 @@ const PACE = 2.1; // through the rooms, m/s: faster than a stroll, so that somet
 export class Prowl {
   constructor(game) { Object.assign(this, {game, wait: 2}); }
   mind(m) { return m.mind || (m.mind = mindFor(this.game.level, m.zombie)); }
+  hand(m) { return m.hand || (m.hand = handFor(this.game.level, m.zombie)); }
   /** The last floor of a house that is there, from the ground up; those far below the player are missing. */
   highest(h) { let k = Math.min(ALWAYS, h.plan.floors) - 1; while (k < h.plan.floors && this.game.indoors.shown(h.n, k + 1)) ++k; return k; }
 

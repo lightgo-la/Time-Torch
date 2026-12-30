@@ -248,6 +248,8 @@ namespace TTRoyale
 		Weapon Gun;
 		int Amount;
 	};
+	/** What they do to each other, compared with what they do to the player; blades and hands twice as much. */
+	constexpr double Among = 0.85;
 	/** Fewer on the harder levels, more for the large crowd. The first two lie near the player. */
 	inline int SuppliesFor(int LevelIndex, int Crowd) { return (34 - LevelIndex / 2) * (3 + CrowdIndex(Crowd)) / 3; }
 
@@ -655,7 +657,7 @@ namespace TTRoyale
 			const double Sides = Zombies == 0 ? 1.0 : R.bZombie ? Tilt() : bZombieDown ? 1.0 / Tilt() : std::min(1.0, Tilt());
 			const double Chance = std::min(0.95, TTWeapons::HitChance(S, D) * Ability.Accuracy * Pace * Sides);
 			double Damage = 0.0;
-			for (int P = 0; P < W.Pellets; ++P) if (Rng.Unit() < Chance) Damage += W.Damage * S.DamageScale * Ability.Damage * 1.5;
+			for (int P = 0; P < W.Pellets; ++P) if (Rng.Unit() < Chance) Damage += W.Damage * S.DamageScale * Ability.Damage * (W.MagSize > 0 ? Among : 2.0 * Among);
 			const int Whom = R.Target;
 			Events.push_back({Event::Shot, R.Number, Whom, Damage > 0.0});
 			// The better ones know that who fights does not look around: every third of them comes. Zombies come to every noise.

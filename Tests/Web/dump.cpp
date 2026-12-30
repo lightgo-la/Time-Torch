@@ -357,13 +357,29 @@ int main(int Argc, char** Argv)
 		for (int L = 0; L < TTStory::LevelCount; ++L)
 		{
 			const TTMind::Mind M = TTMind::MindFor(L, bZombie);
-			std::fprintf(F, "%s\n  {memory: %s, search: %d, foresee: %s, cover: %s, weave: %s, flank: %s, homes: %s, floors: %d, rage: %s, windows: %s}", L ? "," : "", N(M.Memory).c_str(), M.Search, N(M.Foresee).c_str(), N(M.Cover).c_str(),
-				N(M.Weave / 100).c_str(), N(M.Flank).c_str(), N(M.Homes).c_str(), M.Floors, N(M.Rage).c_str(), M.bWindows ? "true" : "false");
+			std::fprintf(F, "%s\n  {memory: %s, search: %d, foresee: %s, cover: %s, weave: %s, flank: %s, team: %d, homes: %s, floors: %d, rage: %s, windows: %s}", L ? "," : "", N(M.Memory).c_str(), M.Search, N(M.Foresee).c_str(), N(M.Cover).c_str(),
+				N(M.Weave / 100).c_str(), N(M.Flank).c_str(), M.Team, N(M.Homes).c_str(), M.Floors, N(M.Rage).c_str(), M.bWindows ? "true" : "false");
 		}
 		std::fprintf(F, "]");
 	}
-	std::fprintf(F, "];\nexport const MIND = {coverSeconds: %s, coverAgain: %s, jumps: %d, zombieJumps: %d, fall: %s, houseNear: %s, visitEvery: %s, visits: %d, insideEvery: %d};\n", N(TTMind::CoverSeconds).c_str(), N(TTMind::CoverAgain).c_str(),
+	std::fprintf(F, "];\nexport const MIND = {gather: %s, gatherNear: %s, gatherFar: %s, gatherHere: %s, gatherComing: %s, coverSeconds: %s, coverAgain: %s, jumps: %d, zombieJumps: %d, fall: %s, houseNear: %s, visitEvery: %s, visits: %d, insideEvery: %d};\n", N(TTMind::GatherSeconds).c_str(), N(TTMind::GatherNear / 100).c_str(), N(TTMind::GatherFar / 100).c_str(), N(TTMind::GatherHere / 100).c_str(), N(TTMind::GatherComing / 100).c_str(), N(TTMind::CoverSeconds).c_str(), N(TTMind::CoverAgain).c_str(),
 		TTMind::JumpsFrom, TTMind::ZombieJumpsFrom, N(TTMind::FallScale).c_str(), N(TTMind::HouseNear / 100).c_str(), N(TTMind::VisitEvery).c_str(), TTMind::VisitsAtOnce, TTMind::InsideEvery);
+	// How they play
+	std::fprintf(F, "// How they see, aim and strike on every level: like people (TTMindLogic.h). Seconds, degrees, metres and shares; machines and people first, then zombies.\nexport const HANDS = [");
+	for (const bool bZombie : {false, true})
+	{
+		std::fprintf(F, "%s[", bZombie ? ", " : "");
+		for (int L = 0; L < TTStory::LevelCount; ++L)
+		{
+			const TTMind::Hand H = TTMind::HandFor(L, bZombie);
+			auto R = [](double V) { return N(std::round(V * 1e4) / 1e4); };
+			std::fprintf(F, "%s\n  {again: %s, turn: %s, first: %s, settle: %s, delay: %s, lead: %s, read: %s, kick: %s, burst: %d, guess: %s, raise: %s, early: %s, blow: %s, swerve: %s}", L ? "," : "", R(H.Again).c_str(), R(H.Turn).c_str(), R(H.First).c_str(), R(H.Settle).c_str(),
+				R(H.Delay).c_str(), R(H.Lead).c_str(), R(H.Read).c_str(), R(H.Kick).c_str(), H.Burst, R(H.Guess / 100).c_str(), R(H.Raise).c_str(), R(H.Early).c_str(), R(H.Blow).c_str(), R(H.Swerve).c_str());
+		}
+		std::fprintf(F, "]");
+	}
+	std::fprintf(F, "];\nexport const HAND = {pace: %s, calm: %s, upright: %s, runs: %s, blink: %s, facing: %s, blade: %s, step: [%s, %s], lunge: %s};\n", N(TTMind::Pace).c_str(), N(TTMind::Calm).c_str(), N(TTMind::Upright).c_str(), N(TTMind::RunsAt / 100).c_str(), N(TTMind::Blink).c_str(), N(TTMind::Facing).c_str(),
+		N(TTMind::FacingBlade).c_str(), N(TTMind::StepLeast).c_str(), N(TTMind::StepMost).c_str(), N(TTMind::Lunge / 100).c_str());
 	// The mode ZOMBIES
 	std::fprintf(F, "// The mode ZOMBIES (TTZombieLogic.h): metres and seconds. kinds has the same places as ROBBERS, loot goes by number, the last one is the giant's.\nexport const ZOMBIES = {light: %s, street: %d, near: %s, far: %s, leaves: %s, giveUp: %s, most: %d, silent: [",
 		N(TTZombie::LightCalls / 100).c_str(), TTZombie::InTheStreets, N(TTZombie::StreetNear / 100).c_str(), N(TTZombie::StreetFar / 100).c_str(), N(TTZombie::StreetLeaves / 100).c_str(), N(TTZombie::GiveUpSeconds).c_str(), TTZombie::MostInMaze);
@@ -434,8 +450,8 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "}, ears: %s, earsUp: %s, throughFloor: %s, gap: %s, rush: %s};\n", N(TTSteps::Ears / 100.0).c_str(), N(TTSteps::EarsUp / 100.0).c_str(), N(TTSteps::ThroughFloor).c_str(), N(TTSteps::Gap).c_str(), N(TTSteps::Rush / 100.0).c_str());
 	// The mode BATTLE ROYALE
 	auto Each = [](auto Of) { std::string Out; for (int Crowd : TTRoyale::Crowds) Out += (Out.empty() ? "" : ", ") + Of(Crowd); return Out; };
-	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, dead are the zombies, characters the people of the largest crowd, supplies come in this order, loot goes by kind.\nexport const ROYALE = {crowds: [%s], longer: [%s], corners: %d, beat: %s, first: %s, body: %s, scope: %s, bodies: [%s], zombies: [%s], people: [%s], stroll: %s, ears: %s, blade: %s,\n  stages: [",
-		Each([](int Crowd) { return std::to_string(Crowd); }).c_str(), Each([](int Crowd) { return N(TTRoyale::TimeScale(Crowd)); }).c_str(), TTRoyale::Corners, N(TTRoyale::Beat).c_str(), N(TTRoyale::FirstRadius).c_str(), N(TTRoyale::BodyRange).c_str(), N(TTRoyale::ScopeRange).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::BodiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::ZombiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::PeopleFor(Crowd)); }).c_str(), N(TTRoyale::ZombieStroll).c_str(), N(TTRoyale::ZombieEars).c_str(),
+	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, dead are the zombies, characters the people of the largest crowd, supplies come in this order, loot goes by kind.\nexport const ROYALE = {among: %s, crowds: [%s], longer: [%s], corners: %d, beat: %s, first: %s, body: %s, scope: %s, bodies: [%s], zombies: [%s], people: [%s], stroll: %s, ears: %s, blade: %s,\n  stages: [",
+		N(TTRoyale::Among).c_str(), Each([](int Crowd) { return std::to_string(Crowd); }).c_str(), Each([](int Crowd) { return N(TTRoyale::TimeScale(Crowd)); }).c_str(), TTRoyale::Corners, N(TTRoyale::Beat).c_str(), N(TTRoyale::FirstRadius).c_str(), N(TTRoyale::BodyRange).c_str(), N(TTRoyale::ScopeRange).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::BodiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::ZombiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::PeopleFor(Crowd)); }).c_str(), N(TTRoyale::ZombieStroll).c_str(), N(TTRoyale::ZombieEars).c_str(),
 		N(TTWeapons::Spec(TTWeapons::Weapon::Knife).Range).c_str());
 	for (int K = 0; K < TTRoyale::Stages; ++K)
 	{
@@ -566,10 +582,15 @@ int main(int Argc, char** Argv)
 			const double Par = ParSeconds(Steps, (int)Spots.size(), L, J.Keys + J.Pieces);
 			const Difficulty D = ForVault(Vault, L);
 			const double Seconds = Par * (0.5 + 0.4 * K);
+			const TTMind::Hand H = TTMind::HandFor(L, K % 2 == 1);
+			const TTLogic::Vec2 Moves(120.0 * K, 300.0 - 90.0 * K), Read = TTMind::ReadOn(H, TTLogic::Vec2(50.0 * K, -80.0), Moves, 0.1 + 0.2 * K), Off = TTMind::Beside(H, Read, Moves);
+			const TTWeapons::WeaponSpec& W = TTWeapons::Spec((TTWeapons::Weapon)(K % 4));
+			const int Burst = TTMind::BurstFor(H, W, 0.25 * K);
 			std::fprintf(F, "%s{\"seed\": %u, \"level\": %d, \"vault\": %d, \"walls\": %u, \"box\": [%d, %d], \"crew\": %u, \"horde\": %u, \"things\": %u, \"steps\": %d, \"par\": %s, \"gate\": %s, \"alarm\": %s, "
-				"\"accuracy\": %s, \"reaction\": %s, \"damage\": %s, \"rank\": %d, \"score\": %d, \"hit\": %s}", L + K ? ",\n" : "", Seed, L, Vault, Walls.H, M.Box.I, M.Box.J, Crews.H, Hordes.H, Things.H, Steps,
+				"\"accuracy\": %s, \"reaction\": %s, \"damage\": %s, \"rank\": %d, \"score\": %d, \"hit\": %s, \"hand\": [%s, %s, %s, %d, %s, %s]}", L + K ? ",\n" : "", Seed, L, Vault, Walls.H, M.Box.I, M.Box.J, Crews.H, Hordes.H, Things.H, Steps,
 				N(Par).c_str(), N(GateSeconds(Steps / 2, L)).c_str(), N(CoinAlarm(J, L)).c_str(), N(D.Accuracy).c_str(), N(D.Reaction).c_str(), N(D.Damage).c_str(), (int)RankFor(Seconds, Par, K % 3), ScoreFor(Vault, Seconds, Par, K, K % 3, L),
-				N(TTWeapons::HitChance((TTWeapons::RobberType)(K % 4), 300.0 * (K + 1)) * EvadeScale(150.0 * K)).c_str());
+				N(TTWeapons::HitChance((TTWeapons::RobberType)(K % 4), 300.0 * (K + 1))).c_str(),
+				N(TTMind::WanderFor(H, 0.3 + 0.1 * K, 0.4 * K, K, 90.0 * K)).c_str(), N(Read.X / 100).c_str(), N(Off.Y / 100).c_str(), Burst, N(TTMind::NextRound(W, D.Cadence, Burst, 0, 0.8 + 0.1 * K)).c_str(), N(TTMind::NextRound(W, D.Cadence, Burst, 1, 1.0)).c_str());
 		}
 	std::fprintf(F, "\n]\n");
 	std::fclose(F);

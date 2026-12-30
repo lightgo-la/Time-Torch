@@ -231,7 +231,6 @@ export const gateSeconds = (steps, level) => 10 + steps * CELL / 4 * 1.2 * clamp
 /** How far the alarm of the taken coin reaches: with a closing gate only the machines around hear it, from HARD on. */
 export const coinAlarm = (vault, level) => jobFor(vault).gateCloses && level >= 10 ? 0.75 * Math.trunc(level / 5) * LEVELS[level].radio / 100 : 1e5;
 export const parSeconds = (steps, robbers, level, tokens) => LEVELS[level].par * (12 + steps * CELL / 4 * 1.35 + 3.5 * robbers + 8 * tokens);
-export const evadeScale = speed => 1 - 0.4 * clamp((speed - 1.2) / 4.8, 0, 1);
 export function hitChance(type, distance) {
   const s = ROBBERS[type];
   return distance > s.range ? 0 : s.accuracy * clamp(1.2 - distance / s.range, 0.3, 1);

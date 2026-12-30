@@ -982,7 +982,7 @@ void ATTMazeMission::AlertRobbers(const FVector& Where, float Radius, const ATTR
 		}
 		if (FVector::DistSquared2D(R->GetActorLocation(), Where) <= R2)
 		{
-			R->Alert(Where, false);
+			R->Alert(R->About(Where), false);
 			++Alerted;
 		}
 	}

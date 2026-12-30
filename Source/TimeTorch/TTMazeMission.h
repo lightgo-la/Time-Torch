@@ -102,6 +102,7 @@ public:
 	/** For the tests: moves the moment at which the gate is shut. */
 	void SetGateLeft(float Seconds);
 	int32 GetRobbersAlive() const;
+	const TArray<TWeakObjectPtr<ATTRobber>>& GetRobbers() const { return Robbers; }
 	int32 GetRobbersTotal() const { return RobbersTotal; }
 	/** Seconds since entering the maze this run (0 before). */
 	float GetRunSeconds() const;

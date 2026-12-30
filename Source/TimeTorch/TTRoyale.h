@@ -43,6 +43,8 @@ private:
 	/** The flight during which it has looked for a place to hide. */
 	double Hid = -1.0;
 	float LastShot = -100.f;
+	/** It looks at the one it fights with. */
+	bool bFaces = false;
 };
 
 /** One of the people among 1500 rivals: a character with clothes and a voice of its own. Whoever loses goes home in the light of a watch. */

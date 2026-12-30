@@ -1676,7 +1676,7 @@ bool FTTLessonTest::RunTest(const FString& Parameters)
 	});
 	Do(TEXT("aim"), 1.4f, nullptr, [=]() { Is(TEXT("the right mouse button aims"), Step::Fire); });
 	Shot(TEXT("l_weapons"));
-	for (int32 K = 0; K < 3; ++K) Do(TEXT("fire"), 0.5f, [=]() { Tap(EKeys::LeftMouseButton); }, nullptr);
+	for (int32 K = 0; K < 4; ++K) Do(TEXT("fire"), 0.5f, [=]() { Tap(EKeys::LeftMouseButton); }, nullptr); // one more than needed: a slow frame may swallow one
 	Do(TEXT("reload"), 0.4f, nullptr, [=]() { Is(TEXT("three shots"), Step::Reload); S->Check(TEXT("they sleep through the shots"), Awake() == 0, FString::Printf(TEXT("%d awake"), Awake())); Tap(EKeys::R); });
 	Do(TEXT("change"), 1.4f, nullptr, [=]() { Is(TEXT("R reloads"), Step::Change); Tap(EKeys::Two); });
 	Do(TEXT("awake"), 1.6f, nullptr, [=]()
@@ -1967,6 +1967,9 @@ bool FTTStreetTest::RunTest(const FString& Parameters)
 	// In the editor a picture that has just been made is still being packed for some seconds.
 	S->Steps.Add({TEXT("pictures"), []() { TTArt::Picture(TEXT("T_Modes")); }, 3.f, [S]()
 	{
+#if WITH_EDITOR
+		for (const TCHAR* Name : {TEXT("T_Icons"), TEXT("T_Modes")}) if (UTexture2D* Made = TTArt::Picture(Name)) Made->BlockOnAnyAsyncBuild();
+#endif
 		const UTexture2D* Icons = TTArt::Picture(TEXT("T_Icons"));
 		const UTexture2D* Modes = TTArt::Picture(TEXT("T_Modes"));
 		S->Check(TEXT("the pictures for the HUD are there in full"), Icons && Modes && Icons->GetSizeX() == 1024 && Icons->GetSizeY() == 1024 && Modes->GetSizeX() == 1024 && Modes->GetSizeY() == 2048,
@@ -3843,6 +3846,101 @@ bool FTTMotionTest::RunTest(const FString& Parameters)
 		S->Teleport(FVector(Strip, -22300.0, 120.0), 40.f);
 	}, [=]() { Shot(TEXT("m_car.png")); });
 	Do(TEXT("picture"), 0.5f, nullptr, nullptr);
+	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// They strike like people: first they turn round, then the arm goes up, and whoever steps back in time is not hit.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTTHandsTest, "TimeTorch.Hands.All",
+	EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTTHandsTest::RunTest(const FString& Parameters)
+{
+	TSharedPtr<FPlay> P = MakeShared<FPlay>();
+	P->Test = this;
+	P->World = FindGameWorld();
+	if (!TestNotNull(TEXT("running game world"), P->World)) return false;
+	P->GM = ATTGameMode::Get(P->World);
+	FPlay* S = P.Get();
+	S->Player()->SetCanBeDamaged(false);
+	S->GM->Heist->bEnabled = S->GM->Errands->bEnabled = false;
+	UTTProfile* Who = S->GM->Story->GetProfile();
+	auto Do = [S](const TCHAR* Name, float Wait, TFunction<void()> Begin, TFunction<void()> End) { S->Steps.Add({Name, Begin, Wait, End}); };
+	const double Strip = -(TTLogic::HalfExtent + TTLogic::RoadWidth * 0.5 + 300.0);
+	const FVector Place(Strip, -22000.0, 120.0);
+	struct FFight { TWeakObjectPtr<ATTZombie> Foe; double Began = 0.0, Arm = -1.0, Hit = -1.0, Gone = -1.0; float Health = 0.f; };
+	TSharedPtr<FFight> F = MakeShared<FFight>();
+	Do(TEXT("zombies"), 4.f, [=]() { Who->bZombies = true; S->GM->Story->ApplyMode(); S->Teleport(Place, 180.f); }, nullptr);
+	for (int32 Turn = 0; Turn < 2; ++Turn)
+	{
+		const bool bDodges = Turn == 1;
+		Do(TEXT("one zombie"), 0.02f, [=]()
+		{
+			*F = FFight();
+			S->Teleport(Place, 180.f);
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			// It looks away from the player.
+			ATTZombie* Z = S->World->SpawnActor<ATTZombie>(ATTZombie::StaticClass(), Place + FVector(-130.0, 0.0, -10.0), FRotator(0.f, 180.f, 0.f), Params);
+			Z->SetupInStreet(TTWeapons::RobberType::Thug, TTZombie::SkillFor(1, 5), 900);
+			Z->Alert(S->Player()->GetActorLocation(), false);
+			F->Foe = Z;
+			F->Began = S->World->GetTimeSeconds();
+			S->Player()->SetCanBeDamaged(true);
+			F->Health = S->Player()->GetHealth();
+		}, nullptr);
+		for (int32 K = 0; K < 160; ++K)
+		{
+			Do(TEXT("one zombie"), 0.02f, nullptr, [=]()
+			{
+				const double Now = S->World->GetTimeSeconds();
+				if (!F->Foe.IsValid() || (F->Hit >= 0.0 && !bDodges)) return;
+				if (F->Arm < 0.0 && F->Foe->IsStriking())
+				{
+					F->Arm = Now;
+					F->Health = S->Player()->GetHealth();
+					if (bDodges)
+					{
+						S->Player()->SetActorLocation(Place + FVector(450.0, 0.0, 0.0), false, nullptr, ETeleportType::TeleportPhysics);
+						F->Gone = Now;
+					}
+				}
+				if (F->Arm >= 0.0 && F->Hit < 0.0 && (!bDodges || Now < F->Gone + 0.7) && S->Player()->GetHealth() < F->Health - 1.f) F->Hit = Now;
+			});
+		}
+		Do(TEXT("one zombie"), 0.05f, nullptr, [=]()
+		{
+			S->Player()->SetCanBeDamaged(false);
+			if (!F->Foe.IsValid()) { S->Check(TEXT("there is a zombie"), false, FString()); return; }
+			const TTMind::Hand& H = F->Foe->GetHand();
+			const double Round = (180.0 - TTMind::FacingBlade) / H.Turn;
+			if (!bDodges)
+			{
+				S->Check(TEXT("it has to turn round before it strikes"), F->Arm - F->Began > 0.85 * Round, FString::Printf(TEXT("%.2f s, %.2f s to turn"), F->Arm - F->Began, Round));
+				S->Check(TEXT("the blow lands a moment after the arm went up"), F->Hit - F->Arm > 0.6 * H.Raise && F->Hit - F->Arm < H.Raise + 0.5, FString::Printf(TEXT("%.2f s, %.2f s to raise it"), F->Hit - F->Arm, H.Raise));
+			}
+			else S->Check(TEXT("whoever steps back in time is not hit"), F->Arm >= 0.0 && F->Hit < 0.0, FString::Printf(TEXT("arm %.2f, hit %.2f"), F->Arm, F->Hit));
+			F->Foe->Destroy();
+		});
+	}
+	Do(TEXT("the others"), 6.f, [=]() { Who->bZombies = false; S->GM->Story->ApplyMode(); }, [=]()
+	{
+		// Who only hears of the player goes more or less there, and stays in the maze.
+		ATTRobber* R = nullptr;
+		for (TActorIterator<ATTRobber> It(S->World); It && !R; ++It) if (!It->IsDead() && !It->IsA<ATTZombie>()) R = *It;
+		if (!R) { S->Check(TEXT("there is a machine"), false, FString()); return; }
+		const FVector Where = S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Box);
+		double Far = 0.0;
+		bool bIn = true;
+		for (int32 K = 0; K < 200; ++K)
+		{
+			const FVector At = R->About(Where);
+			Far = FMath::Max(Far, FVector::Dist2D(At, Where));
+			bIn &= S->GM->Mission->IsInMaze(At);
+		}
+		S->Check(TEXT("a call says only roughly where the player is"), bIn && Far > 0.7 * R->GetHand().Guess && Far <= R->GetHand().Guess + 1.0, FString::Printf(TEXT("%.0f of %.0f cm"), Far, R->GetHand().Guess));
+	});
 	ADD_LATENT_AUTOMATION_COMMAND(FTTPlayCommand(P));
 	return true;
 }

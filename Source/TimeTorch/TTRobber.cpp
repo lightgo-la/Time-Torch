@@ -32,6 +32,9 @@ namespace
 	/** So far from the gate the guards still come out. */
 	constexpr float GateGround = 1400.f;
 
+	/** A normally distributed number. */
+	double Dice() { return FMath::Sqrt(-2.0 * FMath::Loge(1.0 - FMath::Min(0.999999, static_cast<double>(FMath::FRand())))) * FMath::Cos(2.0 * UE_DOUBLE_PI * FMath::FRand()); }
+
 	/** The colour of the lights tells the weapon. Red is kept for "it has seen you". */
 	FLinearColor GlowFor(TTWeapons::RobberType Type)
 	{
@@ -66,8 +69,70 @@ const TTMind::Mind& ATTRobber::GetMind() const
 	{
 		MindLevel = Level;
 		Mind = TTMind::MindFor(Level, IsZombie());
+		Hand = TTMind::HandFor(Level, IsZombie());
 	}
 	return Mind;
+}
+
+const TTMind::Hand& ATTRobber::GetHand() const
+{
+	GetMind();
+	return Hand;
+}
+
+FVector ATTRobber::About(const FVector& Where) const
+{
+	const FVector At = Where + FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f).Vector() * GetHand().Guess * FMath::Sqrt(FMath::FRand());
+	const ATTMazeMission* M = Mission.Get();
+	return !M || M->IsInMaze(At) == M->IsInMaze(Where) ? At : Where;
+}
+
+void ATTRobber::Watch(APawn* Target, bool bSees, float DeltaSeconds)
+{
+	if (!Target || !bSees)
+	{
+		if (SeenSince >= 0.f && Now() - SawAt > TTMind::Blink)
+		{
+			SeenSince = -1.f;
+			BurstLeft = 0;
+		}
+		return;
+	}
+	const TTMind::Hand& H = GetHand();
+	if (SeenSince < 0.f || Watched.Get() != Target)
+	{
+		SeenSince = Now();
+		Watched = Target;
+		Reads = TTLogic::Vec2();
+		BurstLeft = 0;
+		NextShotTime = FMath::Max(NextShotTime, Now() + static_cast<float>(H.Again) * FMath::FRandRange(0.8f, 1.4f));
+	}
+	SawAt = Now();
+	Waited = 0.f;
+	Reads = TTMind::ReadOn(H, Reads, TT::ToVec2(Target->GetVelocity()), DeltaSeconds);
+}
+
+float ATTRobber::Sidestep()
+{
+	if (Now() > SideUntil)
+	{
+		Side = FMath::RandBool() ? 1.f : -1.f;
+		SideUntil = Now() + FMath::FRandRange(static_cast<float>(TTMind::StepLeast), static_cast<float>(TTMind::StepMost));
+	}
+	return Side;
+}
+
+FVector ATTRobber::Swerve(const APawn* Target, float Distance)
+{
+	const FVector There = Target->GetActorLocation(), Here = GetActorLocation();
+	const ATTPlayerCharacter* Player = Cast<ATTPlayerCharacter>(Target);
+	const FVector From = (Here - There).GetSafeNormal2D();
+	if (Distance < 350.f || !Player || !Player->IsAiming() || FVector::DotProduct(From, Player->GetControlRotation().Vector().GetSafeNormal2D()) < 0.985
+		|| !TTMind::IsOneOf(Number + 3, GetHand().Swerve))
+	{
+		return There;
+	}
+	return Here + (-From).RotateAngleAxis(43.f * Sidestep(), FVector::UpVector) * 300.0;
 }
 
 void ATTRobber::Thud(float Drop)
@@ -158,6 +223,10 @@ void ATTRobber::Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, 
 void ATTRobber::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (BlowTime >= 0.f && Now() >= BlowTime)
+	{
+		Land();
+	}
 	if (!bDead && bAndroid && (IdleIn -= DeltaSeconds) <= 0.f)
 	{
 		IdleIn = 2.f * FMath::FRandRange(static_cast<float>(TTCalls::IdleLeast), static_cast<float>(TTCalls::IdleMost));
@@ -261,6 +330,7 @@ void ATTRobber::TickCity(float DeltaSeconds)
 		Prey = FindPrey(TargetDistance);
 	}
 	APawn* Target = Prey.Get();
+	Watch(Target, Target != nullptr, DeltaSeconds);
 	bWantsAimPose = Target && Spec.Gun != TTWeapons::Weapon::Knife;
 	if (!Target)
 	{
@@ -287,7 +357,7 @@ void ATTRobber::TickCity(float DeltaSeconds)
 	LastKnown = Target->GetActorLocation();
 	TargetDistance = static_cast<float>(FVector::Dist(GetActorLocation(), Target->GetActorLocation()));
 	AimPitch = static_cast<float>((Target->GetActorLocation() - GetActorLocation()).Rotation().Pitch);
-	FaceTowards(Target->GetActorLocation(), DeltaSeconds);
+	const bool bFaces = FaceTowards(Target->GetActorLocation(), DeltaSeconds);
 	if (!Heist->IsFiring())
 	{
 		return;
@@ -296,11 +366,12 @@ void ATTRobber::TickCity(float DeltaSeconds)
 	if (bCloser && FVector::Dist2D(Target->GetActorLocation(), Post) < 2600.f + 400.f * GetMind().Search)
 	{
 		GetCharacterMovement()->MaxWalkSpeed = static_cast<float>(FMath::Min(760.0, Spec.RunSpeed * Skill.Speed));
-		Prowl.Go(Target->GetActorLocation(), DeltaSeconds);
+		const bool bSwerves = Type == TTWeapons::RobberType::Rusher && FMath::Abs(Target->GetActorLocation().Z - GetActorLocation().Z) < 100.0;
+		Prowl.Go(bSwerves ? Swerve(Target, TargetDistance) : Target->GetActorLocation(), DeltaSeconds);
 	}
 	// As in the maze, only some shoot at a time.
 	const ATTGameMode* GM = ATTGameMode::Get(this);
-	if (Now() >= NextShotTime && TargetDistance <= FMath::Max(Spec.FireRange, 200.0)
+	if (bFaces && Now() >= NextShotTime && TargetDistance <= FMath::Max(Spec.FireRange, 200.0)
 		&& (Spec.Gun == TTWeapons::Weapon::Knife || !GM || !GM->Mission || GM->Mission->ClaimShot(this, Skill.Shooters)))
 	{
 		Attack(Target, TargetDistance);
@@ -372,7 +443,7 @@ void ATTRobber::UpdatePerception()
 		if (bFirstSight)
 		{
 			// Reaction time before the first shot, then call the others.
-			NextShotTime = FMath::Max(NextShotTime, Now() + static_cast<float>(GetSpec().ReactionSeconds * Skill.Reaction));
+			NextShotTime = FMath::Max(NextShotTime, Now() + static_cast<float>(GetSpec().ReactionSeconds * Skill.Reaction) * FMath::FRandRange(0.85f, 1.3f));
 			Alert(LastKnown, true);
 		}
 		if (IsGuard() && GM->Story)
@@ -393,12 +464,16 @@ void ATTRobber::Inform(const FVector& Where)
 	{
 		return;
 	}
+	const FVector Heard = About(Where);
 	if (State != ETTRobberState::Hunt)
 	{
-		Alert(Where, false);
+		Alert(Heard, false);
 		return;
 	}
-	LastKnown = Where;
+	if (!bTargetVisible)
+	{
+		LastKnown = Heard;
+	}
 	LastSeenTime = Now();
 	bGoes = false;
 	Looked.Reset();
@@ -515,13 +590,17 @@ bool ATTRobber::FollowPath(float DeltaSeconds)
 	return false;
 }
 
-void ATTRobber::FaceTowards(const FVector& Where, float DeltaSeconds)
+bool ATTRobber::FaceTowards(const FVector& Where, float DeltaSeconds)
 {
 	const FVector To = (Where - GetActorLocation()).GetSafeNormal2D();
-	if (!To.IsNearlyZero())
+	if (To.IsNearlyZero())
 	{
-		SetActorRotation(FMath::RInterpTo(GetActorRotation(), To.Rotation(), DeltaSeconds, 12.f));
+		return true;
 	}
+	const double Yaw = GetActorRotation().Yaw, Off = FMath::FindDeltaAngleDegrees(Yaw, To.Rotation().Yaw), Most = GetHand().Turn * DeltaSeconds;
+	const double By = FMath::Clamp(Off * FMath::Min(1.0, 12.0 * DeltaSeconds), -Most, Most);
+	SetActorRotation(FRotator(0.0, Yaw + By, 0.0));
+	return FMath::Abs(Off - By) < (GetSpec().Gun == TTWeapons::Weapon::Knife ? TTMind::FacingBlade : TTMind::Facing);
 }
 
 void ATTRobber::TickPatrol(float DeltaSeconds)
@@ -576,6 +655,7 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 	const TTWeapons::RobberSpec& Spec = GetSpec();
 	const TTMind::Mind& Clever = GetMind();
 	GetCharacterMovement()->bOrientRotationToMovement = true;
+	Watch(Target, bTargetVisible, DeltaSeconds);
 	if (Hides(DeltaSeconds))
 	{
 		return;
@@ -587,7 +667,7 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 	{
 		bWantsAimPose = Spec.Gun != TTWeapons::Weapon::Knife;
 		AimPitch = static_cast<float>((Target->GetActorLocation() - GetActorLocation()).Rotation().Pitch);
-		FaceTowards(Target->GetActorLocation(), DeltaSeconds);
+		const bool bFaces = FaceTowards(Target->GetActorLocation(), DeltaSeconds);
 		// Shotgunners and rushers keep closing in; shooters hold position, on the hardest levels they come closer as well.
 		const FVector There = Target->GetActorLocation();
 		bool bAround = false;
@@ -610,17 +690,17 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 			}
 			else
 			{
-				MoveTowards(There, DeltaSeconds);
+				MoveTowards(bBlade ? Swerve(Target, Reach) : There, DeltaSeconds);
 			}
 		}
 		else if (Clever.Weave > 0.0 && !bBlade && Type != TTWeapons::RobberType::Boss)
 		{
-			// From side to side while it shoots.
-			const float Side = (FMath::FloorToInt32(Now() / 1.2f) + Number) % 2 ? 1.f : -1.f;
+			// From side to side between the shots; the good ones stand still for a burst.
+			const double Speed = Clever.Weave * (BurstLeft > 0 && Skill.Tactics > 0 ? 0.25 : 1.0);
 			GetCharacterMovement()->bOrientRotationToMovement = false;
-			AddMovementInput(GetActorRightVector() * Side, static_cast<float>(Clever.Weave) / FMath::Max(1.f, GetCharacterMovement()->MaxWalkSpeed));
+			AddMovementInput(GetActorRightVector() * Sidestep(), static_cast<float>(Speed) / FMath::Max(1.f, GetCharacterMovement()->MaxWalkSpeed));
 		}
-		if (Now() >= NextShotTime && (Spec.Gun == TTWeapons::Weapon::Knife || !Mission.IsValid() || Mission->ClaimShot(this, Skill.Shooters)))
+		if (bFaces && Now() >= NextShotTime && (Spec.Gun == TTWeapons::Weapon::Knife || !Mission.IsValid() || Mission->ClaimShot(this, Skill.Shooters)))
 		{
 			Attack(Target, Reach);
 		}
@@ -633,6 +713,15 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 	}
 
 	bWantsAimPose = false;
+	// Nobody in sight: a moment to load.
+	if (!bBlade && RoundsInMag < TTWeapons::Spec(Spec.Gun).MagSize * GetHand().Early && Now() - LastSeenTime > 1.f && Now() >= NextShotTime)
+	{
+		Reload();
+	}
+	if (Gathers(DeltaSeconds))
+	{
+		return;
+	}
 	RepathTimer -= DeltaSeconds;
 	if (RepathTimer <= 0.f)
 	{
@@ -664,6 +753,42 @@ void ATTRobber::TickHunt(float DeltaSeconds)
 		StopHunting();
 		PatrolWait = 1.f;
 	}
+}
+
+bool ATTRobber::Gathers(float DeltaSeconds)
+{
+	const ATTMazeMission* M = Mission.Get();
+	const int32 Team = GetMind().Team;
+	const double Far = FVector::Dist2D(LastKnown, GetActorLocation());
+	if (Team < 2 || !M || !Looked.IsEmpty() || Waited > TTMind::GatherSeconds || Far > TTMind::GatherFar || Far < TTMind::GatherNear)
+	{
+		return false;
+	}
+	int32 Here = 1, Coming = 0;
+	for (const TWeakObjectPtr<ATTRobber>& Weak : M->GetRobbers())
+	{
+		const ATTRobber* O = Weak.Get();
+		if (O && O != this && !O->IsDead() && O->IsHunting())
+		{
+			if (FVector::Dist2D(O->GetActorLocation(), GetActorLocation()) < TTMind::GatherHere)
+			{
+				++Here;
+			}
+			else if (FVector::Dist2D(O->GetActorLocation(), LastKnown) < TTMind::GatherComing)
+			{
+				++Coming;
+			}
+		}
+	}
+	if (Here >= Team || Coming == 0)
+	{
+		return false;
+	}
+	Waited += DeltaSeconds;
+	bWantsAimPose = GetSpec().Gun != TTWeapons::Weapon::Knife;
+	AimPitch = 0.f;
+	FaceTowards(LastKnown, DeltaSeconds);
+	return true;
 }
 
 bool ATTRobber::Search()
@@ -711,7 +836,7 @@ bool ATTRobber::Hides(float DeltaSeconds)
 	if (!bHides)
 	{
 		TTMaze::Cell At, Its;
-		if (Clever.Cover <= 0.0 || GetSpec().Gun == TTWeapons::Weapon::Knife || Type == TTWeapons::RobberType::Boss || !bTargetVisible || Health > Clever.Cover * MaxHealth || Now() < BraveUntil || !M->CellAt(GetActorLocation(), At))
+		if (Clever.Cover <= 0.0 || GetSpec().Gun == TTWeapons::Weapon::Knife || Type == TTWeapons::RobberType::Boss || !bTargetVisible || (Health > Clever.Cover * MaxHealth && RoundsInMag > 0) || Now() < BraveUntil || !M->CellAt(GetActorLocation(), At))
 		{
 			return false;
 		}
@@ -737,6 +862,10 @@ bool ATTRobber::Hides(float DeltaSeconds)
 			return false;
 		}
 		bHides = true;
+		if (ATTEffects* FX = RoundsInMag <= 0 ? ATTEffects::Get(this) : nullptr)
+		{
+			FX->Play(ATTEffects::ReloadOf(GetSpec().Gun), GetActorLocation(), 0.5f);
+		}
 		HideUntil = Now() + static_cast<float>(TTMind::CoverSeconds) + Least * 1.2f;
 		SetPathTo(M->CellWorld(Best));
 		bWantsAimPose = false;
@@ -765,47 +894,80 @@ void ATTRobber::OnStrike()
 	}
 }
 
+void ATTRobber::Reload()
+{
+	const TTWeapons::WeaponSpec& WSpec = TTWeapons::Spec(GetSpec().Gun);
+	RoundsInMag = WSpec.MagSize;
+	BurstLeft = 0;
+	const float Seconds = static_cast<float>(WSpec.ReloadSeconds * FMath::Max(0.6, Skill.Cadence));
+	NextShotTime = Now() + Seconds;
+	PlayAction(ETTAction::Reload, Seconds);
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->Play(ATTEffects::ReloadOf(GetSpec().Gun), GetActorLocation(), 0.5f);
+	}
+}
+
+void ATTRobber::Land()
+{
+	APawn* Target = BlowAt.Get();
+	BlowTime = -1.f;
+	const ATTHumanBase* Body = Cast<ATTHumanBase>(Target);
+	// Hands do not reach into a car.
+	if (bDead || !Target || (Body ? Body->IsDead() : IsZombie()) || ReachTo(Target) > TTWeapons::Spec(GetSpec().Gun).Range + TTMind::Lunge || !TTGlass::Spots(this, Target))
+	{
+		return;
+	}
+	FHitResult Hit;
+	Hit.ImpactPoint = Target->GetActorLocation();
+	UGameplayStatics::ApplyPointDamage(Target, BlowDamage, GetActorForwardVector(), Hit, GetController(), this, UDamageType::StaticClass());
+}
+
 void ATTRobber::Attack(APawn* Target, float Distance)
 {
 	const TTWeapons::RobberSpec& RSpec = GetSpec();
 	const TTWeapons::WeaponSpec& WSpec = TTWeapons::Spec(RSpec.Gun);
 	UWorld* World = GetWorld();
 	const float Damage = static_cast<float>(WSpec.Damage * RSpec.DamageScale * Skill.Damage);
+	const TTMind::Hand& H = GetHand();
 
 	if (WSpec.MagSize == 0)
 	{
 		// Melee.
 		if (Distance <= WSpec.Range)
 		{
-			NextShotTime = Now() + static_cast<float>(WSpec.Interval * Skill.Cadence);
+			NextShotTime = Now() + static_cast<float>(FMath::Max(H.Raise + 0.25, WSpec.Interval * Skill.Cadence));
 			PlayAction(ETTAction::Strike, 0.8f);
 			OnStrike();
-			FHitResult Hit;
-			Hit.ImpactPoint = Target->GetActorLocation();
-			UGameplayStatics::ApplyPointDamage(Target, Damage, GetActorForwardVector(), Hit, GetController(), this, UDamageType::StaticClass());
+			BlowAt = Target;
+			BlowDamage = Damage * static_cast<float>(H.Blow);
+			BlowTime = Now() + static_cast<float>(H.Raise);
 		}
 		return;
 	}
 
 	if (RoundsInMag <= 0)
 	{
-		RoundsInMag = WSpec.MagSize;
-		const float Seconds = static_cast<float>(WSpec.ReloadSeconds * FMath::Max(0.6, Skill.Cadence));
-		NextShotTime = Now() + Seconds;
-		PlayAction(ETTAction::Reload, Seconds);
-		if (ATTEffects* FX = ATTEffects::Get(this))
-		{
-			FX->Play(ATTEffects::ReloadOf(RSpec.Gun), GetActorLocation(), 0.5f);
-		}
+		Reload();
 		return;
 	}
 	--RoundsInMag;
-	// Robbers fire slower than the player so fights stay readable.
-	NextShotTime = Now() + static_cast<float>(WSpec.Interval * Skill.Cadence) * 2.5f * FMath::FRandRange(0.8f, 1.3f);
+	if (BurstLeft <= 0)
+	{
+		BurstLeft = BurstSize = TTMind::BurstFor(H, WSpec, Distance / RSpec.FireRange);
+	}
+	const int32 Shot = BurstSize - BurstLeft--;
+	NextShotTime = Now() + static_cast<float>(TTMind::NextRound(WSpec, Skill.Cadence, BurstSize, BurstLeft, FMath::FRandRange(0.8f, 1.3f)));
 
 	const TTGlass::FAim Line = TTGlass::Aim(this, Target);
-	const FVector Muzzle = Line.From, AimPoint = Line.To;
-	const FVector AimDir = (AimPoint - Muzzle).GetSafeNormal();
+	const FVector Muzzle = Line.From;
+	// Like a hand: behind somebody who changes direction, wide at first, surer after a moment.
+	const TTLogic::Vec2 Off = TTMind::Beside(H, Reads, TT::ToVec2(Target->GetVelocity()));
+	const double Wander = TTMind::WanderFor(H, RSpec.Accuracy * Skill.Accuracy, SeenSince >= 0.f ? Now() - SeenSince : 1.0, Shot, GetVelocity().Size2D());
+	FRotator Aim = (Line.To + FVector(Off.X, Off.Y, 0.0) - Muzzle).Rotation();
+	Aim.Yaw += Wander * Dice();
+	Aim.Pitch += TTMind::Upright * Wander * Dice();
+	const double Wide = WSpec.Pellets > 1 ? 0.5 * WSpec.SpreadDeg : 0.0;
 	ATTEffects* FX = ATTEffects::Get(this);
 	ShowShot();
 	if (FX)
@@ -814,12 +976,10 @@ void ATTRobber::Attack(APawn* Target, float Distance)
 		FX->Play(Shots[FMath::Clamp(static_cast<int32>(RSpec.Gun), 0, 3)], Muzzle, 0.75f, 0.92f);
 	}
 	Cry(TEXT("Fire"), static_cast<float>(TTCalls::FireShare));
-	const double Chance = FMath::Min(0.95, TTWeapons::HitChance(Type, Distance) * Skill.Accuracy * TTStory::EvadeScale(Target->GetVelocity().Size2D()));
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTRobberShot), false, this);
 	for (int32 P = 0; P < WSpec.Pellets; ++P)
 	{
-		const bool bOnTarget = FMath::FRand() < Chance;
-		const FVector Dir = bOnTarget ? AimDir : FMath::VRandCone(AimDir, FMath::DegreesToRadians(7.f));
+		const FVector Dir = FRotator(Aim.Pitch + Wide * Dice(), Aim.Yaw + Wide * Dice(), 0.0).Vector();
 		const FVector End = Muzzle + Dir * static_cast<float>(WSpec.Range);
 		FHitResult Hit;
 		const bool bHit = TTGlass::Shot(this, Hit, Muzzle, End, Params);
@@ -871,7 +1031,8 @@ void ATTRobber::OnDamaged(float Amount, AController* EventInstigator, AActor* Da
 		ShooterKnownUntil = Now() + 6.f;
 		SightTimer = 0.f;
 	}
-	Alert(Shooter ? Shooter->GetActorLocation() : GetActorLocation(), true);
+	const FVector From = Shooter ? Shooter->GetActorLocation() : GetActorLocation();
+	Alert(bTargetVisible || !Shooter ? From : About(From), true);
 }
 
 void ATTRobber::Die(AController* Killer)

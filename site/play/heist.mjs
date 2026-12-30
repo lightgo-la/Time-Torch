@@ -206,6 +206,7 @@ export class Heist {
       }
     }
     const o = m.prey;
+    g.watch(m, o, !!o, dt);
     m.aiming = !!o && m.type !== 3;
     if (!o) {
       // Whoever has run into a house is looked for there. Later it goes back to the others.
@@ -219,10 +220,10 @@ export class Heist {
     m.lost = this.fire ? [o.x, o.y, o.z] : null;
     const d = Math.hypot(o.x - m.x, o.y - m.y), run = Math.min(7.6, m.spec.speed * m.skill.speed), home = Math.hypot(o.x - m.stand[0], o.y - m.stand[1]);
     m.pitch = Math.atan2(1.2 + o.z - 1.4 * m.size - m.z, d);
-    m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt);
+    const faces = g.face(m, o.x, o.y, dt);
     if (!this.fire) return;
-    if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6) || d > Math.max(m.spec.range, 2)) { if (home < 26 + 4 * g.prowl.mind(m).search) g.prowl.go(m, o.x, o.y, o.z, dt, run, false); }
-    if (g.time >= m.nextShot && g.respawn <= 0 && d <= Math.max(m.spec.range, 2) && (m.type === 3 || g.mayShoot(m))) g.attack(m, d, o); // as in the maze, only some shoot at a time
+    if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6) || d > Math.max(m.spec.range, 2)) { if (home < 26 + 4 * g.prowl.mind(m).search) g.prowl.go(m, ...(m.type === 3 && Math.abs(o.z - m.z) < 1 ? g.swerve(m, o, d) : [o.x, o.y]), o.z, dt, run, false); }
+    if (faces && g.time >= m.nextShot && g.respawn <= 0 && d <= Math.max(m.spec.range, 2) && (m.type === 3 || g.mayShoot(m))) g.attack(m, d, o); // as in the maze, only some shoot at a time
   }
   /** An officer at the shop. */
   guard(o, dt) {

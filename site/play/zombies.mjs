@@ -5,7 +5,6 @@ import {zombieSkill, ZOMBIES} from './rules.mjs';
 import {MIND} from './mind.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
-const turn = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * Math.min(1, share);
 
 export class Streets {
   constructor(game, makeZombie) { Object.assign(this, {game, makeZombie, walkers: [], keep: 0, count: 0}); }
@@ -69,11 +68,11 @@ export class Streets {
     if (m.hunting) {
       m.visit = null;
       if (m.visible) {
-        m.yaw = turn(m.yaw, Math.atan2(dy, dx), 12 * dt);
+        const faces = g.face(m, p.x, p.y, dt);
         // The player inside a car cannot be reached.
-        if (d <= m.gun.range && g.time >= m.nextShot && !p.car) g.attack(m, d);
+        if (faces && d <= m.gun.range && g.time >= m.nextShot && !p.car) g.attack(m, d);
       }
-      if (d > 1 || !m.visible) g.prowl.go(m, m.known.x, m.known.y, m.known.z, dt, Math.min(7.6, m.spec.speed * m.skill.speed), true);
+      if (d > 1 || !m.visible) g.prowl.go(m, ...(m.visible && Math.abs(p.z - m.z) < 1 ? g.swerve(m, p, d) : [m.known.x, m.known.y]), m.known.z, dt, Math.min(7.6, m.spec.speed * m.skill.speed), true);
       // Where they were nobody is any more: it looks around in the house, or gives up.
       const lost = g.time - m.lastSeen, there = Math.hypot(m.known.x - m.x, m.known.y - m.y) < 1.2 && Math.abs(m.known.z - m.z) < 1.7;
       if (lost > g.prowl.mind(m).memory || (there && lost > 1.5)) {

@@ -172,18 +172,19 @@ void ATTZombie::TickStreet(float DeltaSeconds)
 	{
 		const float Distance = ReachTo(Target);
 		Prowl.End();
-		FaceTowards(LastKnown, DeltaSeconds);
+		const bool bFaces = FaceTowards(LastKnown, DeltaSeconds);
 		if (bTargetVisible && Distance <= GetSpec().FireRange)
 		{
 			// The player inside a car cannot be reached.
-			if (Now() >= NextShotTime && Cast<ATTPlayerCharacter>(Target))
+			if (bFaces && Now() >= NextShotTime && Cast<ATTPlayerCharacter>(Target))
 			{
 				Attack(Target, Distance);
 			}
 			return;
 		}
 		// Where they were nobody is any more: it looks around in the house, or gives up.
-		const float Left = Prowl.Go(LastKnown, DeltaSeconds), Lost = Now() - LastSeenTime;
+		const bool bSwerves = bTargetVisible && FMath::Abs(LastKnown.Z - GetActorLocation().Z) < 100.0;
+		const float Left = Prowl.Go(bSwerves ? Swerve(Target, Distance) : LastKnown, DeltaSeconds), Lost = Now() - LastSeenTime;
 		if (Lost > GetMind().Memory || (Lost > 1.5f && Left < 120.f && FMath::Abs(LastKnown.Z - GetActorLocation().Z) < 170.0))
 		{
 			const FVector Was = LastKnown;
