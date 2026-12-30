@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as C from '../../site/play/city.mjs';
 import * as Houses from '../../site/play/houses.mjs';
+import {roundsIn} from '../../site/play/mind.mjs';
 import * as Street from '../../site/play/street.mjs';
 import {LESSONS} from '../../site/play/game.mjs';
 import {Quest, crewFor, findSpot} from '../../site/play/heist.mjs';
@@ -108,6 +109,14 @@ test('streets, signals, routes, blocks and the rules of the police equal the C++
       if (eye) { houses.cm(eye); houses.add(Math.floor(eye[2] + 0.5)); }
       houses.add(Math.floor(H.fallShare(a * 25) * 1000 + 0.5));
     }
+    // Windows to jump through, the shorter way through one, and what a monster does in the house.
+    const mark = w => w.pane + 100 * w.side + 1000 * (w.sign > 0);
+    for (let level = 0; level < Math.min(h.floors, 7); ++level) for (const w of home.windowsOn(level)) { houses.add(mark(w) + 10000 * w.goes + 20000 * w.comes); houses.cm(w.in); houses.cm(w.out); }
+    for (let a = 0; a < 24; ++a) {
+      const inner = [h.x + (a % 5 - 2) * h.sx * 0.18, h.y + (a % 7 - 3) * h.sy * 0.12], outer = [h.x + Math.cos(a * 0.7) * 2600, h.y + Math.sin(a * 0.7) * 2600], w = a % 2 ? home.shortcut(inner, a % 4 * 340, outer, 0, 2) : home.shortcut(outer, 0, inner, a % 4 * 340, 2);
+      houses.add(w ? 1 + mark(w) : 0);
+    }
+    for (let seed = 0; seed < 4; ++seed) for (const s of roundsIn(home, seed * 77 + i, seed * j % (h.floors + 1), 1 + seed, h.floors - seed % 2)) { houses.add(s.level); houses.cm(s.at); houses.add(s.window ? s.window.pane + 1 : 0); }
     const post = H.keeperAt(h);
     houses.cm([post.x, post.y]); houses.cm(post.front);
     const place = k => [h.x + (k % 5 - 2) * h.sx * 0.23, h.y + (Math.floor(k / 5) - 2) * h.sy * 0.23];

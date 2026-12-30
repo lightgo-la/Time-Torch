@@ -190,6 +190,7 @@ export class Heist {
   think(m, dt) {
     const g = this.game, p = g.player;
     m.speed = 0;
+    if (g.prowl.fly(m, dt)) return;
     g.indoors.stand(m, dt);
     if ((m.sightIn -= dt) <= 0) {
       m.sightIn = 0.2;
@@ -206,12 +207,21 @@ export class Heist {
     }
     const o = m.prey;
     m.aiming = !!o && m.type !== 3;
-    if (!o) { if (Math.hypot(m.stand[0] - m.x, m.stand[1] - m.y) > 0.8) g.walk(m, ...m.stand, dt, 2.5, true); return; }
+    if (!o) {
+      // Whoever has run into a house is looked for there. Later it goes back to the others.
+      if (m.lost && !m.visit) g.prowl.seek(m, ...m.lost);
+      m.lost = null;
+      if (m.visit) { g.prowl.step(m, dt); return; }
+      if (Math.hypot(m.stand[0] - m.x, m.stand[1] - m.y) > 0.8) g.prowl.go(m, ...m.stand, C.groundAt(...m.stand), dt, 2.5, true);
+      return;
+    }
+    m.visit = null;
+    m.lost = this.fire ? [o.x, o.y, o.z] : null;
     const d = Math.hypot(o.x - m.x, o.y - m.y), run = Math.min(7.6, m.spec.speed * m.skill.speed), home = Math.hypot(o.x - m.stand[0], o.y - m.stand[1]);
     m.pitch = Math.atan2(1.2 + o.z - 1.4 * m.size - m.z, d);
     m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt);
     if (!this.fire) return;
-    if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6) || d > Math.max(m.spec.range, 2)) { if (home < 26) g.walk(m, o.x, o.y, dt, run, false, o.z); }
+    if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6) || d > Math.max(m.spec.range, 2)) { if (home < 26 + 4 * g.prowl.mind(m).search) g.prowl.go(m, o.x, o.y, o.z, dt, run, false); }
     if (g.time >= m.nextShot && g.respawn <= 0 && d <= Math.max(m.spec.range, 2) && (m.type === 3 || g.mayShoot(m))) g.attack(m, d, o); // as in the maze, only some shoot at a time
   }
   /** An officer at the shop. */

@@ -4,6 +4,7 @@ import {LEVELS, ROYALE, ROYALE_LINES, VOICES} from './data.mjs';
 import {Rng, WEAPONS, forVault, clock, zombieLoot} from './rules.mjs';
 import {CX, groundAt} from './city.mjs';
 import {clothe} from './folk.mjs';
+import {mindFor} from './mind.mjs';
 import {Person} from './traffic.mjs';
 
 const {stages: STAGES, kinds: KINDS, dead: DEAD, supplies: SUPPLIES, loot: LOOT, corners: CORNERS, beat: BEAT, first: FIRST} = ROYALE;
@@ -55,7 +56,8 @@ export function ringAt(time, crowd, [fx, fy]) {
 export function skillFor(level) {
   const l = Math.max(0, Math.min(LEVELS.length - 1, level)), d = forVault(1, l);
   return {...d, weight: 1.5 - 0.045 * l, truce: 14 - 0.25 * l, hearing: 2000 + 75 * l,
-    stroll: 200 + 5 * l, rest: 4.5 - 0.15 * l, early: l >= 5, dodge: l >= 5 ? 120 + 8 * l : 0, flee: l >= 5 ? 0.15 + 0.01 * l : 0, follow: l >= 10 ? 2500 + 120 * l : 0, weakest: l >= 15 ? 0.02 * l - 0.1 : 0};
+    stroll: 200 + 5 * l, rest: 4.5 - 0.15 * l, early: l >= 5, dodge: l >= 5 ? 120 + 8 * l : 0, flee: l >= 5 ? 0.15 + 0.01 * l : 0, follow: l >= 10 ? 2500 + 120 * l : 0, weakest: l >= 15 ? 0.02 * l - 0.1 : 0,
+    memory: 0.75 * mindFor(l, false).memory, foresee: 2 * mindFor(l, false).foresee};
 }
 const MIX = [0, 1, 0, 2, 3, 0, 1, 0, 2, 0];
 export function typeFor(number, crowd, level) {
@@ -89,6 +91,8 @@ export class Match {
     for (let k = 0; k < 4; ++k) r.next();
     Object.assign(this, {crowd: crowdFor(crowd), level: Math.max(0, Math.min(LEVELS.length - 1, level)), time: 0, carry: 0, beats: 0, lastStage: -1, rivals: [], supplies: [], events: [], turns: [], zombies: zombiesFor(crowd), playerOut: 0, place: 0, player: {x: sx, y: sy}, playerThere: true, playerHealth: 1});
     this.skill = skillFor(this.level);
+    this.was = [sx, sy];
+    this.goes = [0, 0]; // cm/s
     const fi = r.range(5), fj = r.range(5);
     this.final = [(fi - 2) * PITCH, (fj - 2) * PITCH];
     this.ring = ringAt(0, this.crowd, this.final);
@@ -147,6 +151,10 @@ export class Match {
   step() {
     this.time += BEAT;
     ++this.beats;
+    // Which way the player goes. Somebody who comes from the hospital has not walked there.
+    const {x, y} = this.player, wx = x - this.was[0], wy = y - this.was[1], keep = len(wx, wy) > 1500 * BEAT ? 0 : 1;
+    this.goes = [keep * (this.goes[0] * 0.7 + wx * (0.3 / BEAT)), keep * (this.goes[1] * 0.7 + wy * (0.3 / BEAT))];
+    this.was = [x, y];
     const ring = this.ring = ringAt(this.time, this.crowd, this.final);
     if (ring.closes && ring.stage !== this.lastStage) { this.lastStage = ring.stage; this.events.push({what: 'closes', who: ring.stage}); }
     const plan = this.planned(), pace = this.alive < plan ? Math.max(0.05, 1 - 6 * (plan - this.alive) / plan) : Math.min(4, 1 + 6 * (this.alive - plan) / plan);
@@ -168,6 +176,8 @@ export class Match {
   }
   /** Time to go: beginners wait until the ring is on its way. */
   mustGo(x, y) { return len(x - this.ring.nextMiddle[0], y - this.ring.nextMiddle[1]) > this.ring.next && (this.skill.early || this.ring.closes || this.outside(x, y)); }
+  /** Time for a look into a house: the ring does not call yet. */
+  hasTime(x, y, seconds = 0) { return !this.outside(x, y) && (!this.mustGo(x, y) || (!this.ring.closes && this.ring.left > seconds)); }
   healthOf(who) { return who === PLAYER ? this.playerHealth : this.rivals[who].health / this.rivals[who].maxHealth; }
   placeOf(who) { return who === PLAYER ? this.player : this.rivals[who]; }
   look(r) {
@@ -188,7 +198,7 @@ export class Match {
     const far = range + 200, i1 = blockAt(r.x + far), j0 = blockAt(r.y - far), j1 = blockAt(r.y + far);
     for (let i = blockAt(r.x - far); i <= i1; ++i) for (let j = j0; j <= j1; ++j)
       for (const o of this.cells[i * BLOCKS + j]) if (!o.dead && o !== r && !(r.zombie && o.zombie) && Math.abs(o.x - r.x) <= range && Math.abs(o.y - r.y) <= range) look(o.number, !r.zombie && o.zombie ? nearer : 1);
-    if (best === NOBODY && before === PLAYER && this.playerThere) Object.assign(r, {hx: this.player.x, hy: this.player.y, heardUntil: this.time + 6});
+    if (best === NOBODY && before === PLAYER && this.playerThere) Object.assign(r, {hx: this.player.x + this.goes[0] * this.skill.foresee, hy: this.player.y + this.goes[1] * this.skill.foresee, heardUntil: this.time + this.skill.memory}); // to where they were, or to where they must be soon
     r.target = best;
     if (best !== NOBODY && best !== before) r.nextShot = Math.max(r.nextShot, this.time + specOf(r).reaction * this.skill.reaction);
   }
@@ -345,6 +355,8 @@ export class Royale {
       M.rivals[m.rival].seesPlayer = !p.dead && Math.hypot(m.x - p.x, m.y - p.y) < m.spec.sight * m.skill.sight && g.sighted(m.x, m.y, 1.5 * m.size + m.z);
     }
     M.update(dt);
+    // Those with nothing better to do look into the houses, but nobody whom the ring calls.
+    g.prowl.update(dt, this.near, m => { const r = M.rivals[m.rival]; return r.held && r.target === NOBODY && r.fleeUntil < M.time && r.heardUntil < M.time && M.hasTime(r.x, r.y, 20); }, 0.5);
     for (const m of this.bodies) if (!m.dead) this.move(m, M.rivals[m.rival], dt);
     for (const e of M.events.splice(0)) this.happened(e);
     if (this.fallen) this.bodies = this.bodies.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); this.numbered[m.rival] = null; --this.fallen; return false; });
@@ -364,11 +376,19 @@ export class Royale {
     m.health = r.health;
     m.hunting = r.target === PLAYER;
     if (m.hunting && !was) g.tell('alert', g.voiced(m));
+    // In the air, through a window.
+    if (g.prowl.fly(m, dt)) { r.x = (m.x - CX) * 100; r.y = m.y * 100; m.walked += m.speed * dt; return; }
+    if (r.target !== NOBODY || !r.held) m.visit = null;
+    // It has lost the player in a house: it looks for them there.
+    else if (was && !p.dead && g.indoors.at(p.x, p.y)) g.prowl.seek(m, p.x, p.y, p.z);
+    // Whoever runs for its life hides in a house.
+    if (r.held && !m.visit && !m.zombie && r.fleeUntil > this.match.time && m.hid !== r.fleeUntil && this.match.hasTime(r.x, r.y, 5)) { m.hid = r.fleeUntil; g.prowl.shelter(m); }
+    if (m.visit && !this.match.hasTime(r.x, r.y)) { m.visit = null; this.match.stuck(m.rival); }
     // Far away nobody sees more than a place.
     if (!r.held && !m.hunting && Math.abs(m.x - p.x) + Math.abs(m.y - p.y) > 220) { m.x = X(r.x); m.y = Y(r.y); return; }
     const o = r.target >= 0 ? this.body(r.target) : m.hunting ? p : null, d = o ? Math.hypot(o.x - m.x, o.y - m.y) : 0;
     m.aiming = !!o && !m.blade && d < m.spec.range;
-    m.reach = m.zombie && !!o && d < 10;
+    if (!m.visit) m.reach = m.zombie && !!o && d < 10;
     if (o) { m.yaw = turn(m.yaw, Math.atan2(o.y - m.y, o.x - m.x), 12 * dt); m.pitch = Math.atan2(1.2 + (o.z || 0) - 1.4 * m.size - m.z, Math.max(1, d)); }
     if (!r.held) {
       // By the rules only, smoothly from one step to the next.
@@ -376,12 +396,17 @@ export class Royale {
       m.x += dx; m.y += dy;
       m.speed = Math.min(8, Math.hypot(dx, dy) / dt);
       if (!o && r.speed) m.yaw = turn(m.yaw, Math.atan2(r.gy - r.y, r.gx - r.x), 10 * dt);
+    } else if (m.visit) {
+      m.aiming = false;
+      if (!g.prowl.step(m, dt)) this.match.stuck(m.rival); // and on from the nearest corner
+      r.x = (m.x - CX) * 100;
+      r.y = m.y * 100;
     } else if (r.speed > 0) {
       let x = X(r.gx), y = Y(r.gy);
       if ((m.aside -= dt) > 0) { const a = Math.atan2(y - m.y, x - m.x) + m.bend; x = m.x + Math.cos(a) * 3; y = m.y + Math.sin(a) * 3; }
       // Up the stairs behind the player, and down again when the way leads somewhere else.
       const same = m.hunting && p.z > 1.7 && g.indoors.at(x, y) === g.indoors.at(p.x, p.y);
-      g.walk(m, x, y, dt, Math.min(7.6, r.speed / 100), !o, same ? p.z : 0);
+      if (m.hunting) g.prowl.go(m, x, y, same ? p.z : 0, dt, Math.min(7.6, r.speed / 100), false); else g.walk(m, x, y, dt, Math.min(7.6, r.speed / 100), !o);
       // Something in the way: around it, and after a while back to the pavement.
       if (m.speed < 0.35 * r.speed / 100) { m.stuck += dt; if (m.stuck > 0.5 && m.aside <= 0) { m.aside = 0.8; m.bend = (m.bend || 1) > 0 ? -1.2 : 1.2; } if (m.stuck > 2.5) { m.stuck = 0; this.match.stuck(m.rival); } } else m.stuck = Math.max(0, m.stuck - dt);
       r.x = (m.x - CX) * 100;

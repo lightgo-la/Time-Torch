@@ -46,6 +46,6 @@ test('BATTLE ROYALE: only rivals and parked cars, one pistol, no second try, the
 test('BATTLE ROYALE: nobody gets stuck: who has to go into the ring arrives there', () => {
   const game = new Game({level: 5, rivals: 100, seed: 8, place: 'city', lesson: 99}), p = game.player;
   Object.assign(p, {maxHealth: 1e9, health: 1e9});
-  for (let t = 0; t < 400; t += 1 / 40) { game.update(1 / 40, {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1}); for (const m of game.royale.bodies) if (!m.dead) for (const b of game.walls.near(m.x, m.y)) if (game.royale.match.rivals[m.rival].held) assert.ok(b.low > 1.9 || !(m.x > b.x0 && m.x < b.x1 && m.y > b.y0 && m.y < b.y1), 'nobody stands in a wall'); }
+  for (let t = 0; t < 400; t += 1 / 40) { game.update(1 / 40, {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1}); for (const m of game.royale.bodies) if (!m.dead) for (const b of game.walls.near(m.x, m.y)) if (game.royale.match.rivals[m.rival].held && !m.leap && (b.low || 0) < m.z + 1 && b.h > m.z + 0.3) assert.ok(b.low > 1.9 || !(m.x > b.x0 && m.x < b.x1 && m.y > b.y0 && m.y < b.y1), 'nobody stands in a wall'); }
   assert.ok(game.royale.alive <= 2, `${game.royale.alive} left`);
 });

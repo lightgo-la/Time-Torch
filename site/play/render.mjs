@@ -805,6 +805,11 @@ export class Renderer {
       this.spray(e, e.machine ? 14 : 9, e.n, e.machine ? [8, 4.5, 1.4] : soft ? [0.05, 0.12, 0.02] : [5, 3.2, 1.4]);
       if (stuff && stuff[3] && this.puffs.length < 90) this.puffs.push({x: e.x + e.n[0] * 0.1, y: e.y + e.n[1] * 0.1, z: e.z, vx: e.n[0] * 0.9, vy: e.n[1] * 0.9, rise: 0.15, size: 0.16, grow: 0.9, life: 0.55, full: 0.55, tone: stuff[3], thick: 0.4});
       if (!e.machine && !soft) { this.marks.push({x: e.x, y: e.y, z: e.z, n: e.n, hot: 0.7, turn: Math.random()}); if (this.marks.length > 70) this.marks.shift(); }
+    } else if (e.type === 'rage' || e.type === 'thud') {
+      // Splinters of what stands in a room, and dust under somebody who has jumped.
+      const falls = e.type === 'thud';
+      if (!falls) this.spray(e, e.glass ? 5 : 12, e.n, [0.34, 0.2, 0.09]);
+      if (this.puffs.length < 90) this.puffs.push({x: e.x, y: e.y, z: (e.z || 0) + (falls ? 0.1 : 0), vx: falls ? 0 : e.n[0] * 0.6, vy: falls ? 0 : e.n[1] * 0.6, rise: 0.2, size: 0.2, grow: 1.1, life: 0.7, full: 0.7, tone: [0.4, 0.36, 0.3], thick: 0.32});
     } else if (e.type === 'tracer') this.tracers.push({...e, life: 0.11});
     else if (e.type === 'shot' && !this.calm) this.flashes.push({x: e.x, y: e.y, z: e.z, life: 0.085, size: (e.weapon === 2 ? 1.6 : 1.15) * (0.85 + 0.3 * Math.random()), rays: Array.from({length: 7}, () => { const a = Math.random() * 6.283, h = Math.random() * 2 - 1, r = 0.10 + 0.13 * Math.random(), w = Math.sqrt(1 - h * h); return [Math.cos(a) * w * r, Math.sin(a) * w * r, h * r]; })});
     else if (e.type === 'blast') this.explode(e, game);

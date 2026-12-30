@@ -22,6 +22,7 @@
 #include "../../Source/TimeTorch/TTFolkLogic.h"
 #include "../../Source/TimeTorch/TTStepLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
+#include "../../Source/TimeTorch/TTMindLogic.h"
 #include "../../Source/TimeTorch/TTLessonLogic.h"
 #include "../../Source/TimeTorch/TTErrandLogic.h"
 
@@ -343,6 +344,21 @@ int main(int Argc, char** Argv)
 		std::fprintf(F, "%s{title: %s, keys: %s, pad: %s, touch: %s, say: [%s, %s, %s]}", K ? ",\n    " : "", Q(T.Title).c_str(), Q(T.Keyboard).c_str(), Q(T.Gamepad).c_str(), Q(T.Touch).c_str(), Q(T.Spoken.Speaker).c_str(), Q(T.Spoken.Text).c_str(), Q(T.Spoken.Id).c_str());
 	}
 	std::fprintf(F, "]};\n");
+	// How clever they are
+	std::fprintf(F, "// How clever machines and zombies are on every level (TTMindLogic.h): seconds, shares and m/s. MIND: the numbers that are the same on all of them, in metres.\nexport const MINDS = [");
+	for (const bool bZombie : {false, true})
+	{
+		std::fprintf(F, "%s[", bZombie ? ", " : "");
+		for (int L = 0; L < TTStory::LevelCount; ++L)
+		{
+			const TTMind::Mind M = TTMind::MindFor(L, bZombie);
+			std::fprintf(F, "%s\n  {memory: %s, search: %d, foresee: %s, cover: %s, weave: %s, flank: %s, homes: %s, floors: %d, rage: %s, windows: %s}", L ? "," : "", N(M.Memory).c_str(), M.Search, N(M.Foresee).c_str(), N(M.Cover).c_str(),
+				N(M.Weave / 100).c_str(), N(M.Flank).c_str(), N(M.Homes).c_str(), M.Floors, N(M.Rage).c_str(), M.bWindows ? "true" : "false");
+		}
+		std::fprintf(F, "]");
+	}
+	std::fprintf(F, "];\nexport const MIND = {coverSeconds: %s, coverAgain: %s, jumps: %d, zombieJumps: %d, fall: %s, houseNear: %s, visitEvery: %s, visits: %d, insideEvery: %d};\n", N(TTMind::CoverSeconds).c_str(), N(TTMind::CoverAgain).c_str(),
+		TTMind::JumpsFrom, TTMind::ZombieJumpsFrom, N(TTMind::FallScale).c_str(), N(TTMind::HouseNear / 100).c_str(), N(TTMind::VisitEvery).c_str(), TTMind::VisitsAtOnce, TTMind::InsideEvery);
 	// The mode ZOMBIES
 	std::fprintf(F, "// The mode ZOMBIES (TTZombieLogic.h): metres and seconds. kinds has the same places as ROBBERS, loot goes by number, the last one is the giant's.\nexport const ZOMBIES = {light: %s, street: %d, near: %s, far: %s, leaves: %s, giveUp: %s, most: %d, silent: [",
 		N(TTZombie::LightCalls / 100).c_str(), TTZombie::InTheStreets, N(TTZombie::StreetNear / 100).c_str(), N(TTZombie::StreetFar / 100).c_str(), N(TTZombie::StreetLeaves / 100).c_str(), N(TTZombie::GiveUpSeconds).c_str(), TTZombie::MostInMaze);
@@ -736,6 +752,25 @@ int main(int Argc, char** Argv)
 				Houses.Add(bLeans ? 1u : 0u);
 				if (bLeans) { Houses.Add(Eye); Houses.Add((uint32_t)std::floor(Up + 0.5)); }
 				Houses.Add((uint32_t)std::floor(TTHouse::FallShare(A * 25.0) * 1000.0 + 0.5));
+			}
+			// Windows to jump through, the shorter way through one, and what a monster does in the house.
+			for (int Level = 0; Level < std::min(H.Floors, 7); ++Level) for (const TTHouse::Home::Window& W : Home.WindowsOn(Level))
+			{
+				Houses.Add((uint32_t)(W.Pane + 100 * W.Side + 1000 * (W.Sign > 0) + 10000 * W.bOut + 20000 * W.bIn));
+				Houses.Add(W.In);
+				Houses.Add(W.Out);
+			}
+			for (int A = 0; A < 24; ++A)
+			{
+				const City::Vec2 In = H.At + City::Vec2((A % 5 - 2) * H.SizeX * 0.18, (A % 7 - 3) * H.SizeY * 0.12), Out = H.At + City::Vec2(std::cos(A * 0.7) * 2600.0, std::sin(A * 0.7) * 2600.0);
+				const TTHouse::Home::Window* W = A % 2 ? Home.Shortcut(In, A % 4 * 340.0, Out, 0.0, 2) : Home.Shortcut(Out, 0.0, In, A % 4 * 340.0, 2);
+				Houses.Add(W ? (uint32_t)(1 + W->Pane + 100 * W->Side + 1000 * (W->Sign > 0)) : 0u);
+			}
+			for (uint32_t Seed = 0; Seed < 4; ++Seed) for (const TTMind::Stop& S : TTMind::RoundsIn(Home, Seed * 77u + I, (int)Seed * J % (H.Floors + 1), 1 + (int)Seed, H.Floors - (int)Seed % 2))
+			{
+				Houses.Add((uint32_t)S.Level);
+				Houses.Add(S.At);
+				Houses.Add((uint32_t)(S.Pane + 1));
 			}
 			const TTHouse::Post Post = TTHouse::KeeperAt(H);
 			Houses.Add(Post.At);

@@ -2,6 +2,7 @@
 // Those in the maze move like the machines and are in game.mjs.
 import * as C from './city.mjs';
 import {zombieSkill, ZOMBIES} from './rules.mjs';
+import {MIND} from './mind.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const turn = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * Math.min(1, share);
@@ -16,11 +17,25 @@ export class Streets {
       return Math.hypot(m.x - p.x, m.y - p.y) < ZOMBIES.leaves;
     });
     if ((this.keep -= dt) <= 0) { this.keep = 1; this.fill(); }
+    g.prowl.update(dt, this.walkers);
     for (const m of this.walkers) if (!m.dead) this.think(m, dt);
   }
   fill() {
     const g = this.game, p = g.player, skill = zombieSkill(g.vault, g.level), any = Math.floor(Math.random() * 4);
     for (let k = 0, fresh = 0; k < 60 && fresh < 3 && this.walkers.length < ZOMBIES.street; ++k) {
+      // Every third one comes up inside a house.
+      if (this.count % MIND.insideEvery === 1 && k < 6) {
+        const at = g.prowl.hideout();
+        if (at) {
+          const m = this.makeZombie(at.x, at.y, this.count, this.count % 4 === 3 ? 3 : 0, skill), out = g.indoors.door(at.h, at.x, at.y);
+          Object.assign(m, {street: true, wild: true, z: at.z, base: out, goal: out});
+          g.prowl.start(m, at.h);
+          this.walkers.push(m);
+          ++this.count;
+          ++fresh;
+          continue;
+        }
+      }
       const loop = C.blockLoop(Math.floor(Math.random() * C.BLOCKS), Math.floor(Math.random() * C.BLOCKS)), c = (any + k) % 4, t = rand(0.1, 0.9), A = loop[c], B = loop[(c + 1) % 4];
       const x = A[0] + (B[0] - A[0]) * t, y = A[1] + (B[1] - A[1]) * t, far = Math.hypot(x - p.x, y - p.y);
       if (far < ZOMBIES.near || far > ZOMBIES.far || (far < 45 && this.game.walls.sees(p.x, p.y, 1.6, x, y, 1.2)) || !g.traffic.free(x, y, 1)) continue;
@@ -42,6 +57,7 @@ export class Streets {
   think(m, dt) {
     const g = this.game, p = g.player, dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy);
     m.speed = 0;
+    if (g.prowl.fly(m, dt)) return;
     g.indoors.stand(m, dt);
     if ((m.sightIn -= dt) <= 0) {
       m.sightIn = 0.2;
@@ -49,16 +65,24 @@ export class Streets {
       m.visible = !p.dead && near && g.sighted(m.x, m.y, 1.5 * m.size + m.z);
       if (m.visible || (!p.dead && g.glow > 0.5 && d < ZOMBIES.light)) this.notice(m, p.x, p.y);
     }
-    m.reach = m.hunting && d < 10;
+    if (!m.visit) m.reach = m.hunting && d < 10;
     if (m.hunting) {
+      m.visit = null;
       if (m.visible) {
         m.yaw = turn(m.yaw, Math.atan2(dy, dx), 12 * dt);
         // The player inside a car cannot be reached.
         if (d <= m.gun.range && g.time >= m.nextShot && !p.car) g.attack(m, d);
       }
-      if (d > 1 || !m.visible) g.walk(m, m.known.x, m.known.y, dt, Math.min(7.6, m.spec.speed * m.skill.speed), true, m.known.z);
-      if (g.time - m.lastSeen > ZOMBIES.giveUp) { m.hunting = false; m.base = m.goal = [m.x, m.y]; }
-    } else if (m.wait > 0) m.wait -= dt;
+      if (d > 1 || !m.visible) g.prowl.go(m, m.known.x, m.known.y, m.known.z, dt, Math.min(7.6, m.spec.speed * m.skill.speed), true);
+      // Where they were nobody is any more: it looks around in the house, or gives up.
+      const lost = g.time - m.lastSeen, there = Math.hypot(m.known.x - m.x, m.known.y - m.y) < 1.2 && Math.abs(m.known.z - m.z) < 1.7;
+      if (lost > g.prowl.mind(m).memory || (there && lost > 1.5)) {
+        m.hunting = false;
+        m.window = null;
+        if (!g.prowl.seek(m, m.known.x, m.known.y, m.known.z)) m.base = m.goal = [m.x, m.y];
+      }
+    } else if (m.visit) { if (!g.prowl.step(m, dt)) m.base = m.goal = [m.x, m.y]; }
+    else if (m.wait > 0) m.wait -= dt;
     else {
       g.walk(m, ...m.goal, dt, 0.95, true);
       m.held = m.speed < 0.3 ? (m.held || 0) + dt : 0;

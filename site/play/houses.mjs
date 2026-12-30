@@ -413,8 +413,7 @@ export class Room {
           if (x > b.x0 - BODY && x < b.x1 + BODY && y > b.y0 - BODY && y < b.y1 + BODY) this.full[i * this.ny + j] = 1;
         }
     this.toDoor = this.open.map(d => this.field(d.inside));
-    this.goal = -1;
-    this.toGoal = null;
+    this.goals = new Map(); // the steps to the last places somebody went to: several people walk through the same room
   }
   ci(x) { return Math.floor((x - this.h.x + this.h.sx * 0.5) / CELL); }
   cj(y) { return Math.floor((y - this.h.y + this.h.sy * 0.5) / CELL); }
@@ -454,8 +453,12 @@ export class Room {
   /** To a place on the same floor. */
   across(from, to) {
     const aim = this.near(to);
-    if (aim !== this.goal) { this.goal = aim; this.toGoal = this.field(to); }
-    return this.follow(this.toGoal, from, to);
+    let far = this.goals.get(aim);
+    if (!far) {
+      if (this.goals.size > 7) this.goals.delete(this.goals.keys().next().value);
+      this.goals.set(aim, far = this.field(to));
+    }
+    return this.follow(far, from, to);
   }
   outdoors(p, q, yard) {
     if (yard) return yard.way(p, q).far;
@@ -561,6 +564,51 @@ export class Home {
       if (!open || blocks.some(b => b.z1 > 120 && enters(b, 10, p, to) < 1.5)) continue;
       short = gap;
       best = {out: here, level, side, sign, pane: k, from: p, to, z0: z, sill: Math.max(z, level * STOREY + g.z0 + 6)};
+    }
+    return best;
+  }
+  /** The windows of a floor to jump through: {side, sign, pane, in, out, goes, comes}, where one stands inside and outside, and in which directions it can be done. */
+  windowsOn(level) {
+    const {h} = this, l = Math.max(0, Math.min(this.floors - 1, level)), all = this.panes || (this.panes = []);
+    if (all[l]) return all[l];
+    all[l] = [];
+    const part = partOf(h, l), room = this.on(l), walks = room.field(l ? top(this.flights[l - 1]) : foot(this.flights[0])), z = l * STOREY;
+    for (const side of [0, 1]) for (const sign of [-1, 1]) {
+      const [ox, oy] = side ? [0, sign] : [sign, 0], face = (side ? part.sy : part.sx) * 0.5, g = glassOf(h, l, side);
+      for (let k = 0; k < g.bays; ++k) {
+        const middle = (k + 0.5) * g.bay - g.wide * 0.5;
+        if (paneAt(h, l, side, middle + g.half * 0.5, (g.z0 + g.z1) * 0.5) !== k) continue;
+        // Right in front of it, or beside what stands there.
+        let best = {goes: false, comes: false};
+        for (const off of [0, 50, -50, 100, -100, 150, -150]) {
+          if (Math.abs(off) > g.half - g.frame - 40) continue;
+          const along = middle + off, point = n => [h.x + ox * n + (side ? along : 0), h.y + oy * n + (side ? 0 : along)], w = {level: l, side, sign, pane: k, in: point(face - WALL - 62), out: point(face + 80)};
+          const c = room.ci(w.in[0]) * room.ny + room.cj(w.in[1]), go = this.leapAt(w.in, z, [ox, oy]), come = l ? null : this.leapAt(w.out, 0, [-ox, -oy]);
+          w.goes = !room.full[c] && walks[c] >= 0 && !!go && go.pane === k;
+          w.comes = !!come && come.pane === k && walks[room.near(come.to)] >= 0;
+          if (w.comes && !w.goes) w.in = come.to;
+          if (w.goes + w.comes > best.goes + best.comes) best = w;
+          if (best.goes && (best.comes || l)) break;
+        }
+        if (best.goes || best.comes) all[l].push(best);
+      }
+    }
+    return all[l];
+  }
+  /** The window that is a much shorter way between the street and a place in the house than the doors and the stairs, or null. highest: the last floor they jump from. */
+  shortcut(from, fromZ, to, toZ, highest) {
+    const {h, flights} = this, here = contains(h, from), there = contains(h, to), level = this.levelAt(here ? fromZ : toZ);
+    if (here === there || (here && (level > Math.min(highest, this.floors - 1) || this.flightAt(from, fromZ) >= 0 || this.onStep(from, fromZ)))) return null;
+    // Who wants to go on upstairs has to go to the stairs first, also through a window.
+    const inner = level ? foot(flights[0]) : here ? from : to, outer = here ? to : from, room = this.on(0);
+    let way = Infinity, best = null;
+    for (const d of doors(h)) way = Math.min(way, dist(inner, d.inside) + 220 + room.outdoors(d.outside, outer));
+    if (here && level) way += dist(from, top(flights[level - 1])) + level * 900;
+    way -= 400;
+    for (const w of this.windowsOn(here ? level : 0)) {
+      if (!(here ? w.goes : w.comes)) continue;
+      const short = dist(here ? from : inner, w.in) + 220 + (here ? level * 200 : 0) + room.outdoors(w.out, outer);
+      if (short < way) { way = short; best = w; }
     }
     return best;
   }

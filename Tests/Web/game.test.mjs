@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Game, LESSONS} from '../../site/play/game.mjs';
-import {CELL, LEVELS} from '../../site/play/rules.mjs';
+import {CELL, LEVELS, ZOMBIES} from '../../site/play/rules.mjs';
 
 const STILL = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1};
 
@@ -201,7 +201,7 @@ test('ZOMBIES: in the maze the light of the torch calls who is near, also behind
 test('ZOMBIES: in the city they come up around the player, follow a shot, strike, and cannot reach into a car', () => {
   const game = new Game({level: 5, seed: 9, zombies: true, place: 'city', lesson: LESSONS.length}), p = game.player, run = (s, input = STILL) => { for (let t = 0; t < s; t += 1 / 40) game.update(1 / 40, input); };
   run(8);
-  assert.ok(game.streets.walkers.length >= 8 && game.streets.walkers.length <= 14, String(game.streets.walkers.length));
+  assert.ok(game.streets.walkers.length >= 8 && game.streets.walkers.length <= ZOMBIES.street, String(game.streets.walkers.length));
   assert.ok(!game.traffic.people.length && game.traffic.cars.length > 8 && game.traffic.cars.every(c => !c.driver && !c.police), 'nobody drives or walks');
   const m = game.streets.walkers[0];
   m.x = p.x + 6; m.y = p.y; m.z = p.z; m.yaw = 0;

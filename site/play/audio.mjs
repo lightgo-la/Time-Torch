@@ -353,6 +353,9 @@ export class Sound {
     if (e.type === 'reload' && this.play(RELOADS[e.weapon || 0], this.place(e.far ? e : null, ear, e.far ? 0.4 : 0.6, 6))) return;
     if (e.type === 'reload' && e.far) return;
     if (e.type === 'jump' || e.type === 'land') { this.play(e.type === 'jump' ? 'S_Jump' : 'S_Land', own(e.type === 'jump' ? 0.22 : 0.34)); return; }
+    // Something in a room breaks, and somebody comes down from a window.
+    if (e.type === 'rage') { this.play(e.zombie ? 'S_Claw' : 'S_HitCoat', this.place(e, ear, 0.5, 7)); if (!e.glass) this.play('S_Thud', this.place(e, ear, 0.7, 9), 0.85 + Math.random() * 0.3); return; }
+    if (e.type === 'thud') { this.play('S_Thud', this.place(e, ear, 0.4 + 0.4 * e.hard, 8), 1.1); return; }
     if (e.type === 'drive') { this.play('S_CarStart', this.place(e, ear, 0.4, 9), 1, 0.7); if (this.play('S_CarDoor', this.place(e, ear, 0.6, 7))) return; e = {...e, type: 'door'}; }
     if (e.type === 'impact' && matter && this.play('S_Hit' + matter, this.place(e, ear, 0.34, 6))) return;
     if (e.type === 'crack' && (this.play('S_Crack' + matter, this.place(e, ear, 0.5, 8)) || this.play('S_Crack', this.place(e, ear, 0.5, 8)))) return;

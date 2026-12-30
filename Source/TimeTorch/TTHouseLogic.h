@@ -839,18 +839,23 @@ namespace TTHouse
 		/** To a place on the same floor. */
 		Vec2 Across(const Vec2& From, const Vec2& To)
 		{
+			// The steps to the last places somebody went to: several people walk through the same room.
 			const int Aim = Near(To);
-			if (Aim != Goal) { Goal = Aim; ToGoal = Field(To); }
-			return Follow(ToGoal, From, To);
+			for (const auto& G : ToGoal) if (G.first == Aim) return Follow(G.second, From, To);
+			if (ToGoal.size() < 8) ToGoal.push_back({Aim, Field(To)});
+			else { Oldest = (Oldest + 1) % 8; ToGoal[Oldest] = {Aim, Field(To)}; }
+			for (const auto& G : ToGoal) if (G.first == Aim) return Follow(G.second, From, To);
+			return To;
 		}
 		/** Steps of 25 cm between two places in the room, -1 = no way. */
 		int Steps(const Vec2& From, const Vec2& To) const { return Field(To)[Near(From)]; }
 
 	private:
+		friend class Home;
 		static constexpr double Cell = 25.0;
-		int NX = 0, NY = 0, Goal = -1;
+		int NX = 0, NY = 0, Oldest = 7;
 		std::vector<uint8_t> Full;
-		std::vector<int> ToGoal;
+		std::vector<std::pair<int, std::vector<int>>> ToGoal;
 		std::vector<std::vector<int>> ToDoor;
 
 		static double Depth(const Door& D, const Vec2& P) { return -(P - D.At).Dot(D.Out); }
@@ -1064,6 +1069,79 @@ namespace TTHouse
 			}
 			return Best;
 		}
+		/** A window to jump through: where one stands in the room, and where one stands outside. bOut and bIn: in which directions it can be done. */
+		struct Window
+		{
+			int Side = 0, Sign = 1, Pane = 0;
+			Vec2 In, Out;
+			bool bOut = false, bIn = false;
+		};
+		/** Those of a floor. In from the street one comes only on the ground floor. */
+		const std::vector<Window>& WindowsOn(int Level)
+		{
+			const int L = std::max(0, std::min(Floors() - 1, Level));
+			if (Known.empty()) { Known.assign(Floors(), 0); Panes.resize(Floors()); }
+			if (Known[L]) return Panes[L];
+			Known[L] = 1;
+			const House Part = PartOf(H, L);
+			const Room& R = On(L);
+			const std::vector<int> Walks = R.Field(L ? Flights[L - 1].Top() : Flights[0].Foot());
+			const double Z = L * Storey;
+			for (int Side = 0; Side < 2; ++Side) for (int Sign = -1; Sign <= 1; Sign += 2)
+			{
+				const Vec2 Out = Side ? Vec2(0, Sign) : Vec2(Sign, 0);
+				const double Face = (Side ? Part.SizeY : Part.SizeX) * 0.5;
+				const Glass G = GlassOf(H, L, Side);
+				for (int K = 0; K < G.Bays; ++K)
+				{
+					const double Middle = (K + 0.5) * G.Bay - G.Width * 0.5;
+					if (PaneAt(H, L, Side, Middle + G.Half * 0.5, (G.Z0 + G.Z1) * 0.5) != K) continue;
+					// Right in front of it, or beside what stands there.
+					Window Best;
+					for (const double Off : {0.0, 50.0, -50.0, 100.0, -100.0, 150.0, -150.0})
+					{
+						if (std::fabs(Off) > G.Half - G.Frame - 40.0) continue;
+						const auto Point = [&](double N) { return H.At + Out * N + (Side ? Vec2(Middle + Off, 0) : Vec2(0, Middle + Off)); };
+						Window W;
+						W.Side = Side;
+						W.Sign = Sign;
+						W.Pane = K;
+						W.In = Point(Face - Wall - 62.0);
+						W.Out = Point(Face + 80.0);
+						const int C = R.CellX(W.In.X) * R.NY + R.CellY(W.In.Y);
+						const Leap Go = LeapAt(W.In, Z, Out), Come = L ? Leap() : LeapAt(W.Out, 0.0, Out * -1.0);
+						W.bOut = !R.Full[C] && Walks[C] >= 0 && Go.bGo && Go.Pane == K;
+						W.bIn = Come.bGo && Come.Pane == K && Walks[R.Near(Come.To)] >= 0;
+						if (W.bIn && !W.bOut) W.In = Come.To;
+						if (W.bOut + W.bIn > Best.bOut + Best.bIn) Best = W;
+						if (Best.bOut && (Best.bIn || L)) break;
+					}
+					if (Best.bOut || Best.bIn) Panes[L].push_back(Best);
+				}
+			}
+			return Panes[L];
+		}
+		/** The window that is a much shorter way between the street and a place in the house than the doors and the stairs, null = none. Highest: the last floor they jump from. */
+		const Window* Shortcut(const Vec2& From, double FromZ, const Vec2& To, double ToZ, int Highest)
+		{
+			const bool bHere = Contains(H, From), bThere = Contains(H, To);
+			const int Level = LevelAt(bHere ? FromZ : ToZ);
+			if (bHere == bThere || (bHere && (Level > std::min(Highest, Floors() - 1) || FlightAt(From, FromZ) >= 0 || OnStep(From, FromZ)))) return nullptr;
+			// Who wants to go on upstairs has to go to the stairs first, also through a window.
+			const Vec2 In = bHere ? Level ? Flights[0].Foot() : From : Level ? Flights[0].Foot() : To, Out = bHere ? To : From;
+			double Way = 1e18;
+			for (const Door& D : Doors(H)) Way = std::min(Way, (In - D.Inside()).Length() + 220.0 + On(0).Outdoors(D.Outside(), Out));
+			if (bHere && Level) Way += (From - Flights[Level - 1].Top()).Length() + Level * 900.0;
+			const Window* Best = nullptr;
+			Way -= 400.0;
+			for (const Window& W : WindowsOn(bHere ? Level : 0))
+			{
+				if (!(bHere ? W.bOut : W.bIn)) continue;
+				const double Short = ((bHere ? From : In) - W.In).Length() + 220.0 + (bHere ? Level * 200.0 : 0.0) + On(0).Outdoors(W.Out, Out);
+				if (Short < Way) { Way = Short; Best = &W; }
+			}
+			return Best;
+		}
 		/**
 		 * Who takes aim right at a window upstairs or at the edge of a roof leans out: the eye is there, so that they see and hit what is below them.
 		 * The sill hides that from everybody who stands back. False = they do not; Up: above the ground floor.
@@ -1101,5 +1179,7 @@ namespace TTHouse
 
 	private:
 		std::vector<std::unique_ptr<Room>> Rooms;
+		std::vector<std::vector<Window>> Panes;
+		std::vector<uint8_t> Known;
 	};
 }

@@ -14,7 +14,7 @@ namespace TTZombie
 	/** Lighting the torch slows them down, but whoever is so near sees the light, also around a corner (cm). */
 	constexpr double LightCalls = 900.0;
 	/** Around the player in the city, where nobody else is left. */
-	constexpr int InTheStreets = 14;
+	constexpr int InTheStreets = 18; // every third one is in a house
 	constexpr double StreetNear = 2500.0, StreetFar = 7000.0, StreetLeaves = 11000.0;
 	constexpr double GiveUpSeconds = 6.0;
 	constexpr int MostInMaze = 60;

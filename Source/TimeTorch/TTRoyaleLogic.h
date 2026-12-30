@@ -9,6 +9,7 @@
 #include "TTFolkLogic.h"
 #include "TTStoryLogic.h"
 #include "TTZombieLogic.h"
+#include "TTMindLogic.h"
 
 #include <algorithm>
 #include <cmath>
@@ -177,6 +178,7 @@ namespace TTRoyale
 		double Flee;         // share of its health below which it runs from a fight
 		double Follow;       // cm, how far the shots of the others bring it
 		double Weakest;      // how much it prefers whoever is hurt
+		double Memory, Foresee; // seconds it looks for the player whom it has lost, and seconds it thinks ahead
 	};
 	/** How they shoot, see and take is what the level says everywhere. New is how much they mind the player, and what they know about such a match. */
 	inline Skill SkillFor(int LevelIndex)
@@ -185,7 +187,8 @@ namespace TTRoyale
 		const TTStory::Difficulty D = TTStory::ForVault(1, L);
 		return {D.Accuracy, D.Reaction, D.Damage, D.Health, D.Speed, D.Cadence, D.Sight, D.Size, D.Shooters, 1.5 - 0.045 * L, 14.0 - 0.25 * L, 2000.0 + 75.0 * L,
 			200.0 + 5.0 * L, 4.5 - 0.15 * L, L >= TTStory::StepsPerTier, L >= TTStory::StepsPerTier ? 120.0 + 8.0 * L : 0.0, L >= TTStory::StepsPerTier ? 0.15 + 0.01 * L : 0.0,
-			L >= 2 * TTStory::StepsPerTier ? 2500.0 + 120.0 * L : 0.0, L >= 3 * TTStory::StepsPerTier ? 0.02 * L - 0.1 : 0.0};
+			L >= 2 * TTStory::StepsPerTier ? 2500.0 + 120.0 * L : 0.0, L >= 3 * TTStory::StepsPerTier ? 0.02 * L - 0.1 : 0.0,
+			0.75 * TTMind::MindFor(L, false).Memory, 2.0 * TTMind::MindFor(L, false).Foresee};
 	}
 
 	/** Guards with a crown first, then a mix. The higher the level, the more of them have a rifle. */
@@ -354,7 +357,8 @@ namespace TTRoyale
 			Events.clear();
 			Turns.clear();
 			PlayerOut = Place = 0;
-			PlayerAt = Start;
+			PlayerAt = PlayerWas = Start;
+			PlayerGoes = Vec2();
 			bPlayerThere = true;
 			PlayerHealth = 1.0;
 			Beats = 0;
@@ -486,10 +490,14 @@ namespace TTRoyale
 			return 1.0 + (Crowd - 1.0) * F * (Crowd > 500 ? 0.15 + 0.85 * F : 0.45 + 0.55 * F);
 		}
 
+		/** Time for a look into a house: the ring does not call yet. */
+		bool HasTime(const Vec2& Where, double Seconds = 0.0) const { return !IsOutside(Where) && (!MustGo(Where) || (!Circle.bCloses && Circle.Left > Seconds)); }
+
 	private:
 		TTMaze::Rng Rng = TTMaze::Rng(1);
 		Skill Ability = SkillFor(TTStory::NormalLevel);
 		double Carry = 0.0;
+		Vec2 PlayerWas, PlayerGoes; // cm/s
 		int Beats = 0;
 		int LastStage = -1;
 		struct Turn { int Who; double Until; };
@@ -504,6 +512,10 @@ namespace TTRoyale
 		{
 			Time += Beat;
 			++Beats;
+			// Which way the player goes. Somebody who comes from the hospital has not walked there.
+			const Vec2 Went = PlayerAt - PlayerWas;
+			PlayerGoes = Went.Length() > 1500.0 * Beat ? Vec2() : PlayerGoes * 0.7 + Went * (0.3 / Beat);
+			PlayerWas = PlayerAt;
 			Circle = RingAt(Time, Crowd, Final);
 			if (Circle.bCloses && Circle.Stage != LastStage)
 			{
@@ -569,9 +581,9 @@ namespace TTRoyale
 			for (const Rival& O : Rivals) if (!O.bDead && O.Number != R.Number && !(R.bZombie && O.bZombie)) Try(O.Number, !R.bZombie && O.bZombie ? Nearer : 1.0);
 			if (Best == Nobody && Before == Player && bPlayerThere)
 			{
-				// Lost the player: goes to where they were.
-				R.Heard = PlayerAt;
-				R.HeardUntil = Time + 6.0;
+				// Lost the player: goes to where they were, or to where they must be soon.
+				R.Heard = PlayerAt + PlayerGoes * Ability.Foresee;
+				R.HeardUntil = Time + Ability.Memory;
 			}
 			R.Target = Best;
 			if (Best != Nobody && Best != Before) R.NextShot = std::max(R.NextShot, Time + SpecOf(R).ReactionSeconds * Ability.Reaction);

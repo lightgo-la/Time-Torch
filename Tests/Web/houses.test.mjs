@@ -241,6 +241,7 @@ test('the player walks through the door, and it opens', () => {
   const g = game(), p = g.player, h = houses.find(q => q.doors.length === 2), d = h.doors[0];
   Object.assign(p, {x: cm(d.outside[0]) + d.ox * 1.2, y: cm(d.outside[1]) + d.oy * 1.2, yaw: Math.atan2(-d.oy, -d.ox)});
   g.streets.walkers.length = 0;
+  g.streets.fill = () => {}; // nobody else comes to the door
   let behind = 0;
   for (let n = 0; n < 90; ++n) {
     g.update(1 / 30, {...STILL, forward: 1, yaw: p.yaw});

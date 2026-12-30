@@ -17,6 +17,7 @@
 #include "../../Source/TimeTorch/TTBreachLogic.h"
 #include "../../Source/TimeTorch/TTRoyaleLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
+#include "../../Source/TimeTorch/TTMindLogic.h"
 #include "../../Source/TimeTorch/TTLessonLogic.h"
 #include "../../Source/TimeTorch/TTCallLogic.h"
 #include "../../Source/TimeTorch/TTStepLogic.h"
@@ -1790,6 +1791,102 @@ static void TestHouses()
 }
 
 /** Windows are at the same places outside and inside, and nothing high stands before those to the street. */
+/** How clever they are, and what they do in the houses. */
+static void TestMinds()
+{
+	using namespace TTHouse;
+	for (const bool bZombie : {false, true}) for (int L = 0; L < TTStory::LevelCount; ++L)
+	{
+		const TTMind::Mind M = TTMind::MindFor(L, bZombie), W = TTMind::MindFor(std::max(0, L - 1), bZombie);
+		CHECK(M.Memory >= W.Memory && M.Search >= W.Search && M.Foresee >= W.Foresee && M.Cover >= W.Cover && M.Weave >= W.Weave && M.Flank >= W.Flank && M.Homes >= W.Homes && M.Floors >= W.Floors && M.Rage <= W.Rage && M.bWindows >= W.bWindows, "every level is at least as clever as the one before");
+		CHECK(M.Memory >= 6.0 && M.Memory < 25.0 && M.Search >= 1 && M.Foresee < 2.0 && M.Cover < 0.5 && M.Weave < 200.0 && M.Flank < 0.7 && M.Homes < 0.6 && M.Floors <= 5 && M.Rage > 1.0, "nobody is perfect");
+		if (bZombie) CHECK(M.Foresee == 0.0 && M.Cover == 0.0 && M.Weave == 0.0 && M.Flank == 0.0 && M.Search <= TTMind::MindFor(L, false).Search, "zombies have no plan");
+	}
+	CHECK(TTMind::MindFor(0, false).Flank == 0.0 && !TTMind::MindFor(4, false).bWindows && TTMind::MindFor(5, true).bWindows, "beginners meet simple ones");
+	int Some = 0;
+	for (int K = 0; K < 60; ++K) Some += TTMind::IsOneOf(K, 0.5);
+	CHECK(Some == 30, "half of them");
+	CHECK(Near(TTMind::AfterFall(100.0, 100.0, 420.0), 100.0 - 60.0 * FallShare(420.0), 1e-9) && TTMind::AfterFall(100.0, 100.0, 250.0) == 100.0 && Near(TTMind::AfterFall(10.0, 100.0, 9000.0), 8.0, 1e-9) && TTMind::AfterFall(3.0, 100.0, 9000.0) == 3.0, "a fall never finishes them");
+
+	std::vector<House> All;
+	TTMaze::Rng Rng(7);
+	for (int K = 0; K < 160; ++K)
+	{
+		House H;
+		H.At = Vec2(K * 2500.0, 0.0);
+		H.SizeX = 1560.0 + 240.0 * Rng.Unit();
+		H.SizeY = 1560.0 + 240.0 * Rng.Unit();
+		H.SignX = K % 2 ? 1 : -1;
+		H.SignY = K % 4 < 2 ? 1 : -1;
+		H.Pick = TTLogic::Hash(K, K / 7, 1337);
+		H.Floors = 2 + K % 41;
+		H.Style = K % 4;
+		if (K == 158) { H.SizeX = 3000; H.SizeY = 2600; H.SignX = 1; H.SignY = 0; H.bHospital = true; H.Floors = 7; }
+		if (K == 159) { H.SizeX = 3200; H.SizeY = 3000; H.SignX = -1; H.SignY = 0; H.bStation = true; H.Floors = 4; }
+		All.push_back(H);
+	}
+	std::atomic<int> Windows{0}, Floors{0}, Shorter{0}, Asked{0}, Stops{0}, Panes{0}, Blind{0};
+	InTurns(All.size(), [&](size_t N)
+	{
+		const House& H = All[N];
+		Home Whole(H);
+		for (int L = 0; L < H.Floors; ++L)
+		{
+			const House Part = PartOf(H, L);
+			const Room& R = Whole.On(L);
+			++Floors;
+			Blind += Whole.WindowsOn(L).empty();
+			for (const Home::Window& W : Whole.WindowsOn(L))
+			{
+				++Windows;
+				const Vec2 Out = W.Side ? Vec2(0, W.Sign) : Vec2(W.Sign, 0);
+				CHECK(Contains(Part, W.In) && !Contains(Part, W.Out) && (W.bOut || W.bIn) && (!W.bIn || L == 0), "one side in the room, the other one outside");
+				CHECK(R.Steps(L ? Whole.Flights[L - 1].Top() : Whole.Flights[0].Foot(), W.In) >= 0, "there is a way from the stairs to the window");
+				if (W.bOut) { const Leap J = Whole.LeapAt(W.In, L * Storey, Out); CHECK(J.bGo && J.bOut && J.Pane == W.Pane && J.Side == W.Side && J.Sign == W.Sign, "the jump out works from there"); }
+				if (W.bIn) { const Leap J = Whole.LeapAt(W.Out, 0.0, Out * -1.0); CHECK(J.bGo && !J.bOut && J.Pane == W.Pane, "the jump in works from there"); }
+			}
+		}
+		// Rounds: from floor to floor, never to one that is not there, and every place can be reached.
+		for (uint32_t Seed = 0; Seed < 12; ++Seed)
+		{
+			const int Highest = std::min(H.Floors, 1 + (int)Seed % 6), From = (int)Seed % (Highest + 1), Most = 1 + (int)Seed % 5;
+			const std::vector<TTMind::Stop> Rounds = TTMind::RoundsIn(Whole, Seed + (uint32_t)N * 31u, From, Most, Highest);
+			CHECK(!Rounds.empty() && (int)Rounds.size() <= 3 * Most && Rounds.front().Level == From, "it begins on the floor where it stands");
+			std::set<int> Seen;
+			int Before = From;
+			for (const TTMind::Stop& S : Rounds)
+			{
+				++Stops;
+				Panes += S.Pane >= 0;
+				Seen.insert(S.Level);
+				CHECK(S.Level >= 0 && S.Level <= Highest && std::abs(S.Level - Before) <= 1 && Contains(PartOf(H, S.Level), S.At), "one floor after the other");
+				CHECK(Whole.On(S.Level).Steps(S.Level ? Whole.Flights[S.Level - 1].Top() : Whole.Flights[0].Foot(), S.At) >= 0, "every place can be reached");
+				Before = S.Level;
+			}
+			CHECK((int)Seen.size() == std::min(Most, From == 0 ? Highest + 1 : From == Highest ? From + 1 : (int)Seen.size()), "as many floors as it is clever, or as there are");
+		}
+		// A window is taken only if it is shorter, never from too high up, and leads to the right side.
+		for (int A = 0; A < 48; ++A)
+		{
+			const Vec2 In = Whole.On(A % 2).Lie[A % Whole.On(A % 2).Lie.size()], Out = H.At + Vec2(std::cos(A * 0.4), std::sin(A * 0.4)) * 2600.0;
+			++Asked;
+			const Home::Window* W = Whole.Shortcut(In, A % 2 * Storey, Out, 0.0, 2);
+			if (W)
+			{
+				++Shorter;
+				double Door = 1e18;
+				if (A % 2 == 0) { for (const TTHouse::Door& D : Doors(H)) Door = std::min(Door, (In - D.Inside()).Length() + (D.Outside() - Out).Length()); CHECK((In - W->In).Length() + (W->Out - Out).Length() < Door + 900.0, "it is a shorter way"); }
+				CHECK(W->bOut, "one gets out there");
+			}
+			CHECK(!Whole.Shortcut(In, 3 * Storey, Out, 0.0, 2) && !Whole.Shortcut(In, 0.0, Whole.On(0).Lie[0], 0.0, 2), "not from the third floor on, and not within the house");
+			if (const Home::Window* C = Whole.Shortcut(Out, 0.0, In, A % 2 * Storey, 2)) CHECK(C->bIn, "one gets in there");
+		}
+	});
+	std::printf("Monsters in the houses: %d windows on %d floors (%d without), %d of %d ways are shorter through a window, %d places to rage, %d of them windows\n", Windows.load(), Floors.load(), Blind.load(), Shorter.load(), Asked.load(), Stops.load(), Panes.load());
+	CHECK(Blind * 50 < Floors, "nearly every floor has a window to jump through");
+	CHECK(Windows > 3 * Floors && Shorter > Asked / 5 && Shorter < Asked && Panes > Stops / 8, "windows are used");
+}
+
 static void TestWindows()
 {
 	using namespace TTHouse;
@@ -2342,6 +2439,7 @@ int main(int argc, char** argv)
 		{"TestStreet", TestStreet},
 		{"TestHouses", TestHouses},
 		{"TestWindows", TestWindows},
+		{"TestMinds", TestMinds},
 		{"TestBlast", TestBlast},
 		{"TestBreach", TestBreach},
 		{"TestCalls", TestCalls},
