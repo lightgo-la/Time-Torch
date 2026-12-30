@@ -111,8 +111,8 @@ test('what is bought does what it says, and costs what it says', () => {
   assert.match(cafe.events('voice')[0].name, /^K_CafeNo1$/);
 
   const store = shopping(STORE), rounds = store.g.folk.offers(store.keeper).filter(o => o.what === 'rounds');
-  assert.equal(rounds.length, 3);
-  assert.ok(rounds.some(o => o.which === GRENADE), 'every store has grenades');
+  assert.equal(rounds.length, 4);
+  assert.ok(rounds.some(o => o.which === GRENADE) && rounds.some(o => o.which === 5), 'every store has grenades and rockets');
   for (const o of rounds) {
     const a = store.p.ammo[o.which], before = store.p.owned[o.which] ? a.reserve + a.mag : 0;
     store.g.folk.money = 500;

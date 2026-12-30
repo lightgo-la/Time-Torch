@@ -43,6 +43,8 @@ private:
 	void DrawVehicleInfo(const APawn* Pawn);
 	void DrawPrompt(const ATTPlayerCharacter* Player, const APawn* Pawn);
 	void DrawCrosshair(const ATTPlayerCharacter* Player);
+	/** What one sees through the telescope of a rifle; everything else is drawn over it. */
+	void DrawScope(const ATTPlayerCharacter* Player);
 	void DrawMessage(const ATTGameMode* GM);
 	void DrawObjective(const ATTGameMode* GM, const APawn* Pawn);
 	/** Side quest: the question, or what is left to do. */

@@ -127,11 +127,12 @@ namespace TTFolk
 			if (bArmed)
 			{
 				All.push_back({Ware::Kit, 0, 25, 50, "FIRST-AID KIT", "+50 health."});
-				// Every store has grenades, and one half of the other rounds or the other half.
+				// Every store has rockets and grenades, and one half of the other rounds or the other half.
 				if (Shop % 2) All.push_back({Ware::Rounds, 1, 45, 60, "SMG ROUNDS", "60 rounds. The first box comes with the weapon."});
 				else All.push_back({Ware::Rounds, 2, 45, 16, "SHOTGUN SHELLS", "16 shells. The first box comes with the weapon."});
 				if (Shop % 2) All.push_back({Ware::Rounds, 3, 60, 50, "RIFLE ROUNDS", "50 rounds. The first box comes with the weapon."});
-				else All.push_back({Ware::Rounds, 5, 90, 1, "ROCKET", "For the bazooka, which comes with the first one."});
+				else All.push_back({Ware::Rounds, 6, 80, 10, "SNIPER ROUNDS", "10 rounds. The first box comes with the rifle and its telescope."});
+				All.push_back({Ware::Rounds, 5, 90, 1, "ROCKET", "For the bazooka, which comes with the first one."});
 				All.push_back({Ware::Rounds, 4, 60, 2, "GRENADES", "Two of them, to throw. They burst after two seconds."});
 			}
 			Better(Wick, "LONGER WICK", "The Time Torch burns half a second longer, for good. There are three steps.");

@@ -112,8 +112,8 @@ test('grenades and rockets hurt less with the distance and nothing beyond it', (
     assert.ok(isBlast(w) && damageAt(w, 0) === WEAPONS[w].damage && damageAt(w, k.radius) === 0);
     for (let d = 0, last = 1e9; d < k.radius; d += 0.1) { const now = damageAt(w, d); assert.ok(now <= last && now > 0); last = now; }
   }
-  assert.ok(!isBlast(3) && !isBlast(6) && GUNS === 6);
-  assert.deepEqual([...new Set(MAZE_SUPPLIES.filter(s => s.kind === 'ammo').map(s => s.weapon))].sort(), [1, 2, 3, 4, 5], 'the maze has all of them');
+  assert.ok(!isBlast(3) && !isBlast(6) && !isBlast(7) && GUNS === 7);
+  assert.deepEqual([...new Set(MAZE_SUPPLIES.filter(s => s.kind === 'ammo').map(s => s.weapon))].sort(), [1, 2, 3, 4, 5, 6], 'the maze has all of them');
 });
 
 test('a grenade flies in an arc, rolls and bursts after its time; a rocket flies straight and bursts where it hits', () => {

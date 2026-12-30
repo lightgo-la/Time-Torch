@@ -48,6 +48,7 @@ namespace TTRoyale
 	constexpr int Nobody = -1, Player = -2, TheRing = -3;
 	constexpr double Beat = 0.1;       // seconds of one step of the match
 	constexpr double BodyRange = 11000.0; // cm: nearer ones get a body
+	constexpr double ScopeRange = 19000.0; // and so far those whom the player looks at through a telescope
 	/** How many of them at the same time. Among a thousand many more stand in the same street. */
 	constexpr int BodiesFor(int Crowd) { return Crowd > 1000 ? 48 : Crowd > 500 ? 40 : 26; }
 
@@ -264,7 +265,7 @@ namespace TTRoyale
 		static const Supply Kinds[15] = {
 			{Vec2(), false, Weapon::SMG, 60}, {Vec2(), false, Weapon::Shotgun, 12}, {Vec2(), true, Weapon::Pistol, 50}, {Vec2(), false, Weapon::Rifle, 50}, {Vec2(), true, Weapon::Pistol, 50},
 			{Vec2(), false, Weapon::SMG, 60}, {Vec2(), false, Weapon::Grenade, 2}, {Vec2(), true, Weapon::Pistol, 50}, {Vec2(), false, Weapon::Rifle, 50}, {Vec2(), true, Weapon::Pistol, 50},
-			{Vec2(), false, Weapon::Bazooka, 1}, {Vec2(), false, Weapon::Shotgun, 12}, {Vec2(), true, Weapon::Pistol, 50}, {Vec2(), false, Weapon::Rifle, 50}, {Vec2(), true, Weapon::Pistol, 50}};
+			{Vec2(), false, Weapon::Bazooka, 1}, {Vec2(), false, Weapon::Shotgun, 12}, {Vec2(), true, Weapon::Pistol, 50}, {Vec2(), false, Weapon::Sniper, 10}, {Vec2(), true, Weapon::Pistol, 50}};
 		return Kinds[K % 15];
 	}
 	/** What a fallen rival leaves behind: ammunition for its weapon (and with it the weapon), or a medkit. Pistols never run out, so those have rounds for the SMG. */

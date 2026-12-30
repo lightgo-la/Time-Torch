@@ -47,6 +47,7 @@ namespace
 		case TTWeapons::Weapon::Rifle: return FLinearColor(0.2f, 0.6f, 0.15f);
 		case TTWeapons::Weapon::Grenade: return FLinearColor(0.62f, 0.62f, 0.08f);
 		case TTWeapons::Weapon::Bazooka: return FLinearColor(0.9f, 0.1f, 0.05f);
+		case TTWeapons::Weapon::Sniper: return FLinearColor(0.42f, 0.1f, 0.75f);
 		default: return FLinearColor(0.55f, 0.55f, 0.55f);
 		}
 	}

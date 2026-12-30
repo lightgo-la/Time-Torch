@@ -592,7 +592,7 @@ namespace TTStory
 			{"DRIVE", "[W] gas  [S] brake  [A] [D] steer  [Space] handbrake", "[RT] gas  [LT] brake  left stick steer  [A] handbrake"},
 			{"REACH THE VAULT MAZE", "Follow the gold marker north, then get out with [F]", "Follow the gold marker north, then get out with [Y]"},
 			{"AIM", "Hold the right mouse button", "Hold [LT]"},
-			{"ENTER THE MAZE", "Left click fires, [R] reloads, [1]-[6] change weapon", "[RT] fires, [X] reloads, [LB] [RB] change weapon"},
+			{"ENTER THE MAZE", "Left click fires, [R] reloads, [1]-[7] change weapon", "[RT] fires, [X] reloads, [LB] [RB] change weapon"},
 			{"FIND THE COIN", "Follow the beam of light and walk into the glowing case", "Follow the beam of light and walk into the glowing case"},
 			{"BRING IT OUT", "Leave through the gate - the gold square on the map shows the way", "Leave through the gate - the gold square on the map shows the way"},
 			{"", "", ""}};

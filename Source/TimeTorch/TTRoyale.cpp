@@ -474,13 +474,23 @@ void ATTRoyale::ChooseBodies()
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	const TTLogic::Vec2 P = TT::ToVec2(GM->GetPlayerPawn()->GetActorLocation());
+	const ATTPlayerCharacter* Hero = GM->GetPlayerCharacter();
+	const bool bScoped = Hero && Hero->IsScoped();
+	const FVector View = Hero ? FRotator(0.0, Hero->GetControlRotation().Yaw, 0.0).Vector() : FVector::ForwardVector;
 	struct FNear { int32 Who; double Far; };
 	TArray<FNear> Near;
 	for (const TTRoyale::Rival& R : Match.Rivals)
 	{
 		// Who has a body keeps it a little longer, so that nobody flickers at the border.
-		const double Far = (R.At - P).Length() * (R.bHeld ? 0.88 : 1.0);
-		if (!R.bDead && Far < TTRoyale::BodyRange)
+		const TTLogic::Vec2 To = R.At - P;
+		double Far = To.Length() * (R.bHeld ? 0.88 : 1.0), Most = TTRoyale::BodyRange;
+		if (const double Ahead = To.X * View.X + To.Y * View.Y; bScoped && Ahead > 0.0 && FMath::Abs(To.X * View.Y - To.Y * View.X) < Ahead * 0.35 + 300.0)
+		{
+			// Seen through the telescope they come first, and from further away.
+			Most = TTRoyale::ScopeRange;
+			Far = Far < Most ? Far * 0.4 : Far;
+		}
+		if (!R.bDead && Far < Most)
 		{
 			// In a large crowd there are not enough bodies for all: first those in the same street, then those behind the houses.
 			Near.Add({R.Number, Far * (TTRoyale::Sees(P, R.At) ? 1.0 : 1.6)});

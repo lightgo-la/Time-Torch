@@ -40,6 +40,9 @@ public:
 	/** Creates all geometry. Safe to call once, before or after BeginPlay. */
 	void Build(int32 Seed = 1337);
 
+	/** While the player looks through a telescope, small things are drawn further away than usual: they are as large as those nearby. */
+	void SeeFar(bool bNow);
+
 	/** Sidewalk spot in front of the hospital (respawn after going down). */
 	FVector GetHospitalLocation() const;
 	/** Sidewalk spot in front of the police station (respawn after arrest). */
@@ -86,6 +89,9 @@ public:
 	static bool IsOnGrass(const TTLogic::Vec2& Where);
 
 private:
+	/** The usual drawing distances while the player looks through a telescope. */
+	TArray<TPair<TWeakObjectPtr<UInstancedStaticMeshComponent>, FIntPoint>> UsualReach;
+
 	/** What floors are made of. */
 	struct FRoomLayers
 	{

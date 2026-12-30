@@ -44,9 +44,10 @@ export function offersOf(kind, shop, armed, wanted, found, upgrades = 0) {
     case STORE:
       if (!armed) { better(WICK, 'LONGER WICK', LONGER); break; }
       add('kit', 0, 25, 50, 'FIRST-AID KIT', '+50 health.');
-      // Every store has grenades, and one half of the other rounds or the other half.
+      // Every store has rockets and grenades, and one half of the other rounds or the other half.
       if (shop % 2) { add('rounds', 1, 45, 60, 'SMG ROUNDS', '60 rounds. The first box comes with the weapon.'); add('rounds', 3, 60, 50, 'RIFLE ROUNDS', '50 rounds. The first box comes with the weapon.'); }
-      else { add('rounds', 2, 45, 16, 'SHOTGUN SHELLS', '16 shells. The first box comes with the weapon.'); add('rounds', 5, 90, 1, 'ROCKET', 'For the bazooka, which comes with the first one.'); }
+      else { add('rounds', 2, 45, 16, 'SHOTGUN SHELLS', '16 shells. The first box comes with the weapon.'); add('rounds', 6, 80, 10, 'SNIPER ROUNDS', '10 rounds. The first box comes with the rifle and its telescope.'); }
+      add('rounds', 5, 90, 1, 'ROCKET', 'For the bazooka, which comes with the first one.');
       add('rounds', 4, 60, 2, 'GRENADES', 'Two of them, to throw. They burst after two seconds.');
       better(WICK, 'LONGER WICK', LONGER);
       break;

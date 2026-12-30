@@ -197,6 +197,7 @@ void ATTPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	Input->BindAction(PC->Weapon4Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon4);
 	Input->BindAction(PC->Weapon5Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon5);
 	Input->BindAction(PC->Weapon6Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon6);
+	Input->BindAction(PC->Weapon7Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon7);
 	Input->BindAction(PC->NextWeaponAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnNextWeapon);
 	Input->BindAction(PC->PrevWeaponAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnPrevWeapon);
 	Input->BindAction(PC->InteractAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnInteract);
@@ -220,7 +221,7 @@ void ATTPlayerCharacter::OnLook(const FInputActionValue& Value)
 	if (ATTPlayerController* PC = Cast<ATTPlayerController>(GetController()))
 	{
 		const FVector2D V = Value.Get<FVector2D>();
-		const float Scale = PC->MouseSensitivity * (bAiming ? 0.6f : 1.f);
+		const float Scale = PC->MouseSensitivity * LookShare(0.6f);
 		PC->ApplyLook(V.X * Scale, V.Y * Scale);
 	}
 }
@@ -230,7 +231,7 @@ void ATTPlayerCharacter::OnLookStick(const FInputActionValue& Value)
 	if (ATTPlayerController* PC = Cast<ATTPlayerController>(GetController()))
 	{
 		const FVector2D V = Value.Get<FVector2D>();
-		const float Rate = PC->StickLookRate * static_cast<float>(FApp::GetDeltaTime()) * (bAiming ? 0.5f : 1.f);
+		const float Rate = PC->StickLookRate * static_cast<float>(FApp::GetDeltaTime()) * LookShare(0.5f);
 		PC->ApplyLook(V.X * Rate, V.Y * Rate);
 	}
 }
@@ -311,10 +312,60 @@ void ATTPlayerCharacter::MoveLean(float DeltaSeconds)
 	}
 }
 
+float ATTPlayerCharacter::LookShare(float Aiming) const
+{
+	return FMath::Lerp(bAiming ? Aiming : 1.f, 1.2f / static_cast<float>(TTWeapons::ZoomOf(CurrentWeapon)), Scope);
+}
+
+void ATTPlayerCharacter::CloseScope()
+{
+	if (const ATTGameMode* GM = IsScoped() ? ATTGameMode::Get(this) : nullptr; GM && GM->City)
+	{
+		GM->City->SeeFar(false);
+	}
+	Scope = 0.f;
+	ScopeMetres = 0;
+}
+
+void ATTPlayerCharacter::MoveScope(float DeltaSeconds)
+{
+	const bool bWas = IsScoped();
+	const bool bWants = bAiming && TTWeapons::ZoomOf(CurrentWeapon) > 1.0 && !IsUnarmed() && !IsReloading() && !IsInAir();
+	Scope = FMath::FInterpConstantTo(Scope, bWants ? 1.f : 0.f, DeltaSeconds, 7.f);
+	if (const ATTGameMode* GM = bWas != IsScoped() ? ATTGameMode::Get(this) : nullptr; GM && GM->City)
+	{
+		GM->City->SeeFar(IsScoped());
+	}
+	if (!IsScoped())
+	{
+		ScopeMetres = 0;
+		ScopeTimer = 0.f;
+		return;
+	}
+	if (ATTEffects* FX = bWas ? nullptr : ATTEffects::Get(this))
+	{
+		FX->Play2D(TEXT("S_Scope"), 0.6f);
+	}
+	if ((ScopeTimer -= DeltaSeconds) <= 0.f)
+	{
+		ScopeTimer = 0.12f;
+		FVector Dir;
+		const FVector Start = AimFrom(Dir);
+		FHitResult Hit;
+		const FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPlayerScope), false, this);
+		ScopeMetres = TTGlass::Trace(this, Hit, Start, Start + Dir * TTWeapons::Spec(CurrentWeapon).Range, TT::ShotObjects(), Params) ? FMath::RoundToInt32(Hit.Distance / 100.f) : 0;
+	}
+}
+
 void ATTPlayerCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
-	OutResult.Location = FMath::Lerp(OutResult.Location, LeansTo, static_cast<double>(FMath::SmoothStep(0.f, 1.f, Lean)));
+	const double Out = FMath::SmoothStep(0.f, 1.f, Lean), Near = FMath::SmoothStep(0.f, 1.f, Scope);
+	OutResult.Location = FMath::Lerp(FMath::Lerp(OutResult.Location, LeansTo, Out), FMath::Lerp(EyeAt(), LeansTo, Out), Near);
+	if (Near > 0.0)
+	{
+		OutResult.FOV = static_cast<float>(FMath::RadiansToDegrees(2.0 * FMath::Atan(FMath::Tan(FMath::DegreesToRadians(OutResult.FOV) * 0.5) / FMath::Lerp(1.0, TTWeapons::ZoomOf(CurrentWeapon), Near))));
+	}
 	// With a wall right behind the player the eye would be in the head: then the body is not drawn for it.
 	if (const bool bClose = FVector::Dist(OutResult.Location, GetActorLocation() + FVector(0.0, 0.0, 65.0)) < 62.0; bClose != bUnseen)
 	{
@@ -458,6 +509,7 @@ void ATTPlayerCharacter::OnWeapon3(const FInputActionValue& Value) { SelectWeapo
 void ATTPlayerCharacter::OnWeapon4(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::Rifle); }
 void ATTPlayerCharacter::OnWeapon5(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::Grenade); }
 void ATTPlayerCharacter::OnWeapon6(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::Bazooka); }
+void ATTPlayerCharacter::OnWeapon7(const FInputActionValue& Value) { SelectWeapon(TTWeapons::Weapon::Sniper); }
 void ATTPlayerCharacter::OnNextWeapon(const FInputActionValue& Value) { CycleWeapon(1); }
 void ATTPlayerCharacter::OnPrevWeapon(const FInputActionValue& Value) { CycleWeapon(-1); }
 
@@ -502,7 +554,7 @@ void ATTPlayerCharacter::CycleWeapon(int32 Step)
 
 void ATTPlayerCharacter::UpdateGunVisual()
 {
-	static const ETTGunLook Looks[TTWeapons::PlayerWeaponCount] = {ETTGunLook::Pistol, ETTGunLook::SMG, ETTGunLook::Shotgun, ETTGunLook::Rifle, ETTGunLook::Grenade, ETTGunLook::Bazooka};
+	static const ETTGunLook Looks[TTWeapons::PlayerWeaponCount] = {ETTGunLook::Pistol, ETTGunLook::SMG, ETTGunLook::Shotgun, ETTGunLook::Rifle, ETTGunLook::Grenade, ETTGunLook::Bazooka, ETTGunLook::Sniper};
 	SetGun(IsUnarmed() ? ETTGunLook::None : Looks[SlotOf(CurrentWeapon)]);
 }
 
@@ -674,6 +726,10 @@ FVector ATTPlayerCharacter::HandAt() const
 
 FVector ATTPlayerCharacter::MuzzleAt() const
 {
+	if (IsScoped() && !IsLeaning())
+	{
+		return EyeAt() + GetControlRotation().Vector() * 20.0; // a rim that the eye looks over does not stop the bullet
+	}
 	if (!IsLeaning())
 	{
 		return GetActorLocation() + GetActorForwardVector() * 60.f + FVector(0.f, 0.f, 40.f);
@@ -700,7 +756,7 @@ void ATTPlayerCharacter::LaunchOne(const FVector& Start, const FVector& AimDir, 
 		}
 	}
 	ATTBlast::Launch(this, CurrentWeapon, bClose ? GetActorLocation() + FVector(0.f, 0.f, 50.f) : Muzzle, Aim);
-	Loud(GetActorLocation(), CurrentWeapon == TTWeapons::Weapon::Bazooka ? 3500.f : 900.f);
+	Loud(GetActorLocation(), static_cast<float>(TTWeapons::HeardOf(CurrentWeapon)));
 }
 
 void ATTPlayerCharacter::ShowThrow()
@@ -765,17 +821,21 @@ void ATTPlayerCharacter::FireOnce()
 	const FVector Start = AimFrom(AimDir);
 	SetActorRotation(FRotator(0.f, AimDir.Rotation().Yaw, 0.f));
 	const FVector Muzzle = MuzzleAt();
-	const float Spread = FMath::DegreesToRadians(static_cast<float>(Spec.SpreadDeg) * (bAiming ? 0.5f : 1.f));
+	const float Spread = IsScoped() ? 0.f : FMath::DegreesToRadians(static_cast<float>(Spec.SpreadDeg) * (bAiming ? 0.5f : 1.f));
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPlayerShot), false, this);
 	ATTEffects* FX = ATTEffects::Get(this);
 	bWantsAimPose = true;
 	ShowShot();
-	static const float Kicks[TTWeapons::PlayerWeaponCount] = {0.35f, 0.22f, 1.f, 0.4f, 0.15f, 1.5f};
+	static const float Kicks[TTWeapons::PlayerWeaponCount] = {0.35f, 0.22f, 1.f, 0.4f, 0.15f, 1.5f, 1.3f};
 	Jolt((FMath::RandBool() ? 1.f : -1.f) * Kicks[SlotOf(CurrentWeapon)], -1.6f * Kicks[SlotOf(CurrentWeapon)]);
 	if (FX)
 	{
-		static const TCHAR* Shots[TTWeapons::PlayerWeaponCount] = {TEXT("S_Pistol"), TEXT("S_SMG"), TEXT("S_Shotgun"), TEXT("S_Rifle"), TEXT("S_Throw"), TEXT("S_Launch")};
+		static const TCHAR* Shots[TTWeapons::PlayerWeaponCount] = {TEXT("S_Pistol"), TEXT("S_SMG"), TEXT("S_Shotgun"), TEXT("S_Rifle"), TEXT("S_Throw"), TEXT("S_Launch"), TEXT("S_Sniper")};
 		FX->Play(Shots[SlotOf(CurrentWeapon)], Muzzle);
+		if (CurrentWeapon == TTWeapons::Weapon::Sniper && AmmoState[SlotOf(CurrentWeapon)].Mag > 0)
+		{
+			FX->PlayLater(TEXT("S_Bolt"), GetActorLocation(), 0.5f, 0.6f); // loading the next magazine has its own
+		}
 		if (TTSteps::IsHard(Ground()))
 		{
 			FX->Shell(Feet(), CurrentWeapon);
@@ -876,7 +936,7 @@ void ATTPlayerCharacter::FireOnce()
 		Breach->Beside(Panes, CurrentWeapon, Spec.Damage);
 	}
 
-	Loud(GetActorLocation(), 3500.f);
+	Loud(GetActorLocation(), static_cast<float>(TTWeapons::HeardOf(CurrentWeapon)));
 }
 
 ATTVehicle* ATTPlayerCharacter::FindNearbyVehicle() const
@@ -930,6 +990,7 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 	if (bDead || IsInVehicle())
 	{
 		NearbyVehicle.Reset();
+		CloseScope();
 		ShowThrow(); // nothing
 		return;
 	}
@@ -990,6 +1051,7 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 	const FVector TargetOffset = bAiming ? FVector(0.f, 65.f, 15.f) : FVector(0.f, 55.f, 20.f);
 	CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetOffset, DeltaSeconds, 10.f);
 	MoveLean(DeltaSeconds);
+	MoveScope(DeltaSeconds);
 	MoveCamera(DeltaSeconds);
 }
 

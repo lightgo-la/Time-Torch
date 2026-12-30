@@ -181,6 +181,10 @@ EFFECTS = {
     'S_ReloadRifle': (1.8, 1.5, .6, False, 'Assault rifle reload: heavy magazine out, new one slaps in, charging handle pulled and released, close microphone, dry'),
     'S_ReloadGrenade': (.8, .6, .5, False, 'A hand takes a small metal grenade out of a cloth bag, light clink of the ring, close, dry'),
     'S_ReloadBazooka': (2.2, 2.0, .65, False, 'A rocket slides into a metal launcher tube, scraping, locks with a heavy clunk and one click, close microphone, dry'),
+    'S_Sniper': (3.0, 2.4, .95, False, 'One single shot of a heavy bolt action sniper rifle outdoors in a city, very loud sharp crack at once, then the echo rolls away between tall buildings, no music'),
+    'S_Bolt': (1.2, .75, .6, False, 'The bolt of a sniper rifle is pulled back and pushed forward again, two quick crisp metal clacks, an empty case is thrown out, close microphone, dry'),
+    'S_ReloadSniper': (3.0, 2.7, .65, False, 'A magazine is pulled out of a sniper rifle, a new one clicks in, the bolt is worked back and forward with crisp metal clacks, close microphone, dry'),
+    'S_Scope': (.7, .4, .5, False, 'A short soft click and a small glassy whoosh, somebody looks through the telescope of a rifle, close and quiet, dry'),
     'S_Shell': (.8, .5, .4, False, 'One small brass bullet casing falls on concrete, two bright tiny bounces, close, dry'),
     'S_ShellShot': (.8, .5, .4, False, 'One empty plastic shotgun shell falls on concrete, hollow light bounce and a short roll, close, dry'),
     'S_Ricochet': (.9, .7, .5, False, 'One bullet glances off steel: classic short ricochet whine that flies away, starts at once'),
@@ -229,7 +233,7 @@ TAKES = {'S_Blast': 2, 'S_Glass': 3, 'S_Knock': 2, 'S_Step': 4, 'S_Pistol': 3, '
          'S_HitBrick': 3, 'S_HitHedge': 3, 'S_HitMetal': 3, 'S_HitGlass': 2, 'S_Crack': 2, 'S_CrackBrick': 2, 'S_CrackMetal': 2, 'S_CrackGlass': 2, 'S_CrackHedge': 2,
          'S_Crumble': 2, 'S_CrumbleBrick': 3, 'S_CrumbleMetal': 2, 'S_CrumbleGlass': 2, 'S_CrumbleHedge': 2, 'S_Shell': 3, 'S_Ricochet': 3, 'S_Whizz': 3, 'S_Slash': 2,
          'S_Jump': 2, 'S_Land': 2, 'S_Tile': 3, 'S_Steel': 3, 'S_Snow': 3, 'S_Sand': 3, 'S_Rubble': 3,
-         'S_BotStep': 3, 'S_Drag': 3, 'S_Smash': 3, 'S_HitWood': 3, 'S_LandHard': 2, 'S_Wet': 3}
+         'S_BotStep': 3, 'S_Drag': 3, 'S_Smash': 3, 'S_HitWood': 3, 'S_LandHard': 2, 'S_Wet': 3, 'S_Sniper': 2}
 EFFECTS.update({f'{name}{k}': EFFECTS[name] for name, count in TAKES.items() for k in range(2, count + 1)})
 # Their rumble took all the level, and an ordinary speaker cannot play it: everything below so many Hz goes, and what one hears gets the level instead.
 CLEAR = {**dict.fromkeys(('S_Grass', 'S_Grass2', 'S_Grass3', 'S_Wood3', 'S_Steel', 'S_BotStep', 'S_BotStep2', 'S_BotStep3'), 160), **dict.fromkeys(('A_Steel', 'A_Vault', 'A_Map10'), 110),

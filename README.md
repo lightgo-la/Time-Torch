@@ -71,8 +71,9 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 - **They come after you**: machines, zombies and rivals walk into the houses, rage there from floor to floor, look for you where they saw you last and leave through a window when that is shorter. On higher levels they look longer, aim ahead of you, step out of the line of fire and cut off your way; beginners meet simple ones. You hear who is near, also through the ceiling: machines have iron feet, zombies drag theirs, and rooms are smashed audibly.
 - **Windows are open to both sides**: you can shoot from the street into a room and out of a room into the street, and so can everybody else. The glass breaks.
 - **Grenades and a bazooka** lie in houses, mazes and the battle royale. Hold the aim button and dots show the way of a grenade; it bounces, lies there for a moment and bursts. A rocket bursts where it hits. A wall that stands protects from both, a window does not, and your own ones hurt you as well.
+- **A sniper rifle** with a telescope (key 7) lies in the same places, and every other store sells rounds for it. Taking aim opens the telescope: everything is five times closer, it shows the distance, and the shot goes exactly where the lines cross, up to 300 m. One shot is enough for most machines, but every round needs the bolt, from the hip it hardly hits, and the shot is heard further away than any other. On a touch screen, hold FIRE to look through it, drag to aim and let go to shoot.
 - **Walls break**: every front of every house, on every floor, and every wall of a maze takes damage, shows cracks and falls, and you, the machines and everybody else can go through the hole. Every weapon has its own way with them:
-  a grenade or a rocket makes a hole at once, the shotgun needs a few shots, the bullets of the rifle go through one wall and hit, weaker, who stands behind it, and pistol and SMG only scratch for a long time.
+  a grenade or a rocket makes a hole at once, the shotgun needs a few shots, the bullets of the two rifles go through one wall and hit, weaker, who stands behind it, and pistol and SMG only scratch for a long time.
   Hedges are the softest, obsidian is the hardest; corners stay. When time rewinds, the maze is whole again.
 - **Explorer mode** without weapons, guard machines or police. Younger players always get it ([age rating](docs/AGE_RATING.md)).
 
@@ -89,7 +90,7 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 | Get in / out of a car | F | Y |
 | Drive | W S A D, Space: handbrake | RT, LT, left stick, A |
 | Aim, fire | Right, left mouse button | LT, RT |
-| Reload, weapon | R, 1-6 or mouse wheel | X, LB / RB |
+| Reload, weapon | R, 1-7 or mouse wheel | X, LB / RB |
 | Side quest: yes, no | Y, N | D-pad up, down |
 | Character: clothes and bags | C | View |
 | Your items | I | View, then RB |
@@ -176,7 +177,7 @@ node --test Web/gate.test.mjs                                              # acc
 - Code, scripts, texts and everything they generate: [Apache License 2.0](LICENSE).
 - The voices, sound effects and music in `Voices/`, `Sounds/`, `site/play/voice/` and `site/play/sound/` were made with ElevenLabs. They are not under the Apache licence; the [terms of ElevenLabs](https://elevenlabs.io/terms-of-use) apply.
 - The **Windows download** contains parts with other owners. Its `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt` name them; only the part made here is under the Apache licence.
-- The body, its animations and the weapons (except the SMG, the grenade and the bazooka) come from the templates of Unreal Engine. The build copies them from *your*
+- The body, its animations and the weapons (except the SMG, the grenade, the bazooka and the sniper rifle) come from the templates of Unreal Engine. The build copies them from *your*
   engine installation. They are covered by the [Unreal Engine EULA](https://www.unrealengine.com/eula/unreal) and are not part of this repository.
 - The complete list with sources: [docs/ASSETS.md](docs/ASSETS.md).
 

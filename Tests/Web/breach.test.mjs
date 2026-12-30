@@ -9,7 +9,7 @@ import {BREACH, WALLS, WEAPONS} from '../../site/play/data.mjs';
 import {Game, LESSONS} from '../../site/play/game.mjs';
 import {ALWAYS, floorAt} from '../../site/play/indoors.mjs';
 
-const STILL = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1}, golden = JSON.parse(fs.readFileSync(new URL('city.json', import.meta.url))), PISTOL = 0, SMG = 1, SHOTGUN = 2, RIFLE = 3, GRENADE = 4, BAZOOKA = 5, BLADE = 6;
+const STILL = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1}, golden = JSON.parse(fs.readFileSync(new URL('city.json', import.meta.url))), PISTOL = 0, SMG = 1, SHOTGUN = 2, RIFLE = 3, SNIPER = 6, GRENADE = 4, BAZOOKA = 5, BLADE = 7;
 class Hash {
   h = 2166136261;
   add(...numbers) { for (const v of numbers) for (let k = 0; k < 4; ++k) this.h = Math.imul(this.h ^ (v >>> (8 * k) & 255), 16777619); return this; }
@@ -114,8 +114,8 @@ test('the way of machines goes through the gap and not through what still stands
   for (let k = 1; k < way.length; ++k) assert.ok(g.walls.sees(...way[k - 1], 0.9, ...way[k], 0.9), `part ${k}`);
 });
 
-test('a rifle hits who stands behind one wall, weaker; other guns do not', () => {
-  for (const weapon of [PISTOL, SMG, SHOTGUN, RIFLE]) {
+test('the two rifles hit who stands behind one wall, weaker; other guns do not', () => {
+  for (const weapon of [PISTOL, SMG, SHOTGUN, RIFLE, SNIPER]) {
     const g = game({level: 20}), w = mazeWall(g), q = g.machines[0], lost = () => 1e6 - q.health;
     alone(g);
     g.machines.push(q);
@@ -130,7 +130,7 @@ test('a rifle hits who stands behind one wall, weaker; other guns do not', () =>
       shots += events(g, 'shot').length;
     }
     assert.ok(shots > 0);
-    if (weapon === RIFLE) assert.ok(lost() > 0 && lost() < WEAPONS[RIFLE].damage * 2, `${lost()}`); else assert.equal(lost(), 0, WEAPONS[weapon].name);
+    if (BREACH.pierce[weapon]) assert.ok(lost() > 0 && lost() < WEAPONS[weapon].damage * (weapon === RIFLE ? 2 : 1), `${lost()}`); else assert.equal(lost(), 0, WEAPONS[weapon].name);
   }
 });
 

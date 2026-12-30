@@ -1238,7 +1238,7 @@ static void TestFolk()
 			for (const bool bArmed : {false, true})
 			{
 				const std::vector<Offer> All = OffersOf(Kind, Shop, bArmed, 0, 0u);
-				CHECK((!All.empty() && All.size() <= 6), "every counter sells something, and not more than fits on the page");
+				CHECK((!All.empty() && All.size() <= 7), "every counter sells something, and not more than fits on the page");
 				for (const Offer& O : All)
 				{
 					Cheapest = std::min(Cheapest, O.Price);
@@ -2028,7 +2028,7 @@ static void TestBlast()
 {
 	using namespace TTBlast;
 	CHECK(Is(Weapon::Grenade) && Is(Weapon::Bazooka) && !Is(Weapon::Rifle) && !Is(Weapon::Knife), "two weapons that burst");
-	CHECK(static_cast<int>(Weapon::Bazooka) == TTWeapons::PlayerWeaponCount - 1 && static_cast<int>(Weapon::Knife) == TTWeapons::PlayerWeaponCount, "the player has every weapon but the knife");
+	CHECK(static_cast<int>(Weapon::Sniper) == TTWeapons::PlayerWeaponCount - 1 && static_cast<int>(Weapon::Knife) == TTWeapons::PlayerWeaponCount, "the player has every weapon but the knife");
 	for (const Weapon W : {Weapon::Grenade, Weapon::Bazooka})
 	{
 		const Kind& K = Of(W);
@@ -2056,7 +2056,7 @@ static void TestBlast()
 	Flight R = Launch(Weapon::Bazooka, {0, 0, 150.0}, {1, 0, 0});
 	while (R.At.X < 4000.0) R.At = Step(R, Of(Weapon::Bazooka), 1.0 / 120.0);
 	CHECK(R.At.Z > 120.0 && R.Age < 1.0, "a rocket flies almost straight");
-	int Grenades = 0, Rockets = 0;
+	int Grenades = 0, Rockets = 0, Long = 0;
 	for (int N = 0; N < 400; ++N)
 	{
 		TTHouse::House H;
@@ -2066,10 +2066,30 @@ static void TestBlast()
 			const TTHouse::Loot L = TTHouse::LootAt(H, Spot, 0, true, N % 2 > 0, 5);
 			Grenades += L.What == TTHouse::Find::Rounds && L.Gun == Weapon::Grenade;
 			Rockets += L.What == TTHouse::Find::Rounds && L.Gun == Weapon::Bazooka;
+			Long += L.What == TTHouse::Find::Rounds && L.Gun == Weapon::Sniper;
 			CHECK(!Is(TTHouse::LootAt(H, Spot, 0, false, false, 5).Gun), "none of them in explorer mode");
 		}
 	}
-	CHECK(Grenades > Rockets && Rockets > 5, "both are found in houses, rockets less often");
+	CHECK(Grenades > Rockets && Rockets > 5 && Long > 5, "all are found in houses, rockets less often than grenades");
+	{
+		// The rifle with the telescope: one shot for most, and slow, so that it is no better than the others close by.
+		const TTWeapons::WeaponSpec& Far = TTWeapons::Spec(Weapon::Sniper);
+		int Zooms = 0;
+		for (int W = 0; W < (int)Weapon::Count; ++W) { Zooms += TTWeapons::ZoomOf((Weapon)W) > 1.0; CHECK((Weapon)W == Weapon::Sniper || TTWeapons::Spec((Weapon)W).Range * 3.0 < Far.Range, "nothing reaches so far"); }
+		CHECK(Zooms == 1 && TTWeapons::ZoomOf(Weapon::Sniper) >= 4.0 && Far.Damage > TTWeapons::Robber(TTWeapons::RobberType::Rifleman).Health && Far.Damage < TTWeapons::Robber(TTWeapons::RobberType::Boss).Health, "one shot, but not for the guard");
+		CHECK(TTWeapons::DamagePerSecond(Weapon::Sniper) < TTWeapons::DamagePerSecond(Weapon::Rifle) * 0.5 && Far.SpreadDeg > TTWeapons::Spec(Weapon::Rifle).SpreadDeg * 3.0, "without the telescope others are better");
+		CHECK(TTWeapons::HeardOf(Weapon::Sniper) > TTWeapons::HeardOf(Weapon::Rifle) && TTWeapons::HeardOf(Weapon::Grenade) < 1000.0, "it is heard further away, a throw hardly");
+		int Maze = 0, Street = 0;
+		for (int K = 0; K < TTWeapons::MazeSupplies; ++K) Maze += TTWeapons::InMaze(K).Gun == Weapon::Sniper;
+		for (int K = 0; K < 15; ++K) Street += TTRoyale::KindFor(K).Gun == Weapon::Sniper;
+		CHECK(Maze == 1 && Street == 1, "it lies in the maze and in a battle royale");
+		for (int Shop = 0; Shop < 2; ++Shop)
+		{
+			int Rounds = 0;
+			for (const TTFolk::Offer& O : TTFolk::OffersOf(TTHouse::Kind::Store, Shop, true, 0, 0)) Rounds |= O.What == TTFolk::Ware::Rounds ? 1 << O.Which : 0;
+			CHECK((Rounds >> 5 & 1) && (Rounds >> 4 & 1) && (Rounds >> 6 & 1) == !Shop, "rockets in every store, rounds for the telescope in every other one");
+		}
+	}
 }
 
 /** Walls break in panels: what they endure, what is left around a hole and what goes through. */
@@ -2146,7 +2166,7 @@ static void TestBreach()
 	CHECK(BlastOnWall(Weapon::Bazooka, BlastReach(Weapon::Bazooka)) == 0.0 && BlastOnWall(Weapon::Rifle, 0.0) == 0.0 && WallShare(Weapon::Knife) == 0.0, "nothing further away, and not with a blade");
 	int Through = 0;
 	for (int W = 0; W < (int)Weapon::Count; ++W) Through += Pierce((Weapon)W) > 0.0;
-	CHECK(Through == 1 && Pierce(Weapon::Rifle) * MazeSoft(4) > 0.2 && Pierce(Weapon::Rifle) * MazeSoft(0) < 1.0, "only the rifle shoots through walls, and weaker behind them");
+	CHECK(Through == 2 && Pierce(Weapon::Sniper) > Pierce(Weapon::Rifle) && Pierce(Weapon::Sniper) < 1.0 && Pierce(Weapon::Rifle) * MazeSoft(4) > 0.2 && Pierce(Weapon::Rifle) * MazeSoft(0) < 1.0, "only the two rifles shoot through walls, and weaker behind them");
 	CHECK(Stage(1.0) == 0 && Stage(0.5) == 1 && Stage(0.2) == 2 && Stage(0.0) == 3, "cracks come first");
 }
 

@@ -95,6 +95,9 @@ that were hit. The city and the maze leave a hole in their own instances where a
 rubble. A hole of two rows is a way: machines take it into account when they look for the shortest one (`AddGap`). Upper floors exist only while somebody is there, so a panel up there falls when the rooms behind it have been built, and closes when they go.
 `breach.mjs` is the port, `Tests/Web` compares both.
 
+**The telescope.** `TTWeapons::ZoomOf` says which weapon has one and how much closer it brings everything. While it is open (`ATTPlayerCharacter::MoveScope`, `Game.scoped`) the camera is the eye of the player, the view is narrower by that number,
+looking around is slower by it, and the shot begins at the eye and has no spread. `ATTCityGenerator::SeeFar` draws small things further away for that time, and a battle royale gives bodies to rivals in that direction up to 190 m away instead of 110.
+
 **Two clocks.** The torch sets the global time dilation to 0.32 and gives the player a time of their own, so they run at 0.8.
 Weapons, reloads and recovery of the player use their own clock (`OwnTime()`), the vault clock uses the world's.
 

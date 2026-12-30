@@ -77,9 +77,9 @@ namespace TTBreach
 	/** Plaster, glass, brick, concrete, as House::Style. */
 	inline double HouseHealth(int Style) { static const double All[4] = {170.0, 140.0, 220.0, 300.0}; return All[std::max(0, std::min(3, Style))]; }
 	/** How much a weapon does to a wall for each point of damage. Shotguns and explosives open walls, small rounds hardly do. */
-	inline double WallShare(TTWeapons::Weapon W) { static const double All[(int)TTWeapons::Weapon::Count] = {0.4, 0.45, 1.6, 1.1, 4.8, 4.0, 0.0}; return All[(int)W]; }
-	/** What is left of a bullet behind a wall that is as soft as leaves: only the rifle goes through. */
-	inline double Pierce(TTWeapons::Weapon W) { return W == TTWeapons::Weapon::Rifle ? 0.65 : 0.0; }
+	inline double WallShare(TTWeapons::Weapon W) { static const double All[(int)TTWeapons::Weapon::Count] = {0.4, 0.45, 1.6, 1.1, 4.8, 4.0, 0.5, 0.0}; return All[(int)W]; }
+	/** What is left of a bullet behind a wall that is as soft as leaves: only the two rifles go through, that of a sniper hardly weaker. */
+	inline double Pierce(TTWeapons::Weapon W) { return W == TTWeapons::Weapon::Sniper ? 0.9 : W == TTWeapons::Weapon::Rifle ? 0.65 : 0.0; }
 	inline double MazeSoft(int Tier) { static const double All[5] = {1.0, 0.8, 0.65, 0.45, 0.35}; return All[std::max(0, std::min(4, Tier))]; }
 	inline double HouseSoft(int Style) { static const double All[4] = {0.85, 1.0, 0.8, 0.65}; return All[std::max(0, std::min(3, Style))]; }
 	/** So far explosives open walls, cm. */

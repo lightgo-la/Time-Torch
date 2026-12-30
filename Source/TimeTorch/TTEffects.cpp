@@ -699,7 +699,7 @@ void ATTEffects::Shell(const FVector& Ground, TTWeapons::Weapon Weapon)
 
 const TCHAR* ATTEffects::ReloadOf(TTWeapons::Weapon Weapon)
 {
-	static const TCHAR* All[TTWeapons::PlayerWeaponCount] = {TEXT("S_Reload"), TEXT("S_ReloadSMG"), TEXT("S_ReloadShotgun"), TEXT("S_ReloadRifle"), TEXT("S_ReloadGrenade"), TEXT("S_ReloadBazooka")};
+	static const TCHAR* All[TTWeapons::PlayerWeaponCount] = {TEXT("S_Reload"), TEXT("S_ReloadSMG"), TEXT("S_ReloadShotgun"), TEXT("S_ReloadRifle"), TEXT("S_ReloadGrenade"), TEXT("S_ReloadBazooka"), TEXT("S_ReloadSniper")};
 	return All[FMath::Clamp(static_cast<int32>(Weapon), 0, TTWeapons::PlayerWeaponCount - 1)];
 }
 

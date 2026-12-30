@@ -368,11 +368,12 @@ namespace TTWeapons
 		Rifle,
 		Grenade, // thrown; TTBlastLogic.h says how these two fly and burst
 		Bazooka,
+		Sniper, // with a telescope
 		Knife, // robbers only
 		Count
 	};
 
-	constexpr int PlayerWeaponCount = 6; // Pistol..Bazooka
+	constexpr int PlayerWeaponCount = 7; // Pistol..Sniper
 
 	struct WeaponSpec
 	{
@@ -397,6 +398,7 @@ namespace TTWeapons
 			{"RIFLE", 36.0, 0.13, 1, 0.7, 9000.0, 25, 2.2, true, 50},
 			{"GRENADES", 130.0, 0.9, 1, 0.0, 3000.0, 1, 0.7, false, 0},
 			{"BAZOOKA", 170.0, 1.0, 1, 0.3, 9000.0, 1, 2.4, false, 0},
+			{"SNIPER RIFLE", 150.0, 1.5, 1, 4.0, 30000.0, 5, 2.8, false, 0},
 			{"KNIFE", 22.0, 0.7, 1, 0.0, 170.0, 0, 0.0, false, -1},
 		};
 		const int I = (int)W;
@@ -406,9 +408,14 @@ namespace TTWeapons
 	/** What is found for a weapon. */
 	inline const char* RoundsOf(Weapon W)
 	{
-		static const char* const All[(int)Weapon::Count] = {"PISTOL AMMO", "SMG AMMO", "SHOTGUN AMMO", "RIFLE AMMO", "GRENADES", "ROCKETS", ""};
+		static const char* const All[(int)Weapon::Count] = {"PISTOL AMMO", "SMG AMMO", "SHOTGUN AMMO", "RIFLE AMMO", "GRENADES", "ROCKETS", "SNIPER ROUNDS", ""};
 		return All[(int)W];
 	}
+
+	/** So much closer the telescope of a weapon brings everything; 1: it has none. Through it a shot goes exactly where one looks. */
+	constexpr double ZoomOf(Weapon W) { return W == Weapon::Sniper ? 5.0 : 1.0; }
+	/** cm: so far a shot of the player is heard. */
+	constexpr double HeardOf(Weapon W) { return W == Weapon::Grenade ? 900.0 : W == Weapon::Sniper ? 5000.0 : 3500.0; }
 
 	inline double DamagePerSecond(Weapon W)
 	{
@@ -418,11 +425,11 @@ namespace TTWeapons
 
 	/** What lies in the dead ends of a maze, in this order. */
 	struct Supply { bool bHealth; Weapon Gun; int Amount; };
-	constexpr int MazeSupplies = 8;
+	constexpr int MazeSupplies = 9;
 	inline const Supply& InMaze(int K)
 	{
 		static const Supply All[MazeSupplies] = {{true, Weapon::Pistol, 50}, {false, Weapon::Shotgun, 12}, {false, Weapon::SMG, 60}, {false, Weapon::Rifle, 50}, {true, Weapon::Pistol, 50},
-			{false, Weapon::Grenade, 2}, {true, Weapon::Pistol, 50}, {false, Weapon::Bazooka, 1}};
+			{false, Weapon::Grenade, 2}, {true, Weapon::Pistol, 50}, {false, Weapon::Bazooka, 1}, {false, Weapon::Sniper, 10}};
 		return All[K % MazeSupplies];
 	}
 

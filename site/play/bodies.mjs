@@ -298,7 +298,7 @@ function joint(a, b, upper, lower, way) {
   const n = unit(d), t = (upper * upper - lower * lower + l * l) / (2 * l || 1), h = Math.sqrt(Math.max(0, upper * upper - t * t)), s = dot(way, n), q = unit(way.map((v, k) => v - n[k] * s));
   return a.map((v, k) => v + n[k] * t + q[k] * h);
 }
-const FRONT_HAND = [[0.0, -0.02], [0.17, 0.0], [0.27, 0.0], [0.3, 0.02], null, [0.24, -0.03]]; // where the left hand holds each weapon
+const FRONT_HAND = [[0.0, -0.02], [0.17, 0.0], [0.27, 0.0], [0.3, 0.02], null, [0.24, -0.03], [0.3, 0.01]]; // where the left hand holds each weapon
 const turned = (yaw, pitch, p) => { // pitch leans the nose of x down, yaw turns to the right
   const c = Math.cos(yaw), s = Math.sin(yaw), a = Math.cos(pitch), b = Math.sin(pitch), x = [c * a, s * a, -b], y = [-s, c, 0], z = [c * b, s * b, a];
   return [...x, ...y, ...z, ...p];
@@ -335,7 +335,7 @@ export function pose(o) {
   }
   let gun = null;
   const kick = o.kick || 0;
-  if (o.gun >= 0 && o.gun < 4 || o.gun === 5) {
+  if (o.gun >= 0 && o.gun !== 4 && o.gun !== BLADE) {
     const p = aim ? (o.pitch || 0) + kick * 0.05 + 0.3 * busy : -0.62 - 0.1 * run, c = Math.cos(p), q = Math.sin(p), long = o.gun > 0, yaw = aim ? 0 : long ? -0.5 : 0;
     const ahead = (o.gun === 5 ? 0.20 : aim ? (long ? 0.27 : 0.46) : long ? 0.17 : 0) - kick * 0.05;
     if (aim || long) {

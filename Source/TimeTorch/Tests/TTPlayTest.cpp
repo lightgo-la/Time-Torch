@@ -926,7 +926,7 @@ bool FTTVoiceTest::RunTest(const FString& Parameters)
 	FString NoSound;
 	for (const TCHAR* Name : {TEXT("S_Claw"), TEXT("M_Still"), TEXT("S_UIMove"), TEXT("S_UIPick"), TEXT("S_Door"), TEXT("S_Horn"), TEXT("S_Horn2"), TEXT("S_HitBot"), TEXT("S_HitWall"), TEXT("S_HitCoat"), TEXT("S_Thud"), TEXT("S_Empty"), TEXT("S_Select"), TEXT("S_Alarm"), TEXT("S_Cuffs"), TEXT("S_Slide"), TEXT("S_Cloth"), TEXT("S_RingWarn"), TEXT("S_Lose"), TEXT("S_Champion"), TEXT("S_Freeze"), TEXT("S_Grass"), TEXT("S_Wood"),
 		TEXT("S_HitBrick3"), TEXT("S_HitHedge3"), TEXT("S_HitMetal3"), TEXT("S_HitGlass2"), TEXT("S_Crack2"), TEXT("S_CrackBrick2"), TEXT("S_CrackMetal2"), TEXT("S_CrackGlass2"), TEXT("S_CrackHedge2"), TEXT("S_Crumble2"), TEXT("S_CrumbleBrick3"), TEXT("S_CrumbleMetal2"), TEXT("S_CrumbleGlass2"), TEXT("S_CrumbleHedge2"),
-		TEXT("S_ReloadSMG"), TEXT("S_ReloadShotgun"), TEXT("S_ReloadRifle"), TEXT("S_ReloadGrenade"), TEXT("S_ReloadBazooka"), TEXT("S_Shell3"), TEXT("S_ShellShot"), TEXT("S_Ricochet3"), TEXT("S_Whizz3"), TEXT("S_Slash2"), TEXT("S_Jump2"), TEXT("S_Land2"),
+		TEXT("S_ReloadSMG"), TEXT("S_ReloadShotgun"), TEXT("S_ReloadRifle"), TEXT("S_ReloadGrenade"), TEXT("S_ReloadBazooka"), TEXT("S_Sniper2"), TEXT("S_Bolt"), TEXT("S_ReloadSniper"), TEXT("S_Scope"), TEXT("S_Shell3"), TEXT("S_ShellShot"), TEXT("S_Ricochet3"), TEXT("S_Whizz3"), TEXT("S_Slash2"), TEXT("S_Jump2"), TEXT("S_Land2"),
 		TEXT("S_Tile3"), TEXT("S_Steel3"), TEXT("S_Snow3"), TEXT("S_Sand3"), TEXT("S_Rubble3"), TEXT("S_CarDoor"), TEXT("S_CarStart"), TEXT("S_City1"), TEXT("S_City5"),
 		TEXT("S_BotStep3"), TEXT("S_Drag3"), TEXT("S_Smash3"), TEXT("S_HitWood3"), TEXT("S_Fall"), TEXT("S_LandHard2"), TEXT("A_Roof"), TEXT("S_Wet3"), TEXT("S_Shutter"), TEXT("S_TorchLow"), TEXT("S_Drop"), TEXT("S_No"), TEXT("S_Dead1"), TEXT("S_Dead5")})
 	{
@@ -3757,11 +3757,11 @@ bool FTTMotionTest::RunTest(const FString& Parameters)
 	Do(TEXT("jump"), 0.93f, nullptr, [=]() { Shot(TEXT("m_land.png")); });
 	Do(TEXT("jump"), 1.f, nullptr, [=]() { S->Check(TEXT("back on both feet after a jump"), !S->Player()->GetCharacterMovement()->IsFalling(), FString()); Back(); S->Teleport(FVector(Strip, -22000.0, 120.0), 0.f); });
 	// Weapons in every colour, held up beside the camera.
-	for (int32 K = 0; K < 11; ++K)
+	for (int32 K = 0; K < 13; ++K)
 	{
-		static const FKey Keys[TTWeapons::PlayerWeaponCount] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six};
-		static const int32 Colors[11] = {0, 0, 0, 0, 5, 5, 6, 6, 0, 0, 5};
-		static const int32 Guns[11] = {0, 1, 2, 3, 0, 1, 1, 3, 4, 5, 5};
+		static const FKey Keys[TTWeapons::PlayerWeaponCount] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven};
+		static const int32 Colors[13] = {0, 0, 0, 0, 5, 5, 6, 6, 0, 0, 5, 0, 5};
+		static const int32 Guns[13] = {0, 1, 2, 3, 0, 1, 1, 3, 4, 5, 5, 6, 6};
 		Do(TEXT("weapons"), 0.5f, [=]()
 		{
 			for (int32 G = 0; G < TTWeapons::PlayerWeaponCount; ++G) S->Player()->GiveAmmo(static_cast<TTWeapons::Weapon>(G), 10);
@@ -3775,7 +3775,7 @@ bool FTTMotionTest::RunTest(const FString& Parameters)
 		{
 			const FVector Tip = S->Player()->GetMuzzleLocation() - S->Player()->GetActorLocation();
 			if (Guns[K] == 4) S->Check(TEXT("a grenade is held up beside the head"), Tip.Size2D() < 75.0 && Tip.Z > 40.0 && Tip.Z < 110.0, Tip.ToString());
-			else S->Check(TEXT("the barrel ends in front of the player"), Tip.Size2D() > 35.0 && Tip.Size2D() < 130.0, Tip.ToString());
+			else S->Check(TEXT("the barrel ends in front of the player"), Tip.Size2D() > 35.0 && Tip.Size2D() < (Guns[K] == 6 ? 175.0 : 130.0), Tip.ToString());
 			if (!Folder.IsEmpty()) FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("g%d.png"), K), false, false);
 		});
 	}
@@ -4917,6 +4917,50 @@ bool FTTBlastTest::RunTest(const FString& Parameters)
 		const TTWeapons::Ammo& Left = S->Player()->GetAmmo(TTWeapons::Weapon::Bazooka);
 		S->Check(TEXT("the next rocket is in the tube"), Left.Mag == 1 && Left.Reserve == 0, FString::Printf(TEXT("%d and %d"), Left.Mag, Left.Reserve));
 		S->Key(EKeys::RightMouseButton, IE_Released);
+		S->GM->Wanted->Clear(false);
+	});
+
+	// The rifle with the telescope: one shot over 110 m.
+	Do(TEXT("a sniper rifle"), 1.4f, [=]()
+	{
+		S->Teleport(FVector(Strip, -22000.0, 120.0), 90.f);
+		S->Check(TEXT("nobody begins with a sniper rifle"), !S->Player()->OwnsWeapon(TTWeapons::Weapon::Sniper), FString());
+		S->Player()->GiveAmmo(TTWeapons::Weapon::Sniper, 10);
+		Tap(EKeys::Seven);
+		N->One = Stand(FVector(Strip, -11000.0, 105.0));
+	}, [=]()
+	{
+		const TTWeapons::Ammo& A = S->Player()->GetAmmo(TTWeapons::Weapon::Sniper);
+		S->Check(TEXT("key 7 takes it into the hands"), S->Player()->GetCurrentWeapon() == TTWeapons::Weapon::Sniper && A.Mag == 5, FString::Printf(TEXT("%d and %d"), A.Mag, A.Reserve));
+		S->Check(TEXT("without taking aim the telescope is closed"), !S->Player()->IsScoped() && S->Player()->GetScope() == 0.f, FString());
+	});
+	Shot(TEXT("b_sniper.png"));
+	Do(TEXT("telescope"), 0.7f, [=]() { S->Key(EKeys::RightMouseButton, IE_Pressed); }, nullptr);
+	AimAt([N]() { return N->One.IsValid() ? N->One->GetActorLocation() + FVector(0.0, 0.0, 25.0) : N->In; });
+	Do(TEXT("telescope"), 0.4f, nullptr, [=]()
+	{
+		const APlayerCameraManager* Camera = S->World->GetFirstPlayerController()->PlayerCameraManager;
+		S->Check(TEXT("taking aim opens the telescope"), S->Player()->IsScoped() && Camera->GetFOVAngle() < 30.f, FString::Printf(TEXT("view %.1f degrees"), Camera->GetFOVAngle()));
+		S->Check(TEXT("the view comes from the eye"), FVector::Dist(Camera->GetCameraLocation(), S->Player()->GetActorLocation() + FVector(0.0, 0.0, 65.0)) < 12.0, Camera->GetCameraLocation().ToCompactString());
+		S->Check(TEXT("it tells how far the target is"), FMath::Abs(S->Player()->GetScopeMetres() - 110) <= 3, FString::Printf(TEXT("%d m"), S->Player()->GetScopeMetres()));
+	});
+	Shot(TEXT("b_scope.png"));
+	Do(TEXT("telescope"), 0.35f, [=]() { Tap(EKeys::LeftMouseButton); }, [=]()
+	{
+		const bool bFell = !N->One.IsValid() || N->One->IsDead() || N->One->IsDown();
+		S->Check(TEXT("one shot from 110 m is enough"), bFell && S->Player()->GetAmmo(TTWeapons::Weapon::Sniper).Mag == 4, FString::Printf(TEXT("%d left"), S->Player()->GetAmmo(TTWeapons::Weapon::Sniper).Mag));
+	});
+	Shot(TEXT("b_scope_shot.png"));
+	Do(TEXT("telescope"), 0.6f, [=]() { S->Key(EKeys::R, IE_Pressed); S->Key(EKeys::R, IE_Released); }, [=]()
+	{
+		S->Check(TEXT("it closes while loading"), S->Player()->IsReloading() && !S->Player()->IsScoped(), FString::Printf(TEXT("%.2f"), S->Player()->GetScope()));
+	});
+	Do(TEXT("telescope"), 3.2f, nullptr, [=]()
+	{
+		const TTWeapons::Ammo& A = S->Player()->GetAmmo(TTWeapons::Weapon::Sniper);
+		S->Check(TEXT("and opens again with a full magazine"), A.Mag == 5 && S->Player()->IsScoped(), FString::Printf(TEXT("%d and %d"), A.Mag, A.Reserve));
+		S->Key(EKeys::RightMouseButton, IE_Released);
+		if (N->One.IsValid()) N->One->Destroy();
 		S->GM->Wanted->Clear(false);
 	});
 

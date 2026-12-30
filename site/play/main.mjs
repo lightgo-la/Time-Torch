@@ -1,5 +1,5 @@
 // The browser edition of Time Torch: menus, input, display and the loop. The rules are in game.mjs, the picture in render.mjs.
-import {BAG, ERRAND, FOLK, HEIST, HERO, LEARN, PHOTO, REGIONS, ROYALE, SHARE, TEACH, TEACH_AFTER, WARDROBE, ZOMBIES} from './data.mjs';
+import {BAG, ERRAND, FOLK, HEIST, HERO, LEARN, PHOTO, REGIONS, ROYALE, SHARE, TEACH, TEACH_AFTER, WARDROBE, ZOMBIES, ZOOM} from './data.mjs';
 import {shareCard, shareLink, shareText} from './share.mjs';
 import {BODY, PLACE, SELFIE, nextPose, photoCard, photoWords, stance} from './photo.mjs';
 import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, cleanName, clock as time, jobFor, linesFor, nextSeed, personal, regionFor} from './rules.mjs';
@@ -502,7 +502,7 @@ function tutorial(from, at = 0) {
 function controls(from) {
   const rows = [['Walk, look', 'W A S D, mouse or arrow keys', 'Left stick, right stick'], ['Run, jump', 'Shift, Space', 'Click left stick, A'], ...(isRoyale() ? [] : [['Time Torch', 'hold Q', 'hold B', 1]]), ['Get in / out, talk, buy', 'F', 'Y'], ['Drive', 'W S A D, Space handbrake', 'RT, LT, left stick, A'],
     ...(isZombies() || isRoyale() ? [] : [['Side quest: yes, no', 'Y, N', 'D-pad up, down']]),
-    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-6 or mouse wheel', 'X, LB / RB']]), ['Character: clothes and bags', 'C', 'View'], ['Your items', 'I', 'View, then RB'], ...(isExplorer() ? [] : [['Use a first-aid kit', 'H', 'D-pad up']]), ['Put down a clothing item', 'G', 'D-pad left'], ['Take a photo', 'V', 'Click right stick'], ['Menu', 'Esc or P', 'Start']];
+    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-7 or mouse wheel', 'X, LB / RB']]), ['Character: clothes and bags', 'C', 'View'], ['Your items', 'I', 'View, then RB'], ...(isExplorer() ? [] : [['Use a first-aid kit', 'H', 'D-pad up']]), ['Put down a clothing item', 'G', 'D-pad left'], ['Take a photo', 'V', 'Click right stick'], ['Menu', 'Esc or P', 'Start']];
   show('HOW TO PLAY', `<table><tr><th></th><th>KEYBOARD AND MOUSE</th><th>GAMEPAD</th></tr>${rows.map(r => `<tr${r[3] ? ' class="mark"' : ''}><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>
     <p>Touch screen: drag on the left to walk or drive, on the right to look. CAR gets in and out${isExplorer() ? '' : ', FIRE aims by itself'}.</p>
     <p>${isRoyale() ? 'The Time Torch does not burn in this mode: everybody has the same time.' : 'The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank.'}</p>
@@ -790,6 +790,8 @@ document.addEventListener('pointerlockchange', () => {
   if (wasLocked && !locked() && mode === 'play') pause();
   wasLocked = locked();
 });
+/** Slower while the player takes aim, and as slow as the picture is large in a telescope. */
+const lookShare = (aims, share) => game.scoped ? 1.2 / game.cam.zoom : aims ? share : 1;
 const turnBy = (dx, dy) => { if (dx || dy) lookedAt = performance.now(); look.yaw += dx; look.pitch = clamp(look.pitch - dy * (state.invert ? -1 : 1), lowest(game.player), 1.1); };
 
 addEventListener('keydown', e => {
@@ -807,7 +809,7 @@ addEventListener('keydown', e => {
   if (/^(Space|Arrow|Key[A-Z]$|Digit|Tab|Shift|Quote|Slash)/.test(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
-  if (/^Digit[1-6]$/.test(e.code)) wantWeapon = Number(e.code[5]) - 1;
+  if (/^Digit[1-7]$/.test(e.code)) wantWeapon = Number(e.code[5]) - 1;
   if (e.code === 'KeyR') wantReload = true;
   if (e.code === 'KeyT') shareNow();
   if (e.code === 'KeyG') putDown();
@@ -834,7 +836,7 @@ addEventListener('mousemove', e => {
   if (mode !== 'play' || touch.used) return;
   // Some systems report a jump when the mouse is caught.
   if (Math.abs(e.movementX) > 600 || Math.abs(e.movementY) > 600) return;
-  const k = 0.0022 * state.speed * (mouse.aim ? 0.6 : 1);
+  const k = 0.0022 * state.speed * lookShare(mouse.aim, 0.6);
   turnBy(e.movementX * k, e.movementY * k);
 });
 addEventListener('wheel', e => { if (mode === 'play') mouse.wheel = Math.sign(e.deltaY); }, {passive: true});
@@ -867,7 +869,7 @@ canvas.addEventListener('touchmove', e => {
       touch.x = dx * k / 52; touch.y = -dy * k / 52;
       touch.run = l > 74;
       $('stick').firstElementChild.style.transform = `translate(${dx * k}px,${dy * k}px)`;
-    } else if (t.identifier === touch.view) { turnBy(dx * 0.0055 * state.speed, dy * 0.0045 * state.speed); f.x = t.clientX; f.y = t.clientY; }
+    } else if (t.identifier === touch.view) { const q = lookShare(false, 1); turnBy(dx * 0.0055 * state.speed * q, dy * 0.0045 * state.speed * q); f.x = t.clientX; f.y = t.clientY; }
   }
 }, {passive: false});
 const lift = e => {
@@ -895,6 +897,15 @@ for (const [id, name] of [['tTorch', 'torch'], ['tFire', 'fire'], ['tGun', 'gun'
   b.addEventListener('touchstart', e => { e.preventDefault(); if (name === 'menu') pause(); else { touch[name] = true; b.classList.add('on'); } }, {passive: false});
   for (const type of ['touchend', 'touchcancel']) b.addEventListener(type, e => { e.preventDefault(); if (name !== 'gun' && name !== 'car') touch[name] = false; b.classList.remove('on'); }, {passive: false});
 }
+
+// The finger that holds FIRE also turns the view, as one needs it for a telescope: that opens while the button is held, and the shot comes when it is let go.
+let holds = null;
+$('tFire').addEventListener('touchstart', e => { const t = e.changedTouches[0]; holds = {id: t.identifier, x: t.clientX, y: t.clientY}; }, {passive: true});
+$('tFire').addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) if (holds && t.identifier === holds.id) { const q = lookShare(false, 1); turnBy((t.clientX - holds.x) * 0.0055 * state.speed * q, (t.clientY - holds.y) * 0.0045 * state.speed * q); holds.x = t.clientX; holds.y = t.clientY; }
+}, {passive: false});
+$('tFire').addEventListener('touchend', () => { if (mode === 'play' && !game.player.car && ZOOM[game.player.weapon] > 1) touch.shot = true; });
 
 $('result').addEventListener('touchend', e => { const b = e.target.closest('button'); if (b) { e.preventDefault(); if ('photo' in b.dataset) openPhoto(); else shareNow(); } });
 for (const [id, yes] of [['offerYes', true], ['offerNo', false]]) $(id).addEventListener('touchstart', e => { e.preventDefault(); game.answer(yes); }, {passive: false});
@@ -928,7 +939,7 @@ function readPad(dt) {
   if (b.some(Boolean) || pad.axes.some(a => Math.abs(a) > 0.4)) usingPad = true;
   if (mode === 'play') {
     Object.assign(out, {x: dead2(pad.axes[0]), y: -dead2(pad.axes[1]), torch: b[1], aim: b[6], fire: b[7], run: b[10], use: b[3], brake: b[0], gas: pad.buttons[7].value - pad.buttons[6].value});
-    const k = 2.9 * state.speed * dt * (b[6] ? 0.5 : 1), rx = dead2(pad.axes[2]), ry = dead2(pad.axes[3]);
+    const k = 2.9 * state.speed * dt * lookShare(b[6], 0.5), rx = dead2(pad.axes[2]), ry = dead2(pad.axes[3]);
     turnBy(rx * Math.abs(rx) * k, ry * Math.abs(ry) * k * 0.75);
     if (hit(2)) wantReload = true;
     if (hit(4)) mouse.wheel = -1;
@@ -955,10 +966,12 @@ function readPad(dt) {
 /** Turns a little towards a machine near the middle of the picture; only for thumbs. */
 function assist(dt, strength) {
   let best = null, least = 0.34;
+  const reach = game.scoped ? 160 : 32;
+  if (game.scoped) { least = 0.04; strength *= 0.25; }
   for (const m of game.everyMachine) {
     if (m.dead) continue;
     const dx = m.x - game.cam.x, dy = m.y - game.cam.y, d = Math.hypot(dx, dy), off = Math.atan2(Math.sin(Math.atan2(dy, dx) - look.yaw), Math.cos(Math.atan2(dy, dx) - look.yaw));
-    if (d > 32 || Math.abs(off) > least || !game.walls.sees(game.player.x, game.player.y, 1.5 + game.player.z, m.x, m.y, 1.1 * m.size + (m.z || 0))) continue;
+    if (d > reach || Math.abs(off) > least || !game.walls.sees(game.player.x, game.player.y, 1.5 + game.player.z, m.x, m.y, 1.1 * m.size + (m.z || 0))) continue;
     least = Math.abs(off);
     best = {off, pitch: Math.atan2(1.1 * m.size - game.cam.z, d)};
   }
@@ -973,13 +986,14 @@ function readInput(dt) {
   const p = game.player;
   let weapon = wantWeapon;
   if (mouse.wheel || touch.gun) { const by = mouse.wheel || 1, all = p.owned.length; for (let n = 1; n <= all; ++n) { const w = (p.weapon + (by + all) * n) % all; if (p.owned[w]) { weapon = w; break; } } }
-  const fire = mouse.fire || mouse.tapped || pad.fire || touch.fire;
+  const zooms = ZOOM[p.weapon] > 1 && !p.car, fire = mouse.fire || mouse.tapped || pad.fire || (zooms ? touch.shot : touch.fire);
   if (p.car) {
     // The view goes back behind the car when nobody looks around.
     if (performance.now() - lookedAt > 1500 && Math.abs(p.car.speed) > 1.5) { const k2 = Math.min(1, 2.5 * dt); look.yaw += angle(p.car.yaw - look.yaw) * k2; look.pitch += (-0.21 - look.pitch) * k2; }
   } else if (touch.fire) assist(dt, 11); else if (pad.aim || pad.fire) assist(dt, 4);
   const out = {use: k('KeyF') || pad.use || (touch.car && !atWindow), brake: k('Space') || pad.brake || (p.car ? touch.fire : touch.car && atWindow), forward: k('KeyW') - k('KeyS') + (p.car ? pad.gas || 0 : pad.y) + touch.y, right: k('KeyD') - k('KeyA') + pad.x + touch.x, yaw: look.yaw, pitch: look.pitch, weapon, reload: wantReload,
-    sprint: k('ShiftLeft') || k('ShiftRight') || pad.run || touch.run, torch: k('KeyQ') || pad.torch || touch.torch, aim: mouse.aim || pad.aim || touch.fire, fire, assist: touch.fire};
+    sprint: k('ShiftLeft') || k('ShiftRight') || pad.run || touch.run, torch: k('KeyQ') || pad.torch || touch.torch, aim: mouse.aim || pad.aim || touch.fire || touch.shot, fire, assist: touch.fire && !zooms};
+  touch.shot = false;
   mouse.tapped = false; mouse.wheel = 0; touch.gun = touch.car = false; wantWeapon = -1; wantReload = false;
   return out;
 }
@@ -988,7 +1002,7 @@ function readInput(dt) {
 
 const radio = {queue: [], until: 0};
 const VOICE_WAIT = 1.5; // seconds a line waits for its recording
-let messageUntil = 0, resultUntil = 0, hitUntil = 0, hurtUntil = 0, hurtFrom = 0;
+let farAt = 0, messageUntil = 0, resultUntil = 0, hitUntil = 0, hurtUntil = 0, hurtFrom = 0;
 function say(lines, interrupt, wait = 0) { if (interrupt) { radio.queue = []; radio.until = game.real + wait; sound.hush(); } lines = lines.map(l => personal(l, state.name, state.man)); for (const line of lines) sound.loadVoice(line[2]); radio.queue.push(...lines); }
 const write = (id, text) => { const e = typeof id === 'string' ? $(id) : id; if (e.textContent !== text) e.textContent = text; };
 
@@ -1208,7 +1222,13 @@ function drawHud(dt) {
 
   const armed = !game.explorer && !p.car, reload = armed && p.reloadEnd ? clamp(1 - (p.reloadEnd - p.own) / w.reload, 0, 1) : -1;
   $('gun').hidden = !armed;
-  $('cross').hidden = !armed || reload >= 0;
+  $('cross').hidden = !armed || reload >= 0 || game.scoped;
+  const scope = armed ? clamp((p.scope - 0.5) * 2, 0, 1) : 0;
+  $('scope').hidden = !scope;
+  if (scope) {
+    $('scope').style.opacity = scope;
+    if (performance.now() - farAt > 120) { farAt = performance.now(); const far = game.scopeFar(); write('scopeFar', far ? `${far} m` : '- m'); write('scopeZoom', `${ZOOM[p.weapon]}x`); }
+  }
   $('loading').style.opacity = reload >= 0 ? 1 : 0;
   if (reload >= 0) $('loading').firstElementChild.style.transform = `scaleX(${reload})`;
   write('gunName', w.name);

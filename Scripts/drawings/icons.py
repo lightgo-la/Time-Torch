@@ -6,7 +6,7 @@ import re
 from .pen import circle, fade, flame, group, line, oval, path, picture, rect, tones
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WEAPONS = ('Pistol', 'SMG', 'Shotgun', 'Rifle', 'Grenade', 'Bazooka')
+WEAPONS = ('Pistol', 'SMG', 'Shotgun', 'Rifle', 'Grenade', 'Bazooka', 'Sniper')
 
 
 def items():
@@ -208,7 +208,16 @@ def bazooka():
         holes=line('M20,32 V46', B, 2.4) + rect(74, 33, 48, 5, B, 2) + rect(92, 52, 11, 6.5, B, 2) + line('M142,30 V46 M148,30 V46', B, 2.4) + rect(84, 11.5, 14, 3, B, 1))
 
 
-GUNS = {'Pistol': pistol, 'SMG': smg, 'Shotgun': shotgun, 'Rifle': rifle, 'Grenade': grenade, 'Bazooka': bazooka}
+def sniper():
+    return solid(
+        rect(2, 35, 78, 4.6, W, 1), rect(0, 32.6, 13, 9.4, H, 2), rect(70, 33, 40, 10, W, 2), rect(104, 31, 40, 14, H, 3),
+        rect(92, 13, 46, 9, W, 3), path('M80,10 H94 V25 H80 C78,25 77,24 77,22 V13 C77,11 78,10 80,10 Z', W), path('M136,12 H148 C150,12 151,13 151,15 V20 C151,22 150,23 148,23 H136 Z', W), rect(112, 8, 7, 7, H, 1.5), rect(100, 21, 6, 11, H, 1), rect(126, 21, 6, 11, H, 1),
+        path('M70,43 H128 V52 H80 C74,52 70,49 70,45 Z', W), path('M108,51 H121 L119,67 H107 Z', H), path('M130,44 H144 L149,71 C150,75 138,76 136,72 Z', H),
+        path('M142,34 H188 C190,34 191,35 191,37 V62 C191,64 189,65 187,64 L160,50 H142 Z', W), path('M84,50 L76,82 H71 L78,50 Z', H), path('M90,50 L94,82 H99 L96,50 Z', H), path('M136,30 L146,24 L149,28 L140,34 Z', H),
+        holes=line('M4,37.4 H10', B, 2) + line('M84,14 V21 M145,15 V20', B, 2) + path('M156,40 H176 L172,49 Z', B) + line('M184,38 V60', B, 2.4) + rect(122, 52, 10, 6.5, B, 2.5) + rect(110, 35, 18, 4.5, B, 1.5))
+
+
+GUNS = {'Sniper': sniper, 'Pistol': pistol, 'SMG': smg, 'Shotgun': shotgun, 'Rifle': rifle, 'Grenade': grenade, 'Bazooka': bazooka}
 
 
 def weapon(name):

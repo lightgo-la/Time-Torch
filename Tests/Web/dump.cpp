@@ -199,13 +199,17 @@ int main(int Argc, char** Argv)
 		const Job& J = JobFor(V);
 		std::fprintf(F, "  {name: %s, brief: %s, keys: %d, pieces: %d, gateCloses: %s},\n", Q(J.Name).c_str(), Q(J.Brief).c_str(), J.Keys, J.Pieces, J.bGateCloses ? "true" : "false");
 	}
-	std::fprintf(F, "];\n// 0 pistol, 1 SMG, 2 shotgun, 3 rifle, 4 grenades, 5 bazooka, 6 knife. rounds: what is found for it. Distances in metres.\nexport const WEAPONS = [\n");
+	std::fprintf(F, "];\n// 0 pistol, 1 SMG, 2 shotgun, 3 rifle, 4 grenades, 5 bazooka, 6 sniper rifle, 7 knife. rounds: what is found for it. Distances in metres.\nexport const WEAPONS = [\n");
 	for (int W = 0; W < (int)TTWeapons::Weapon::Count; ++W)
 	{
 		const TTWeapons::WeaponSpec& S = TTWeapons::Spec((TTWeapons::Weapon)W);
 		std::fprintf(F, "  {name: %s, damage: %s, interval: %s, pellets: %d, spread: %s, range: %s, mag: %d, reload: %s, automatic: %s, reserve: %d, rounds: %s},\n", Q(S.Name).c_str(), N(S.Damage).c_str(),
 			N(S.Interval).c_str(), S.Pellets, N(S.SpreadDeg).c_str(), N(S.Range / 100).c_str(), S.MagSize, N(S.ReloadSeconds).c_str(), S.bAutomatic ? "true" : "false", S.StartReserve, Q(TTWeapons::RoundsOf((TTWeapons::Weapon)W)).c_str());
 	}
+	std::fprintf(F, "];\n// By the number of the weapon: so much closer its telescope brings everything, and so far a shot of the player is heard.\nexport const ZOOM = [");
+	for (int W = 0; W < (int)TTWeapons::Weapon::Count; ++W) std::fprintf(F, "%s%s", W ? ", " : "", N(TTWeapons::ZoomOf((TTWeapons::Weapon)W)).c_str());
+	std::fprintf(F, "], HEARD = [");
+	for (int W = 0; W < (int)TTWeapons::Weapon::Count; ++W) std::fprintf(F, "%s%s", W ? ", " : "", N(TTWeapons::HeardOf((TTWeapons::Weapon)W) / 100).c_str());
 	std::fprintf(F, "];\n// The player has the first ones; the last is a blade.\nexport const GUNS = %d, BLADE = %d;\n// How grenades and rockets fly and burst (TTBlastLogic.h), by the number of the weapon. lift in degrees, edge: share of the damage at the end of the radius.\nexport const BLAST = {own: %s, noise: %s, shake: %s, kinds: {", TTWeapons::PlayerWeaponCount, (int)TTWeapons::Weapon::Knife,
 		N(TTBlast::Own).c_str(), N(TTBlast::Noise / 100).c_str(), N(TTBlast::Shake / 100).c_str());
 	for (const TTWeapons::Weapon W : {TTWeapons::Weapon::Grenade, TTWeapons::Weapon::Bazooka})
@@ -430,8 +434,8 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "}, ears: %s, earsUp: %s, throughFloor: %s, gap: %s, rush: %s};\n", N(TTSteps::Ears / 100.0).c_str(), N(TTSteps::EarsUp / 100.0).c_str(), N(TTSteps::ThroughFloor).c_str(), N(TTSteps::Gap).c_str(), N(TTSteps::Rush / 100.0).c_str());
 	// The mode BATTLE ROYALE
 	auto Each = [](auto Of) { std::string Out; for (int Crowd : TTRoyale::Crowds) Out += (Out.empty() ? "" : ", ") + Of(Crowd); return Out; };
-	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, dead are the zombies, characters the people of the largest crowd, supplies come in this order, loot goes by kind.\nexport const ROYALE = {crowds: [%s], longer: [%s], corners: %d, beat: %s, first: %s, body: %s, bodies: [%s], zombies: [%s], people: [%s], stroll: %s, ears: %s, blade: %s,\n  stages: [",
-		Each([](int Crowd) { return std::to_string(Crowd); }).c_str(), Each([](int Crowd) { return N(TTRoyale::TimeScale(Crowd)); }).c_str(), TTRoyale::Corners, N(TTRoyale::Beat).c_str(), N(TTRoyale::FirstRadius).c_str(), N(TTRoyale::BodyRange).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::BodiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::ZombiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::PeopleFor(Crowd)); }).c_str(), N(TTRoyale::ZombieStroll).c_str(), N(TTRoyale::ZombieEars).c_str(),
+	std::fprintf(F, "// The mode BATTLE ROYALE (TTRoyaleLogic.h): centimetres and seconds. kinds has the same places as ROBBERS, dead are the zombies, characters the people of the largest crowd, supplies come in this order, loot goes by kind.\nexport const ROYALE = {crowds: [%s], longer: [%s], corners: %d, beat: %s, first: %s, body: %s, scope: %s, bodies: [%s], zombies: [%s], people: [%s], stroll: %s, ears: %s, blade: %s,\n  stages: [",
+		Each([](int Crowd) { return std::to_string(Crowd); }).c_str(), Each([](int Crowd) { return N(TTRoyale::TimeScale(Crowd)); }).c_str(), TTRoyale::Corners, N(TTRoyale::Beat).c_str(), N(TTRoyale::FirstRadius).c_str(), N(TTRoyale::BodyRange).c_str(), N(TTRoyale::ScopeRange).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::BodiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::ZombiesFor(Crowd)); }).c_str(), Each([](int Crowd) { return std::to_string(TTRoyale::PeopleFor(Crowd)); }).c_str(), N(TTRoyale::ZombieStroll).c_str(), N(TTRoyale::ZombieEars).c_str(),
 		N(TTWeapons::Spec(TTWeapons::Weapon::Knife).Range).c_str());
 	for (int K = 0; K < TTRoyale::Stages; ++K)
 	{

@@ -1047,7 +1047,7 @@ export class Renderer {
     let roll = 0;
     if (!p.car) {
       const shot = now - p.shotAt, blow = now - p.hurtAt;
-      if (shot >= 0 && shot < 0.6) roll += (Math.floor(p.shotAt * 1000) % 2 ? 1 : -1) * [0.006, 0.004, 0.017, 0.007, 0.003, 0.024][p.weapon] * Math.exp(-shot * 9) * Math.cos(shot * 34);
+      if (shot >= 0 && shot < 0.6) roll += (Math.floor(p.shotAt * 1000) % 2 ? 1 : -1) * [0.006, 0.004, 0.017, 0.007, 0.003, 0.024, 0.02][p.weapon] * Math.exp(-shot * 9) * Math.cos(shot * 34);
       if (blow >= 0 && blow < 0.7) roll += 0.022 * Math.exp(-blow * 8) * Math.cos(blow * 30);
     }
     const crash = now - this.jolt.at;
@@ -1071,7 +1071,7 @@ export class Renderer {
     const p = game.player, cam = look || {eye: [game.cam.x, game.cam.y, game.cam.z], forward: game.cam.forward, right: game.cam.right, up: game.cam.up, fov: p.car ? 66 + Math.min(12, p.car.fast * 0.35) : 68 - 14 * (3.8 - p.arm) / 1.9 + (p.sprinting ? this.calm ? 3 : 6 : 0)};
     if (!look && !this.calm) this.answer(cam, game);
     this.fov = this.fov && !look ? this.fov + (Math.min(80, cam.fov) - this.fov) * Math.min(1, dt * 8) : cam.fov;
-    const aspect = this.canvas.width / this.canvas.height, ly = Math.tan(this.fov * Math.PI / 360) * (aspect < 1 ? 1.25 : 1), lx = ly * aspect, eye = cam.eye;
+    const aspect = this.canvas.width / this.canvas.height, ly = Math.tan(this.fov * Math.PI / 360) * (aspect < 1 ? 1.25 : 1) / (look ? 1 : game.cam.zoom), lx = ly * aspect, eye = cam.eye;
     const rows = (r, u, f, e, sx, sy, zs, zo, w) => new Float32Array([
       r[0] / sx, u[0] / sy, f[0] * zs, f[0] * w, r[1] / sx, u[1] / sy, f[1] * zs, f[1] * w, r[2] / sx, u[2] / sy, f[2] * zs, f[2] * w,
       -dot(r, e) / sx, -dot(u, e) / sy, -dot(f, e) * zs + zo, w ? -dot(f, e) : 1]);
@@ -1343,7 +1343,7 @@ export class Renderer {
     };
 
     // What stands in the city.
-    const k = this.low ? 0.6 : 1, deep = eye[0] > 40 && eye[2] < 5, home = game.indoors.at(eye[0], eye[1]), level = home ? Math.max(0, Math.floor((eye[2] - C.KERB) / C.FLOOR)) : 0;
+    const near2 = look ? 1 : game.cam.zoom, k = (this.low ? 0.6 : 1) * Math.min(near2, 3), deep = eye[0] > 40 && eye[2] < 5, home = game.indoors.at(eye[0], eye[1]), level = home ? Math.max(0, Math.floor((eye[2] - C.KERB) / C.FLOOR)) : 0;
     for (const list of [this.items, this.upper.items]) for (const i of list) {
       if (deep && i.x < -20 && !i.tree) continue;
       if (i.room && (i.room === home ? Math.abs(i.floor - level) > 2 : (i.floor >= ALWAYS ? list === this.items : level > 3) || (i.floor && Math.hypot(i.x - eye[0], i.y - eye[1]) > 30))) continue; // the other floors of other houses are only painted
@@ -1426,7 +1426,7 @@ export class Renderer {
     const way = look ? null : game.throwWay();
     if (way) way.forEach(([x, y, z], k) => { const last = k === way.length - 1, r = (last ? 0.012 : 0.0036) * (2 + Math.hypot(x - eye[0], y - eye[1], z - eye[2])); if (k > 1 && (k % 2 || last)) s.put('ball', frame(x, y, z), 0, 0, 0, r, r, r, gold, 0.5, last ? [5, 2, 0.4] : [4, 2.3, 0.7]); });
     // A picture has room for a limited number of bodies: the nearest first.
-    const machines = game.everyMachine.map(m => ({m, d: Math.hypot(m.x - eye[0], m.y - eye[1])})).filter(o => o.d <= 110);
+    const machines = game.everyMachine.map(m => ({m, d: Math.hypot(m.x - eye[0], m.y - eye[1])})).filter(o => o.d <= 110 * Math.min(near2, 2));
     if (machines.length > 60) machines.sort((a, b) => a.d - b.d);
     for (const {m, d} of machines) {
       if (crowd.full) break;
@@ -1436,7 +1436,7 @@ export class Renderer {
       if (m.person) {
         const down = m.dead ? Math.max(0.001, Math.min(1, (time - m.deadAt) * 1.6)) : 0;
         drawPerson(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {speed: down ? 0 : m.speed / m.size, walked: m.walked / m.size, aim: !down && (m.aiming || (m.blade && m.hunting)), pitch: m.pitch, gun: down ? -1 : m.spec.gun, kick: Math.max(0, 1 - (time - m.shotAt) * (m.blade ? 3 : 8)),
-          flinch: Math.max(0, 1 - (time - m.hitAt) * 4), load: 0, time: time + m.number, down, far: d > 18, far2: d > 70}, m.person);
+          flinch: Math.max(0, 1 - (time - m.hitAt) * 4), load: 0, time: time + m.number, down, far: d > 18 * near2, far2: d > 70 * near2}, m.person);
         continue;
       }
       if (m.zombie) {

@@ -24,6 +24,7 @@ enum class ETTGunLook : uint8
 	Knife,
 	Grenade,
 	Bazooka,
+	Sniper,
 };
 
 /**
@@ -120,7 +121,7 @@ protected:
 	void SetCap(const FLinearColor& Color);
 	/** A blow or a bullet from there, not more often than the eye can follow. */
 	void Flinch(const FVector& From);
-	bool IsLongGun() const { return GunLook == ETTGunLook::Rifle || GunLook == ETTGunLook::Shotgun || GunLook == ETTGunLook::SMG || GunLook == ETTGunLook::Bazooka; }
+	bool IsLongGun() const { return GunLook == ETTGunLook::Rifle || GunLook == ETTGunLook::Shotgun || GunLook == ETTGunLook::SMG || GunLook == ETTGunLook::Bazooka || GunLook == ETTGunLook::Sniper; }
 	/** Muzzle flash, recoil of the arms. */
 	void ShowShot();
 	virtual float GetAimPitch() const { return 0.f; }

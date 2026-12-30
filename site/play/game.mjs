@@ -16,7 +16,7 @@ import {Errands} from './errands.mjs';
 import {Indoors} from './indoors.mjs';
 import {FALL_LEAVES, LEAP, fallShare, leapWay} from './houses.mjs';
 import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
-import {BAG, BLADE, BREACH, FOLK, GUNS, MAZE_SUPPLIES, ROYALE, SHOUTS, STEPS, VOICES, WARDROBE} from './data.mjs';
+import {BAG, BLADE, BREACH, FOLK, GUNS, HEARD, MAZE_SUPPLIES, ROYALE, SHOUTS, STEPS, VOICES, WARDROBE, ZOOM} from './data.mjs';
 import {weaponIcon} from './street.mjs';
 import {Prowl} from './prowl.mjs';
 import {MIND, isOneOf} from './mind.mjs';
@@ -69,7 +69,7 @@ export class Game {
     this.player = {
       x, y, z: groundAt(x, y), car: null, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, speed: 0, walked: 0, turned: 0, steps: 0, own: 0,
       health: R.LEVELS[level].own, maxHealth: R.LEVELS[level].own, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, ready: false, held: false,
-      weapon: 0, owned: [true, true, false, false, false, false], ammo: WEAPONS.slice(0, GUNS).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
+      weapon: 0, owned: WEAPONS.slice(0, GUNS).map((_, k) => k < 2), ammo: WEAPONS.slice(0, GUNS).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
       arm: 3.8, side: 0.55, zoom: 1, room: 1};
     this.clothes = new Clothes(this, found);
     this.bag = new Bag(this, bag);
@@ -518,6 +518,23 @@ export class Game {
       this.cam.x += (to[0] - this.cam.x) * q; this.cam.y += (to[1] - this.cam.y) * q; this.cam.z += (to[2] - this.cam.z) * q;
       this.cam.distance *= 1 - q;
     }
+    // Through the telescope: from the eye, and everything is so much closer.
+    const looks = p.aiming && ZOOM[p.weapon] > 1 && !p.reloadEnd && !p.falls && !p.car && !p.dead, was = this.scoped;
+    p.scope = clamp((p.scope || 0) + (looks ? 7 : -7) * dt, 0, 1);
+    this.cam.zoom = 1;
+    if (p.scope > 0) {
+      const q = p.scope * p.scope * (3 - 2 * p.scope), to = p.lean > 0.6 && p.leansTo ? p.leansTo : [p.x, p.y, PIVOT + p.z];
+      this.cam.x += (to[0] - this.cam.x) * q; this.cam.y += (to[1] - this.cam.y) * q; this.cam.z += (to[2] - this.cam.z) * q;
+      this.cam.distance *= 1 - q;
+      this.cam.zoom = 1 + (ZOOM[p.weapon] - 1) * q;
+    }
+    if (this.scoped && !was) this.tell('scope');
+  }
+  get scoped() { return this.player.scope > 0.6; }
+  /** Metres to what the telescope looks at, 0 = the sky. */
+  scopeFar() {
+    const c = this.cam, w = WEAPONS[this.player.weapon], t = this.trace(c.x, c.y, c.z, ...c.forward, w.range).t;
+    return t < w.range - 1 ? Math.round(t) : 0;
   }
 
   // ---- the player's weapons --------------------------------------------------------------------
@@ -547,7 +564,7 @@ export class Game {
       if (!a.mag) this.reload();
     } else if (!this.reload() && pressed) {
       this.tell('empty');
-      const other = [3, 1, 2, 5, 4, 0].find(k => p.owned[k] && (p.ammo[k].mag > 0 || p.ammo[k].reserve !== 0));
+      const other = [3, 1, 2, 5, 6, 4, 0].find(k => p.owned[k] && (p.ammo[k].mag > 0 || p.ammo[k].reserve !== 0));
       if (other !== undefined) this.select(other);
     }
   }
@@ -578,18 +595,18 @@ export class Game {
     p.shotAt = this.real;
     p.face = p.yaw;
     const [mx, my, mz] = this.muzzle();
-    this.tell('shot', {weapon: p.weapon, x: mx, y: my, z: mz, own: true, hard: !STEPS.soft.includes(this.ground)});
+    this.tell('shot', {weapon: p.weapon, x: mx, y: my, z: mz, own: true, left: p.ammo[p.weapon].mag, hard: !STEPS.soft.includes(this.ground)});
     if (p.weapon === GRENADE && Math.random() < SHOUTS.thrown) this.tell('call', {group: 'Throw', own: true});
     // The ray starts beside the player, so that nothing behind is hit.
     const skip = Math.max(0, (p.x - cam.x) * f[0] + (p.y - cam.y) * f[1] + (PIVOT + p.z - cam.z) * f[2]);
     const sx = cam.x + f[0] * skip, sy = cam.y + f[1] * skip, sz = cam.z + f[2] * skip;
-    const spread = w.spread * (p.aiming ? 0.5 : 1), hurt = new Map(), panes = [];
+    const spread = this.scoped ? 0 : w.spread * (p.aiming ? 0.5 : 1), hurt = new Map(), panes = [];
     if (isBlast(p.weapon)) { // it flies on its own (blast.mjs)
       const d = cone(...f, spread), hit = this.trace(sx, sy, sz, ...d, w.range), to = [sx + d[0] * hit.t - mx, sy + d[1] * hit.t - my, sz + d[2] * hit.t - mz], l = Math.hypot(...to);
       // From the shoulder when a wall is closer than the hand.
       const close = !this.walls.sees(sx, sy, sz, mx, my, mz), from = close ? [p.x, p.y, 1.45 + p.z] : [mx, my, mz];
       this.blasts.fire(p.weapon, from, p.weapon === BAZOOKA && !close && l > 1.5 ? to.map(v => v / l) : f);
-      this.loud(p.x, p.y, p.weapon === BAZOOKA ? 35 : 9);
+      this.loud(p.x, p.y, HEARD[p.weapon]);
       return;
     }
     for (let k = 0; k < w.pellets; ++k) {
@@ -639,12 +656,13 @@ export class Game {
     for (const [m, damage] of hurt) if (m instanceof Machine) this.hurtMachine(m, damage); else this.traffic.hurt(m, damage, p.x, p.y, true, false);
     if (panes.length) this.shatter(panes);
     for (const q of panes) this.breaches.through(q, p.weapon, w.damage);
-    this.loud(p.x, p.y, 35);
+    this.loud(p.x, p.y, HEARD[p.weapon]);
   }
   /** Where a shot leaves the weapon. */
   muzzle() {
     const p = this.player, {x, y, z, forward: f, right: r} = this.cam || {};
     if (p.lean > 0.6 && p.leansTo) return [x + f[0] * 0.5 + r[0] * 0.16, y + f[1] * 0.5 + r[1] * 0.16, z + f[2] * 0.5 - 0.14]; // the weapon is outside as well
+    if (this.scoped) return [p.x + f[0] * 0.2, p.y + f[1] * 0.2, PIVOT + p.z + f[2] * 0.2 - 0.04]; // a rim that the eye looks over does not stop the bullet
     const c = Math.cos(p.yaw), s = Math.sin(p.yaw), out = p.weapon ? 0.25 : 0.22;
     return [p.x + c * 0.78 - s * out, p.y + s * 0.78 + c * out, 1.36 + p.z + Math.sin(p.pitch) * 0.5];
   }
@@ -1202,7 +1220,7 @@ export const LESSONS = [
   {title: 'DRIVE', car: true, keys: '[W] gas  [S] brake  [A] [D] steer  [Space] handbrake', pad: '[RT] gas  [LT] brake  left stick steer  [A] handbrake', touch: 'Left thumb: up is gas, down is brake, sideways steers', done: (g, d) => d.driven > 30 || g.nearMaze()},
   {title: 'REACH THE VAULT MAZE', car: true, keys: 'Follow the gold marker north, then get out with [F]', pad: 'Follow the gold marker north, then get out with [Y]', touch: 'Follow the gold marker north, then touch CAR to get out', done: (g, d, p) => g.nearMaze() && !p.car},
   {title: 'AIM', keys: 'Hold the right mouse button', pad: 'Hold [LT]', touch: 'FIRE aims by itself', done: (g, d, p) => g.explorer || d.aimed > 0.5 || g.inMaze() || p.lastShot > 0},
-  {title: 'ENTER THE MAZE', keys: 'Left click fires, [R] reloads, [1]-[6] change weapon', pad: '[RT] fires, [X] reloads, [LB] [RB] change weapon', touch: 'FIRE shoots, tap the weapon to change it', plain: 'Walk in through the gate - the clock starts inside', done: g => g.inMaze()},
+  {title: 'ENTER THE MAZE', keys: 'Left click fires, [R] reloads, [1]-[7] change weapon', pad: '[RT] fires, [X] reloads, [LB] [RB] change weapon', touch: 'FIRE shoots, tap the weapon to change it', plain: 'Walk in through the gate - the clock starts inside', done: g => g.inMaze()},
   {title: 'FIND THE COIN', keys: 'Follow the beam of light and walk into the glowing case', done: (g, d) => d.coin || d.secured},
   {title: 'BRING IT OUT', keys: 'Leave through the gate - the map shows the way', done: (g, d) => d.secured}
 ];

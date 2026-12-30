@@ -466,7 +466,18 @@ function weapons() {
   m = all.rocket = new Model(); // flies along x, its warhead looks out of the tube
   bar(44, 3.4, -30, 0, m, olive); bar(12, 5.0, 14, 0, m, olive); bar(1.6, 5.1, 17, 0, m, band); m.cyl(5.0, 15, [26, 0, 0], [0.42, 0.06, 0.035], M, {top: 0.6, rot: [0, -90, 0], steps: 14}); bar(3, 2.4, -33, 0, m);
   for (const a of [0, 90, 180, 270]) m.box([11, 0.5, 4.4], [-24, Math.sin(a * Math.PI / 180) * -4.6, Math.cos(a * Math.PI / 180) * 4.6], gun, M, [0, 0, 0].map((v, k) => k === 2 ? 0 : k === 0 ? a : 0), 0.1);
+  // A long rifle with a telescope, a bolt at the side and two legs that are folded up below the barrel.
   m = all.gun6 = new Model();
+  const sand = [0.16, 0.13, 0.075];
+  bar(62, 1.35, 30, 6.4, m, gun); bar(7, 2.1, 90, 6.4, m, mid); bar(1, 1.0, 96.6, 6.4, m, grip);
+  m.box([34, 4.4, 6], [10, 0, 6], mid, M, ZERO, 1.1).box([36, 5, 4.6], [26, 0, 2.9], sand, OF.matte, ZERO, 1.4).box([12, 4.8, 5.4], [-9, 0, 3.6], sand, OF.matte, ZERO, 1.2).box([24, 4.4, 9.4], [-25, 0, 1.6], sand, OF.matte, [0, 5, 0], 1.6)
+    .box([1.6, 4.6, 12], [-37.4, 0, 1.0], grip, 0, ZERO, 0.6).box([15, 3.6, 2.4], [-24, 0, 7.6], sand, OF.matte, ZERO, 0.8).box([5, 3.4, 12], [-1.6, 0, -3.4], sand, OF.matte, [0, 14, 0], 1).box([7, 1, 0.8], [5, 0, -1.4], gun, M).box([0.8, 1, 3], [8.4, 0, 0.2], gun, M)
+    .box([8, 3, 7], [14, 0, -2.4], gun, M, [0, -4, 0], 0.5).box([1.4, 6, 1.4], [-1, -4.4, 7.4], mid, M).ball([1.3, 1.3, 1.3], [-1, -7.6, 7.0], gun, M, {sides: 10, rings: 6});
+  for (const s of [-1, 1]) m.box([24, 1.1, 1.3], [44, s * 1.9, 3.9], gun, M).box([2.2, 1.5, 1.7], [56.5, s * 1.9, 3.9], grip, 0);
+  bar(27, 1.75, -4, 13.4, m, gun); m.cyl(2.9, 11, [21, 0, 13.4], gun, M, {top: 3.1, rot: [0, -90, 0], steps: 16}).cyl(2.3, 7, [-11, 0, 13.4], gun, M, {top: 2.0, rot: [0, -90, 0], steps: 16}); bar(0.4, 2.8, 32, 13.4, m, [0.16, 0.30, 0.55]); bar(0.4, 2.0, -11.3, 13.4, m, [0.1, 0.2, 0.32]);
+  m.cyl(1.4, 2.4, [6, 0, 14.8], mid, M).box([2, 2.4, 1.4], [6, -2.4, 13.4], mid, M);
+  for (const x of [0, 13]) m.box([2.6, 3.4, 4.4], [x, 0, 10.8], mid, M, ZERO, 0.5);
+  m = all.gun7 = new Model();
   m.box([13, 3, 3.6], [0, 0, 0], grip, 0, ZERO, 0.9).box([2, 5, 6.4], [7, 0, 0], gun, M, ZERO, 0.5).box([40, 0.8, 4.6], [28, 0, 0.6], [0.75, 0.78, 0.8], OF.blade, ZERO, 0.3).box([7, 0.7, 2.4], [51, 0, 1.4], [0.75, 0.78, 0.8], OF.blade, [0, 14, 0], 0.2);
   return all;
 }

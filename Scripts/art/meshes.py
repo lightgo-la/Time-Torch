@@ -1163,6 +1163,27 @@ def blasts():
     m.save('SM_Rocket', ('M_GunPlain',))
 
 
+def sniper():
+    """A long rifle with a telescope, a bolt at the side and two legs folded up below the barrel. Measures as in the browser edition (site/play/shapes.mjs)."""
+    dark, mid, black, sand = (.045, .047, .052), (.13, .135, .145), (.016, .016, .018), (.16, .13, .075)
+    m = Model()
+    def bar(h, r, y, z, color, finish=METAL, top=None): m.cyl(r, h, (0, y, z), color, finish, rot=(90, 0, 0), top=top, steps=24)
+    bar(62, 1.35, 30, 6.4, dark); bar(7, 2.1, 90, 6.4, mid); bar(1, 1.0, 96.6, 6.4, black, PAINTED)  # barrel, brake
+    for y in (91.6, 94.0): m.box((4.4, .9, 1.6), (0, y, 6.4), black, METAL, bevel=.2)
+    m.box((4.4, 34, 6), (0, 10, 6), mid, METAL, bevel=1.1).box((5, 36, 4.6), (0, 26, 2.9), sand, bevel=1.4).box((4.8, 12, 5.4), (0, -9, 3.6), sand, bevel=1.2).box((4.4, 24, 9.4), (0, -25, 1.6), sand, bevel=1.6, rot=(5, 0, 0))
+    m.box((4.6, 1.6, 12), (0, -37.4, 1.0), black, bevel=.6).box((3.6, 15, 2.4), (0, -24, 7.6), sand, bevel=.8).box((3.4, 5, 12), (0, -1.6, -3.4), sand, bevel=1.0, rot=(14, 0, 0))
+    m.box((1, 7, .8), (0, 5, -1.4), dark, METAL, bevel=.2).box((1, .8, 3), (0, 8.4, .2), dark, METAL, bevel=.2).box((.7, .9, 2.6), (0, 3.8, .6), dark, METAL, bevel=.2, rot=(-12, 0, 0))
+    m.box((3, 8, 7), (0, 14, -2.4), dark, METAL, bevel=.5, rot=(-4, 0, 0))                           # magazine
+    m.box((6, 1.4, 1.4), (4.4, -1, 7.4), mid, METAL, bevel=.4).ball(1, (7.6, -1, 7.0), dark, scale=(1.3, 1.3, 1.3), steps=8)
+    for s in (-1, 1): m.box((1.1, 24, 1.3), (s * 1.9, 44, 3.9), dark, METAL, bevel=.3).box((1.5, 2.2, 1.7), (s * 1.9, 56.5, 3.9), black, bevel=.4)
+    for k in range(5): m.box((5.15, 2.2, .7), (0, 16 + k * 5, 3.4), black, bevel=.2)
+    bar(27, 1.75, -4, 13.4, dark); bar(11, 2.9, 21, 13.4, dark, top=3.1); bar(7, 2.3, -11, 13.4, dark, top=2.0)                    # telescope
+    bar(.4, 2.8, 32, 13.4, (.10, .22, .45)); bar(.4, 2.0, -11.3, 13.4, (.06, .14, .24))
+    m.cyl(1.4, 2.4, (0, 6, 14.8), mid, METAL).box((2.4, 2, 1.4), (2.4, 6, 13.4), mid, METAL, bevel=.3)
+    for y in (0, 13): m.box((3.4, 2.6, 4.4), (0, y, 10.8), mid, METAL, bevel=.5)
+    m.save('SM_Sniper', ('M_GunPlain',))
+
+
 def ruins():
     """What is left where a wall broke, as in the browser edition (site/play/shapes.mjs): edges of 100 x 100 cm with X through the wall, Y along the edge and Z into the hole;
     cracks on a wall that looks along +X; and what lies below. The colour comes from the instances (M_Ruin)."""
@@ -1322,7 +1343,7 @@ def build_all():
     tree('SM_Tree2', 11, 600, 215, 6, 4200)
     tree('SM_Tree3', 29, 840, 235, 8, 5600)
     more_trees(); horizon(); landmarks(); weather()
-    grass_tuft(); hedge(); street(); roofs(); trims(); interior(); cars(); wheel(); people_props(); people_heads(); smg(); blasts(); ruins(); wear(); machines()
+    grass_tuft(); hedge(); street(); roofs(); trims(); interior(); cars(); wheel(); people_props(); people_heads(); smg(); blasts(); sniper(); ruins(); wear(); machines()
     house('SM_House1', (.62, .57, .48), (.24, .07, .045), (1000, 800), 1, True)
     house('SM_House2', (.50, .20, .13), (.09, .09, .10), (900, 760), 2, False)
     house('SM_House3', (.68, .68, .66), (.13, .15, .19), (1150, 820), 2, True)

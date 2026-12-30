@@ -275,6 +275,7 @@ void ATTHumanBase::SetGun(ETTGunLook Look)
 	case ETTGunLook::Rifle: Path = TEXT("/Game/Weapons/Rifle/Meshes/SM_Rifle.SM_Rifle"); break;
 	case ETTGunLook::Grenade: Path = TEXT("/Game/TT/Meshes/SM_Grenade.SM_Grenade"); break;
 	case ETTGunLook::Bazooka: Path = TEXT("/Game/TT/Meshes/SM_Bazooka.SM_Bazooka"); break;
+	case ETTGunLook::Sniper: Path = TEXT("/Game/TT/Meshes/SM_Sniper.SM_Sniper"); break;
 	case ETTGunLook::Knife: Path = TEXT("/Engine/BasicShapes/Cone.Cone"); Scale = FVector(0.025f, 0.05f, 0.26f); break;
 	default: break;
 	}
@@ -431,7 +432,7 @@ void ATTHumanBase::PaintGun()
 		}
 		return;
 	}
-	const bool bOwn = GunLook == ETTGunLook::SMG || GunLook == ETTGunLook::Grenade || GunLook == ETTGunLook::Bazooka;
+	const bool bOwn = GunLook == ETTGunLook::SMG || GunLook == ETTGunLook::Grenade || GunLook == ETTGunLook::Bazooka || GunLook == ETTGunLook::Sniper;
 	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(TTArt::Material(bOwn ? TEXT("M_GunPlain") : TEXT("M_Gun")), this);
 	if (GunLook == ETTGunLook::Pistol)
 	{
@@ -451,7 +452,7 @@ FVector ATTHumanBase::GetMuzzleLocation() const
 		return GetActorLocation() + GetActorForwardVector() * 45.f + FVector(0.f, 0.f, 45.f);
 	}
 	const FBox Box = Gun->GetStaticMesh()->GetBoundingBox();
-	return Gun->GetComponentTransform().TransformPosition(FVector(0.f, Box.Max.Y, GunLook == ETTGunLook::Bazooka ? 11.f : Box.Max.Z - (GunLook == ETTGunLook::SMG ? 8.3f : 3.5f)));
+	return Gun->GetComponentTransform().TransformPosition(FVector(0.f, Box.Max.Y, GunLook == ETTGunLook::Bazooka ? 11.f : GunLook == ETTGunLook::Sniper ? 7.f : Box.Max.Z - (GunLook == ETTGunLook::SMG ? 8.3f : 3.5f)));
 }
 
 void ATTHumanBase::ShowShot()

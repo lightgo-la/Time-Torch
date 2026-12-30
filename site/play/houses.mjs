@@ -300,10 +300,11 @@ export function lootAt(h, spot, round, armed, royale, level) {
   if (share < med && !royale && other < (kind === CAFE ? 65 : 35)) return good(kind === HOSPITAL ? which < 60 ? PILLS : VITAMINS : kind === STORE ? OIL : which < 55 ? MEAL : COFFEE);
   if (share < med) return {what: 'health', gun: 0, amount: kind === HOSPITAL ? 60 : 40};
   if (share < med + wear) return {what: 'clothes', gun: 0, amount: 1};
-  if (which < 42) return {what: 'ammo', gun: 1, amount: 30};
-  if (which < 66) return {what: 'ammo', gun: 2, amount: 8};
-  if (which < 84) return {what: 'ammo', gun: 3, amount: kind === STATION ? 30 : 20};
-  if (which < 95) return {what: 'ammo', gun: 4, amount: kind === STATION ? 2 : 1};
+  if (which < 37) return {what: 'ammo', gun: 1, amount: 30};
+  if (which < 59) return {what: 'ammo', gun: 2, amount: 8};
+  if (which < 75) return {what: 'ammo', gun: 3, amount: kind === STATION ? 30 : 20};
+  if (which < 83) return {what: 'ammo', gun: 6, amount: kind === STATION ? 10 : 5};
+  if (which < 93) return {what: 'ammo', gun: 4, amount: kind === STATION ? 2 : 1};
   return {what: 'ammo', gun: 5, amount: 1};
 }
 

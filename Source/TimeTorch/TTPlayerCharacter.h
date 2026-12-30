@@ -88,6 +88,11 @@ public:
 	virtual int32 GetMarks(FVector (&Out)[3]) const override;
 	/** Out of a window or over the edge of a roof with head and weapon. */
 	bool IsLeaning() const { return Lean > 0.6f; }
+	/** Looks through the telescope of the weapon: 0 to 1. */
+	float GetScope() const { return Scope; }
+	bool IsScoped() const { return Scope > 0.6f; }
+	/** So far away is what the telescope looks at; 0 = the sky. */
+	int32 GetScopeMetres() const { return ScopeMetres; }
 	/** How far down the player may look: straight down only from above. */
 	float GetLowestPitch() const;
 	/** Through the window in front of the player, if there is one. */
@@ -121,6 +126,7 @@ protected:
 	void OnWeapon4(const FInputActionValue& Value);
 	void OnWeapon5(const FInputActionValue& Value);
 	void OnWeapon6(const FInputActionValue& Value);
+	void OnWeapon7(const FInputActionValue& Value);
 	void OnNextWeapon(const FInputActionValue& Value);
 	void OnPrevWeapon(const FInputActionValue& Value);
 
@@ -192,6 +198,14 @@ protected:
 	bool bAiming = false;
 	bool bSprinting = false;
 	float Lean = 0.f; // 0 to 1
+	float Scope = 0.f; // 0 to 1
+	float ScopeTimer = 0.f;
+	int32 ScopeMetres = 0;
+	void MoveScope(float DeltaSeconds);
+	void CloseScope();
+	/** Slower while the player takes aim, and as slow as the picture is large in the telescope. */
+	float LookShare(float Aiming) const;
+	FVector EyeAt() const { return GetActorLocation() + FVector(0.0, 0.0, 65.0); }
 	int32 Leaps = 0;  // so often they have jumped through a window
 	/** The wind in the ears of somebody who falls. */
 	UPROPERTY() TObjectPtr<class UAudioComponent> Wind;

@@ -881,6 +881,36 @@ void ATTCityGenerator::CreateLayers()
 	}
 }
 
+void ATTCityGenerator::SeeFar(bool bNow)
+{
+	if (bNow == !UsualReach.IsEmpty())
+	{
+		return;
+	}
+	if (bNow)
+	{
+		ForEachComponent<UInstancedStaticMeshComponent>(false, [this](UInstancedStaticMeshComponent* Layer)
+		{
+			int32 From = 0, To = 0;
+			Layer->GetCullDistances(From, To);
+			if (To > 0)
+			{
+				UsualReach.Add({Layer, FIntPoint(From, To)});
+				Layer->SetCullDistances(From * 5 / 2, To * 5 / 2);
+			}
+		});
+		return;
+	}
+	for (const TPair<TWeakObjectPtr<UInstancedStaticMeshComponent>, FIntPoint>& Was : UsualReach)
+	{
+		if (Was.Key.IsValid())
+		{
+			Was.Key->SetCullDistances(Was.Value.X, Was.Value.Y);
+		}
+	}
+	UsualReach.Reset();
+}
+
 void ATTCityGenerator::BuildGround(FRandomStream& Rng)
 {
 	const double Belt = WorldEdge - CityEdge;

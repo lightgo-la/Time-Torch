@@ -49,6 +49,17 @@ h2{font-size:1em;font-weight:700}
 #wanted i.on{background:#e23b2e;border-color:#ffb1a5}
 #wanted b{color:var(--bad);font-size:calc(24*var(--u))}
 
+/* The telescope of a rifle: a round picture in the middle of a dark tube, posts from its edge and thin red lines. */
+#scope{--r:44vmin;position:absolute;inset:0;background:radial-gradient(circle at 50% 50%,#0000 calc(var(--r)*.9),#000 var(--r))}
+@media (orientation:landscape){#scope{--r:44vh}}
+#scope>*{position:absolute;left:50%;top:50%}
+#scope i{width:calc(var(--r)*.68);height:calc(var(--r)*.68);transform:translate(-50%,-50%);background:linear-gradient(#ff1a10e6,#ff1a10e6) 0 50%/47% 1.2px no-repeat,linear-gradient(#ff1a10e6,#ff1a10e6) 100% 50%/47% 1.2px no-repeat,linear-gradient(#ff1a10e6,#ff1a10e6) 50% 0/1.2px 47% no-repeat,linear-gradient(#ff1a10e6,#ff1a10e6) 50% 100%/1.2px 47% no-repeat,radial-gradient(circle,#ff1a10 1.6px,#0000 2.2px)}
+#scope b{background:#000d;height:calc(4*var(--u));width:calc(var(--r)*.66);margin-top:calc(-2*var(--u));transform-origin:0 50%;transform:translateX(calc(var(--r)*.34))}
+#scope b:nth-of-type(2){transform:rotate(90deg) translateX(calc(var(--r)*.34))}#scope b:nth-of-type(3){transform:rotate(180deg) translateX(calc(var(--r)*.34))}
+#scope b:nth-of-type(n+4){background:#ff1a10e6;width:calc(8*var(--u));height:1.2px;margin:0 0 0 calc(-4*var(--u));transform:translateY(calc(var(--r)*.085))}
+#scope b:nth-of-type(5){transform:translateY(calc(var(--r)*.17))}#scope b:nth-of-type(6){transform:translateY(calc(var(--r)*.255))}
+#scope p{margin:calc(var(--r)*.34) 0 0 calc(var(--r)*.4);color:#ff6b50;background:#0009;padding:calc(4*var(--u)) calc(9*var(--u));font-size:calc(20*var(--u));font-weight:700;text-align:left}#scope small{display:block;font-weight:400}
+
 #cross,#hitMark,#loading{position:absolute;left:50%;top:50%}
 #cross i{position:absolute;background:#fff;opacity:var(--a,.5);box-shadow:0 0 2px #000;width:2px;height:var(--len,6px);left:-1px;top:var(--gap,7px)}
 #cross i:nth-child(2){transform:rotate(90deg);transform-origin:1px calc(-1*var(--gap,7px))}
@@ -170,9 +181,9 @@ button,input,select{font:inherit;color:inherit}
 /* The bag: larger fields with how much there is, and below them the weapons. */
 .bag .things{grid-template-columns:repeat(12,minmax(0,1fr));gap:calc(8*var(--u))}
 .bag .things b{grid-column:1/-1;margin-top:calc(6*var(--u))}
-.bag .item.tile{grid-column:span 4;position:relative;flex-direction:column;justify-content:center;text-align:center;gap:calc(2*var(--u));min-height:max(calc(132*var(--u)),76px)}
+.bag .item.tile{grid-column:span 4;position:relative;flex-direction:column;justify-content:center;text-align:center;gap:calc(2*var(--u));min-height:max(calc(116*var(--u)),76px)}
 .bag .item.tile.gun{grid-column:span 3;min-height:max(calc(92*var(--u)),60px)}
-.bag .tile i{--q:max(calc(78*var(--u)),40px)}
+.bag .tile i{--q:max(calc(70*var(--u)),40px)}
 .bag .tile.gun i{--q:max(calc(44*var(--u)),24px);width:calc(2*var(--q))}
 .bag .tile small{position:absolute;right:calc(8*var(--u));top:calc(5*var(--u));font-size:max(calc(17*var(--u)),11px);font-weight:700;color:var(--gold)}
 .bag .tile.gun small{position:static;color:var(--pale);font-weight:400}

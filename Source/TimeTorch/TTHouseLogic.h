@@ -618,10 +618,11 @@ namespace TTHouse
 		}
 		if (Share < Med) return {Find::Medkit, TTWeapons::Weapon::Pistol, K == Kind::Hospital ? 60 : 40};
 		if (Share < Med + Wear) return {Find::Clothes, TTWeapons::Weapon::Pistol, 1};
-		if (Which < 42) return {Find::Rounds, TTWeapons::Weapon::SMG, 30};
-		if (Which < 66) return {Find::Rounds, TTWeapons::Weapon::Shotgun, 8};
-		if (Which < 84) return {Find::Rounds, TTWeapons::Weapon::Rifle, K == Kind::Station ? 30 : 20};
-		if (Which < 95) return {Find::Rounds, TTWeapons::Weapon::Grenade, K == Kind::Station ? 2 : 1};
+		if (Which < 37) return {Find::Rounds, TTWeapons::Weapon::SMG, 30};
+		if (Which < 59) return {Find::Rounds, TTWeapons::Weapon::Shotgun, 8};
+		if (Which < 75) return {Find::Rounds, TTWeapons::Weapon::Rifle, K == Kind::Station ? 30 : 20};
+		if (Which < 83) return {Find::Rounds, TTWeapons::Weapon::Sniper, K == Kind::Station ? 10 : 5};
+		if (Which < 93) return {Find::Rounds, TTWeapons::Weapon::Grenade, K == Kind::Station ? 2 : 1};
 		return {Find::Rounds, TTWeapons::Weapon::Bazooka, 1};
 	}
 	constexpr double RefillSeconds = 240.0; // a house that was left is filled again after this time

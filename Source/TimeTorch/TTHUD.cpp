@@ -198,6 +198,10 @@ void ATTHUD::DrawHUD()
 		const float Margin = 32.f * UIScale;
 		const float MapSize = 236.f * UIScale;
 		const float MapY = Canvas->ClipY - Margin - MapSize;
+		if (Player)
+		{
+			DrawScope(Player);
+		}
 		DrawMarker(GM, Pawn);
 		if (const FVector* Goal = Pawn && GM->Story->IsLearning() ? GM->Story->GetPartGoal() : nullptr)
 		{
@@ -832,9 +836,67 @@ void ATTHUD::DrawPrompt(const ATTPlayerCharacter* Player, const APawn* Pawn)
 	}
 }
 
+void ATTHUD::DrawScope(const ATTPlayerCharacter* Player)
+{
+	const float Share = FMath::Clamp((Player->GetScope() - 0.5f) * 2.f, 0.f, 1.f);
+	if (Share <= 0.f)
+	{
+		return;
+	}
+	const FVector2D Middle(Canvas->ClipX * 0.5, Canvas->ClipY * 0.5);
+	const double Edge = Canvas->ClipY * 0.44, Corner = Middle.Size() + 4.0;
+	const FLinearColor None(0.f, 0.f, 0.f, 0.f), Black(0.f, 0.f, 0.f, Share);
+	constexpr int32 Parts = 72;
+	TArray<FCanvasUVTri> Tube;
+	auto Ring = [&](double In, double Out, const FLinearColor& A, const FLinearColor& B)
+	{
+		for (int32 K = 0; K < Parts; ++K)
+		{
+			const double T0 = UE_TWO_PI * K / Parts, T1 = UE_TWO_PI * (K + 1) / Parts;
+			const FVector2D D0(FMath::Cos(T0), FMath::Sin(T0)), D1(FMath::Cos(T1), FMath::Sin(T1));
+			auto Add = [&](const FVector2D& P0, const FLinearColor& C0, const FVector2D& P1, const FLinearColor& C1, const FVector2D& P2, const FLinearColor& C2)
+			{
+				FCanvasUVTri& T = Tube.AddDefaulted_GetRef();
+				T.V0_Pos = P0; T.V1_Pos = P1; T.V2_Pos = P2;
+				T.V0_Color = C0; T.V1_Color = C1; T.V2_Color = C2;
+			};
+			Add(Middle + D0 * In, A, Middle + D0 * Out, B, Middle + D1 * Out, B);
+			Add(Middle + D0 * In, A, Middle + D1 * Out, B, Middle + D1 * In, A);
+		}
+	};
+	Ring(Edge * 0.90, Edge, None, Black); // the soft edge of the tube
+	Ring(Edge, Corner, Black, Black);
+	FCanvasTriangleItem Shade(Tube, GWhiteTexture);
+	Shade.BlendMode = SE_BLEND_Translucent;
+	Canvas->DrawItem(Shade);
+
+	// Dark posts from the edge, thin red lines that glow in the middle, so that they are seen in the day and at night.
+	const float CX = static_cast<float>(Middle.X), CY = static_cast<float>(Middle.Y), R = static_cast<float>(Edge), Thick = 4.f * UIScale, Thin = FMath::Max(1.f, 1.2f * UIScale), From = R * 0.34f, Gap = R * 0.02f;
+	const FLinearColor Post(0.f, 0.f, 0.f, 0.85f * Share), Glow(1.f, 0.10f, 0.06f, 0.9f * Share);
+	DrawRect(Post, CX - R, CY - Thick * 0.5f, R - From, Thick);
+	DrawRect(Post, CX + From, CY - Thick * 0.5f, R - From, Thick);
+	DrawRect(Post, CX - Thick * 0.5f, CY + From, Thick, R - From);
+	DrawRect(Glow, CX - From, CY - Thin * 0.5f, From - Gap, Thin);
+	DrawRect(Glow, CX + Gap, CY - Thin * 0.5f, From - Gap, Thin);
+	DrawRect(Glow, CX - Thin * 0.5f, CY + Gap, Thin, From - Gap);
+	DrawRect(Glow, CX - Thin * 0.5f, CY - From, Thin, From - Gap);
+	DrawRect(Glow, CX - Thin, CY - Thin, Thin * 2.f, Thin * 2.f);
+	for (int32 K = 1; K < 4; ++K)
+	{
+		const float At = From * K / 4.f, Half = 4.f * UIScale;
+		DrawRect(Glow, CX - Half, CY + At, Half * 2.f, Thin);
+		DrawRect(Glow, CX - At, CY - Half * 0.6f, Thin, Half * 1.2f);
+		DrawRect(Glow, CX + At, CY - Half * 0.6f, Thin, Half * 1.2f);
+	}
+	const FString Far = Player->GetScopeMetres() > 0 ? FString::Printf(TEXT("%d m"), Player->GetScopeMetres()) : FString(TEXT("- m"));
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.62f * Share), CX + R * 0.40f - 9.f * UIScale, CY + R * 0.36f - 5.f * UIScale, 84.f * UIScale, 54.f * UIScale);
+	Label(Far, CX + R * 0.40f, CY + R * 0.36f, 21.f, FLinearColor(1.f, 0.42f, 0.30f, Share), true);
+	Label(FString::Printf(TEXT("%.0fx"), TTWeapons::ZoomOf(Player->GetCurrentWeapon())), CX + R * 0.40f, CY + R * 0.36f + 25.f * UIScale, 16.f, FLinearColor(1.f, 0.42f, 0.30f, 0.8f * Share), false);
+}
+
 void ATTHUD::DrawCrosshair(const ATTPlayerCharacter* Player)
 {
-	if (Player->IsInVehicle() || Player->IsDead() || Player->IsUnarmed())
+	if (Player->IsInVehicle() || Player->IsDead() || Player->IsUnarmed() || Player->IsScoped())
 	{
 		return;
 	}
@@ -1676,7 +1738,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 		if (!GM->Story->IsExplorer())
 		{
 			Row(TEXT("Aim, fire"), TEXT("Right, left mouse button"), TEXT("LT, RT"));
-			Row(TEXT("Reload, weapon"), TEXT("R, 1-6 or mouse wheel"), TEXT("X, LB / RB"));
+			Row(TEXT("Reload, weapon"), TEXT("R, 1-7 or mouse wheel"), TEXT("X, LB / RB"));
 		}
 		Row(TEXT("Character: clothes and bags"), TEXT("C"), TEXT("View"));
 		Row(TEXT("Your items"), TEXT("I"), TEXT("View, then RB"));

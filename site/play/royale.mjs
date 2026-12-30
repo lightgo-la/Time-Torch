@@ -345,7 +345,11 @@ export class Royale {
     if (!this.over) { M.player = {x: (p.x - CX) * 100, y: p.y * 100}; M.playerThere = !p.dead; M.playerHealth = p.health / p.maxHealth; }
     if ((this.choose -= dt) <= 0) {
       this.choose = 0.5;
-      const range = ROYALE.body / 100, far = m => Math.hypot(m.x - p.x, m.y - p.y);
+      // Who is seen through a telescope comes first, and from further away.
+      const range = ROYALE.body / 100, c = Math.cos(p.yaw), s = Math.sin(p.yaw), far = m => {
+        const x = m.x - p.x, y = m.y - p.y, d = Math.hypot(x, y), ahead = x * c + y * s;
+        return g.scoped && d < ROYALE.scope / 100 && ahead > 0 && Math.abs(x * s - y * c) < ahead * 0.35 + 3 ? d * 0.4 : d;
+      };
       this.near = this.bodies.filter(m => !m.dead && far(m) < range).sort((a, b) => far(a) - far(b)).slice(0, ROYALE.bodies[crowdIndex(M.crowd)]);
       for (const m of this.bodies) M.rivals[m.rival].held = false;
       for (const m of this.near) M.rivals[m.rival].held = true;

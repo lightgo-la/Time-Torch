@@ -8,7 +8,7 @@ const FILES = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Throw', 'S_Launch
   'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault', 'S_Claw', 'S_Cash', 'S_Coins', 'S_Bell', 'S_Drink', 'S_Bag', 'S_Eat', 'S_Bandage', 'S_Pills', 'S_Pour', 'S_Beep', 'S_Paper', 'S_HitBot', 'S_HitWall', 'S_HitCoat', 'S_Thud', 'S_Empty', 'S_Select', 'S_Alarm', 'S_Cuffs', 'S_Slide', 'S_Cloth',
   'S_RingWarn', 'S_Lose', 'S_Champion', 'S_Freeze', 'S_Grass', 'S_Wood', 'M_Still',
   'S_HitBrick', 'S_HitHedge', 'S_HitMetal', 'S_HitGlass', 'S_Crack', 'S_CrackBrick', 'S_CrackMetal', 'S_CrackGlass', 'S_CrackHedge', 'S_Crumble', 'S_CrumbleBrick', 'S_CrumbleMetal', 'S_CrumbleGlass', 'S_CrumbleHedge',
-  'S_ReloadSMG', 'S_ReloadShotgun', 'S_ReloadRifle', 'S_ReloadGrenade', 'S_ReloadBazooka', 'S_Shell', 'S_ShellShot', 'S_Ricochet', 'S_Whizz', 'S_Slash', 'S_Jump', 'S_Land', 'S_Tile', 'S_Steel', 'S_Snow', 'S_Sand', 'S_Rubble', 'S_CarDoor', 'S_CarStart',
+  'S_ReloadSMG', 'S_ReloadShotgun', 'S_ReloadRifle', 'S_ReloadGrenade', 'S_ReloadBazooka', 'S_Sniper', 'S_Bolt', 'S_ReloadSniper', 'S_Scope', 'S_Shell', 'S_ShellShot', 'S_Ricochet', 'S_Whizz', 'S_Slash', 'S_Jump', 'S_Land', 'S_Tile', 'S_Steel', 'S_Snow', 'S_Sand', 'S_Rubble', 'S_CarDoor', 'S_CarStart',
   'S_BotStep', 'S_Drag', 'S_Smash', 'S_HitWood', 'S_Fall', 'S_LandHard', 'S_Wet', 'S_Shutter', 'S_TorchLow', 'S_Drop', 'S_No'];
 /** More takes of what is heard most often. */
 const TAKES = {S_Blast: 2, S_Glass: 3, S_Knock: 2, S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3, S_Horn: 2, S_HitBot: 3, S_HitWall: 3, S_HitCoat: 2, S_Thud: 2, S_Grass: 3, S_Wood: 3,
@@ -27,11 +27,11 @@ const LANDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 for (const k of LANDS) PLACES['M_Map' + k] = 0.36;
 /** What goes on beside the music: the air of a place, the edge of the ring, the own heart. */
 const AIRS = ['A_City', 'A_Vault', 'A_Hedge', 'A_Steel', 'A_Deep', 'A_Still', 'A_Cafe', 'A_Office', 'A_Hospital', 'A_Station', 'A_Roof', ...LANDS.map(k => 'A_Map' + k), 'S_RingBurn', 'S_Heart'];
-const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Throw', 'S_Launch'], RELOADS = ['S_Reload', 'S_ReloadSMG', 'S_ReloadShotgun', 'S_ReloadRifle', 'S_ReloadGrenade', 'S_ReloadBazooka'];
+const SHOTS = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Throw', 'S_Launch', 'S_Sniper'], RELOADS = ['S_Reload', 'S_ReloadSMG', 'S_ReloadShotgun', 'S_ReloadRifle', 'S_ReloadGrenade', 'S_ReloadBazooka', 'S_ReloadSniper'];
 /** What a wall is made of, and how its recordings end: S_Hit, S_Crack and S_Crumble. */
 const MATTER = {hedge: 'Hedge', steel: 'Metal', obsidian: 'Glass', glass: 'Glass', brick: 'Brick', stone: 'Brick', plaster: 'Brick', concrete: ''};
 /** Event: recording, loudness, distance at which it has half of it (0: always at the ear). */
-const RECORDED = {blast: ['S_Blast', 1.35, 30], knock: ['S_Knock', 0.5, 7], glass: ['S_Glass', 0.7, 10], down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
+const RECORDED = {scope: ['S_Scope', 0.6], blast: ['S_Blast', 1.35, 30], knock: ['S_Knock', 0.5, 7], glass: ['S_Glass', 0.7, 10], down: ['S_BotDown', 0.7, 11], sentHome: ['S_SendHome', 0.5, 9], alert: ['S_BotAlert', 0.4, 12], step: ['S_Step', 0.35, 0], reload: ['S_Reload', 0.6, 0],
   pickup: ['S_Pickup', 0.5, 0], lesson: ['S_Lesson', 0.4, 0], learned: ['S_Unlock', 0.6, 0], token: ['S_Token', 0.5, 0], unlocked: ['S_Unlock', 0.6, 0], coin: ['S_Unlock', 0.7, 0], secured: ['S_Win', 0.7, 0],
   rewind: ['S_Rewind', 0.7, 0], torchOn: ['S_TorchOn', 0.6, 0], torchOff: ['S_TorchOff', 0.5, 0], torchLow: ['S_TorchLow', 0.5, 0], dropped: ['S_Drop', 0.5, 0], no: ['S_No', 0.5, 0], crash: ['S_Crash', 0.8, 14], skid: ['S_Skid', 0.35, 0], door: ['S_Door', 0.6, 7], slash: ['S_Slash', 0.7, 7], horn: ['S_Horn', 0.6, 14], cash: ['S_Cash', 0.5, 0], coins: ['S_Coins', 0.5, 0], bell: ['S_Bell', 0.35, 0], bag: ['S_Bag', 0.5, 0], eat: ['S_Eat', 0.6, 0], bandage: ['S_Bandage', 0.6, 0], pills: ['S_Pills', 0.6, 0], pour: ['S_Pour', 0.6, 0], beep: ['S_Beep', 0.8, 1e4], paper: ['S_Paper', 0.6, 0], hurt: ['S_HitCoat', 0.5, 0], empty: ['S_Empty', 0.45, 0], select: ['S_Select', 0.35, 0], wanted: ['S_Alarm', 0.35, 0], arrested: ['S_Cuffs', 0.7, 0], shopDoor: ['S_Slide', 0.4, 6], clothes: ['S_Cloth', 0.5, 0], ringCloses: ['S_RingWarn', 0.7, 0], errand: ['S_Lesson', 0.35, 0], errandWon: ['S_Win', 0.45, 0], drink: ['S_Drink', 0.5, 0], click: ['S_UIPick', 0.35, 0]};
 
@@ -386,7 +386,8 @@ export class Sound {
     if (e.type === 'step' && e.ground && this.play(e.ground, own(0.35 * e.loud))) return;
     if (e.type === 'royale' && this.play(e.place === 1 ? 'S_Champion' : 'S_Lose', own(0.7))) return;
     if (e.type === 'errandLost' && this.play(e.froze ? 'S_Freeze' : 'S_Lose', own(e.froze ? 0.8 : 0.45))) return;
-    if (e.type === 'shot' && this.play(SHOTS[e.weapon], this.place(e.own ? null : e, ear, e.weapon === 2 ? 0.75 : 0.55, 9))) return;
+    if (e.type === 'shot' && e.weapon === 6 && e.own && e.left) this.play('S_Bolt', own(0.6), 1, 0.5); // loading the next magazine has its own
+    if (e.type === 'shot' && this.play(SHOTS[e.weapon], this.place(e.own ? null : e, ear, e.weapon === 2 || e.weapon === 6 ? 0.75 : 0.55, 9))) return;
     const r = RECORDED[e.type];
     if (r && this.play(r[0], this.place(r[2] ? e : null, ear, r[1] * (e.loud || e.hard || 1), r[2] || 1))) return;
     switch (e.type) {
