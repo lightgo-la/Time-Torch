@@ -25,12 +25,17 @@ RATE = 22050
 WICK = 'pqHfZKP75CvOlQylNhV4'    # Bill: old, wise
 EMBER = 'EXAVITQu4vr4xnSDxMaL'   # Sarah: calm, confident
 MAN = 'bIHbv24MWmeRgasZH58o'     # Will: young, relaxed; Ember as a man
+ROSA = 'pFZP5JQG7iQjIQuC4Bku'    # Lily: warm; the same as in the conversations (sounds.py)
 # A narrow band and some compression, like a radio link, and the same loudness for every line.
 RADIO = 'highpass=f=260,lowpass=f=4800,acompressor=threshold=-20dB:ratio=3:attack=5:release=120,loudnorm=I=-17:TP=-2:LRA=7'
 
 # The vault guard is Ember, forty years older and inside a machine: her own voice, told to be old, deeper and slower, through metal.
 AGE = '[elderly %s, frail, tired, slow] '
 ELDER = f'asetrate={RATE}*0.9,aresample={RATE},highpass=f=150,lowpass=f=6500,aecho=0.8:0.6:17|37:0.3|0.18,acompressor=threshold=-20dB:ratio=3,loudnorm=I=-17:TP=-2:LRA=7'
+
+# Rosa's tapes: an old cassette, with a little wow and the noise of the tape.
+TAPE = 'highpass=f=170,lowpass=f=5200,vibrato=f=1.3:d=0.09,acompressor=threshold=-20dB:ratio=3:attack=5:release=120,loudnorm=I=-17:TP=-2:LRA=7'
+MANNER = {'ELDER': AGE, 'ROSA': '[elderly woman, warm, close, a little tired] '}
 
 
 def api_key():
@@ -45,15 +50,17 @@ def api_key():
 
 def lines():
     found = []
-    for name in ('TTStoryLogic.h', 'TTZombieLogic.h', 'TTRoyaleLogic.h', 'TTLessonLogic.h', 'TTMapLogic.h'):
+    for name in ('TTStoryLogic.h', 'TTZombieLogic.h', 'TTRoyaleLogic.h', 'TTLessonLogic.h', 'TTMapLogic.h', 'TTTaleLogic.h'):
         with open(os.path.join(ROOT, 'Source', 'TimeTorch', name), encoding='utf-8') as f:
-            found += re.findall(r'\{"(\w+)",\s*"(WICK|EMBER|ELDER)",\s*"((?:[^"\\]|\\.)*)"\}', f.read())
+            source = f.read()
+        found += re.findall(r'\{"(\w+)",\s*"(WICK|EMBER|ELDER)",\s*"((?:[^"\\]|\\.)*)"\}', source)
+        found += [(name, 'ROSA', text) for name, text in re.findall(r'"(TaleTape\d+)",\s*"((?:[^"\\]|\\.)*)"\}', source)]
     script = {}
     for name, speaker, text in found:
         text = text.replace('\\"', '"')
         # As TTHero::Say: the player and the old guard also as a man (M), and lines with the name also without it (N).
         plain = re.sub(r'^(.)', lambda m: m[1].upper(), re.sub(r'^Ember, |, Ember(?=[.,!?])', '', text))
-        for man in (False, True) if speaker != 'WICK' else (False,):
+        for man in (False, True) if speaker in ('EMBER', 'ELDER') else (False,):
             for bare in (False, True) if plain != text else (False,):
                 tail = 'M' * man + 'N' * bare
                 script[name + ('_' + tail if tail else '')] = (speaker, plain if bare else text, man)
@@ -109,15 +116,17 @@ def main():
         raw = os.path.join(temp, 'line.pcm')
         for name, (speaker, text, man) in missing.items():
             try:
-                sound = speak(key, args.wick if speaker == 'WICK' else args.man if man else args.ember, args.model, (AGE % ('man' if man else 'woman') if speaker == 'ELDER' else '') + text)
+                manner = MANNER.get(speaker, '')
+                sound = speak(key, {'WICK': args.wick, 'ROSA': ROSA}.get(speaker) or (args.man if man else args.ember), args.model, (manner % ('man' if man else 'woman') if '%s' in manner else manner) + text)
             except urllib.error.HTTPError as error:
                 sys.exit(f'{name}: ElevenLabs answered {error.code}: {error.read(300).decode(errors="replace")}')
             except urllib.error.URLError as error:
                 sys.exit(f'{name}: no connection: {error.reason}')
             with open(raw, 'wb') as f:
                 f.write(sound)
-            convert(raw, files[name][0], ELDER if speaker == 'ELDER' else RADIO, '-c:a', 'pcm_s16le', '-f', 'wav')
-            convert(raw, files[name][1], ELDER if speaker == 'ELDER' else RADIO, '-c:a', 'libmp3lame', '-b:a', '56k', '-f', 'mp3')
+            through = {'ELDER': ELDER, 'ROSA': TAPE}.get(speaker, RADIO)
+            convert(raw, files[name][0], through, '-c:a', 'pcm_s16le', '-f', 'wav')
+            convert(raw, files[name][1], through, '-c:a', 'libmp3lame', '-b:a', '56k', '-f', 'mp3')
             print('made', name)
 
 

@@ -15,6 +15,7 @@ import io
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -99,6 +100,8 @@ EFFECTS = {
     'A_Map8': (20.0, 0, .45, True, 'A foggy harbour: small waves against a quay, slow metallic creaking of cranes and chains, a deep ship horn far away, seagulls, light drizzle, no voices, no music'),
     'A_Map9': (20.0, 0, .45, True, 'A deep old forest: wind high in the trees, a woodpecker far away, an owl once, creaking trunks, small birds, soft insects, no voices, no footsteps, no music'),
     'A_Map10': (20.0, 0, .45, True, 'A city under falling volcanic ash: very low distant rumble of a volcano, hot dull wind, soft crackle of embers, now and then small stones fall, no voices, no music'),
+    'A_Map11': (20.0, 0, .4, True, 'Close recording inside the helmet of a space suit: slow calm breathing in and out through a regulator, clearly heard, the steady hiss of the air supply, a small fan, a short radio beep now and then, no voices, no music'),
+    'A_Map12': (20.0, 0, .45, True, 'A wide empty red desert planet: thin cold wind, fine sand that brushes over metal, the faint hum of an air pump, a metal hull that creaks far away, no voices, no music'),
     # Now and then something is heard from far away there.
     'S_Map1': (7.0, 6.9, .5, False, 'One big church bell far away in a snowy mountain valley, three slow soft strokes with a long echo, wind, no voices, no music'),
     'S_Map2': (7.0, 6.9, .5, False, 'Distant thunder that rolls slowly over a big city at night in the rain, deep and long, far away, no voices, no music'),
@@ -110,6 +113,8 @@ EFFECTS = {
     'S_Map8': (7.0, 6.9, .5, False, 'One long deep horn of a big ship far away in a foggy harbour, with an echo, no voices, no music'),
     'S_Map9': (7.0, 6.9, .5, False, 'A wolf howls far away in a deep forest, an owl answers, quiet, no voices, no music'),
     'S_Map10': (7.0, 6.9, .5, False, 'A volcano booms far away, one deep eruption with a long low rumble, small stones fall, no voices, no music'),
+    'S_Map11': (7.0, 6.9, .45, False, 'An old radio transmission from space: soft static, two clean beeps, a garbled far voice that cannot be understood, one last beep, no music'),
+    'S_Map12': (7.0, 6.9, .5, False, 'A big rocket takes off very far away on a desert planet: a long low rolling rumble that slowly fades, thin wind, no voices, no music'),
     'Z_Seen3': (1.5, 1.3, .8, False, 'One short throaty roar of a zombie, aggressive, starts at once, no music'),
     'Z_Down1': (2.0, 1.6, .7, False, 'A zombie sinks down with one long relieved sigh and falls asleep, soft fall of a body on concrete, no music'),
     'Z_Down2': (2.0, 1.6, .7, False, 'One fading groan that ends in a peaceful breath out, soft fall of a body, no music'),
@@ -199,6 +204,16 @@ EFFECTS = {
     'S_Sand': (.7, .28, .4, False, 'One single footstep in dry sand, soft grainy swish, close, then silence'),
     'S_Rubble': (.7, .32, .45, False, 'One single footstep on broken bricks and rubble, small stones shift and click, close, then silence'),
     'S_CarDoor': (1.0, .8, .6, False, 'One car door is opened and shut firmly, solid clunk, close, outside, no engine, no voices'),
+    # Motorcycles, trucks and the rovers of the Moon and Mars (TTCarLogic.h).
+    'S_EngineBike': (4.0, 0, .65, True, 'Steady motorcycle engine, single cylinder four stroke at constant low revs, warm and throbbing, no gear change, no acceleration, seamless constant sound'),
+    'S_EngineTruck': (5.0, 0, .7, True, 'Steady heavy diesel truck engine at constant low revs, deep rumble with a light turbo whine, no gear change, no acceleration, no horn, seamless constant sound'),
+    'S_EngineRover': (4.0, 0, .55, True, 'Steady electric motor of a planetary rover, soft whirring gears and a low hum, constant speed, clean science fiction vehicle, seamless constant sound'),
+    'S_BikeStart': (1.6, 1.4, .6, False, 'A motorcycle engine is started: electric starter, then the engine catches with a short rev and settles, close, no voices'),
+    'S_TruckStart': (2.2, 2.0, .65, False, 'A heavy diesel truck engine is started: slow starter motor, then a deep rumbling engine catches, close, no voices'),
+    'S_RoverStart': (1.4, 1.2, .5, False, 'An electric planetary rover is switched on: two soft relay clicks, then motors hum up to a steady tone, close, no voices'),
+    'S_HornTruck': (1.4, 1.2, .65, False, 'One short blast of a loud truck air horn, deep, two tones, close, starts at once'),
+    'S_HornBike': (0.8, .6, .5, False, 'One short beep of a small motor scooter horn, thin and high, close, starts at once'),
+    'S_AirBrake': (1.2, 1.0, .5, False, 'The air brake of a heavy truck lets off pressure: one short sharp hiss, close, outside, no engine, no voices'),
     'S_CarStart': (1.8, 1.6, .6, False, 'A car engine is started with the key: short starter motor, then the engine catches and settles, close, no voices'),
     # Now and then something is heard from far away in the city.
     'S_City1': (6.0, 6.0, .5, False, 'A dog barks four times a few streets away in a big city, echo between tall houses, quiet afternoon, far away, no traffic, no voices'),
@@ -297,6 +312,10 @@ MUSIC = {
               'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
     'M_Map10': (90000, 0.62, 'Instrumental background music of a heist game, for a city under the ash of a volcano. 70 bpm, C sharp minor. Slow deep taiko drums, low growling cellos, a dark choir pad without words, glowing metallic bells and a distant rumble. Grave, hot and beautiful. '
               'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Map11': (90000, 0.58, 'Instrumental background music of a heist game, for a quiet base on the Moon under a black sky. 74 bpm, E major with a raised fourth. Weightless analogue synthesizer pads, a slow glassy arpeggio, a deep soft pulse, a warm lonely French horn far away and small radio beeps in rhythm. Vast, silent and full of wonder. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
+    'M_Map12': (90000, 0.62, 'Instrumental background music of a heist game, for the first colony on Mars. 94 bpm, D minor. A dusty electric guitar with long echo, a driving analogue synth bass, hand drums and struck metal, wide slow strings and a high shimmering tone like thin wind. Red, brave and restless, pioneers far from home. '
+              'Even level from the first to the last bar, no intro, no build-up, no ending, made to loop.'),
     # Inside the houses, by what they are, and the musician in the street.
     'M_Hospital': (60000, .42, 'Instrumental background music of a calm hospital. 66 bpm. Soft felt piano, warm slow pads and a gentle harp. Comforting, clean and quiet. Even '
                    'level from the first to the last bar, no intro, no ending, made to loop.'),
@@ -388,6 +407,8 @@ FOLK = {
     'N_Map8W': (LAURA, "[suspicious, curious] You're not from the harbour, are you?"), 'N_Map8M': (ROGER, '[annoyed] The night ship is late again.'),
     'N_Map9W': (LAURA, "[quiet, serious] Don't leave the path after dark."), 'N_Map9M': (ROGER, '[thoughtful] The trees grow faster than we can count them.'),
     'N_Map10W': (LAURA, "[calm] It's only ash. We sweep it up and go on."), 'N_Map10M': (ROGER, '[grumpy, amused] The mountain grumbles every evening. So do I.'),
+    'N_Map11W': (LAURA, '[serious, friendly] Check your seal before you go out. Then check it again.'), 'N_Map11M': (ROGER, '[amused] You get used to the hopping. The soup takes longer.'),
+    'N_Map12W': (LAURA, '[proud, amused] We planted the first tree last year. It has its own guard.'), 'N_Map12M': (ROGER, '[dry, resigned] Dust in my suit again. Mars always wins.'),
     'N_CitizenW': (LAUREN, '[friendly] Hello! Lovely day, right?', '[curious] What is that light you carry?', '[thoughtful] All the houses are open today. Even upstairs.'),
     'N_CitizenM': (ERIC, '[friendly] Hey, how are you doing?', '[worried] They say machines guard that maze over there.', '[amused] Nice outfit. Where did you get it?'),
     'N_JoggerW': (JESSICA, "[out of breath] Can't stop, best time today!", '[out of breath] One more lap around the block!', '[out of breath, cheerful] Come on, run with me!'),
@@ -556,6 +577,97 @@ SPEECH.update({f'{who}_{moment}{k}': (voice, PERSON, text) for who, voice in (('
     Reload=('[under the breath] Reloading.', '[under the breath, tense] Come on, come on.')).items() for k, text in enumerate(texts, 1)})
 SPEECH['B_Found'] = (EMBER, MACHINE, '[flat, cold] Disguise rejected. Engage.')
 SPEECH.update({f'{group}{k}': (voice, PERSON, text) for group, (voice, *texts) in FOLK.items() for k, text in enumerate(texts, 1)})
+# The people of the campaign THE SEVENTH FLOOR (TTTalkLogic.h). The machine in the coat and the old guard have the voice of the player, the guard forty years older.
+OLD = 'asetrate=44100*0.9,aresample=44100,highpass=f=150,lowpass=f=6500,aecho=0.8:0.6:17|37:0.3|0.18,acompressor=threshold=-20dB:ratio=3'
+SPEECH.update({name: (voice, sound, text) for name, voice, sound, text in (
+    ('T_Rosa1a', LILY, PERSON, '[elderly woman, surprised, warm] ' 'Oh! So it is you. I heard steps above me all night. Up and down, up and down. Tea?'),
+    ('T_Rosa1b', LILY, PERSON, '[elderly woman, gentle, a little worried] ' 'Just before seven. You carried a light, child, and you were crying. I did not want to ask.'),
+    ('T_Rosa1c', LILY, PERSON, '[elderly woman, thoughtful, soft] ' 'Nobody. It has been empty for as long as I can remember. That is not very long, I am afraid.'),
+    ('T_Rosa1d', LILY, PERSON, '[elderly woman, warm, teasing] ' 'Then take this with you. And tie your laces, or you will fall down seven floors.'),
+    ('T_Rosa1e', LILY, PERSON, '[elderly woman, quiet, smiling] ' 'Rosa. I would ask for yours, but I have a feeling that I know it.'),
+    ('T_Sam1', BRIAN, PERSON, '[tired, dry] ' 'The house with the seventh floor? I only do the nights. And this night has not ended yet.'),
+    ('T_Sam2', BRIAN, PERSON, '[dry, confiding] ' 'At seven. You said good evening, and you paid me to forget it. I forgot to forget it.'),
+    ('T_Sam3', BRIAN, PERSON, '[reading aloud, then friendly] ' 'Seven past seven, one name: yours. And you locked the door from the inside. Here, keep the page.'),
+    ('T_Sam4', BRIAN, PERSON, '[low, confiding] ' 'An old man with oil on his fingers. He carried a clock up. He did not want to be in the book.'),
+    ('T_Ida1', ALICE, PERSON, '[whispering, scared] ' 'Are they gone? I have been lying behind my tomatoes since seven past seven.'),
+    ('T_Ida2', ALICE, PERSON, '[whispering, amazed] ' 'They watched that window over there, on the seventh floor. Not like guards. Like birds at a nest.'),
+    ('T_Ida3', ALICE, PERSON, '[whispering, thoughtful] ' 'Somebody old, with hands of metal. They closed that door as if a child was asleep behind it.'),
+    ('T_Ida4', ALICE, PERSON, '[whispering, slow] ' 'Only this: one more minute. The rest was wind.'),
+    ('T_Joris1', SEAN, PERSON, '[old man, gruff, dry] ' 'You are late. No, wait. Nobody is late any more. My bell has not moved since seven past seven.'),
+    ('T_Joris2', SEAN, PERSON, '[old man, surprised, amused] ' 'You do! You came last night at seven and paid for forty years, in cash. Have you forgotten that?'),
+    ('T_Joris3', SEAN, PERSON, '[old man, low, serious] ' 'Somebody takes the hours out of the city and pours them into one room. And that room has a leak.'),
+    ('T_Joris4', SEAN, PERSON, '[old man, slow, serious] ' 'To keep something. Or to forget something. People do not pay so much for anything else. Which one is it?'),
+    ('T_Joris5', SEAN, PERSON, '[old man, warm, gruff] ' 'Then hold it tight, and look at it now and then. Most people only hold it tight.'),
+    ('T_Joris6', SEAN, PERSON, '[old man, quiet, gruff] ' 'That has worked, it seems. Are you happier now? No. I thought so.'),
+    ('T_Rosa2a', LILY, PERSON, '[elderly woman, pleased, amused] ' 'There you are again. Yesterday I had canals, and before that a park. My view changes more often than my curtains.'),
+    ('T_Rosa2b', LILY, PERSON, '[elderly woman, soft, wistful] ' 'I remember the tea. It is always hot, child. I have not finished one cup since seven.'),
+    ('T_Rosa2c', LILY, PERSON, '[elderly woman, tender, remembering] ' 'I sang it for somebody who was afraid of the dark. The light had to stay on. One more minute, they said.'),
+    ('T_Rosa2d', LILY, PERSON, '[elderly woman, gentle, sad] ' 'An old one, all made of iron. Holds my hand and says nothing. I think that they are very tired.'),
+    ('T_Rosa2e', LILY, PERSON, '[elderly woman, warm, resigned] ' 'I tried the door once. It is seven past seven out there, too. You go, child. I keep the kettle warm.'),
+    ('T_Lind1', MATILDA, PERSON, '[curious, focused] ' 'You fight like somebody who has done all this before. Come, look through here. What do you see?'),
+    ('T_Lind2', MATILDA, PERSON, '[fascinated] ' 'It is in every city that I look at. One room that stands in eleven places at once.'),
+    ('T_Lind3', MATILDA, PERSON, '[puzzled, slow] ' 'From that room. And it is no order, really. It is one sentence: keep the minute. Keep the minute.'),
+    ('T_Lind4', MATILDA, PERSON, '[quiet, curious] ' 'The clock in there stands one minute before something. I would ask what happens at eight past seven.'),
+    ('T_Coat1', EMBER, MACHINE, '[gentle, puzzled] ' 'Please do not be afraid. I was cold. Machines are not cold. Explain that to me.'),
+    ('T_Coat2', EMBER, MACHINE, '[calm, plain] ' 'You built us. You gave us what you had: a voice, and one order. Keep the minute.'),
+    ('T_Coat3', EMBER, MACHINE, '[soft, almost happy] ' 'I have kept the same minute nine million times. It is a kind one. There is tea in it.'),
+    ('T_Coat4', EMBER, MACHINE, '[slow, sad] ' 'Hers. The sixth floor. At eight past seven she falls asleep and does not wake up. So it never gets eight past seven.'),
+    ('T_Coat5', EMBER, MACHINE, '[quiet, hopeful] ' 'Home. I will look that word up. When you climb the last roof, I will leave a door open.'),
+    ('T_Coat6', EMBER, MACHINE, '[soft, at peace] ' 'That is all right. I would only have liked to see the end of the minute. Good night.'),
+    ('T_Vera1', BELLA, PERSON, '[cool, surprised] ' 'The plans? But you signed them. You stood right there and said that the price does not matter.'),
+    ('T_Vera2', BELLA, PERSON, '[precise, businesslike] ' 'A room that nobody finds, in eleven cities. And below it a flat where it is always seven past seven.'),
+    ('T_Vera3', BELLA, PERSON, '[quiet, remembering] ' 'The man from the clock tower. He cried. He said, the whole city will be late. And you said, then let it be late.'),
+    ('T_Vera4', BELLA, PERSON, '[plain, serious] ' 'Every hour that your friend has lost. The machines fetch them for that room. They are no thieves. They are your staff.'),
+    ('T_Vera5', BELLA, PERSON, '[gentle, serious] ' 'Your mother. You asked him to make you forget it, because you could not have left her otherwise.'),
+    ('T_Vera6', BELLA, PERSON, '[warm, encouraging] ' 'The door opens from the inside, with five hours in your hand. Take the plans. And finish that cup of tea with her.'),
+    ('T_Rosa3a', LILY, PERSON, '[elderly woman, tender, happy] ' 'There you are, my child. You see, I know who you are now. It came back with the hours.'),
+    ('T_Rosa3b', LILY, PERSON, '[elderly woman, tender, comforting] ' 'Don\'t cry. You did that all night long. Sit down. The tea is still hot.'),
+    ('T_Rosa3c', LILY, PERSON, '[elderly woman, smiling, close to tears] ' 'My heart did. The head came later. You still tie your laces with my knot.'),
+    ('T_Rosa3d', LILY, PERSON, '[elderly woman, tired, loving] ' 'For ever is a long time for one cup of tea, child. I have been tired since seven.'),
+    ('T_Rosa3e', LILY, PERSON, '[elderly woman, calm, loving, sure] ' 'I want to finish my tea. And then I want you to go out there and be late for something.'),
+    ('T_Rosa3f', LILY, PERSON, '[elderly woman, very tender, slow] ' 'You do not let go. You take it with you, and it gets lighter on the way. I know that. I had a mother, too.'),
+    ('T_Elder1', EMBER, OLD, '[elderly, frail, tired, proud] ' 'Forty years in that maze, little flame. For one minute with her. Was it worth it? Yes. Every time.'),
+    ('T_Elder2', EMBER, OLD, '[elderly, frail, quiet, ashamed] ' 'I know. She tells me every time, and I pretend not to hear it.'),
+    ('T_Elder3', EMBER, OLD, '[elderly, frail, tired, bitter smile] ' 'My hands are iron, and they still shake when she pours the tea. Does that answer it?'),
+    ('T_Elder4', EMBER, OLD, '[elderly, frail, solemn] ' 'So. You bring the hours, and I hold the door. What shall we do with them?'),
+    ('T_Elder5', EMBER, OLD, '[elderly, frail, moved, slow] ' 'Together. I never thought of that. I always went down there alone.'),
+    ('T_Elder6', EMBER, OLD, '[elderly, frail, amazed, moved] ' 'An hour. A whole one. The city will be late, and nobody will ever know why.'),
+)})
+SPEECH.update({name + 'M': (MAN, *line[1:]) for name, line in [*SPEECH.items()] if name.startswith(('T_Coat', 'T_Elder'))})
+# What people in the streets answer: what is new, the machines, the house with the seventh floor. The same words for a woman and a man.
+ANSWERS = {
+    'Citizen': ('[friendly] ' 'The stores have a new wick for those torches. It burns longer, they say.', '[warning, serious] ' 'They look up now. If you shoot from a window, do not stay at that window.', '[amazed, quiet] ' 'My cousin took a cake up there. It was seven past seven. When she came down again, it still was.'),
+    'Tourist': ('[cheerful] ' 'There is music at the parks. And some people in the street pay you for a little help.', '[scared, amused] ' 'One of them carried a big shield! I walked around it. It did not turn very fast.', '[puzzled] ' 'It is not in my guide. But I have a picture of that window, from four different cities.'),
+    'Worker': ('[gruff, proud] ' 'Walls break now, if you hit them hard enough. I know it, because I am the one who mends them.', '[dry] ' 'One of them mends the others. If I had to pull one plug, I would pull that one.', '[suspicious] ' 'We never got a plan for that floor. The lift does not stop there, and the water bill is zero.'),
+    'Elder': ('[warm, frail] ' 'When it gets loud, dear, get down behind something. That is how I got so old.', '[frail, amused] ' 'They were polite once, those machines. One of them used to carry my shopping.', '[frail, kind] ' 'Somebody with a light moved in there. And below lives a nice lady. She makes tea at seven.'),
+    'Office': ('[businesslike] ' 'The police station sells better vests now. Tax deductible, I suppose.', '[annoyed] ' 'They steal hours, not money. I have checked it. My whole Tuesday is gone.', '[puzzled, cool] ' 'Rented for forty years, and paid in advance. I have never seen a contract like that.'),
+    'Busker': ('[dreamy, friendly] ' 'In other cities they play other songs. Go and listen. The world is bigger than this park.', '[quiet, sure] ' 'They stop when I play the slow one. I swear that they listen.', '[quiet, dreamy] ' 'At seven past seven somebody up there opens the window and hums along.'),
+}
+SPEECH.update({f'{group}Ask{k}': (voice, PERSON, text) for group, (voice, *_) in FOLK.items() for k, text in enumerate(ANSWERS.get(group[2:-1], ()) if group.startswith('N_') else (), 1)})
+# The scripts of everybody (TTScriptLogic.h, where the words are): a story in two parts and a word for those who know it. Here is only how they say it.
+SCRIPT = open(os.path.join(ROOT, 'Source', 'TimeTorch', 'TTScriptLogic.h'), encoding='utf8').read()
+STORY_TONES = {
+    'N_CitizenW': ('[friendly]', '[thoughtful]', '[smiling]'), 'N_CitizenM': ('[friendly, amused]', '[warm]', '[amused]'),
+    'N_JoggerW': ('[out of breath, quick]', '[out of breath, unsure]', '[out of breath, happy]'), 'N_JoggerM': ('[out of breath]', '[out of breath, proud]', '[out of breath, happy]'),
+    'N_TouristW': ('[cheerful, counting]', '[puzzled]', '[cheerful]'), 'N_TouristM': ('[proud]', '[quiet, amazed]', '[amused]'),
+    'N_WorkerW': ('[practical]', '[softer]', '[dry]'), 'N_WorkerM': ('[gruff]', '[gruff, quiet]', '[gruff, friendly]'),
+    'N_ElderW': ('[elderly woman, frail, warm]', '[elderly woman, frail, dreamy]', '[elderly woman, warm]'), 'N_ElderM': ('[elderly man, slow]', '[elderly man, amused]', '[elderly man, strict, amused]'),
+    'N_CourierW': ('[hurried]', '[quiet, curious]', '[hurried]'), 'N_CourierM': ('[hurried, proud]', '[surprised, slowing down, then hurried]', '[hurried, happy]'),
+    'N_OfficeW': ('[businesslike]', '[quiet, sad]', '[cool, then kind]'), 'N_OfficeM': ('[proud]', '[delighted, then embarrassed]', '[resigned]'),
+    'N_BuskerM': ('[mysterious, friendly]', '[quiet, dreamy]', '[friendly]'),
+    'K_Shop': ('[friendly]', '[dreamy]', '[amused]'), 'K_Cafe': ('[warm]', '[quiet, amazed]', '[warm]'), 'K_Lobby': ('[cool, polite]', '[dry, proud]', '[cool, amused]'),
+    'K_Store': ('[gruff]', '[gruff, chuckling]', '[gruff]'), 'K_Hospital': ('[calm]', '[gentle, urgent at the end]', '[gentle]'), 'K_Station': ('[calm, tired]', '[quiet, dreamy]', '[calm]'),
+    'P_W': ('[calm, low voice]', '[quiet, remembering]', '[dry]'), 'P_M': ('[friendly, bored]', '[warm, proud]', '[amused]'),
+}
+for group, _, first, _, second, again in re.findall(r'\{"([NKP]_\w+)", "([^"]+)", "([^"]+)", "([^"]+)",\s*"([^"]+)", "([^"]+)"\}', SCRIPT):
+    voice = MATILDA if group == 'P_W' else ADAM if group == 'P_M' else FOLK[group if group in FOLK else group + 'Hi'][0]
+    SPEECH.update({f'{group}Who{k}': (voice, PERSON, f'{how} {text}') for k, (how, text) in enumerate(zip(STORY_TONES[group], (first, second, again)), 1)})
+# The first words of the people of a battle royale, and what machines say to each other: TalkA<number> asks, TalkB<number> answers.
+SPEECH.update({f'R{who}_Intro1': (PEOPLE[who][0], PERSON, f'{PEOPLE[who][1]} {text}') for who, text in enumerate(re.findall(r'"([^"]+)"', re.search(r'IntroOf.*?\{(.*?)\};', SCRIPT.replace('IntroOf(int Who)\n\t{', 'IntroOf'), re.S).group(1)))})
+for k, (one, other, says, answer) in enumerate(re.findall(r'\{(\d), (\d), "([^"]+)", "([^"]+)"\}', SCRIPT), 1):
+    for kind, part, text in ((one, 'A', says), (other, 'B', answer)):
+        voice, treat, _ = SPEECH[('B_', 'BS_', 'BR_', 'BK_', 'BG_')[int(kind)] + 'Idle1']
+        SPEECH[f"{('B_', 'BS_', 'BR_', 'BK_', 'BG_')[int(kind)]}Talk{part}{k}"] = (voice, treat, f'[calm, flat] {text}')
 # The machines have the voice of the player: with a man as the player it is the voice of a man (BM_).
 SPEECH.update({'BM' + name[1:]: (MAN, *line[1:]) for name, line in [*SPEECH.items()] if name.startswith('B_')})
 
@@ -687,7 +799,7 @@ def cut(name):
     """Starts at the first sound, keeps the useful length, joins the ends of loops and sets the level."""
     music, speech = name in MUSIC, name in SPEECH
     rate, channels = (44100, 2) if music else (32000, 1)
-    _, keep, peak, loop, _ = (0, 0, MUSIC[name][1], True, '') if music else (0, 14 if name.startswith('E_') else 6 if '_Say' in name else 4, .8, False, '') if speech else EFFECTS[name]
+    _, keep, peak, loop, _ = (0, 0, MUSIC[name][1], True, '') if music else (0, 14 if name.startswith(('E_', 'T_')) or 'Ask' in name or 'Who' in name else 6 if '_Say' in name or '_Talk' in name or '_Intro' in name else 4, .8, False, '') if speech else EFFECTS[name]
     treat = SPEECH[name][1] if speech else ','.join([*([f'highpass=f={CLEAR[name]}'] * 3 if name in CLEAR else []), *([DISTANT[name]] if name in DISTANT else [])])
     data = subprocess.run(['ffmpeg', '-v', 'error', '-i', raw(name), *(['-af', treat] if treat else []), '-f', 'f32le', '-ar', str(rate), '-ac', str(channels), '-'], check=True, capture_output=True).stdout
     x = array.array('f', data)

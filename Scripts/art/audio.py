@@ -394,7 +394,7 @@ SOUNDS = {
     'S_BotAlert': bot_alert, 'S_BotDown': bot_down, 'V_Wick': lambda: murmur(104, 1.0, 301, 8.2), 'V_Ember': lambda: murmur(186, 1.14, 302, 8.8),
     'A_City': city_air, 'M_City': city_music, 'M_Vault': vault_music,
 }
-LOOPS = {'S_Engine', 'S_Siren', 'S_Ticking', 'S_RingBurn', 'S_Heart'}
+LOOPS = {'S_Engine', 'S_EngineBike', 'S_EngineTruck', 'S_EngineRover', 'S_Siren', 'S_Ticking', 'S_RingBurn', 'S_Heart'}
 
 
 def loops(name):
