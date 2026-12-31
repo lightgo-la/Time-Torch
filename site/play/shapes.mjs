@@ -3,9 +3,11 @@
 
 /** What a surface is made of; the shader for props reads it. */
 import {WEAR} from './wear.mjs';
+import {SHAPES} from './cars.mjs';
+import {BASE} from './base.mjs';
 
-export const OF = {matte: 0, metal: 1, glass: 2, lamp: 3, leaf: 4, wood: 5, paint: 6, tint: 7, head: 8, tail: 9, sirenL: 10, sirenR: 11, red: 12, yellow: 13, green: 14, bark: 15, blade: 16};
-const DARK = [0.035, 0.037, 0.04], STEEL = [0.5, 0.5, 0.52], BLACK = [0.012, 0.012, 0.014], WOOD = [0.32, 0.17, 0.075];
+export const OF = {matte: 0, metal: 1, glass: 2, lamp: 3, leaf: 4, wood: 5, paint: 6, tint: 7, head: 8, tail: 9, sirenL: 10, sirenR: 11, red: 12, yellow: 13, green: 14, bark: 15, blade: 16, visor: 17, coat: 18};
+const DARK = [0.035, 0.037, 0.04], STEEL = [0.5, 0.5, 0.52], BLACK = [0.012, 0.012, 0.014], WOOD = [0.32, 0.17, 0.075], BRASS = [0.62, 0.44, 0.16], EASTWARD = [0, -90, 0];
 
 const spin = (v, [rx, ry, rz]) => {
   let [x, y, z] = v, c, s;
@@ -63,6 +65,32 @@ export class Model {
     }
     const w = sides + 1;
     for (let i = 0; i < rings; ++i) for (let k = 0; k < sides; ++k) { const a = first + i * w + k; this.idx.push(a, a + 1, a + w, a + 1, a + w + 1, a + w); }
+    return this;
+  }
+  /** A ring around the axis z: R to the middle of its tube, r the tube. */
+  ring(R, r, at, color, of = OF.matte, {rot = ZERO, steps = 28, sides = 7} = {}) {
+    const first = this.pos.length / 3, w = sides + 1;
+    for (let i = 0; i <= steps; ++i) for (let k = 0; k <= sides; ++k) {
+      const a = i / steps * 2 * Math.PI, b = k / sides * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a), out = R + r * Math.cos(b);
+      this.add(spin([c * out, s * out, r * Math.sin(b)], rot).map((v, j) => v + at[j]), spin([c * Math.cos(b), s * Math.cos(b), Math.sin(b)], rot), color, of);
+    }
+    for (let i = 0; i < steps; ++i) for (let k = 0; k < sides; ++k) { const a = first + i * w + k; this.idx.push(a, a + w, a + 1, a + 1, a + w, a + w + 1); }
+    return this;
+  }
+  /** A profile of [radius, place on the axis] turned around the axis x or z; the left side of its way is the outside. wide: how far the ring reaches along the two other axes. */
+  lathe(axis, profile, at, color, of = OF.matte, {wide = [1, 1], steps = 28} = {}) {
+    const first = this.pos.length / 3, last = profile.length - 1;
+    for (let i = 0; i <= last; ++i) {
+      const a = profile[Math.max(0, i - 1)], b = profile[Math.min(last, i + 1)], [r, t] = profile[i];
+      let nr = a[1] - b[1], nt = b[0] - a[0];
+      const l = Math.hypot(nr, nt) || 1; nr /= l; nt /= l;
+      for (let k = 0; k <= steps; ++k) {
+        const q = k / steps * 2 * Math.PI, c = Math.cos(q), s = Math.sin(q), n = [nr * c / wide[0], nr * s / wide[1]], m = Math.hypot(...n, nt) || 1, turn = ([along, u, v]) => axis === 'x' ? [along, u, v] : [u, v, along];
+        this.add(turn([t, r * c * wide[0], r * s * wide[1]]).map((v, j) => v + at[j]), turn([nt / m, n[0] / m, n[1] / m]), color, of);
+      }
+    }
+    const w = steps + 1;
+    for (let i = 0; i < last; ++i) for (let k = 0; k < steps; ++k) { const a = first + i * w + k; this.idx.push(a, a + 1, a + w, a + 1, a + w + 1, a + w); }
     return this;
   }
   /** Skins a body through stations [x, z bottom, z top, half width, half width at the top]. wheels: places of the wheel arches. */
@@ -161,6 +189,24 @@ function cars() {
     car4: car({...one, sign: true})
   };
 }
+/** A model from the parts that both editions share, see cars.mjs. */
+function assemble(parts) {
+  const m = new Model(), of = what => what === 'paint' ? OF.coat : OF[what];
+  for (const [kind, ...a] of parts) {
+    if (kind === 'box') m.box(a[0], a[1], a[2], of(a[3]), a[5] || ZERO, a[4]);
+    else if (kind === 'cyl') m.cyl(a[0], a[1], a[2], a[3], of(a[4]), {top: a[5], rot: a[6], steps: a[7]});
+    else if (kind === 'ball') m.ball(a[0], a[1], a[2], of(a[3]), {sides: a[4], rings: Math.max(4, Math.round(a[4] * 0.62))});
+    else if (kind === 'ring') m.ring(a[0], a[1], a[2], a[3], of(a[4]), {rot: a[5], steps: a[6]});
+    else m.loft(a[0], a[1], of(a[2]), {power: a[3], n: a[4], wheels: a[5] || []});
+  }
+  return m;
+}
+/** The vehicles after the first five, trailers and wheels. */
+const trucks = () => Object.fromEntries(Object.entries(SHAPES).map(([name, parts]) => ['car' + name, assemble(parts)]));
+/** What hangs on the fronts in space (DECOS in trims.mjs), where it has another name in base.mjs than on the other maps. */
+const FRONTS = {hood: 'hood', flowers: 'flowers', awning: 'awning', blind: 'visor', porch: 'porch', pipe: 'pipe', cooler: 'cooler', walllamp: 'walllamp', escape: 'escape', fin: 'fin', belt: 'belt', pier: 'pier', dish: 'dish', vent: 'grille', spots: 'spots', strut: 'strut'};
+/** What stands in the houses, on their roofs and in their doors on the Moon and on Mars: 'base' and the name it has on the other maps. */
+const bases = () => Object.fromEntries(Object.keys(BASE).filter(name => !Object.values(FRONTS).includes(name)).map(name => ['base' + name, assemble(BASE[name])]));
 /** Axis along y, the rim outside at +y. */
 function wheel() {
   const m = new Model(), rubber = [0.014, 0.014, 0.015];
@@ -189,8 +235,13 @@ function street() {
   for (const y of [-72, 72]) m.box([46, 5, 4], [0, y, 41], DARK, M).box([5, 5, 41], [18, y, 20], DARK, M).box([5, 5, 90], [-26, y, 43], DARK, M, [0, 8, 0]);
   all.bin = new Model().cyl(26, 78, [0, 0, 4], [0.05, 0.12, 0.075], M, {top: 29}).cyl(31, 7, [0, 0, 82], DARK, M).cyl(20, 1, [0, 0, 89], [0.01, 0.01, 0.01]).cyl(22, 5, [0, 0, 0], DARK, M);
   const red = [0.55, 0.035, 0.025];
-  all.hydrant = new Model().cyl(15, 6, [0, 0, 0], red).cyl(11, 52, [0, 0, 5], red).cyl(14, 4, [0, 0, 56], red).ball(11, [0, 0, 60], red).cyl(6, 40, [0, 20, 40], red, 0, {rot: [90, 0, 0]}).cyl(7.5, 19, [0, 0, 38], STEEL, M, {rot: [0, 90, 0]}).cyl(4, 6, [0, 0, 70], STEEL, M, {steps: 6});
+  all.hydrant = new Model().cyl(15, 6, [0, 0, 0], red).cyl(11, 52, [0, 0, 5], red).cyl(14, 4, [0, 0, 56], red).ball(11, [0, 0, 60], red).cyl(6, 40, [0, 20, 40], red, 0, {rot: [90, 0, 0]}).cyl(7.5, 19, [0, 0, 38], STEEL, M, {rot: EASTWARD}).cyl(4, 6, [0, 0, 70], STEEL, M, {steps: 6});
   // Closes a street that is not for cars.
+  // Along a canal: posts with a ball, a handrail and three bars; 4.2 m long, the water is on the side of +y. A lifebuoy hangs at the middle post.
+  m = all.quayrail = new Model().cyl(3, 420, [-210, 0, 96], DARK, M, {rot: EASTWARD, steps: 10});
+  for (const z of [24, 48, 72]) m.cyl(1.4, 412, [-206, 0, z], DARK, M, {rot: EASTWARD, steps: 6});
+  for (const x of [-206, 0, 206]) m.box([8, 8, 98], [x, 0, 49], DARK, M, ZERO, 1).box([15, 15, 4], [x, 0, 2], DARK, M, ZERO, 1).ball(5.5, [x, 0, 103], [0.62, 0.44, 0.16], M, {sides: 10, rings: 7});
+  for (let k = 0; k < 14; ++k) { const a = k / 14 * 2 * Math.PI; m.box([15.5, 6, 8], [Math.sin(a) * 27, -8, 56 + Math.cos(a) * 27], k % 7 < 2 ? [0.85, 0.85, 0.82] : [0.72, 0.09, 0.03], 0, [0, -a * 180 / Math.PI, 0], 2); }
   all.bollard = new Model().cyl(11, 92, [0, 0, 0], DARK, M, {steps: 12}).cyl(12, 7, [0, 0, 76], [0.75, 0.56, 0.2], M, {steps: 12}).cyl(11, 5, [0, 0, 92], DARK, M, {top: 6, steps: 12});
   all.planter = new Model().box([150, 150, 46], [0, 0, 23], [0.33, 0.32, 0.3], 0, ZERO, 5).box([128, 128, 4], [0, 0, 45], [0.05, 0.035, 0.025]);
   for (let i = 0; i < 7; ++i) { const a = i * 2.4, r = 14 + i * 6; all.planter.ball(26, [Math.cos(a) * r, Math.sin(a) * r, 58], [0.06, 0.15, 0.035], OF.leaf, {sides: 9, rings: 6, rough: 0.2, seed: i}).ball(7, [Math.cos(a) * r, Math.sin(a) * r, 86], [[0.75, 0.15, 0.1], [0.85, 0.6, 0.1], [0.7, 0.3, 0.55]][i % 3], OF.matte, {sides: 7, rings: 5}); }
@@ -203,9 +254,9 @@ function street() {
   const TIN = [0.46, 0.47, 0.48], KERB_STONE = [0.36, 0.35, 0.33], CELLS = [0.012, 0.022, 0.06];
   m = all.solar = new Model();
   for (const y of [-52, 52]) {
-    m.box([158, 100, 4], [0, y, 56], CELLS, OF.glass, [0, 24, 0]).box([162, 104, 3], [0.8, y, 53.5], TIN, M, [0, 24, 0]);
-    for (const k of [-2, -1, 0, 1, 2]) m.box([156, 0.9, 0.8], [-0.9, y + k * 19.6, 58.2], TIN, M, [0, 24, 0]);
-    for (const k of [-1, 0, 1]) m.box([0.9, 99, 0.8], [-0.9 + k * 47, y, 58.2 - k * 20.9], TIN, M, [0, 24, 0]);
+    m.box([158, 100, 4], [0, y, 56], CELLS, OF.glass, [0, -24, 0]).box([162, 104, 3], [0.8, y, 53.5], TIN, M, [0, -24, 0]);
+    for (const k of [-2, -1, 0, 1, 2]) m.box([156, 0.9, 0.8], [-0.9, y + k * 19.6, 58.2], TIN, M, [0, -24, 0]);
+    for (const k of [-1, 0, 1]) m.box([0.9, 99, 0.8], [-0.9 + k * 47, y, 58.2 - k * 20.9], TIN, M, [0, -24, 0]);
   }
   for (const y of [-92, 0, 92]) m.box([5, 5, 84], [-58, y, 42], TIN, M).box([5, 5, 34], [58, y, 17], TIN, M).box([136, 6, 5], [0, y, 6], TIN, M).box([26, 22, 11], [-58, y, 5], KERB_STONE).box([26, 22, 11], [58, y, 5], KERB_STONE);
   all.seat = all.bench;
@@ -220,15 +271,15 @@ function street() {
   for (const y of [-58, 0, 58, 104]) m.box([56, 5, 52], [0, y, 46], [0.38, 0.39, 0.4], M);
   for (const y of [-30, 34, 92]) m.box([62, 7, 22], [0, y, 11], DARK, M);
   m.box([3, 40, 36], [26, -88, 46], DARK, M);
-  for (let i = 0; i < 6; ++i) m.box([4, 40, 2], [28, -88, 32 + i * 6], TIN, M, [0, 32, 0]);
+  for (let i = 0; i < 6; ++i) m.box([4, 40, 2], [28, -88, 32 + i * 6], TIN, M, [0, -32, 0]);
   m.cyl(17, 16, [0, 66, 68], TIN, M, {steps: 12}).ball([22, 22, 14], [0, 66, 88], [0.55, 0.56, 0.57], M, {sides: 12, rings: 6});
-  m = all.skylight = new Model().box([150, 240, 26], [0, 0, 13], KERB_STONE, 0, ZERO, 2).box([80, 226, 2.5], [-34, 0, 42], [0.2, 0.26, 0.28], OF.glass, [0, -24, 0]).box([80, 226, 2.5], [34, 0, 42], [0.2, 0.26, 0.28], OF.glass, [0, 24, 0]).box([7, 232, 5], [0, 0, 59], TIN, M);
-  for (const y of [-114, -57, 0, 57, 114]) m.box([80, 4, 5], [-34, y, 43], TIN, M, [0, -24, 0]).box([80, 4, 5], [34, y, 43], TIN, M, [0, 24, 0]);
+  m = all.skylight = new Model().box([150, 240, 26], [0, 0, 13], KERB_STONE, 0, ZERO, 2).box([80, 226, 2.5], [-34, 0, 42], [0.2, 0.26, 0.28], OF.glass, [0, 24, 0]).box([80, 226, 2.5], [34, 0, 42], [0.2, 0.26, 0.28], OF.glass, [0, -24, 0]).box([7, 232, 5], [0, 0, 59], TIN, M);
+  for (const y of [-114, -57, 0, 57, 114]) m.box([80, 4, 5], [-34, y, 43], TIN, M, [0, 24, 0]).box([80, 4, 5], [34, y, 43], TIN, M, [0, -24, 0]);
   for (const y of [-113, 113]) m.box([70, 3, 20], [0, y, 34], TIN, M);
   m = all.mast = new Model().box([96, 96, 14], [0, 0, 7], KERB_STONE, 0, ZERO, 2).cyl(9, 400, [0, 0, 12], TIN, M, {top: 5, steps: 8});
   for (const [z, a] of [[330, 0], [330, 2.1], [330, 4.2]]) m.box([7, 17, 96], [Math.cos(a) * 26, Math.sin(a) * 26, z], [0.72, 0.73, 0.74], 0, [0, 0, a * 180 / Math.PI], 2).box([24, 4, 4], [Math.cos(a) * 13, Math.sin(a) * 13, z], TIN, M, [0, 0, a * 180 / Math.PI]);
-  for (const [z, y, s] of [[210, 24, 30], [145, -22, 24]]) m.ball([7, s, s], [18, y, z], [0.7, 0.71, 0.72], 0, {sides: 14, rings: 8}).cyl(1.8, 24, [22, y, z], DARK, M, {rot: [0, 90, 0], steps: 6}).box([20, 5, 5], [6, y / 2, z], TIN, M);
-  for (const a of [0.8, 2.9, 5]) m.box([5, 5, 210], [Math.cos(a) * 24, Math.sin(a) * 24, 108], DARK, M, [Math.sin(a) * 11, -Math.cos(a) * 11, 0]);
+  for (const [z, y, s] of [[210, 24, 30], [145, -22, 24]]) m.ball([7, s, s], [18, y, z], [0.7, 0.71, 0.72], 0, {sides: 14, rings: 8}).cyl(1.8, 24, [22, y, z], DARK, M, {rot: [0, -90, 0], steps: 6}).box([20, 5, 5], [6, y / 2, z], TIN, M);
+  for (const a of [0.8, 2.9, 5]) m.box([5, 5, 210], [Math.cos(a) * 24, Math.sin(a) * 24, 108], DARK, M, [Math.sin(a) * 11, Math.cos(a) * 11, 0]);
   m.ball(5.5, [0, 0, 417], [1, 0.05, 0.03], OF.lamp, {sides: 10, rings: 6});
   // A place to land, 10 m wide.
   m = all.pad = new Model().cyl(500, 2.2, [0, 0, 0], [0.075, 0.085, 0.085], 0, {steps: 40});
@@ -249,7 +300,7 @@ function street() {
   for (const y of [-190, 190]) m.box([8, 8, 250], [-55, y, 125], DARK, M).box([8, 8, 250], [45, y, 125], DARK, M);
   m.box([150, 420, 10], [0, 0, 254], DARK, M, ZERO, 2).box([3, 372, 190], [-57, 0, 130], [0.1, 0.13, 0.14], OF.glass).box([126, 17, 172], [0, 194, 128], DARK, M, ZERO, 2).box([40, 250, 5], [-32, 0, 46], WOOD, OF.wood, ZERO, 1).box([4, 10, 46], [-32, 0, 23], DARK, M).box([120, 12, 18], [0, -120, 244], [0.05, 0.25, 0.75], OF.lamp);
   m = all.billboard = new Model().box([14, 1024, 524], [-9, 0, 390], DARK, M, ZERO, 2).box([60, 1000, 5], [28, 0, 116], STEEL, M); // 10 m wide, the board looks to +X
-  for (const y of [-420, -140, 140, 420]) m.box([12, 12, 400], [-22, y, 200], DARK, M).box([9, 9, 300], [-90, y, 130], DARK, M, [0, 26, 0]);
+  for (const y of [-420, -140, 140, 420]) m.box([12, 12, 400], [-22, y, 200], DARK, M).box([9, 9, 300], [-90, y, 130], DARK, M, [0, -26, 0]);
   for (const y of [-330, 0, 330]) m.box([84, 5, 5], [42, y, 128], DARK, M).box([16, 40, 9], [82, y, 132], DARK, M).box([4, 34, 5], [73, y, 136], [1, 0.86, 0.62], OF.lamp);
   all.hedge = new Model();
   for (let i = 0; i < 3; ++i) all.hedge.ball([38, 40, 50], [(i - 1) * 62, 0, 42], [0.05, 0.13, 0.03], OF.leaf, {sides: 10, rings: 7, rough: 0.14, seed: i * 1.7});
@@ -265,7 +316,7 @@ function street() {
   m = all.shelf = new Model().box([3, 200, 205], [-21, 0, 102], WOOD, OF.wood);
   for (const y of [-98.5, 98.5]) m.box([45, 3, 205], [0, y, 102], WOOD, OF.wood);
   for (const [k, z] of [4, 52, 100, 148, 203].entries()) { m.box([42, 194, 3], [1, 0, z], WOOD, OF.wood); if (k < 4) goods(m, 4, 194, z + 1.5, 36, 0, k * 11 + 3); }
-  m = all.island = new Model().box([5, 200, 138], [0, 0, 76], PALE);
+  m = all.island = new Model().box([5, 193, 137], [0, 0, 76], PALE);
   for (const y of [-98, 98]) m.box([90, 4, 140], [0, y, 75], DARK, M);
   m.box([90, 200, 10], [0, 0, 5], DARK, M);
   for (const [k, z] of [10, 56, 102].entries()) for (const s of [-1, 1]) { m.box([40, 192, 3], [s * 23, 0, z], PALE, M); goods(m, s * 25, 190, z + 1.5, 36, 0, k * 17 + (s > 0 ? 5 : 9)); }
@@ -273,7 +324,7 @@ function street() {
   m.box([34, 30, 5], [-6, -62, 106], DARK, M).box([4, 34, 26], [2, -62, 122], DARK, 0, [0, -14, 0], 1).box([1, 30, 21], [-1, -62, 122], [0.25, 0.5, 0.55], OF.lamp, [0, -14, 0]).cyl(7, 14, [0, 48, 104], [0.6, 0.55, 0.4], 0, {steps: 10}).box([24, 34, 8], [2, 78, 108], GOODS[0]);
   m = all.table = new Model().cyl(4, 70, [0, 0, 2], DARK, M, {steps: 8}).cyl(26, 2, [0, 0, 0], DARK, M).cyl(40, 4, [0, 0, 72], WOOD, OF.wood, {steps: 18}).cyl(4, 9, [12, 10, 76], PALE, 0, {steps: 8}).cyl(4, 9, [-10, -14, 76], GOODS[0], 0, {steps: 8});
   for (const s of [-1, 1]) m.cyl(19, 7, [0, s * 73, 43], [0.4, 0.4, 0.4], OF.tint, {steps: 12}).cyl(3, 43, [0, s * 73, 0], DARK, M, {steps: 6}).cyl(17, 2, [0, s * 73, 0], DARK, M, {steps: 12}).box([4, 34, 30], [-17, s * 73, 66], [0.4, 0.4, 0.4], OF.tint, ZERO, 1);
-  m = all.sofa = new Model().box([80, 186, 26], [2, 0, 25], [0.4, 0.4, 0.4], OF.tint, ZERO, 5).box([20, 186, 50], [-31, 0, 53], [0.4, 0.4, 0.4], OF.tint, [0, -8, 0], 6);
+  m = all.sofa = new Model().box([80, 186, 26], [2, 0, 25], [0.4, 0.4, 0.4], OF.tint, ZERO, 5).box([20, 186, 50], [-31, 0, 53], [0.4, 0.4, 0.4], OF.tint, [0, 8, 0], 6);
   for (const s of [-1, 1]) m.box([78, 20, 34], [2, s * 84, 44], [0.4, 0.4, 0.4], OF.tint, ZERO, 5).box([58, 70, 12], [10, s * 36, 43], [0.46, 0.46, 0.46], OF.tint, ZERO, 4);
   m.box([70, 170, 8], [0, 0, 8], DARK);
   m = all.crates = new Model();
@@ -282,23 +333,25 @@ function street() {
     m.box([s, s, s], [x, y, z + s / 2], t, OF.wood);
     for (const q of [-1, 1]) m.box([s + 3, 7, s + 1], [x, y + q * (s / 2 - 3), z + s / 2], WOOD, OF.wood).box([s + 2, s + 2, 7], [x, y, z + s / 2 + q * (s / 2 - 4)], WOOD, OF.wood);
   }
-  m = all.plant = new Model().cyl(20, 44, [0, 0, 0], [0.55, 0.52, 0.48], 0, {top: 27}).cyl(24, 2, [0, 0, 42], [0.05, 0.035, 0.025]).cyl(2.5, 50, [0, 0, 44], [0.12, 0.08, 0.04], OF.bark, {steps: 6});
+  m = all.plant = new Model().cyl(20, 44, [0, 0, 0], [0.55, 0.52, 0.48], 0, {top: 27}).cyl(26, 2, [0, 0, 42.8], [0.05, 0.035, 0.025]).cyl(2.5, 50, [0, 0, 44], [0.12, 0.08, 0.04], OF.bark, {steps: 6});
   for (let i = 0; i < 6; ++i) m.ball([20, 20, 24], [Math.cos(i * 2.4) * (i ? 12 : 0), Math.sin(i * 2.4) * (i ? 12 : 0), 92 + i * 7], [0.05, 0.15, 0.04], OF.leaf, {sides: 8, rings: 6, rough: 0.2, seed: i});
   m = all.bed = new Model().box([86, 196, 10], [0, 0, 42], [0.5, 0.52, 0.54], M, ZERO, 1).box([82, 190, 16], [0, 0, 55], [0.75, 0.77, 0.78], 0, ZERO, 5).box([84, 120, 5], [0, 34, 64], [0.22, 0.42, 0.45], 0, ZERO, 2).box([60, 36, 10], [0, -74, 67], [0.8, 0.8, 0.8], 0, ZERO, 4).box([88, 4, 42], [0, -99, 57], [0.6, 0.62, 0.64], M, ZERO, 1).box([88, 4, 26], [0, 99, 49], [0.6, 0.62, 0.64], M, ZERO, 1);
   for (const x of [-36, 36]) for (const y of [-84, 84]) m.cyl(3, 38, [x, y, 0], DARK, M, {steps: 6});
   m = all.locker = new Model().box([48, 200, 190], [0, 0, 99], [0.2, 0.26, 0.32], M).box([44, 196, 8], [0, 0, 4], DARK);
   for (let i = 0; i < 5; ++i) { const y = -80 + i * 40; m.box([3, 37, 182], [24, y, 99], [0.26, 0.33, 0.4], M, ZERO, 1).box([4, 3, 14], [26, y + 13, 100], STEEL, M); for (const z of [168, 173, 178]) m.box([1, 20, 2], [26, y, z], DARK); }
-  // Stairs: 20 steps up towards -x, a rail on both sides and another one round the opening in the floor above.
+  // Stairs: 20 steps up towards -x with an edge of brass, a handrail with two bars on every step, and a railing round the opening in the floor above.
   m = all.stairs = new Model();
-  for (let i = 0; i < 20; ++i) m.box([28, 148, 17 * i + 13], [266 - 28 * i, 0, (17 * i + 13) / 2], [0.36, 0.35, 0.33]).box([31, 148, 4], [267 - 28 * i, 0, 17 * i + 15], WOOD, OF.wood);
+  for (let i = 0; i < 20; ++i) m.box([28, 148, 17 * i + 13], [266 - 28 * i, 0, (17 * i + 13) / 2], [0.36, 0.35, 0.33]).box([31, 148, 4], [267 - 28 * i, 0, 17 * i + 15], WOOD, OF.wood).box([3, 146, 1], [280.5 - 28 * i, 0, 17 * i + 17.2], BRASS, M);
   for (const s of [-1, 1]) {
-    m.box([655, 5, 7], [0, s * 77, 264], WOOD, OF.wood, [0, -31.26, 0]).box([655, 5, 30], [0, s * 77, 166], DARK, M, [0, -31.26, 0]);
-    for (let i = 0; i < 20; i += 2) m.box([3, 3, 92], [266 - 28 * i, s * 77, 17 * i + 60], DARK, M);
-    m.box([560, 5, 7], [0, s * 77, 437], WOOD, OF.wood).box([560, 5, 4], [0, s * 77, 350], DARK, M);
-    for (let i = 0; i < 21; ++i) m.box([3, 3, 94], [-277 + 27.7 * i, s * 77, 388], DARK, M);
+    m.box([655, 5, 30], [0, s * 77, 166], DARK, M, [0, -31.26, 0]).box([642, 7, 6], [0, s * 76, 268], WOOD, OF.wood, [0, -31.26, 0], 2.4).box([640, 2.4, 2.4], [0, s * 76, 192], DARK, M, [0, -31.26, 0]);
+    for (let i = 0; i < 20; ++i) for (const [x, h] of [[273, 82], [259, 90]]) m.box([2, 2, h], [x - 28 * i, s * 76, 17 * i + 17 + h / 2], DARK, M);
+    // Posts with a ball at the foot, at the head and at the corners of the opening.
+    for (const [x, z, h] of [[277, 0, 112], [-277, 322, 118], [277, 340, 100]]) m.box([9, 9, h], [x, s * 76, z + h / 2], WOOD, OF.wood, ZERO, 1).box([11.5, 11.5, 2.5], [x, s * 76, z + h + 1], WOOD, OF.wood, ZERO, 0.8).ball(5, [x, s * 76, z + h + 6], WOOD, OF.wood, {sides: 10, rings: 7});
+    m.box([548, 7, 6], [0, s * 76, 434], WOOD, OF.wood, ZERO, 2.4).box([554, 6, 4], [0, s * 76, 342], WOOD, OF.wood).box([550, 2.4, 2.4], [0, s * 76, 420], DARK, M);
+    for (let i = 1; i < 39; ++i) m.box([2, 2, 88], [-277 + 14.2 * i, s * 76, 388], DARK, M);
   }
-  m.box([5, 158, 7], [277, 0, 437], WOOD, OF.wood).box([5, 158, 4], [277, 0, 350], DARK, M);
-  for (let i = 1; i < 6; ++i) m.box([3, 3, 94], [277, -77 + i * 25.7, 388], DARK, M);
+  m.box([7, 146, 6], [277, 0, 434], WOOD, OF.wood, ZERO, 2.4).box([6, 150, 4], [277, 0, 342], WOOD, OF.wood).box([2.4, 148, 2.4], [277, 0, 420], DARK, M);
+  for (let i = 1; i < 11; ++i) m.box([2, 2, 88], [277, -76 + i * 13.8, 388], DARK, M);
   // Door: the frame covers the cut in the wall, two leaves of glass slide into the wall. x looks to the street, 0 is the outer face.
   m = all.doorframe = new Model();
   for (const s of [-1, 1]) m.box([42, 9, 251], [-15, s * 87, 125], DARK, M);
@@ -322,7 +375,7 @@ function street() {
   m.box([0.6, 1.8, 13], [6.3, -4.4, 4], DARK, 0, [48, 0, 0]).box([0.6, 1.2, 18], [6.6, 4, 7], DARK, 0, [-30, 0, 0]).cyl(1.8, 1.2, [6, 0, 0], [0.75, 0.3, 0.06], 0, {rot: EAST, steps: 10});
   const cross = [0.8, 0.03, 0.03];
   all.cross = new Model().box([10, 300, 100], [4, 0, 0], cross, OF.lamp, ZERO, 2).box([10, 100, 300], [5, 0, 0], cross, OF.lamp, ZERO, 2);
-  all.canopy = new Model().box([240, 900, 24], [0, 0, 0], [0.6, 0.6, 0.58], 0, ZERO, 3).box([6, 900, 10], [118, 0, -8], DARK, M);
+  all.canopy = new Model().box([240, 900, 24], [0, 0, 0], [0.6, 0.6, 0.58], 0, ZERO, 3).box([6, 902, 10], [118, 0, -8], DARK, M);
   for (const y of [-400, 400]) all.canopy.cyl(9, 300, [95, y, -305], STEEL, M);
   all.band = new Model().box([12, 1500, 150], [0, 0, 70], [0.02, 0.05, 0.22], 0, ZERO, 2);
   all.skid = new Model().box([10, 88, 12], [0, 0, 6], DARK, M, ZERO, 2).box([17, 42, 11], [0, -33, 12], [0.6, 0.02, 0.02], OF.sirenL, ZERO, 3).box([17, 42, 11], [0, 33, 12], [0.02, 0.05, 0.7], OF.sirenR, ZERO, 3); // light bar of a police car
@@ -335,6 +388,39 @@ function street() {
     all[t + 1] = trees([0.07, 0.145, 0.045], [0.18, 0.15, 0.12], tall, 13, far);
     all[t + 2] = trees([0.125, 0.18, 0.04], [0.11, 0.08, 0.06], wide, 17, far);
   }
+  // What every building has at its walls, windows and ceilings. The way out can be read from inside, so its letters run towards -y.
+  const WHITE = [0.8, 0.8, 0.77], RED = [0.62, 0.035, 0.025];
+  m = all.radiator = new Model().box([3, 88, 44], [7, 0, 0], WHITE, 0, ZERO, 1).cyl(1.6, 16, [8, -47, -38], WHITE, M, {steps: 8}).cyl(1.6, 16, [8, 47, -38], WHITE, M, {steps: 8}).cyl(2.8, 6, [8, 47, 18], WHITE, 0, {steps: 10});
+  for (let i = 0; i < 11; ++i) m.box([6, 5.4, 48], [8, -40 + 8 * i, 0], WHITE, 0, ZERO, 1.6);
+  for (const y of [-34, 34]) m.box([6, 3, 5], [3, y, 12], DARK, M);
+  m = all.curtain = new Model().cyl(1.7, 250, [10, -125, 108], [0.4, 0.29, 0.13], M, {rot: [-90, 0, 0], steps: 8});
+  for (const s of [-1, 1]) {
+    m.ball(3.4, [10, s * 126, 108], [0.4, 0.29, 0.13], M, {sides: 8, rings: 6}).box([10, 2, 3], [5, s * 119, 108], [0.4, 0.29, 0.13], M);
+    for (let k = 0; k < 6; ++k) m.box([5, 5.2, 210], [9 + (k % 2 ? 2.6 : -1.4), s * (91 + 4.6 * k), 2], [0.44, 0.42, 0.40], OF.tint, ZERO, 1.8);
+    m.box([11, 27, 5], [9.6, s * 102.5, -22], [0.7, 0.66, 0.55], OF.tint, ZERO, 1.5);
+  }
+  m = all.blind = new Model().box([9, 206, 9], [6, 0, -3], WHITE, M, ZERO, 1).box([4, 200, 3], [6, 0, -99], WHITE, M, ZERO, 1).cyl(0.4, 96, [11, 92, -100], WHITE, 0, {steps: 6}).cyl(1.3, 5, [11, 92, -104], WHITE, 0, {steps: 8});
+  for (let k = 0; k < 15; ++k) m.box([5, 199, 0.8], [6, 0, -11 - 6 * k], [0.74, 0.72, 0.66], 0, [0, 38, 0]);
+  m = all.exit = new Model().box([7, 70, 26], [3.5, 0, 0], [0.12, 0.13, 0.13], M, ZERO, 1).box([1, 65, 21.5], [7.2, 0, 0], [0.02, 0.42, 0.16], OF.lamp);
+  const letters = {E: [[2, 13, -4, 0], [8, 2.2, 0, 5.4], [7, 2.2, -0.5, 0], [8, 2.2, 0, -5.4]], X: [[2, 14.6, 0, 0, 33], [2, 14.6, 0, 0, -33]], I: [[2.2, 13, 0, 0]], T: [[2.2, 13, 0, 0], [9.5, 2.2, 0, 5.4]]};
+  [...'EXIT'].forEach((c, k) => { for (const [w, h, y, z, turn = 0] of letters[c]) m.box([0.8, w, h], [7.7, [22, 7.5, -5.5, -18][k] - y, z], [0.95, 1, 0.95], OF.lamp, [turn, 0, 0]); });
+  m = all.switch = new Model().box([1.6, 9, 13], [0.8, 0, 0], WHITE, 0, ZERO, 0.6).box([1.4, 5.2, 8.4], [1.9, 0, 0], [0.86, 0.86, 0.83], 0, [0, 6, 0], 0.4).box([0.6, 1.2, 1.2], [2.4, 0, -2.6], [1, 0.3, 0.1], OF.lamp);
+  m = all.socket = new Model().box([1.6, 17, 9], [0.8, 0, 0], WHITE, 0, ZERO, 0.6);
+  for (const y of [-4, 4]) m.cyl(3.1, 0.5, [1.6, y, 0], [0.62, 0.62, 0.6], 0, {rot: EAST, steps: 12}).box([0.4, 0.9, 0.9], [2.1, y - 1.2, 0], BLACK).box([0.4, 0.9, 0.9], [2.1, y + 1.2, 0], BLACK);
+  m = all.extinguisher = new Model().cyl(7.5, 40, [11, 0, -30], RED, 0, {steps: 16}).cyl(7.5, 7, [11, 0, 10], RED, 0, {top: 3, steps: 16}).cyl(2.4, 5, [11, 0, 17], DARK, M, {steps: 10}).box([12, 3, 2], [15, 0, 23], DARK, M, [0, 14, 0]).box([11, 3, 2], [15, 0, 19], DARK, M);
+  m.cyl(1.1, 34, [14, 7.4, -16], BLACK, 0, {steps: 8}).box([4, 17, 3], [3, 0, 4], DARK, M).box([0.6, 9, 13], [18.4, 0, -10], [0.85, 0.83, 0.75]);
+  m.box([1, 19, 19], [0.8, 0, 52], RED).box([0.6, 15.5, 1.4], [1.5, 0, 45.5], WHITE).cyl(3, 9, [1.5, 3, 47.5], WHITE, 0, {top: 2, steps: 8}).box([0.6, 2.4, 9], [1.6, -3.6, 53], WHITE, 0, [24, 0, 0]).box([0.6, 2, 6], [1.6, -5.4, 51], WHITE, 0, [-20, 0, 0]);
+  m = all.vent = new Model().box([62, 62, 2], [0, 0, -1], [0.72, 0.72, 0.7], M, ZERO, 0.8).box([52, 52, 1], [0, 0, -2.2], BLACK);
+  for (let k = 0; k < 7; ++k) m.box([5.5, 52, 1], [-23 + 7.7 * k, 0, -3.2], [0.72, 0.72, 0.7], M, [0, -26, 0]);
+  m = all.detector = new Model().cyl(7, 2, [0, 0, -2], WHITE, 0, {steps: 18}).cyl(4, 3.4, [0, 0, -5.4], WHITE, 0, {top: 6, steps: 18}).ball(0.8, [4.4, 0, -4.6], [1, 0.12, 0.05], OF.lamp, {sides: 6, rings: 4});
+  m = all.mat = new Model().box([92, 154, 1.2], [0, 0, 0.6], BLACK, 0, ZERO, 0.5).box([82, 144, 0.8], [0, 0, 1.3], [0.12, 0.1, 0.085]);
+  for (let k = 0; k < 9; ++k) m.box([3, 142, 0.6], [-36 + 9 * k, 0, 1.8], [0.2, 0.17, 0.14]);
+  m = all.notice = new Model().box([3, 112, 78], [1.5, 0, 0], [0.4, 0.4, 0.42], M, ZERO, 0.8).box([1, 105, 71], [3, 0, 0], [0.42, 0.26, 0.13]);
+  for (const [y, z, w, h, turn, c] of [[-38, 14, 21, 29, 2, WHITE], [-36, -20, 24, 17, -3, [0.75, 0.62, 0.15]], [-10, 8, 23, 32, -2, WHITE], [-8, -24, 18, 13, 5, [0.2, 0.45, 0.6]], [16, 18, 21, 15, 3, [0.7, 0.3, 0.2]], [17, -10, 21, 29, -1, WHITE], [40, 6, 20, 28, 2, [0.72, 0.8, 0.7]], [40, -22, 14, 14, -6, [0.8, 0.7, 0.2]]]) {
+    m.box([0.4, w, h], [3.8, y, z], c, 0, [turn, 0, 0]).ball(1.1, [4.4, y, z + h * 0.42], RED, 0, {sides: 6, rings: 4});
+    if (h > 25) for (let k = 0; k < 5; ++k) m.box([0.2, w * (k ? 0.72 : 0.5), k ? 1 : 2.4], [4.1, y, z + h * 0.26 - k * 4], DARK, 0, [turn, 0, 0]);
+  }
+  m = all.pendant = new Model().cyl(5, 2.5, [0, 0, -2.5], DARK, M, {steps: 14}).cyl(0.6, 90, [0, 0, -92], BLACK, 0, {steps: 6}).cyl(3, 7, [0, 0, -98], [0.62, 0.44, 0.16], M, {steps: 10}).cyl(21, 19, [0, 0, -116], [0.42, 0.40, 0.40], OF.tint, {top: 4, steps: 20}).cyl(19.5, 0.8, [0, 0, -115.4], [1, 0.82, 0.55], OF.lamp, {steps: 20});
   return all;
 }
 
@@ -395,6 +481,65 @@ function moreTrees() {
 }
 
 /** What stands on the horizon, 1 m high and with a radius of 1 m; the frame makes it big. Rock, snow and fire by the height. */
+/** What stands on the Moon and on Mars instead of trees and hedges: plants under glass, boulders, a row of stones, a bed under a low roof of glass. */
+function beyond() {
+  const all = {}, white = [0.62, 0.63, 0.65], dark = [0.10, 0.10, 0.11], leaf = [0.10, 0.24, 0.06];
+  /** A boulder: a ball that has lost pieces along flat cracks, with hard edges between its sides. */
+  const stone = (m, r, at, seed, far) => {
+    const sides = far ? 7 : 13, rings = far ? 4 : 8, P = [], cuts = Array.from({length: 9}, (_, k) => { const a = seed * 1.9 + k * 2.4, z = Math.sin(seed * 3.1 + k * 1.7) * 0.75 + 0.15, q = Math.sqrt(Math.max(0, 1 - Math.min(1, z * z))); return [Math.cos(a) * q, Math.sin(a) * q, z, 0.70 + 0.16 * Math.abs(Math.sin(seed + k * 5.3))]; });
+    for (let i = 0; i <= rings; ++i) for (let k = 0; k <= sides; ++k) {
+      const t = i / rings * Math.PI, a = (k % sides + (i % 2) * 0.5) / sides * 2 * Math.PI, u = [Math.sin(t) * Math.cos(a), Math.sin(t) * Math.sin(a), -Math.cos(t)];
+      let f = 1;
+      for (const [x, y, z, d] of cuts) { const q = u[0] * x + u[1] * y + u[2] * z; if (q > 0) f = Math.min(f, d / q); }
+      f *= 1 + 0.05 * Math.sin(u[0] * 9 + seed) * Math.sin(u[1] * 8 - seed * 2 + u[2] * 7);
+      P.push(u.map((v, j) => v * r[j] * f * 1.12 + at[j]));
+    }
+    const w = sides + 1;
+    for (let i = 0; i < rings; ++i) for (let k = 0; k < sides; ++k) for (const t of [[i * w + k, i * w + k + 1, (i + 1) * w + k], [i * w + k + 1, (i + 1) * w + k + 1, (i + 1) * w + k]]) {
+      const [a, b, c] = t.map(q => P[q]), u = b.map((v, j) => v - a[j]), v = c.map((q, j) => q - a[j]), n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...n);
+      if (l < 1e-3) continue;
+      const out = n[0] * (a[0] - at[0]) + n[1] * (a[1] - at[1]) + n[2] * (a[2] - at[2]) < 0 ? -1 : 1, tone = 0.42 * (0.90 + 0.16 * Math.abs(Math.sin(i * 7.1 + k * 3.3 + seed)));
+      m.idx.push(...[a, b, c].map(p => m.add(p, n.map(q => q / l * out), [tone, tone, tone], OF.tint)));
+    }
+    return m;
+  };
+  for (const far of [0, 1]) {
+    const t = far ? 'far' : 'tree', steps = far ? 8 : 18;
+    for (const k of [0, 1]) {
+      const m = all[t + (11 + k)] = new Model(), R = 44, foot = 74;
+      m.cyl(40, 14, [0, 0, 0], dark, 0, {top: 36, steps}).cyl(22, foot - 26, [0, 0, 14], white, OF.metal, {steps, caps: false}).cyl(24, 20, [0, 0, foot - 20], white, OF.metal, {top: 46, steps, caps: false}).cyl(47, 9, [0, 0, foot], white, OF.metal, {steps});
+      m.cyl(40, 5, [0, 0, foot + 7], [0.10, 0.07, 0.05], 0, {steps});
+      // The frame of the glass, and a lamp in its top for the plant.
+      if (!far) for (let i = 0; i < 6; ++i) {
+        const a = i * 60;
+        for (let q = 0; q < 5; ++q) { const t0 = q * 18, t1 = t0 + 18, c = Math.PI / 180, p = [Math.cos(t0 * c) * R, Math.sin(t0 * c) * R * 1.55], u = [Math.cos(t1 * c) * R, Math.sin(t1 * c) * R * 1.55], l = Math.hypot(u[0] - p[0], u[1] - p[1]), tilt = Math.atan2(u[1] - p[1], u[0] - p[0]) * 180 / Math.PI, mid = spin([(p[0] + u[0]) / 2, 0, (p[1] + u[1]) / 2 + foot + 9], [0, 0, a]);
+          m.box([l + 1, 2.2, 2.2], mid, white, OF.metal, [0, tilt, a]); }
+      }
+      if (!far) for (let i = 0; i < 12; ++i) { const a = i * 30 + 15; m.box([R * 0.5, 1.8, 1.8], spin([R * 0.80 * 0.966, 0, foot + 9 + R * 1.55 * 0.6], [0, 0, a]), white, OF.metal, [0, 0, a + 90]); }
+      m.cyl(9, 7, [0, 0, foot + 9 + R * 1.55 - 4], white, OF.metal, {steps: far ? 5 : 10}).cyl(7, 1.5, [0, 0, foot + 9 + R * 1.55 - 6], [2.2, 1.9, 1.3], OF.lamp, {steps: 8});
+      if (k) { // a small tree with fruit
+        m.cyl(3.4, 26, [0, 0, foot + 10], [0.16, 0.10, 0.06], OF.bark, {top: 2.4, steps: 6});
+        m.ball([24, 24, 19], [0, 0, foot + 44], leaf, OF.leaf, {sides: far ? 6 : 11, rings: far ? 4 : 7, rough: 0.12, seed: 4});
+        if (!far) for (let i = 0; i < 7; ++i) m.ball(3.4, [Math.cos(i * 2.4) * 21, Math.sin(i * 2.4) * 21, foot + 36 + i * 3 % 14], [0.72, 0.20, 0.04], 0, {sides: 6, rings: 4});
+      } else for (let i = 0; i < (far ? 4 : 13); ++i) { // salad and herbs
+        const a = i * 2.4, r = 5 + 23 * Math.sqrt(i / 13);
+        m.ball([9, 9, 13 - r * 0.16], [Math.cos(a) * r, Math.sin(a) * r, foot + 18], leaf.map((v, j) => v * (0.8 + i % 4 * 0.16) + (j ? 0 : i % 3 * 0.05)), OF.leaf, {sides: 7, rings: 5, rough: 0.22, seed: i});
+      }
+    }
+    let m = all[t + 13] = new Model();
+    stone(m, [82, 68, 62], [0, 0, 34], 2, far); stone(m, [30, 26, 24], [86, 40, 12], 5, far); if (!far) stone(m, [16, 18, 13], [-60, 74, 6], 9, far);
+    m = all[t + 14] = new Model();
+    stone(m, [62, 74, 78], [6, 0, 42], 7, far); stone(m, [44, 38, 34], [-62, -46, 20], 11, far); if (!far) { stone(m, [20, 17, 15], [58, -66, 8], 3, far); stone(m, [13, 12, 9], [-20, 84, 4], 1, far); }
+  }
+  let m = all.stones = new Model();
+  for (let i = 0; i < 7; ++i) { const x = -84 + i * 28, h = 17 + (i * 7) % 5 * 5; stone(m, [17 + i * 3 % 4 * 2, 15 + i % 3 * 3, h], [x, Math.sin(i * 2.1) * 6, h * 0.55], i * 3 + 1, true); }
+  m = all.glassbed = new Model();
+  m.box([190, 190, 46], [0, 0, 23], white, OF.metal, ZERO, 6).box([170, 170, 6], [0, 0, 46], [0.10, 0.07, 0.05]);
+  for (let i = 0; i < 25; ++i) m.ball([15, 15, 15 + i * 7 % 5 * 4], [(i % 5 - 2) * 32, (Math.floor(i / 5) - 2) * 32, 58], i % 6 === 2 ? [0.55, 0.12, 0.30] : leaf.map(v => v * (0.75 + i * 5 % 7 * 0.09)), OF.leaf, {sides: 7, rings: 5, rough: 0.2, seed: i});
+  for (const s of [-1, 1]) for (const q of [-1, 0, 1]) { m.box([3, 116, 3], [q * 92, s * 47, 46 + 36], white, OF.metal, [s * -38, 0, 0]); m.box([188, 3, 3], [0, s * 93, 47], white, OF.metal); }
+  m.box([190, 4, 4], [0, 0, 118], white, OF.metal);
+  return all;
+}
 function horizon() {
   const all = {}, wave = (a, z, seed) => Math.sin(a * 3 + seed) * 0.5 + Math.sin(a * 7 + z * 9 + seed * 2.3) * 0.3 + Math.sin(a * 13 - z * 14 + seed * 4.1) * 0.2;
   const make = (sides, rings, shape, paint, smooth = false) => {
@@ -435,6 +580,11 @@ function horizon() {
     return [r, Math.sin(t * Math.PI / 2) ** 1.6 * (0.86 + 0.22 * value(x * 1.7, y * 1.7, 3) + 0.10 * value(x * 4.1, y * 4.1, 8))];
   }, () => [[0.27, 0.27, 0.27], OF.tint], true);
   all.mesa = make(22, 8, (t, a) => t < 0.45 ? [1.25 - t * 0.9 + 0.08 * wave(a, 0, 3), t * 0.8] : t < 0.9 ? [0.80 - t * 0.1 + 0.08 * wave(a, 0, 3), 0.36 + (t - 0.45) * 1.42] : [(1 - t) * 7, 1], (z, n, q) => [tone(Math.floor(z * 9) % 2 ? [0.44, 0.20, 0.10] : [0.52, 0.29, 0.15], q), OF.matte]);
+  // A hill on the Moon: old, round, with craters in it. A mountain around a large crater, seen from its inside.
+  all.crater = make(44, 14, (t, a) => {
+    const r = 1.0 - t, x = Math.cos(a) * r, y = Math.sin(a) * r, bowl = (u, v, w) => { const d = Math.hypot(x - u, y - v) / w; return d > 1.5 ? 0 : d > 1 ? (1.5 - d) * 0.16 : d * d * 0.34 - 0.26; };
+    return [r, Math.max(0, Math.sin(t * Math.PI / 2) ** 1.4 * 0.86 + 0.12 * value(x * 2.6, y * 2.6, 5) * Math.min(1, 4 * r + 0.2) + bowl(0.35, 0.2, 0.26) + bowl(-0.3, 0.42, 0.18) + bowl(-0.1, -0.45, 0.30)) * Math.min(1, t * 9)];
+  }, () => [[0.27, 0.27, 0.27], OF.tint], true);
   all.volcano = make(34, 12, (t, a) => t > 0.92 ? [0.10 * (1 - t) / 0.08, 0.93] : [0.12 + 0.88 * (1 - t / 0.92) ** 1.7 * (1 + 0.07 * wave(a, t, 6)), t / 0.92 * (1 + 0.03 * wave(a, t, 1))], (z, n, q) => z > 0.9 && n[2] > 0.95 ? [[2.4, 0.55, 0.10], OF.lamp] : (q % 31 === 5 || q % 31 === 17) && z > 0.35 ? [[1.5, 0.30, 0.05], OF.lamp] : [tone([0.085, 0.078, 0.078], q), OF.matte]);
   return all;
 }
@@ -444,16 +594,16 @@ function horizon() {
 function weapons() {
   const gun = [0.03, 0.031, 0.034], mid = [0.09, 0.09, 0.1], grip = [0.02, 0.019, 0.018], M = OF.metal, all = {}, bar = (l, r, x, z, m, c = gun) => m.cyl(r, l, [x, 0, z], c, M, {rot: [0, -90, 0], steps: 12}), wood = [0.24, 0.11, 0.04];
   let m = all.gun0 = new Model();
-  m.box([21, 3, 3.6], [9, 0, 6.2], mid, M, ZERO, 0.7).box([17, 2.7, 2.2], [7.5, 0, 3.4], gun, M, ZERO, 0.5).box([5.2, 2.9, 11.5], [-1.2, 0, -2.6], grip, 0, [0, 12, 0], 0.8).box([5.5, 0.9, 0.7], [4.5, 0, -0.6], gun, M).box([0.8, 0.9, 3], [7, 0, 0.8], gun, M).box([1, 0.8, 1.2], [18.5, 0, 8.4], gun, M).box([1, 2, 1.2], [0, 0, 8.4], gun, M);
+  m.box([21, 3, 3.6], [9, 0, 6.2], mid, M, ZERO, 0.7).box([17, 2.7, 2.2], [7.5, 0, 3.4], gun, M, ZERO, 0.5).box([5.2, 2.9, 11.5], [-1.2, 0, -2.6], grip, 0, [0, -12, 0], 0.8).box([5.5, 0.9, 0.7], [4.5, 0, -0.6], gun, M).box([0.8, 0.9, 3], [7, 0, 0.8], gun, M).box([1, 0.8, 1.2], [18.5, 0, 8.4], gun, M).box([1, 2, 1.2], [0, 0, 8.4], gun, M);
   bar(3.5, 0.9, 19, 6.2, m);
   m = all.gun1 = new Model();
-  m.box([30, 5, 7.5], [8, 0, 6], gun, M, ZERO, 1).box([12, 4.2, 5], [28, 0, 6], mid, M, ZERO, 1).box([4.8, 3.2, 12], [-1, 0, -3], grip, 0, [0, 10, 0], 0.8).box([4, 2.8, 19], [13, 0, -6.5], mid, M, [0, -6, 0], 0.5).box([19, 1.6, 2], [-16, 0, 8], gun, M).box([2, 3, 12], [-25.5, 0, 4], grip, 0, ZERO, 0.6).box([9, 2, 2.6], [8, 0, 11.4], gun, M, ZERO, 0.5);
+  m.box([30, 5, 7.5], [8, 0, 6], gun, M, ZERO, 1).box([12, 4.2, 5], [28, 0, 6], mid, M, ZERO, 1).box([4.8, 3.2, 12], [-1, 0, -3], grip, 0, [0, -10, 0], 0.8).box([4, 2.8, 19], [13, 0, -6.5], mid, M, [0, 6, 0], 0.5).box([19, 1.6, 2], [-16, 0, 8], gun, M).box([2, 3, 12], [-25.5, 0, 4], grip, 0, ZERO, 0.6).box([9, 2, 2.6], [8, 0, 11.4], gun, M, ZERO, 0.5);
   bar(11, 1.7, 34, 6.4, m);
   m = all.gun2 = new Model();
   bar(62, 1.75, 12, 7, m, mid); bar(46, 1.6, 12, 3.4, m); m.box([22, 4.6, 7.4], [4, 0, 5], gun, M, ZERO, 1).box([19, 5.2, 5], [29, 0, 3.2], wood, OF.wood, ZERO, 1.4).box([14, 3.6, 6], [-9, 0, 1.5], wood, OF.wood, [0, 14, 0], 1).box([25, 3.8, 10], [-26, 0, -2.4], wood, OF.wood, [0, 6, 0], 1.2).box([1, 0.8, 1.4], [72, 0, 9.4], STEEL, M);
   m = all.gun3 = new Model();
   const pale = [0.42, 0.43, 0.43];
-  m.box([32, 4.6, 8], [4, 0, 5.4], pale, M, ZERO, 1).box([27, 4.6, 5.8], [32, 0, 6], gun, M, ZERO, 1).box([4.6, 3.2, 12], [-2, 0, -3], grip, 0, [0, 12, 0], 0.8).box([6, 2.8, 17], [9, 0, -6], gun, M, [0, -8, 0], 0.6).box([24, 3.8, 5], [-23, 0, 5.6], gun, M, ZERO, 1).box([4, 4.2, 12], [-34.5, 0, 2.8], pale, M, ZERO, 1).box([16, 3, 4], [5, 0, 12.4], gun, M, ZERO, 1).box([3, 2.2, 2.4], [13.6, 0, 12.4], [0.3, 0.02, 0.01], OF.glass);
+  m.box([32, 4.6, 8], [4, 0, 5.4], pale, M, ZERO, 1).box([27, 4.4, 5.8], [32, 0, 6], gun, M, ZERO, 1).box([4.6, 3.2, 12], [-2, 0, -3], grip, 0, [0, -12, 0], 0.8).box([6, 2.8, 17], [9, 0, -6], gun, M, [0, 8, 0], 0.6).box([24, 3.8, 5], [-23, 0, 5.6], gun, M, ZERO, 1).box([4, 4.2, 12], [-34.5, 0, 2.8], pale, M, ZERO, 1).box([16, 3, 4], [5, 0, 12.4], gun, M, ZERO, 1).box([3, 2.2, 2.4], [13.6, 0, 12.4], [0.3, 0.02, 0.01], OF.glass);
   bar(24, 1.3, 45, 6.6, m); bar(7, 1.9, 64, 6.6, m);
   const olive = [0.075, 0.095, 0.035], band = [0.62, 0.45, 0.05];
   m = all.gun4 = new Model(); // a grenade in the palm
@@ -461,7 +611,7 @@ function weapons() {
   for (const k of [-1, 0, 1]) m.cyl(3.36 - Math.abs(k) * 0.22, 0.25, [0, 0, k * 1.7 - 0.3], gun, OF.matte);
   m = all.gun5 = new Model(); // a bazooka: its tube lies on the shoulder
   bar(116, 5.4, -62, 11, m, olive); bar(5, 6.3, 50, 11, m); bar(4, 6.1, 14, 11, m); bar(4, 6.1, -30, 11, m);
-  m.cyl(8.6, 15, [-77, 0, 11], gun, M, {top: 5.4, rot: [0, -90, 0], steps: 16}).box([4.6, 3.2, 12], [-1, 0, -1], grip, 0, [0, 12, 0], 0.8).box([4.6, 3.2, 11], [23, 0, 0], grip, 0, [0, -8, 0], 0.8).box([10, 2, 1], [5, 0, 1], gun, M).box([14, 4.4, 3.4], [-22, 0, 4.4], grip, 0, ZERO, 1);
+  m.cyl(8.6, 15, [-77, 0, 11], gun, M, {top: 5.4, rot: [0, -90, 0], steps: 16}).box([4.6, 3.2, 12], [-1, 0, -1], grip, 0, [0, -12, 0], 0.8).box([4.6, 3.2, 11], [23, 0, 0], grip, 0, [0, 8, 0], 0.8).box([10, 2, 1], [5, 0, 1], gun, M).box([14, 4.4, 3.4], [-22, 0, 4.4], grip, 0, ZERO, 1);
   m.box([12, 3, 4.6], [10, -5.4, 18.4], gun, M, ZERO, 0.8).box([2, 2.2, 5], [10, -4.4, 15], gun, M).box([0.6, 2, 3], [16.4, -5.4, 18.4], [0.1, 0.35, 0.5], OF.glass).box([9, 0.4, 2.6], [36, 5.3, 11], band, 0);
   m = all.rocket = new Model(); // flies along x, its warhead looks out of the tube
   bar(44, 3.4, -30, 0, m, olive); bar(12, 5.0, 14, 0, m, olive); bar(1.6, 5.1, 17, 0, m, band); m.cyl(5.0, 15, [26, 0, 0], [0.42, 0.06, 0.035], M, {top: 0.6, rot: [0, -90, 0], steps: 14}); bar(3, 2.4, -33, 0, m);
@@ -471,9 +621,9 @@ function weapons() {
   const sand = [0.16, 0.13, 0.075];
   bar(62, 1.35, 30, 6.4, m, gun); bar(7, 2.1, 90, 6.4, m, mid); bar(1, 1.0, 96.6, 6.4, m, grip);
   m.box([34, 4.4, 6], [10, 0, 6], mid, M, ZERO, 1.1).box([36, 5, 4.6], [26, 0, 2.9], sand, OF.matte, ZERO, 1.4).box([12, 4.8, 5.4], [-9, 0, 3.6], sand, OF.matte, ZERO, 1.2).box([24, 4.4, 9.4], [-25, 0, 1.6], sand, OF.matte, [0, 5, 0], 1.6)
-    .box([1.6, 4.6, 12], [-37.4, 0, 1.0], grip, 0, ZERO, 0.6).box([15, 3.6, 2.4], [-24, 0, 7.6], sand, OF.matte, ZERO, 0.8).box([5, 3.4, 12], [-1.6, 0, -3.4], sand, OF.matte, [0, 14, 0], 1).box([7, 1, 0.8], [5, 0, -1.4], gun, M).box([0.8, 1, 3], [8.4, 0, 0.2], gun, M)
-    .box([8, 3, 7], [14, 0, -2.4], gun, M, [0, -4, 0], 0.5).box([1.4, 6, 1.4], [-1, -4.4, 7.4], mid, M).ball([1.3, 1.3, 1.3], [-1, -7.6, 7.0], gun, M, {sides: 10, rings: 6});
-  for (const s of [-1, 1]) m.box([24, 1.1, 1.3], [44, s * 1.9, 3.9], gun, M).box([2.2, 1.5, 1.7], [56.5, s * 1.9, 3.9], grip, 0);
+    .box([1.6, 4.6, 12], [-37.4, 0, 1.0], grip, 0, ZERO, 0.6).box([15, 3.6, 2.4], [-24, 0, 7.6], sand, OF.matte, ZERO, 0.8).box([5, 3.4, 12], [-1.6, 0, -3.4], sand, OF.matte, [0, -14, 0], 1).box([7, 1, 0.8], [5, 0, -1.4], gun, M).box([0.8, 1, 3], [8.4, 0, 0.2], gun, M)
+    .box([8, 3, 7], [14, 0, -2.4], gun, M, [0, 4, 0], 0.5).box([1.4, 6, 1.4], [-1, -4.4, 7.4], mid, M).ball([1.3, 1.3, 1.3], [-1, -7.6, 7.0], gun, M, {sides: 10, rings: 6});
+  for (const s of [-1, 1]) m.box([24, 1.1, 1.3], [44, s * 2.05, 3.9], gun, M).box([2.2, 1.5, 1.7], [56.5, s * 1.9, 3.9], grip, 0);
   bar(27, 1.75, -4, 13.4, m, gun); m.cyl(2.9, 11, [21, 0, 13.4], gun, M, {top: 3.1, rot: [0, -90, 0], steps: 16}).cyl(2.3, 7, [-11, 0, 13.4], gun, M, {top: 2.0, rot: [0, -90, 0], steps: 16}); bar(0.4, 2.8, 32, 13.4, m, [0.16, 0.30, 0.55]); bar(0.4, 2.0, -11.3, 13.4, m, [0.1, 0.2, 0.32]);
   m.cyl(1.4, 2.4, [6, 0, 14.8], mid, M).box([2, 2.4, 1.4], [6, -2.4, 13.4], mid, M);
   for (const x of [0, 13]) m.box([2.6, 3.4, 4.4], [x, 0, 10.8], mid, M, ZERO, 0.5);
@@ -529,7 +679,8 @@ function wear() {
     for (const [kind, ...a] of parts) {
       if (kind === 'cyl') m.cyl(a[0], a[1], a[2], a[3] || white, a[3] ? OF.matte : OF.tint, {top: a[4], steps: 20});
       else if (kind === 'ball') { const small = Math.max(...a[0]) < 2; m.ball(a[0], a[1], a[2] || white, a[2] ? OF.matte : OF.tint, small ? {sides: 6, rings: 4} : {sides: 18, rings: 10}); }
-      else m.box(a[0], a[1], a[2] || white, a[2] ? OF.matte : OF.tint, ZERO, a[3]);
+      else if (kind === 'lathe') m.lathe(a[0], a[1], a[2], a[3] || white, name === 'SpaceVisor' ? OF.visor : a[3] ? OF.matte : OF.tint, {wide: a[4]});
+      else m.box(a[0], a[1], a[2] || white, a[2] ? OF.matte : OF.tint, a[4] || ZERO, a[3]);
     }
   }
   return all;
@@ -538,6 +689,11 @@ function wear() {
 export const wearSize = name => {
   const low = [1e9, 1e9, 1e9], high = [-1e9, -1e9, -1e9];
   for (const [kind, ...a] of WEAR[name]) for (let k = 0; k < 3; ++k) {
+    if (kind === 'lathe') { // turned around the axis x, y or z; the profile: [radius, along]
+      const [axis, way, at, , wide = [1, 1]] = a, along = 'xyz'.indexOf(axis) === k, r = Math.max(...way.map(p => p[0])) * Math.max(...wide);
+      low[k] = Math.min(low[k], at[k] + (along ? Math.min(...way.map(p => p[1])) : -r)); high[k] = Math.max(high[k], at[k] + (along ? Math.max(...way.map(p => p[1])) : r));
+      continue;
+    }
     const at = kind === 'cyl' ? a[2] : a[1], r = kind === 'cyl' ? k < 2 ? Math.max(a[0], a[4]) : 0 : kind === 'ball' ? a[0][k] : a[0][k] / 2;
     low[k] = Math.min(low[k], at[k] - r); high[k] = Math.max(high[k], at[k] + (kind === 'cyl' && k === 2 ? a[1] : r));
   }
@@ -597,5 +753,6 @@ const trims = () => {
   return all;
 };
 
-export const buildTrims = trims;
-export const buildProps = () => ({...cars(), wheel: wheel(), ...street(), ...moreTrees(), ...horizon(), ...weapons(), ...ruins(), ...wear()});
+/** base: those of the houses on the Moon and on Mars. */
+export const buildTrims = base => base ? Object.fromEntries(Object.entries(FRONTS).map(([name, shape]) => [name, assemble(BASE[shape])])) : trims();
+export const buildProps = () => ({...cars(), ...trucks(), wheel: wheel(), ...street(), ...moreTrees(), ...beyond(), ...horizon(), ...weapons(), ...ruins(), ...wear(), ...bases()});

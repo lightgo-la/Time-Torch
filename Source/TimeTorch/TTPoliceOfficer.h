@@ -34,6 +34,7 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual float GetAimPitch() const override { return AimPitch; }
+	virtual bool IsAngry() const override { return bEngaged || bWantsAimPose; }
 	virtual TTLogic::Crime CrimeFor(bool bKilled) const override { return bKilled ? TTLogic::Crime::CopKilled : TTLogic::Crime::CopAssault; }
 
 	void TickChase(float DeltaSeconds);

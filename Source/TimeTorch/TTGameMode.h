@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "TTBag.h"
+#include "TTTalks.h"
 #include "TTGameMode.generated.h"
 
 class APlayerStart;
@@ -18,6 +19,7 @@ class ATTMazeMission;
 class ATTPlayerCharacter;
 class ATTRoyale;
 class ATTStoryDirector;
+class ATTTale;
 class ATTTrafficManager;
 class ATTWantedSystem;
 
@@ -85,8 +87,15 @@ public:
 	UPROPERTY(Transient)
 	TObjectPtr<ATTRoyale> Royale;
 
+	/** The story campaign THE SEVENTH FLOOR. */
+	UPROPERTY(Transient)
+	TObjectPtr<ATTTale> Tale;
+
 	/** What the player carries. */
 	FTTBag Bag;
+
+	/** The conversation on the screen. */
+	FTTTalks Talks;
 
 	/** The player's character (also while it sits in a vehicle). */
 	ATTPlayerCharacter* GetPlayerCharacter() const;
@@ -107,6 +116,8 @@ public:
 	float GetMessageAlpha() const;
 
 	void OnPlayerDown(ATTPlayerCharacter* Player);
+	/** Back to a place after a moment: a scene of the campaign begins once more. */
+	void Rewind(const FVector& Where, const FString& Text);
 	/** Too late: the gate of the vault closed before the player was out. */
 	void OnGateShut();
 	/** The words of a rewind; the third try says that things get easier now. */

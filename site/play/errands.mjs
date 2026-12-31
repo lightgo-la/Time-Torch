@@ -197,7 +197,7 @@ export class Errands {
   /** Not hunted, nothing else going on, and the way of driving is known. In explorer mode too: nobody shoots there. */
   free() {
     const g = this.game, p = g.player;
-    return !g.empty && !p.dead && g.respawn <= 0 && p.x < -40 && !g.traffic.level && g.lesson >= 6 && !g.learn.on && ['goToMaze', 'complete'].includes(g.state) && g.heist.quest.now === 'quiet' && !g.heist.quest.between;
+    return !g.empty && !g.tale && !p.dead && g.respawn <= 0 && p.x < -40 && !g.traffic.level && g.lesson >= 6 && !g.learn.on && ['goToMaze', 'complete'].includes(g.state) && g.heist.quest.now === 'quiet' && !g.heist.quest.between;
   }
 
   // ---- people ------------------------------------------------------------------------------------
@@ -235,14 +235,15 @@ export class Errands {
       t.step(o, o.x + dx / l * 5, o.y + dy / l * 5, dt, o.run, o.z);
     } else if (o.talk > 0) { o.talk -= dt; face(Math.atan2(p.y - o.y, p.x - o.x)); }
     else if (Math.hypot(o.at[0] - o.x, o.at[1] - o.y) > 0.5) t.step(o, ...o.at, dt, 1.6, o.home);
-    else face(o.errand === 'giver' && Math.abs(p.z - o.z) < 1.7 && Math.hypot(p.x - o.x, p.y - o.y) < 14 ? Math.atan2(p.y - o.y, p.x - o.x) : o.post);
+    else face((o.errand === 'giver' || o.errand === 'tale') && Math.abs(p.z - o.z) < 1.7 && Math.hypot(p.x - o.x, p.y - o.y) < 14 ? Math.atan2(p.y - o.y, p.x - o.x) : o.post);
   }
   /** What the use key says next to somebody; empty = as always. */
-  prompt(o) { return this.isGiver(o) && this.posted ? 'Ask: ' + this.job.name : o.errand === 'witness' && !o.told ? 'Ask: who was it?' : o.errand === 'suspect' && !o.cleared ? 'Accuse: you are the machine!' : ''; }
+  prompt(o) { return o.tale ? this.game.tale.prompt(o) : this.isGiver(o) && this.posted ? 'Ask: ' + this.job.name : o.errand === 'witness' && !o.told ? 'Ask: who was it?' : o.errand === 'suspect' && !o.cleared ? 'Accuse: you are the machine!' : ''; }
   isGiver(o) { return o === this.giver || (this.post && this.board.which === SCORE && !!o.busker && Math.hypot(o.x - this.post.at[0] / 100, o.y - this.post.at[1] / 100) < 6); }
   /** The use key next to somebody; true when it belongs to a job. */
   talk(o) {
     const g = this.game, folk = g.folk, job = this.job, part = this.task;
+    if (o.tale) return g.tale.talk(o);
     if (this.isGiver(o) && this.posted && this.free()) {
       this.board.ask();
       o.talk = SAYS;
@@ -345,6 +346,7 @@ export class Errands {
       g.torch.refill(1);
       g.folk.earn(job.pay, true);
       g.say(`${job.name}: DONE   +$${job.pay}`, 3.5, 'good');
+      g.count('errands');
       g.tell('errandWon', {kind: this.board.which, pay: job.pay});
       says('Ty');
       this.song = this.board.which === SCORE ? 4 : 0;

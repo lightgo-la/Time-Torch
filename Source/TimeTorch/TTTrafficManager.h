@@ -41,6 +41,8 @@ public:
 
 	/** Spawns the driver pulled out of a car-jacked vehicle; civilians flee, officers engage. */
 	const TArray<TWeakObjectPtr<ATTPedestrian>>& GetPeople() const { return Peds; }
+	/** Somebody to be seen on the saddle or in the open seat. */
+	void PutRider(ATTVehicle* Vehicle);
 
 	ATTPedestrian* SpawnEjectedDriver(ATTVehicle* Vehicle, const FVector& ThreatLocation);
 
@@ -63,7 +65,8 @@ public:
 
 private:
 	void SpawnParkedCarsNearStart();
-	ATTVehicle* SpawnCarAt(const FVector& Location, float Yaw, bool bPolice);
+	/** Model: one of TTCar::Id. Null when something stands there. */
+	ATTVehicle* SpawnCarAt(const FVector& Location, float Yaw, bool bPolice, int32 Model = TTCar::Sedan);
 	void Maintain();
 	/** Modes ZOMBIES and BATTLE ROYALE: everybody leaves the streets and cars stand around. */
 	void SetEmpty(bool bOn);

@@ -6,6 +6,7 @@
 #include "TTBagLogic.h"
 #include "TTCoreLogic.h"
 #include "TTMazeLogic.h"
+#include "TTRuleLogic.h"
 #include "TTStreetLogic.h"
 #include <memory>
 
@@ -33,6 +34,7 @@ namespace TTHouse
 		int Floors = 1;
 		bool bHospital = false, bStation = false;
 		int Style = 0; // the front: 0 plaster, 1 glass, 2 brick, 3 concrete
+		bool bBase = false; // on the Moon and on Mars: modules of a base, with round corners at the windows. The style only says how the windows are spread.
 	};
 
 	/** Towers step back once: so many of their floors have the full size. An even number, so that the last flight below the step is one of the inner lane. */
@@ -59,6 +61,7 @@ namespace TTHouse
 		H.Pick = TTLogic::Hash(BI * 2, BJ * 2, 1337);
 		H.Floors = 2 + (H.Pick >> 5) % 2;
 		H.Style = TTMap::StyleFor(H.Floors, H.Pick);
+		H.bBase = TTMap::InSpace(TTMap::Chosen());
 		return H;
 	}
 
@@ -154,6 +157,8 @@ namespace TTHouse
 		int Bays = 1;
 		double Half = 0.0, Z0 = 0.0, Z1 = 0.0; // half the width of the opening, its lower and upper end
 		double Frame = 0.0;
+		double Round = 0.0; // the radius of the corners of the opening
+		double Mid = 0.0; // of one window (PaneOf): where its middle is, from the middle of the front
 	};
 	/** The first floor of the narrower part of a tower has shop windows as well. M_Facade, M_Interior and shaders.mjs draw the same numbers. */
 	inline bool ShopWindows(const House& H, int Level) { return Level == 0 || (H.Floors > 18 && Level == LowFloors(H.Floors)); }
@@ -171,17 +176,43 @@ namespace TTHouse
 		G.Z0 = bShop ? 24.0 : Low[S];
 		G.Z1 = bShop ? 258.0 : High[S];
 		G.Frame = bShop ? 7.0 : 5.5;
+		G.Round = H.bBase ? 0.75 * std::min(G.Half, (G.Z1 - G.Z0) * 0.5) : 0.0;
 		return G;
+	}
+	/** How far from the end of a front no window is: the walls of the other two sides end there, and in space the round corner of the house. */
+	inline double CornerOf(const House& H) { return H.bBase ? 74.0 : Wall; }
+	/** One window of a front. In space the first and the last one end where the round corner of the house begins, everywhere else the wall hides what is behind it. */
+	inline Glass PaneOf(const House& H, Glass G, int K)
+	{
+		G.Mid = (K + 0.5) * G.Bay - G.Width * 0.5;
+		if (H.bBase)
+		{
+			const double Ends = G.Width * 0.5 - CornerOf(H), From = std::max(G.Mid - G.Half, -Ends), To = std::min(G.Mid + G.Half, Ends);
+			G.Mid = (From + To) * 0.5;
+			G.Half = (To - From) * 0.5;
+			G.Round = 0.75 * std::min(G.Half, (G.Z1 - G.Z0) * 0.5);
+		}
+		return G;
+	}
+	/** Half the width that is free between the frames of a window at a height over the lower edge of the opening: at round corners less than in the middle. */
+	inline double HalfAt(const Glass& G, double Up)
+	{
+		const double B = G.Round - std::min(Up, G.Z1 - G.Z0 - Up), R = G.Round - G.Frame;
+		return B <= 0.0 ? G.Half - G.Frame : G.Half - G.Round + std::sqrt(std::max(0.0, R * R - B * B));
 	}
 	/** The window that is at a place of a front, or -1. Along: from the middle of the front; Up: from the floor. */
 	inline int PaneAt(const House& H, int Level, int Side, double Along, double Up)
 	{
 		if (Level < 0 || Level >= H.Floors) return -1;
-		const Glass G = GlassOf(H, Level, Side);
-		if (std::fabs(Along) > G.Width * 0.5 - Wall) return -1; // the walls of the other two sides end there
-		const int K = std::max(0, std::min(G.Bays - 1, (int)std::floor((Along + G.Width * 0.5) / G.Bay)));
-		const double Off = std::fabs(Along + G.Width * 0.5 - (K + 0.5) * G.Bay);
-		return Off < G.Half - G.Frame && Up > G.Z0 + G.Frame && Up < std::min(G.Z1 - G.Frame, Ceiling) ? K : -1;
+		const Glass Front = GlassOf(H, Level, Side);
+		if (std::fabs(Along) > Front.Width * 0.5 - CornerOf(H)) return -1;
+		const int K = std::max(0, std::min(Front.Bays - 1, (int)std::floor((Along + Front.Width * 0.5) / Front.Bay)));
+		const Glass G = PaneOf(H, Front, K);
+		const double Off = std::fabs(Along - G.Mid);
+		if (Off >= G.Half - G.Frame || Up <= G.Z0 + G.Frame || Up >= std::min(G.Z1 - G.Frame, Ceiling)) return -1;
+		// Near a round corner the frame is where the circle is.
+		const double A = Off - (G.Half - G.Round), B = std::fabs(Up - (G.Z0 + G.Z1) * 0.5) - ((G.Z1 - G.Z0) * 0.5 - G.Round);
+		return G.Round > 0.0 && A > 0.0 && B > 0.0 && std::hypot(A, B) >= G.Round - G.Frame ? -1 : K;
 	}
 
 	// ---- furniture -----------------------------------------------------------------------------------------------------------
@@ -274,7 +305,7 @@ namespace TTHouse
 	struct Flight : Piece
 	{
 		int From = 0;
-		static constexpr double HalfWide = 80.0, HalfLong = 280.0;
+		static constexpr double HalfWide = 80.0, HalfLong = 280.0, RailHigh = 95.0;
 		Vec2 Front() const { return Turn == 0 ? Vec2(1, 0) : Turn == 1 ? Vec2(0, 1) : Turn == 2 ? Vec2(-1, 0) : Vec2(0, -1); }
 		double Down(const Vec2& P) const { return (P - At).Dot(Front()); }
 		double Aside(const Vec2& P) const { const Vec2 F = Front(); return std::fabs((P.Y - At.Y) * F.X - (P.X - At.X) * F.Y); }
@@ -289,18 +320,22 @@ namespace TTHouse
 			const Vec2 F = Front(), P(At.X + F.X * A0 - F.Y * W0, At.Y + F.Y * A0 + F.X * W0), Q(At.X + F.X * A1 - F.Y * W1, At.Y + F.Y * A1 + F.X * W1);
 			return {std::min(P.X, Q.X), std::max(P.X, Q.X), std::min(P.Y, Q.Y), std::max(P.Y, Q.Y), Z0, Z1};
 		}
-		/** What nobody walks through: both sides of the flight, the wall below its upper end, and the rail round the opening upstairs. */
+		/**
+		 * What nobody walks through: the handrails on both sides of the flight, the wall below its upper end, and the railing round the opening upstairs.
+		 * As high as a hip: one sees and shoots over it, and a jump leads across.
+		 */
 		std::vector<Box> Rails() const
 		{
 			std::vector<Box> All;
-			const double Part = 2.0 * HalfLong / 5.0;
+			constexpr int Parts = 10;
+			const double Part = 2.0 * HalfLong / Parts;
 			for (int Side = -1; Side <= 1; Side += 2)
 			{
 				const double W0 = Side * (HalfWide - 6.0), W1 = Side * HalfWide;
-				for (int K = 0; K < 5; ++K) All.push_back(Across(HalfLong - K * Part, HalfLong - (K + 1) * Part, W0, W1, 0, (K + 1) * Storey / 5.0 + 60.0));
-				All.push_back(Across(-HalfLong, HalfLong, W0, W1, Storey, Storey + 100.0));
+				for (int K = 0; K < Parts; ++K) All.push_back(Across(HalfLong - K * Part, HalfLong - (K + 1) * Part, W0, W1, 0, (K + 0.5) * Storey / Parts + RailHigh));
+				All.push_back(Across(-HalfLong, HalfLong, W0, W1, Storey, Storey + RailHigh));
 			}
-			All.push_back(Across(HalfLong - 6.0, HalfLong, -HalfWide, HalfWide, Storey, Storey + 100.0));
+			All.push_back(Across(HalfLong - 6.0, HalfLong, -HalfWide, HalfWide, Storey, Storey + RailHigh));
 			All.push_back(Across(-HalfLong, -HalfLong + 6.0, -HalfWide, HalfWide, 0, 260.0));
 			return All;
 		}
@@ -862,6 +897,8 @@ namespace TTHouse
 			if (bInFront && Depth(D, From) > -190.0) return D.Inside();
 			return Round(D.Outside());
 		}
+		/** Can somebody stand there: not in the furniture, over the stairs, in a wall or beyond the edge of a roof? */
+		bool Free(const Vec2& P) const { return Contains(H, P) && !Full[std::min(NX - 1, CellX(P.X)) * NY + std::min(NY - 1, CellY(P.Y))]; }
 		/** To a place on the same floor. */
 		Vec2 Across(const Vec2& From, const Vec2& To)
 		{
@@ -968,7 +1005,7 @@ namespace TTHouse
 	 * other one; nobody survives six floors. Drop: from the highest point to the ground.
 	 */
 	constexpr double SafeFall = 300.0;
-	inline double FallShare(double Drop) { return Drop <= SafeFall ? 0.0 : std::min(1.0, 0.1 + (Drop - SafeFall) / 1500.0); }
+	inline double FallShare(double Drop) { Drop *= TTRule::Now().Gravity; return Drop <= SafeFall ? 0.0 : std::min(1.0, 0.1 + (Drop - SafeFall) / 1500.0); }
 	/** Who only explores does not die of it: so much is always left. */
 	constexpr double FallLeaves = 0.1;
 
@@ -1063,10 +1100,11 @@ namespace TTHouse
 				const double Face = (Side ? Part.SizeY : Part.SizeX) * 0.5, Far = (P - H.At).Dot(Out), Gap = bIn ? Face - Wall - Far : Far - Face;
 				if (Gap < 0.0 || Gap > Short) continue;
 				const double Along = Side ? P.X - H.At.X : P.Y - H.At.Y;
-				const Glass G = GlassOf(H, Level, Side);
-				const int K = std::max(0, std::min(G.Bays - 1, (int)std::floor((Along + G.Width * 0.5) / G.Bay)));
-				const double Middle = (K + 0.5) * G.Bay - G.Width * 0.5, Free = std::max(0.0, G.Half - G.Frame - 40.0), Put = std::max(Middle - Free, std::min(Middle + Free, Along));
-				if (std::fabs(Put - Along) > 75.0 || std::fabs(Put) > G.Width * 0.5 - Wall - 40.0) continue;
+				const Glass Front = GlassOf(H, Level, Side);
+				const int K = std::max(0, std::min(Front.Bays - 1, (int)std::floor((Along + Front.Width * 0.5) / Front.Bay)));
+				const Glass G = PaneOf(H, Front, K);
+				const double Free = std::max(0.0, HalfAt(G, 40.0) - 40.0), Put = std::max(G.Mid - Free, std::min(G.Mid + Free, Along));
+				if (std::fabs(Put - Along) > 75.0 || std::fabs(Put) > G.Width * 0.5 - CornerOf(H) - 40.0) continue;
 				bool bDoor = false;
 				if (!Level) for (const Door& D : Doors(H)) bDoor |= D.Side == Side && (Side ? D.Out.Y : D.Out.X) == Sign && std::fabs(Put - D.Along) < DoorWidth * 0.5 + 45.0;
 				if (bDoor) continue;
@@ -1117,16 +1155,17 @@ namespace TTHouse
 			{
 				const Vec2 Out = Side ? Vec2(0, Sign) : Vec2(Sign, 0);
 				const double Face = (Side ? Part.SizeY : Part.SizeX) * 0.5;
-				const Glass G = GlassOf(H, L, Side);
-				for (int K = 0; K < G.Bays; ++K)
+				const Glass Front = GlassOf(H, L, Side);
+				for (int K = 0; K < Front.Bays; ++K)
 				{
-					const double Middle = (K + 0.5) * G.Bay - G.Width * 0.5;
+					const Glass G = PaneOf(H, Front, K);
+					const double Middle = G.Mid;
 					if (PaneAt(H, L, Side, Middle + G.Half * 0.5, (G.Z0 + G.Z1) * 0.5) != K) continue;
 					// Right in front of it, or beside what stands there.
 					Window Best;
 					for (const double Off : {0.0, 50.0, -50.0, 100.0, -100.0, 150.0, -150.0})
 					{
-						if (std::fabs(Off) > G.Half - G.Frame - 40.0) continue;
+						if (std::fabs(Off) > HalfAt(G, 40.0) - 40.0) continue;
 						const auto Point = [&](double N) { return H.At + Out * N + (Side ? Vec2(Middle + Off, 0) : Vec2(0, Middle + Off)); };
 						Window W;
 						W.Side = Side;
@@ -1188,12 +1227,12 @@ namespace TTHouse
 				double Put = Side ? P.X - H.At.X : P.Y - H.At.Y, High = 150.0;
 				if (!bRoof)
 				{
-					const Glass G = GlassOf(H, Level, Side);
-					const double Middle = (std::max(0, std::min(G.Bays - 1, (int)std::floor((Put + G.Width * 0.5) / G.Bay))) + 0.5) * G.Bay - G.Width * 0.5, Free = G.Half - G.Frame - 18.0;
-					const double At = std::max(Middle - Free, std::min(Middle + Free, Put));
-					if (std::fabs(At - Put) > 60.0 || std::fabs(At) > G.Width * 0.5 - Wall - 18.0) continue;
+					const Glass Front = GlassOf(H, Level, Side), G = PaneOf(H, Front, std::max(0, std::min(Front.Bays - 1, (int)std::floor((Put + Front.Width * 0.5) / Front.Bay))));
+					const double Lean = std::max(G.Z0 + 34.0, std::min(G.Z1 - 26.0, High)), Free = HalfAt(G, Lean - G.Z0) - 18.0;
+					const double At = std::max(G.Mid - Free, std::min(G.Mid + Free, Put));
+					if (std::fabs(At - Put) > 60.0 || std::fabs(At) > G.Width * 0.5 - CornerOf(H) - 18.0) continue;
 					Put = At;
-					High = std::max(G.Z0 + 34.0, std::min(G.Z1 - 26.0, High));
+					High = Lean;
 				}
 				Short = Gap;
 				bLeans = true;

@@ -69,6 +69,8 @@ public:
 	/** The musicians know the whole song from now on. */
 	bool KnowsSong() const { return bWholeSong; }
 
+	/** Somebody of the campaign who has nothing more to do goes their way like those of a job. */
+	void Adopt(ATTGuest* Who);
 	/** Everybody who came because of a job, also those who are about to leave. */
 	void ForEachHelper(TFunctionRef<void(ATTGuest*)> Do) const;
 

@@ -54,7 +54,7 @@ test('from the start in the city to the gate by car', () => {
 });
 
 test('a car: top speed, brakes and a turn like the specification of the Windows version', () => {
-  const car = new Car(0, 0, 0, false);
+  const car = new Car(0, 0, 0, false, 0);
   car.brake = false; car.throttle = 1;
   for (let k = 0; k < 60 * 30; ++k) car.drive(1 / 60);
   assert.ok(car.fast > 35 && car.fast < 45, `${car.fast} m/s`);

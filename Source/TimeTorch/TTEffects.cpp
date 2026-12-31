@@ -361,7 +361,7 @@ void ATTEffects::UpdateStones(float Dt)
 		FStone& S = Stones[K];
 		if (!S.bLies)
 		{
-			S.Speed.Z -= (S.bLight ? 400.f : 980.f) * Dt;
+			S.Speed.Z -= (S.bLight ? 400.f : 980.f) * static_cast<float>(TTRule::Now().Gravity) * Dt;
 			S.At += S.Speed * Dt;
 			S.Turn += S.Spin * Dt;
 			if (const float Low = S.Floor + static_cast<float>(S.Size.Z) * 0.5f; S.At.Z < Low)
@@ -421,7 +421,7 @@ void ATTEffects::Blast(const FVector& Where, float Radius)
 	}
 	for (int32 K = 0; K < 70; ++K)
 	{
-		AddSpark(Where, FMath::VRandCone(FVector::UpVector, 1.5f) * FMath::FRandRange(500.f, 2100.f), FMath::FRandRange(0.25f, 0.9f), FMath::FRandRange(0.6f, 1.6f), FMath::FRandRange(14.f, 46.f), 980.f);
+		AddSpark(Where, FMath::VRandCone(FVector::UpVector, 1.5f) * FMath::FRandRange(500.f, 2100.f), FMath::FRandRange(0.25f, 0.9f), FMath::FRandRange(0.6f, 1.6f), FMath::FRandRange(14.f, 46.f), 980.f * static_cast<float>(TTRule::Now().Gravity));
 	}
 	const bool bCalm = IsCalm();
 	Burst->SetWorldLocation(Where + FVector(0.f, 0.f, 90.f));
@@ -456,7 +456,7 @@ void ATTEffects::Glass(const FVector& Where, const FVector& Out, float HalfWidth
 		P.Velocity = Out * FMath::FRandRange(-190.f, 150.f) + Along * FMath::FRandRange(-90.f, 90.f) + FVector(0.f, 0.f, FMath::FRandRange(-60.f, 130.f));
 		P.Life = FMath::FRandRange(0.7f, 1.2f);
 		P.Size = FMath::FRandRange(1.6f, 5.5f);
-		P.Gravity = 980.f;
+		P.Gravity = 980.f * static_cast<float>(TTRule::Now().Gravity);
 		P.Length = FMath::FRandRange(200.f, 700.f); // how fast it turns
 	}
 	if (const double Time = GetWorld()->GetRealTimeSeconds(); Time >= NextGlass)
@@ -789,13 +789,13 @@ const TCHAR* ATTEffects::HitSound(const AActor* What)
 	return Body && !Body->IsMachine() ? TEXT("S_HitCoat") : Body || (What && What->IsA<ATTVehicle>()) ? TEXT("S_HitBot") : TEXT("S_HitWall");
 }
 
-void ATTEffects::Honk(const FVector& Where)
+void ATTEffects::Honk(const FVector& Where, const TCHAR* Horn)
 {
 	const double Time = GetWorld()->GetTimeSeconds();
 	if (Time >= NextHorn)
 	{
 		NextHorn = Time + 5.0;
-		Play(TEXT("S_Horn"), Where, 0.8f);
+		Play(Horn, Where, 0.8f);
 	}
 }
 

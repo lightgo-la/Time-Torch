@@ -49,6 +49,12 @@ namespace
 		return All[static_cast<int32>(Matter)];
 	}
 
+	/** What the front of a house is made of. */
+	ATTBreach::EMatter MatterOf(const TTHouse::House& H)
+	{
+		return H.bBase ? ATTBreach::EMatter::Steel : static_cast<ATTBreach::EMatter>(static_cast<int32>(ATTBreach::EMatter::Plaster) + FMath::Clamp(H.Style, 0, 3));
+	}
+
 	/** Axes that belong together, each with its size. X follows from the other two. */
 	FTransform Axes(const FVector& Y, const FVector& Z, const FVector& Origin, const FVector& Size)
 	{
@@ -193,7 +199,7 @@ ATTBreach::FFace ATTBreach::MakeFace(int32 Key) const
 	F.Wide = F.Side ? Part.SizeX : Part.SizeY;
 	F.Full = TTBreach::HouseHealth(H.Style);
 	F.Soft = TTBreach::HouseSoft(H.Style);
-	F.Matter = static_cast<EMatter>(static_cast<int32>(EMatter::Plaster) + FMath::Clamp(H.Style, 0, 3));
+	F.Matter = ::MatterOf(H);
 	return F;
 }
 
@@ -242,7 +248,7 @@ ATTBreach::EMatter ATTBreach::MatterOf(const FHitResult& Hit) const
 	}
 	const ATTHouses* Houses = ATTHouses::Get(this);
 	const int32 House = Part && City() && Houses && City()->IsFront(Part) ? Houses->At(Hit.ImpactPoint, 5.0) : INDEX_NONE;
-	return House == INDEX_NONE ? EMatter::None : static_cast<EMatter>(static_cast<int32>(EMatter::Plaster) + FMath::Clamp(Houses->GetHouse(House).Style, 0, 3));
+	return House == INDEX_NONE ? EMatter::None : ::MatterOf(Houses->GetHouse(House));
 }
 
 // ---- damage -----------------------------------------------------------------------------------------------
@@ -427,7 +433,7 @@ bool ATTBreach::Behind(const FHitResult& Hit, const FVector& Dir, FVector& Out) 
 	return !GetWorld()->OverlapAnyTestByObjectType(Out, FQuat::Identity, TT::StaticObjects(), FCollisionShape::MakeSphere(1.f));
 }
 
-void ATTBreach::Blast(TTWeapons::Weapon Weapon, const FVector& Where, double Share)
+int32 ATTBreach::Blast(TTWeapons::Weapon Weapon, const FVector& Where, double Share)
 {
 	const double Reach = TTBreach::BlastReach(Weapon);
 	const FVector Eye = Where + FVector(0.0, 0.0, 25.0);
@@ -500,10 +506,12 @@ void ATTBreach::Blast(TTWeapons::Weapon Weapon, const FVector& Where, double Sha
 			Look(KeyOfHouse(K, Side, Sign, Level >= TTHouse::LowFloors(H.Floors)), Level, TTBreach::ColumnsOf(Side ? Part.SizeX : Part.SizeY));
 		}
 	}
+	int32 Fell = 0;
 	for (const FMet& One : Met)
 	{
-		Harm(One.Key, One.Level, One.P, One.Damage, One.At, One.Normal);
+		Fell += Harm(One.Key, One.Level, One.P, One.Damage, One.At, One.Normal) ? 1 : 0;
 	}
+	return Fell;
 }
 
 // ---- holes ------------------------------------------------------------------------------------------------

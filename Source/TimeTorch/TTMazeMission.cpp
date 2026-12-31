@@ -23,6 +23,7 @@
 #include "TTZombieLogic.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include "TTTale.h"
 #include "TTVehicle.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -190,6 +191,17 @@ void ATTMazeMission::BuildWalls()
 		BollardLayer->AddInstance(FTransform(FVector(OriginX - 70.0, DoorY + Offset, FloorTop)), true);
 	}
 
+	// Low walls of concrete to hide behind, wider at their foot, with a line of light.
+	Barriers = TTCover::Barriers(Maze);
+	for (const TTCover::Barrier& B : Barriers)
+	{
+		const auto Size = [&B](double Long, double Deep, double High) { return B.bAlongX ? FVector(Long, Deep, High) : FVector(Deep, Long, High); };
+		const double Long = TTCover::BarrierLong, Deep = TTCover::BarrierDeep, High = TTCover::BarrierHigh;
+		AddBox(ApronLayer, TT::ToVector(B.At, FloorTop + 17.0), Size(Long, Deep, 34.0));
+		AddBox(ApronLayer, TT::ToVector(B.At, FloorTop + 34.0 + (High - 34.0) * 0.5), Size(Long, Deep - 20.0, High - 34.0));
+		AddBox(TrimLayer, TT::ToVector(B.At, FloorTop + High - 17.0), Size(Long + 2.4, Deep - 17.6, 6.0));
+	}
+
 	// The largest maze has more than 7000 pieces, so they are added in one go.
 	TArray<FTransform> Walls, Caps, Trims;
 	WallNumbers.Init(INDEX_NONE, Maze.W * Maze.H * 4);
@@ -341,18 +353,20 @@ void ATTMazeMission::BuildGarden()
 	TArray<FTransform> Plants[5];
 	auto Spot = [&Rng]() { return FVector(TTMaze::OriginX + Rng.FRand() * TTMaze::MaxSize, TTMaze::DoorY + (Rng.FRand() - 0.5) * TTMaze::MaxSize, 0.0); };
 	const bool bForest = TTMap::View().Beyond == TTMap::Outside::Forest; // there it covers the whole meadow
+	const bool bSpace = TTMap::View().Kind == TTMap::Trees::Rock; // stones, and no grass
 	for (int32 K = 0; K < (bForest ? 1500 : 350); ++K)
 	{
 		const FVector Where = Spot() * FVector(1.0, bForest ? 2.0 * (TTCity::WorldEdge - 600.0) / TTMaze::MaxSize : 1.0, 1.0);
-		const double Scale = Rng.FRandRange(0.9f, 1.45f);
+		const double Scale = Rng.FRandRange(0.9f, 1.45f) * (bSpace ? 0.45 : 1.0);
 		const FRotator Turn(0.f, Rng.FRandRange(0.f, 360.f), 0.f);
 		if (!TTMaze::IsInside(Maze, TT::ToVec2(Where), 700.0))
 		{
 			Plants[K % 3].Add(FTransform(Turn, Where, FVector(Scale)));
-			Plants[4].Add(FTransform(FRotator::ZeroRotator, Where + FVector(0, 0, 150), FVector(0.36 * Scale, 0.36 * Scale, 3.0)));
+			const double Wide = (bSpace ? 1.1 : 0.36) * Scale, High = bSpace ? 1.05 * Scale : 3.0;
+			Plants[4].Add(FTransform(FRotator::ZeroRotator, Where + FVector(0, 0, 50.0 * High), FVector(Wide, Wide, High)));
 		}
 	}
-	for (int32 K = 0; K < 7000; ++K)
+	for (int32 K = 0; K < (bSpace ? 0 : 7000); ++K)
 	{
 		const FVector Where = Spot();
 		const FTransform At(FRotator(0.f, Rng.FRandRange(0.f, 360.f), 0.f), Where, FVector(Rng.FRandRange(0.8f, 1.7f)));
@@ -378,6 +392,10 @@ void ATTMazeMission::BuildGarden()
 int32 ATTMazeMission::MenuLevel() const
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
+	if (GM && GM->Tale && GM->Tale->IsOn())
+	{
+		return GM->Tale->GetLevel();
+	}
 	return GM && GM->Story && GM->Story->GetProfile() ? FMath::Clamp<int32>(GM->Story->GetProfile()->Level, 0, TTStory::LevelCount - 1) : TTStory::NormalLevel;
 }
 
@@ -778,7 +796,7 @@ void ATTMazeMission::Tick(float DeltaSeconds)
 		}
 		break;
 	case ETTMissionState::Complete:
-		if (!bInside && Now() - CompleteTime > 7.f)
+		if (!bInside && Now() - CompleteTime > 7.f && !(GM->Tale && GM->Tale->IsOn()))
 		{
 			StartRun(CurrentSeed * 747796405u + 2891336453u);
 			GM->ShowMessage(TEXT("A NEW VAULT HAS OPENED"), 3.f, FLinearColor(1.f, 0.7f, 0.15f));

@@ -34,7 +34,7 @@ TTNoise N_;
 
 # The look of the map in use (TTMapLogic.h). The game writes it into this collection (ATTEnvironment::SetMap); what stands here is the first city.
 LOOK = 'MPC_Map'
-LOOK_NUMBERS = {'Snow': 0, 'Wet': 0, 'Dark': 0}
+LOOK_NUMBERS = {'Snow': 0, 'Wet': 0, 'Dark': 0, 'Space': 0}   # Space: 1 the Moon, 2 Mars
 LOOK_COLOURS = {
     'GroundA': (.050, .088, .028), 'GroundB': (.112, .138, .048), 'GroundC': (.20, .18, .085),   # grass, or what lies in its place
     'SandA': (.46, .37, .25), 'SandB': (.58, .49, .34),
@@ -45,6 +45,30 @@ LOOK_COLOURS = {
 # Snow that lies on something: not everywhere the same.
 SNOWY = """
 float3 white = float3(.78, .81, .86); float drift = smoothstep(.30, .55, N_.fbm(P.xy * .0022) * .7 + N_.vn(P.xy * .021) * .4);
+"""
+
+# The craters of another world in three sizes. xy: the slope of the ground there, z: how fresh the stone of a rim is (as in site/play/shaders.mjs).
+CRATERS = """
+struct TTCraters
+{
+    float3 At(float2 p, float dots)
+    {
+        float3 all = 0;
+        for (int k = 0; k < 3; k++)
+        {
+            float s = k == 0 ? 2300 : k == 1 ? 610 : 160, seen = saturate(1.2 - dots * 9 / s); if (seen <= 0) continue;
+            float2 q = p / s + k * 3.7, id = floor(q); float r, l, w; TTNoise N;
+            float4 h = float4(N.h1(id), N.h1(id + 31.7), N.h1(id + 73.1), N.h1(id + 11.9));
+            r = .07 + .24 * h.z * h.z; float2 d = q - id - .5 - (h.xy - .5) * (1 - 3 * r); l = length(d) / r;
+            if (h.w < .42 || l > 1.5 || l < .001) continue;
+            w = (.35 + .65 * frac(h.w * 7.7)) * seen;
+            all.xy += d / (l * r) * (l < 1 ? .62 * l * smoothstep(1, .86, l) : -1.5 * (1.5 - l) * smoothstep(1, 1.1, l)) * w;
+            all.z += smoothstep(.35, 0, abs(l - 1.02)) * w - .35 * smoothstep(.9, .2, l) * w;
+        }
+        return all;
+    }
+};
+TTCraters C_;
 """
 
 
@@ -170,12 +194,13 @@ return C;""", {'C': v, 'A': (v, 'A'), 'E': b.num('Emissive', 6)}, [('Rough', 1),
 
 
 def detail():
-    """Small parts of houses. Vertex colour = paint; vertex alpha: 1 painted, 0.75 in the colour of the instance, 0.5 metal, 0 light source. Custom data per instance: colour, and 1 = all of it in that colour (plain cubes)."""
+    """Small parts of houses. Vertex colour = paint; vertex alpha: 1 painted, 0.75 in the colour of the instance, 0.5 metal, 0 light source. Custom data per instance: colour, and 1 = all of it in that colour (plain cubes), 2 = the deck of a roof in space."""
     b = Builder('M_Detail')
     v = b.node('VertexColor')
     tint = b.node('PerInstanceCustomData3Vector', data_index=0, const_default_value=unreal.LinearColor(.6, .6, .6, 1))
     whole = b.node('PerInstanceCustomData', data_index=3, const_default_value=0)
     c = b.custom("""
+if (Space > .5 && W > .5) { float3 deck = T; float plates = step(1.5, W) * step(.5, Nv.z);""" + DECK + """ Rough = .6; Metal = 0; Glow = 0; return deck; }
 float all = step(.5, W), lamp = step(A, .25) * (1 - all), metal = step(A, .62) * (1 - lamp) * (1 - all), own = max(all, step(.62, A) * step(A, .88));
 float n = N_.fbm(P.xy * .012 + P.z * .015) - .5, g = N_.vn(float2(P.x + P.y, P.z) * .42) - .5;
 float up = smoothstep(.55, .8, Nv.z), lie = Snow * up * smoothstep(.36, .56, n + .5) * (1 - lamp);
@@ -183,7 +208,7 @@ float3 col = lerp(C, T * lerp(C, 1, all), own) * (1 + n * .22 + g * .07 * (1 - m
 // Rain runs down from the edges and leaves dark streaks on plaster and stone.
 col *= 1 - .16 * all * (1 - up) * smoothstep(.55, .85, N_.vn(float2((P.x + P.y) * .09, P.z * .006)));
 Rough = lerp(lerp(.8, .34 + n * .2, metal), .75, lie); Metal = metal * .9 * (1 - lie); Glow = C * lamp * 6;
-return lerp(col, float3(.76, .79, .84), lie);""", {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'C': v, 'A': (v, 'A'), 'T': tint, 'W': whole, 'Snow': b.look('Snow')}, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
+return lerp(col, float3(.76, .79, .84), lie);""", {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'C': v, 'A': (v, 'A'), 'T': tint, 'W': whole, 'Snow': b.look('Snow'), 'Space': b.look('Space')}, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'METALLIC', 'Metal'); b.out(c, 'EMISSIVE_COLOR', 'Glow')
     return b.done()
 
@@ -202,12 +227,12 @@ return C * T * (.72 + .42 * n + .14 * g);""", {'P': b.position(), 'C': b.node('V
 
 
 def paint():
-    """Glossy car paint (the clear coat model renders black in 5.9 with Lumen); Livery > 0 paints the doors in a second colour (police cars)."""
+    """Glossy car paint (the clear coat model renders black in 5.9 with Lumen); Livery > 0 paints the doors in a second colour (police cars), or everything below Belt. Seams: 0 for what has no doors of a car (trucks, motorcycles)."""
     b = Builder('M_Paint')
     lp = b.node('LocalPosition')
     c = b.custom("""
-float door = step(abs(L.x + 18), 78) * step(L.z, 96) * step(40, abs(L.y)) * Livery;
-float band = step(abs(L.z - 62), 4) * step(60, abs(L.y)) * Livery;
+float door = (Belt > 1 ? step(L.z, Belt) : step(abs(L.x + 18), 78) * step(L.z, 96) * step(40, abs(L.y))) * Livery;
+float band = (Belt > 1 ? step(abs(L.z - Belt - 8), 5) : step(abs(L.z - 62), 4) * step(60, abs(L.y))) * Livery;
 float3 col = lerp(lerp(C, C2, door), float3(.02, .09, .5), band);
 float2 q = float2(L.x + L.y * .8, L.z) * .05; float worn = N_.fbm(q * 1.3) * .75 + N_.vn(float2(L.x * .9, L.z * .12 + L.y * .1)) * .4;
 // Gaps around the front door, the bonnet, the boot and the filler cap.
@@ -215,10 +240,10 @@ float2 a = abs(L.xy); float side = step(66, a.y) * step(33, L.z) * step(L.z, 100
 gap = max(gap, side * step(-22, L.x) * step(L.x, 62) * smoothstep(.75, .3, abs(L.z - 36)));
 gap = max(gap, smoothstep(.75, .3, abs(a.y - 64)) * step(104, a.x) * step(a.x, 204) * step(72, L.z) * step(L.z, 104) * step(.6, abs(Nw.z)));
 gap = max(gap, step(66, L.y) * smoothstep(.7, .3, abs(length(float2(L.x + 176, L.z - 86)) - 7)));
-col *= 1 - .82 * gap;
+col *= 1 - .82 * gap * Seams;
 float bare = smoothstep(1.02 - Damage * .62, 1.10 - Damage * .62, worn) * step(.01, Damage);
 Rough = lerp(R, .62, bare); return lerp(col, float3(.07, .065, .06), bare * .85);""",
-                 {'L': lp, 'Nw': b.node('VertexNormalWS'), 'Damage': b.num('Damage', 0), 'R': b.num('Roughness', .2), 'C': b.vec('Color', (.5, .05, .05)), 'C2': b.vec('Color2', (.01, .01, .012)), 'Livery': b.num('Livery', 0)}, [('Rough', 1)])
+                 {'L': lp, 'Nw': b.node('VertexNormalWS'), 'Damage': b.num('Damage', 0), 'R': b.num('Roughness', .2), 'C': b.vec('Color', (.5, .05, .05)), 'C2': b.vec('Color2', (.01, .01, .012)), 'Livery': b.num('Livery', 0), 'Belt': b.num('Belt', 0), 'Seams': b.num('Seams', 1)}, [('Rough', 1)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough')
     b.out(b.custom('float n = N_.vn(float2(L.x + L.y * .7, L.z * 1.3) * .035 + 3); return -Nv * smoothstep(.45, .9, n) * Damage * 11;',
                    {'L': lp, 'Nv': b.node('VertexNormalWS'), 'Damage': b.num('Damage', 0)}), 'WORLD_POSITION_OFFSET')
@@ -243,10 +268,27 @@ float2 r = abs(frac((p + 3000 + 24000) / 6000) * 6000 - 3000);
 float lane = r.x < r.y ? r.x : r.y;                        // distance to the nearest road centre line
 float tyre = exp(-pow((abs(lane - 350) - 85) / 55, 2.0)) * step(lane, 700);
 float crack = smoothstep(.035, .0, N_.edge(p * .0042 + mid * .6)) * smoothstep(.52, .62, big) * nearF;
-float puddle = smoothstep(.66 - .20 * Wet, .71 - .16 * Wet, N_.fbm(p * .0024 + 31) + mid * .08) * (1 - tyre * .5) * saturate(1 + Wet * 4);   // below 0: dry, as in the desert
+float puddle = smoothstep(.70 - .25 * Wet, .74 - .19 * Wet, N_.fbm(p * .0024 + 31) + mid * .08) * (1 - tyre * .5) * saturate(1 + Wet * 4);   // below 0: dry, as in the desert
 float3 col = lerp(float3(.095, .097, .103), float3(.15, .15, .152), big * .7 + mid * .3);
-col *= 1 - tyre * .22; col *= 1 + (grain - .5) * .5 * nearF; col *= 1 - crack * .75; col *= 1 - puddle * .45; col *= 1 - Wet * .45;
-Rough = lerp(lerp(.86, .70, tyre) + (grain - .5) * .12 - Wet * .42, .07, puddle);
+col *= 1 - tyre * .22; col *= 1 + (grain - .5) * .5 * nearF;
+// Stones in the tar, places that were mended with seams of tar around them, spots of oil in the lanes, lids of the drains (as in site/play/shaders.mjs).
+col *= 1 + (N_.vn(p * 5.3) - .5) * .55 * saturate(1 - aa / .5);
+float2 cell = floor(p / 900), at = p - (cell + .5) * 900; float h0 = N_.h1(cell), h1 = N_.h1(cell + 17.3);
+if (h0 > .62)
+{
+    float2 q = abs(at - (float2(h1, h0) - .5) * 300) - float2(70 + 160 * h1, 60 + 200 * frac(h0 * 7)); float rim = max(q.x, q.y) + (mid - .5) * 12;
+    col = lerp(col, col * (.62 + .55 * frac(h1 * 13)), 1 - smoothstep(-aa, aa, rim)); col *= 1 - .55 * (1 - smoothstep(2, 5 + aa, abs(rim)));
+}
+col *= 1 - .5 * smoothstep(.60, .78, N_.fbm(p * .0125 + 5)) * exp(-pow((lane - 350) / 60, 2.0)) * step(700, max(r.x, r.y));
+float2 sr = frac((p + 3000 + 24000) / 6000) * 6000 - 3000, lid = (r.x < r.y ? float2(sr.x, frac((p.y + 24900) / 4000) * 4000 - 2000) : float2(sr.y, frac((p.x + 24900) / 4000) * 4000 - 2000)) - float2(175, 0);
+float ring = length(lid), iron = 0;
+if (ring < 42 && max(r.x, r.y) > 1000)
+{
+    float ribs = smoothstep(.35, .5, abs(frac(lid.x * .09) - .5) + abs(frac(lid.y * .09) - .5) * .5) * nearF; iron = smoothstep(36, 34, ring);
+    col = lerp(col * .7, float3(.085, .082, .08) * (.7 + .6 * ribs), iron) * (1 - .7 * smoothstep(1.2 + aa, 0, abs(ring - 33)));
+}
+col *= 1 - crack * .75; col *= 1 - puddle * .45; col *= 1 - Wet * .45;
+Rough = lerp(lerp(lerp(.86, .70, tyre) + (grain - .5) * .12, .5, iron) - Wet * .42, .07, puddle);
 float e = .7; float hx = N_.vn((p + float2(e, 0)) * .9) - N_.vn((p - float2(e, 0)) * .9), hy = N_.vn((p + float2(0, e)) * .9) - N_.vn((p - float2(0, e)) * .9);
 Nrm = normalize(float3(-hx, -hy, 2.2 / max(nearF * (1 - puddle) * (1 - Wet * .7), .02)));
 if (Snow > 0)
@@ -254,7 +296,8 @@ if (Snow > 0)
     // Ploughed: least where the tyres run, most at the kerb.""" + SNOWY + """
     float s = saturate(Snow * drift * (1 - .8 * tyre) * smoothstep(150, 640, lane + mid * 220) * 1.25); col = lerp(col, white * (.92 + .12 * grain), s); Rough = lerp(Rough, .92, s);
 }
-return col;""", {'P': b.position(), 'Snow': b.look('Snow'), 'Wet': b.look('Wet')}, [('Rough', 1), ('Nrm', 3)])
+if (Space > .5) { float dust = .75 * smoothstep(220, 740, lane + (mid + grain - 1) * 400) * (1 - .6 * tyre); col = lerp(col, Sand, dust); Rough = lerp(Rough, .95, dust); }   // nobody sweeps here
+return col;""", {'Space': b.look('Space'), 'Sand': b.look('SandA'), 'P': b.position(), 'Snow': b.look('Snow'), 'Wet': b.look('Wet')}, [('Rough', 1), ('Nrm', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'NORMAL', 'Nrm')
     return b.done()
 
@@ -297,7 +340,7 @@ return col;""", {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'C1': b.vec(
 
 def grass():
     b = Builder('M_Grass', world_normal=True)
-    c = b.custom("""
+    c = b.custom(CRATERS + """
 float2 p = P.xy; float aa = max(fwidth(p.x), fwidth(p.y)) + .001; float nearF = saturate(1 - aa / 3);
 float big = N_.fbm(p * .0008), mid = N_.fbm(p * .006 + 3), fine = N_.vn(float2(p.x * .45, p.y * .18)) * .5 + N_.vn(float2(p.x * .2, p.y * .5) + 8) * .5;
 float3 col = lerp(GA, GB, big * .6 + mid * .4);
@@ -305,17 +348,24 @@ col = lerp(col, GC, smoothstep(.58, .78, mid) * .45);
 col *= 1 + (fine - .5) * lerp(.9, .16, Snow) * nearF;
 float e = 1.2; float hx = N_.vn((p + float2(e, 0)) * .3) - N_.vn((p - float2(e, 0)) * .3), hy = N_.vn((p + float2(0, e)) * .3) - N_.vn((p - float2(0, e)) * .3);
 Nrm = normalize(float3(-hx, -hy, lerp(.8, 2.6, Snow) / max(nearF, .05)));
-return col * (1 - Wet * .2);""", {'P': b.position(), 'GA': b.look('GroundA'), 'GB': b.look('GroundB'), 'GC': b.look('GroundC'), 'Snow': b.look('Snow'), 'Wet': b.look('Wet')}, [('Nrm', 3)])
+if (Space > .5)   // no grass: dust with craters
+{
+    float3 k = C_.At(p, aa); col = lerp(GA, GB, big * .6 + mid * .4); col = lerp(col, GC, smoothstep(.58, .78, mid) * .4);
+    col *= (.92 + .26 * k.z) * (1 + (fine - .5) * .34 * nearF); Nrm = normalize(float3(-k.xy - float2(hx, hy) * .30 * nearF, 1)); return col;
+}
+return col * (1 - Wet * .2);""", {'Space': b.look('Space'), 'P': b.position(), 'GA': b.look('GroundA'), 'GB': b.look('GroundB'), 'GC': b.look('GroundC'), 'Snow': b.look('Snow'), 'Wet': b.look('Wet')}, [('Nrm', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(b.num('Roughness', .92), 'ROUGHNESS'); b.out(b.num('Specular', .2), 'SPECULAR'); b.out(c, 'NORMAL', 'Nrm')
     return b.done()
 
 
 def sand():
-    b = Builder('M_Sand')
-    c = b.custom("""
-float n = N_.fbm(P.xy * .004), f = N_.vn(P.xy * .25);
-return lerp(SA, SB, n) * (.92 + f * .14);""", {'P': b.position(), 'SA': b.look('SandA'), 'SB': b.look('SandB')})
-    b.out(c, 'BASE_COLOR'); b.out(b.num('Roughness', .95), 'ROUGHNESS')
+    b = Builder('M_Sand', world_normal=True)
+    c = b.custom(CRATERS + """
+float n = N_.fbm(P.xy * .004), f = N_.vn(P.xy * .25); Nrm = Nv; float3 col = lerp(SA, SB, n) * (.92 + f * .14);
+if (Space > .5) { float3 k = C_.At(P.xy, max(fwidth(P.x), fwidth(P.y))); col *= .92 + .26 * k.z; Nrm = normalize(float3(Nv.xy - k.xy, Nv.z)); }
+return col;""", {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'SA': b.look('SandA'), 'SB': b.look('SandB'), 'Space': b.look('Space')}, [('Nrm', 3)])
+    b.out(c, 'NORMAL', 'Nrm')
+    b.out(c, 'BASE_COLOR', 'return'); b.out(b.num('Roughness', .95), 'ROUGHNESS')
     return b.done()
 
 
@@ -393,6 +443,88 @@ float n = N_.fbm(P.xy * .00031 + P.z * .0004), m = N_.fbm(P.xy * .0021 + P.z * .
 Glow = V * hot * 2.5;
 return V * T.rgb * (.70 + .40 * n + .30 * m) * (1 - hot);""", {'P': b.position(), 'V': v, 'A': (v, 'A'), 'T': b.node('PerInstanceCustomData3Vector', data_index=0, const_default_value=unreal.LinearColor(1, 1, 1, 1))}, [('Glow', 3)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'EMISSIVE_COLOR', 'Glow'); b.out(b.num('Roughness', .95), 'ROUGHNESS'); b.out(b.num('Specular', .15), 'SPECULAR')
+    return b.done()
+
+
+def stone():
+    """The boulders of the Moon and of Mars, in the colour that the map has for them; dust lies on their tops."""
+    b = Builder('M_Stone')
+    c = b.custom("""
+float3 w = abs(Nv); w /= dot(w, 1); float n = N_.fbm(P.yz * .024) * w.x + N_.fbm(P.xz * .024) * w.y + N_.fbm(P.xy * .024) * w.z, f = N_.vn(P.yz * .31) * w.x + N_.vn(P.xz * .31) * w.y + N_.vn(P.xy * .31) * w.z;
+float crack = smoothstep(.035, 0, N_.edge(float2(P.x + P.y * .6, P.z * .8 + P.y * .3) * .013 + n));
+float3 col = C * V.rgb * (.62 + .60 * n) * (.86 + .28 * f) * (1 - .35 * crack);
+return lerp(col, Sand * (.8 + .4 * f), smoothstep(.62, .95, Nv.z) * smoothstep(.35, .55, n) * .7);""", {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('VertexColor'), 'C': b.look('Bush'), 'Sand': b.look('SandA')})
+    b.out(c, 'BASE_COLOR'); b.out(b.num('Roughness', .95), 'ROUGHNESS'); b.out(b.num('Specular', .2), 'SPECULAR')
+    return b.done()
+
+
+def visor():
+    """Glass that one looks through: the visor of a space suit, coated with a little gold, and the glass over plants."""
+    b = Builder('M_Visor', blend='BLEND_TRANSLUCENT', two_sided=False)
+    b.m.set_editor_property('translucency_lighting_mode', unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    c = b.custom("""
+float edge = pow(1 - saturate(dot(Nv, V)), 3); float3 R = reflect(-V, Nv);
+Op = lerp(.14, .80, edge); Glow = lerp(Low, High, saturate(R.z * .5 + .5)) * (.05 + .55 * edge);
+return Tint;""", {'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'Tint': b.vec('Color', (.22, .15, .05)), 'Low': b.vec('Low', (.10, .09, .08)), 'High': b.vec('High', (.32, .36, .42))}, [('Op', 1), ('Glow', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'OPACITY', 'Op'); b.out(c, 'EMISSIVE_COLOR', 'Glow'); b.out(b.num('Roughness', .06), 'ROUGHNESS'); b.out(b.num('Specular', 1), 'SPECULAR')
+    return b.done()
+
+
+def space_sky():
+    """The sky of the Moon (Space 1: stars and the Earth) and of Mars (Space 2: dust, thin ice, two small moons, a small sun), on a ball around the city. As in site/play/shaders.mjs."""
+    b = Builder('M_SpaceSky', shading='MSM_UNLIT', two_sided=True)
+    b.m.set_editor_property('is_sky', True)
+    c = b.custom("""
+struct Space_
+{
+    float3 Stars(float3 d)
+    {
+        TTNoise N; float3 sum = 0; float band = exp(-pow(dot(d, normalize(float3(.35, -.62, .70))) * 3.2, 2.0));
+        for (int k = 0; k < 2; k++)
+        {
+            float3 g = d * (k == 0 ? 62 : 150), id = floor(g), f = g - id - .5, h = frac(sin(float3(dot(id, float3(12.9898, 78.233, 37.719)), dot(id, float3(39.346, 11.135, 83.155)), dot(id, float3(73.156, 52.235, 9.151)))) * 43758.5453);
+            float size = (k == 0 ? .10 : .17) * (.6 + .6 * h.y);
+            sum += lerp(float3(1, .78, .58), float3(.72, .84, 1), h.z) * smoothstep(size, size * .3, length(f - (h - .5) * .5)) * step(k == 0 ? .925 : .90 - .10 * band, h.x) * (k == 0 ? .35 + 2.2 * h.y * h.y * h.y : .30);
+        }
+        return sum + float3(.055, .058, .080) * band * N.fbm(d.xy * 7 + d.z * 5) * N.fbm(d.yz * 17) * 1.6;
+    }
+    float3 Earth(float3 d, float3 c, float3 Sun, float T)
+    {
+        TTNoise N; float3 E = normalize(float3(.80, .42, .37)); if (dot(d, E) < .9) return c;
+        float3 a = normalize(cross(float3(0, 0, 1), E)), b = cross(E, a); float2 q = float2(dot(d, a), dot(d, b)) / .088; float l = length(q), w = fwidth(l) + 1e-4; if (l > 1.6) return c;
+        float z = sqrt(max(0, 1 - min(l, 1) * min(l, 1))); float3 n = normalize(a * q.x + b * q.y - E * z), g = float3(q, z); g.xy = float2(.92 * g.x - .39 * g.y, .39 * g.x + .92 * g.y);
+        float light = dot(n, Sun), day = smoothstep(-.10, .45, light), lat = asin(clamp(g.y, -1, 1)), lon = atan2(g.x, g.z) + T * .004; float2 u = float2(lon * 1.35, lat * 1.7);
+        float land = smoothstep(.50, .55, N.fbm(u + 3.23) + .10 * (N.fbm(u * 5) - .5)), dry = N.fbm(u * 1.9 + 9.5), white = N.fbm(u * float2(1.4, 2.6) + float2(T * .003, 5.1)) * .7 + N.fbm(u * 6) * .35;
+        float3 ground = lerp(float3(.016, .075, .24), lerp(float3(.07, .17, .045), float3(.42, .30, .15), smoothstep(.40, .62, dry)), land);
+        ground = lerp(ground, float3(.88, .92, .97), smoothstep(1.12, 1.25, abs(lat) + .12 * dry)); ground = lerp(ground, float3(.95, .96, 1), .92 * smoothstep(.50, .68, white));
+        float3 seen = (ground * 1.7 + float3(.16, .40, 1) * pow(1 - z, 2.6) * 1.1) * day + float3(.002, .003, .006);
+        c += float3(.05, .13, .34) * exp(-max(l - 1, 0) * 13) * smoothstep(-.2, .5, light) * step(1, l);
+        return lerp(c, seen, 1 - smoothstep(1 - w, 1 + w, l));
+    }
+    float3 Pebble(float3 d, float3 c, float3 at, float R, float3 Sun)
+    {
+        TTNoise N; at = normalize(at); if (dot(d, at) < .9) return c;
+        float3 a = normalize(cross(float3(0, 0, 1), at)), b = cross(at, a); float2 q = float2(dot(d, a), dot(d, b)) / R; float w = fwidth(q.x) + fwidth(q.y), l = length(q * float2(1, 1.35)) * (1 + .10 * sin(atan2(q.y, q.x) * 3 + .7)), z = sqrt(max(0, 1 - l * l));
+        float day = max(0, dot(normalize(a * q.x + b * q.y - at * z), Sun));
+        return lerp(c, c * .72 + float3(.34, .27, .22) * day * (.7 + .6 * N.fbm(q * 1.3)), 1 - smoothstep(1 - w, 1, l));
+    }
+}; Space_ S_;
+float3 d = -normalize(V), Sun = normalize(SunDir); float to = max(dot(d, Sun), 0); bool moon = Space < 1.5;
+if (moon && View.RealTimeReflectionCapture > 0) return Fill;   // what shade gets on the Moon: the light of the ground around it, not of the sky
+float3 night = S_.Stars(d) * smoothstep(-.02, .05, d.z), c;
+if (moon) c = S_.Earth(d, float3(.0035, .0038, .0055) + night + float3(1, .97, .93) * (.02 * pow(to, 60) + .15 * pow(to, 900)), Sun, T);
+else
+{
+    c = lerp(Zenith, Horizon, pow(1 - saturate(d.z), 2.6)); c += float3(.30, .46, .62) * (.10 * pow(to, 5) + .24 * pow(to, 40) + .5 * pow(to, 500)); c *= 1 - .86 * Night;   // the dust makes the light around the sun blue
+    float2 u = d.xy / (d.z + .16) * .75 + T * .0034;
+    if (d.z > 0) c = lerp(c, Horizon * float3(1.12, 1.18, 1.3) * (1 - .86 * Night), smoothstep(.50, .80, N_.fbm(float2(u.x * .8 + u.y * .5, u.y * 3 - u.x) * .6 + 4.6)) * .22 * smoothstep(.02, .3, d.z));
+    c = S_.Pebble(d, S_.Pebble(d, c, float3(.72, .52, .50), .017, Sun), float3(.62, -.46, .66), .006, Sun) + night * Night * .5;
+}
+if (View.RealTimeReflectionCapture > 0) return c * Bright;   // the sun is a light of its own
+return (c + (moon ? float3(1, .98, .94) * 60 : float3(.95, .97, 1) * 18) * (1 - .9 * Night) * smoothstep(moon ? .99980 : .99988, moon ? .99988 : .99994, to)) * Bright;""",
+                 {'V': b.node('CameraVectorWS'), 'T': b.node('Time'), 'Space': b.look('Space'), 'SunDir': b.vec('SunDir', (-.4, -.8, .4)), 'Night': b.num('Night', 0), 'Bright': b.num('Bright', .85),
+                  'Horizon': b.vec('Horizon', (.80, .55, .36)), 'Zenith': b.vec('Zenith', (.42, .27, .18)), 'Fill': b.vec('Fill', (.030, .031, .034))})
+    b.out(c, 'EMISSIVE_COLOR')
     return b.done()
 
 
@@ -535,7 +667,8 @@ return col;""", {'P': at, 'Nv': nv, 'T': (color, 'RGB'), 'R': (relief, 'RGB'), '
         b.done()
 
 
-# The windows of a front (TTHouse::GlassOf). In: u along the front of the width W, z from the ground, style. Out: d, how far inside the opening; fw, the width of the frame; ci and fl, which window.
+# The windows of a front (TTHouse::GlassOf, PaneOf). In: u along the front of the width W, z from the ground, style, Space. Out: d, how far inside the opening; fw, the width of the frame; ci and fl, which window;
+# mid, its middle in its bay; rim2, where its nearest edge is; ends, how far from the corners of the house one can look through. In space the windows are round at their corners.
 WINDOWS = """
 const float FH = 340; float fl = floor(z / FH), cz = z - fl * FH; bool ground = fl < .5;
 float bay = style == 0 ? 340 : style == 1 ? 190 : style == 2 ? 290 : 420; if (ground) bay = 480;
@@ -543,15 +676,69 @@ float nb = max(1, floor(W / bay + .5)), bw = W / nb, ci = floor(u / bw), fu = u 
 float hw = style == 0 ? bw * .31 : style == 1 ? bw * .5 - 3 : style == 2 ? bw * .25 : bw * .5 - 4;
 float z0 = style == 0 ? 90 : style == 1 ? 16 : style == 2 ? 78 : 118, z1 = style == 0 ? 272 : style == 1 ? 330 : style == 2 ? 284 : 276;
 if (ground) { hw = bw * .5 - 22; z0 = 24; z1 = 258; }
-float2 wc = float2(abs(fu - bw * .5), abs(cz - (z0 + z1) * .5)); float2 wh = float2(hw, (z1 - z0) * .5);
-float2 dd = wh - wc; float d = min(dd.x, dd.y); float fw = ground ? 7 : 5.5;
+bool base = Space > .5; float mid = bw * .5, ends = base ? 74 : 30;
+if (base) { float2 wto = clamp(float2(ci * bw + mid - hw, ci * bw + mid + hw), 74, W - 74); mid = (wto.x + wto.y) * .5 - ci * bw; hw = (wto.y - wto.x) * .5; }
+float2 wc = float2(abs(fu - mid), abs(cz - (z0 + z1) * .5)); float2 wh = float2(hw, (z1 - z0) * .5);
+float2 dd = wh - wc; float d = min(dd.x, dd.y); float fw = ground ? 7 : 5.5; float2 rim2 = dd.x < dd.y ? float2(1, 0) : float2(0, 1);
+if (base) { float wr = .75 * min(wh.x, wh.y); float2 wq = wc - wh + wr; d = wr - length(max(wq, 0)) - min(max(wq.x, wq.y), 0); if (wq.x > 0 && wq.y > 0) rim2 = normalize(wq); }
 """
 
-# Can one look and shoot through this window? On the floors whose rooms are there (ATTHouses), not at the corners, where the other walls end (TTHouse::PaneAt), and only close to the eye: farther away the
+# Can one look and shoot through this window? On the floors whose rooms are there (ATTHouses), not at the corners, where the other walls end (TTHouse::CornerOf), and only close to the eye: farther away the
 # rooms are painted, see FACADE. Out: opn, 0 to 1. The measures are those of TTHouseLogic.h: walls 30, clear height 316, pavement 15.
 OPEN = """
 float top = 15 + 2 * FH; if (abs(D0.x - O1.x) + abs(D0.y - O1.y) < 2) top = max(top, O1.z); if (abs(D0.x - O2.x) + abs(D0.y - O2.y) < 2) top = max(top, O2.z);
-float opn = P.z < top && cz < 316 && d > fw && abs(u - W * .5) < W * .5 - 30 ? saturate((3600 - length(P - Eye)) / 700) : 0;
+float opn = P.z < top && cz < 316 && d > fw && abs(u - W * .5) < W * .5 - ends ? saturate((3600 - length(P - Eye)) / 700) : 0;
+"""
+
+# The front of a house on the Moon or on Mars: plates of metal with rivets (style 0), foil of gold below the windows (2), bands between panes (1), or printed from the dust of the place (3). As hull() in site/play/shaders.mjs.
+HULL = """
+    int k = (int)fmod(seed + .5, 5);
+    float3 accent = k == 0 ? float3(.60, .20, .03) : k == 1 ? float3(.04, .08, .26) : k == 2 ? float3(.55, .33, .05) : k == 3 ? float3(.03, .22, .25) : float3(.42, .05, .04), dust = Space < 1.5 ? float3(.40, .40, .41) : float3(.50, .24, .13);
+    float2 plate = float2(bw / (bw > 360 ? 3 : style == 1 ? 1 : 2), style == 1 ? 340 : 170), pid = floor(float2(u, z) / plate), q = float2(u, z) - pid * plate, e = min(q, plate - q);
+    float who = N_.h1(pid + seed * 1.7), seam = 1 - smoothstep(.7, 1.8 + aa, min(e.x, e.y)), small = saturate(1.4 - aa / 1.6);
+    rough = .5;
+    if (style == 3 && !ground)   // layers as they came out of the nozzle
+    {
+        float at = z / 7 + (grime - .5) * .7, r = frac(at) - .5;
+        wcol *= (.90 + .16 * N_.h1(float2(floor(at), seed))) * (.86 + .28 * fine) * (1 - .32 * smoothstep(.30, .5, abs(r)) * small); rough = .95;
+        bend.z += r * .9 * small; seam = 0;
+    }
+    else
+    {
+        wcol *= .93 + .12 * who; wcol = lerp(wcol, float3(.30, .315, .335), step(.87, who));   // a plate that was put in later
+        wcol *= 1 - .62 * seam * nearF;
+        bend += (Ud * sign(q.x - plate.x * .5) * step(e.x, e.y) + float3(0, 0, sign(q.y - plate.y * .5)) * step(e.y, e.x)) * smoothstep(5, 1, min(e.x, e.y)) * .35 * nearF;
+        float2 c1 = float2(e.x - 7, frac(q.y / 17) * 17 - 8.5), c2 = float2(frac(q.x / 17) * 17 - 8.5, e.y - 7);   // rivets along the seams
+        wcol = lerp(wcol, float3(.36, .37, .39), smoothstep(1.7 + aa, 1.1, min(length(c1), length(c2))) * small * .8); metal = .35;
+        if (style == 2 && !ground && cz < z0 - 14 && abs(fu - bw * .5) < bw * .32)   // foil that keeps the warmth in
+        {
+            float a = N_.fbm(float2(u, z) * .055), b = N_.fbm(float2(z, u) * .09 + 40);
+            wcol = float3(.80, .47, .13) * (.6 + .7 * a); rough = .28; metal = .9; bend = (Ud * (a - .5) + float3(0, 0, b - .5)) * 2.2 * nearF;
+        }
+        if (who > .62 && who < .70 && e.x > 14 && e.y > 40 && d < -16) { wcol *= .45 + .5 * step(.45, frac(q.y / 6)); rough = .6; }   // a grid that lets heat out
+    }
+    if (ground)   // the lowest module is darker, with a line of paint
+    {
+        wcol = lerp(C * .55, float3(.16, .17, .185), .45) * (1 - .6 * seam * nearF); rough = .55; metal = .2;
+        wcol = lerp(wcol, float3(.05, .055, .065), step(272, cz) * step(cz, 328)); wcol = lerp(wcol, accent, step(263, cz) * step(cz, 270));
+        if (cz < 20) wcol = lerp(.015, float3(.62, .42, .03), smoothstep(-.02, .02, abs(frac((u + z) / 26) - .5) - .25)) * (1 - .5 * grime);
+    }
+    else if (fmod(fl, 3) < .5) glow += float3(.62, .85, 1) * step(abs(cz - 321), 1.6 + aa * .4) * step(z1 + 3, cz) * 1.6;   // a line of light on every third floor
+    if (style != 1 || ground)   // the ring that holds the window
+    {
+        float flange = smoothstep(-13 - aa, -13, d) * step(d, 0);
+        wcol = lerp(wcol, float3(.33, .345, .365), flange); rough = lerp(rough, .35, flange); metal = max(metal, flange * .6);
+        bend += (Ud * sign(fu - mid) * rim2.x + float3(0, 0, sign(cz - (z0 + z1) * .5)) * rim2.y) * smoothstep(-9, -13, d) * flange * .35 * nearF;
+    }
+    float lies = clamp(.75 * smoothstep(260, 0, z) * (.35 + grime) + .16 * grime, 0, .8); wcol = lerp(wcol, dust, lies); metal *= 1 - lies; rough = lerp(rough, .9, lies); wcol *= .90 + .2 * grime;
+"""
+
+# The deck of a roof in space: plates of 2.4 m, some of them darker, and the dust that settles. In: P, Nv, plates (1 = there are some). Out: deck.
+DECK = """
+    float2 did = floor(P.xy / 240), dq = abs(frac(P.xy / 240) - .5) * 240; float dw = max(max(fwidth(P.x), fwidth(P.y)), .4), dn = N_.fbm(P.xy * .011);
+    float dseam = smoothstep(117 - dw, 118.5, max(dq.x, dq.y)) * saturate(1.2 - dw * .06);
+    if (plates > .5) deck = lerp(float3(.30, .31, .33), float3(.42, .43, .45), N_.h1(did)) * (1 - .6 * dseam) * (1 - .35 * step(.86, N_.h1(did + 7.3)));
+    deck = lerp(deck, Space < 1.5 ? float3(.36, .36, .37) : float3(.50, .25, .14), .55 * smoothstep(.45, .75, N_.fbm(P.xy * .0022 + 9)) * step(.5, Nv.z)) * (.85 + .3 * dn);
 """
 
 FACADE = """
@@ -559,7 +746,8 @@ float2 sz = D1.xy; float H = D1.z; float seed = D2.x; int style = (int)(D2.y + .
 float3 L = P - float3(D0.xy, D0.z);
 if (Nv.z > .5)
 {
-    float n = N_.fbm(P.xy * .01); Rough = lerp(.9, .25, Wet * .8); Glow = 0; Spec = .3; Nrm = Nv;
+    float n = N_.fbm(P.xy * .01); Rough = lerp(.9, .25, Wet * .8); Glow = 0; Spec = .3; Nrm = Nv; Metal = 0;
+    if (Space > .5) { float3 deck = 0; float plates = 1;""" + DECK + """ Rough = .6; return deck; }
     return lerp(float3(.17, .165, .16) * (.75 + n * .5) * (1 - .4 * step(.97, N_.vn(P.xy * .5))), float3(.76, .79, .84), saturate(Snow * 1.25) * smoothstep(.28, .5, n));
 }
 bool xf = abs(Nv.x) > .5; float s = xf ? sign(Nv.x) : sign(Nv.y);
@@ -570,8 +758,8 @@ float aa = max(fwidth(u), fwidth(z)) + .01; float nearF = saturate(1.15 - aa / 9
 float win = smoothstep(-aa * .5, aa * .5, d);
 float frame = win * (1 - smoothstep(fw - aa * .5, fw + aa * .5, d));
 float mull = 0;
-if (style == 0 || style == 2 || ground) mull = 1 - smoothstep(2, 2 + aa, abs(fu - bw * .5));
-if (style == 2) mull = max(mull, 1 - smoothstep(2, 2 + aa, abs(cz - lerp(z0, z1, .62))));
+if (!base && (style == 0 || style == 2 || ground)) mull = 1 - smoothstep(2, 2 + aa, abs(fu - bw * .5));
+if (!base && style == 2) mull = max(mull, 1 - smoothstep(2, 2 + aa, abs(cz - lerp(z0, z1, .62))));
 frame = saturate(frame + mull * win);
 float2 id = float2(ci + (xf ? 7 : 0) + s * 31 + seed * 13, fl + seed * 5); float r1 = N_.h1(id), r2 = N_.h1(id + 19.7), r3 = N_.h1(id + 47.1);
 
@@ -580,21 +768,23 @@ float3 R = -V; float3 ray = float3(dot(R, Ud), R.z, max(.05, -dot(R, Nv)));
 float3 pos = float3(fu, cz, 0), lo = float3(0, 0, 0), hi = float3(bw, FH, ground ? 620 : 420);
 float3 t3 = (lerp(lo, hi, step(0, ray)) - pos) / (abs(ray) < 1e-4 ? (ray < 0 ? -1e-4 : 1e-4) : ray); float t = min(t3.x, min(t3.y, t3.z));
 float3 h = pos + ray * t; float depth = h.z / hi.z;
-float3 wall = lerp(float3(.55, .50, .43), float3(.36, .42, .48), r2);
-float3 room = t == t3.z ? wall * .85 : t == t3.y ? (ray.y > 0 ? float3(.75, .74, .7) : float3(.22, .15, .10)) : wall;
+float3 wall = lerp(base ? float3(.50, .53, .56) : float3(.55, .50, .43), float3(.36, .42, .48), r2);
+float3 room = t == t3.z ? wall * .85 : t == t3.y ? (ray.y > 0 ? float3(.75, .74, .7) : base ? float3(.17, .18, .20) : float3(.22, .15, .10)) : wall;
+if (base && t != t3.y) room *= 1 - .45 * step(.94, frac((t == t3.z ? h.x : h.z) / 118)) - .4 * step(abs(h.y - 96), 3);
 float item = step(.35, N_.vn(float2(floor(h.x / 45) + r1 * 90, 3))) * step(h.y, ground ? 150 : 110 + r3 * 50) * (t == t3.z);
-room = lerp(room, float3(.16, .12, .10) + r3 * .12, item * .8);
+room = lerp(room, (base ? float3(.30, .32, .35) : float3(.16, .12, .10)) + r3 * .12, item * .8);
 if (ground && t != t3.y && h.y < 236)
 {
     // Shops: shelves with goods along the walls.
     float along = t == t3.z ? h.x : h.z; float2 sc = float2(along / 15, h.y / 47), si = floor(sc), sf = sc - si; float g1 = N_.h1(si + id * 3 + (t == t3.z ? 0 : 50)), g2 = N_.h1(si + id * 3 + 77);
     float3 goods = lerp(float3(.30, .24, .18), .26 + .24 * cos(6.283 * (g1 * .45 + r2 + float3(0, .3, .6))), .6) * (.25 + g2 * .4);
+    if (base) goods = lerp(goods, float3(.40, .41, .43), step(.4, g2) * .85);
     room = lerp(room * .55, goods, step(sf.y, .55 + g2 * .3) * step(abs(sf.x - .5), .46) * step(.05, g1));
-    room = lerp(room, float3(.30, .22, .15), step(.93, sf.y));
+    room = lerp(room, base ? float3(.34, .36, .38) : float3(.30, .22, .15), step(.93, sf.y));
 }
 float lit = step(r1, ground ? .85 : D2.z);
 float lampd = (t == t3.y && ray.y > 0) ? smoothstep(70, 30, length(float2(h.x - bw * .5, h.z - hi.z * .5))) : 0;
-float3 warm = lerp(float3(1, .72, .42), float3(.85, .92, 1), step(.7, r2));
+float3 warm = lerp(float3(1, .72, .42), float3(.85, .92, 1), step(base ? .22 : .7, r2));
 float3 inside = room * (1 - depth * .55) * lerp(.10, 1, lit);
 float blind = step(.45, r3) * step(z1 - (z1 - z0) * frac(r3 * 7.3) * .75, cz) * (ground ? 0 : 1) * (style == 1 ? .6 : 1);
 inside = lerp(inside, float3(.62, .60, .55) * (.8 + .2 * step(.5, frac(cz / 9))) * lerp(.35, .75, lit), blind);
@@ -603,7 +793,10 @@ inside = lerp(float3(.10, .12, .14), inside, nearF * .85 + .15);
 
 // Solid wall.
 float3 wcol = C; float rough = .82; float grime = N_.fbm(float2(u, z) * .004 + seed), fine = N_.fbm(float2(u, z) * .03 + seed);
-if (style == 2)
+float metal = 0; float3 glow = 0, bend = 0;
+if (base)
+{""" + HULL + """}
+else if (style == 2)
 {
     float2 bq = float2(u / 24, z / 8); bq.x += .5 * fmod(abs(floor(bq.y)), 2); float2 bi = floor(bq), bf = (bq - bi) * float2(24, 8);
     float2 be = min(bf, float2(24, 8) - bf); float bn = saturate(1 - aa / 2.2);
@@ -611,24 +804,26 @@ if (style == 2)
 }
 else if (style == 0) wcol *= 1 + (fine - .5) * .14;
 else { float jd = min(min(fu, bw - fu), min(cz, FH - cz)); wcol *= 1 - (1 - smoothstep(.8, 2 + aa, jd)) * .5 * nearF; wcol *= 1 + (fine - .5) * .12; }
+if (!base)
+{
 float sill = step(z0 - 12, cz) * step(cz, z0) * step(wc.x, hw + 8) * (style == 0 || style == 2) * !ground; wcol = lerp(wcol, float3(.62, .60, .56), sill * .8);
 float slab = smoothstep(9 + aa, 9, cz) * !ground * (style != 1); wcol = lerp(wcol, C * 1.25 + .03, slab * .6);
 wcol *= 1 - smoothstep(z0, z0 - 90, cz) * step(wc.x, hw) * grime * .35; wcol *= lerp(.72, 1, smoothstep(0, 260, z)); wcol *= .86 + grime * .28;
-float3 glow = 0;
-if (ground)
+}
+if (ground && !base)
 {
     wcol = lerp(C * .55, float3(.10, .10, .11), .55); float sg = step(272, cz) * step(cz, 328) * step(wc.x, hw);
     float3 hue = .5 + .5 * cos(6.283 * (N_.h1(id + 3) + float3(0, .33, .67))); hue = lerp(dot(hue, .333), hue, .6);
     wcol = lerp(wcol, hue * .16 + .01, sg); glow += hue * sg * .03; rough = lerp(rough, .4, sg);
 }
-float3 fcol = style == 0 ? float3(.72, .71, .68) : style == 2 ? float3(.09, .10, .10) : float3(.05, .055, .06);
+float3 fcol = base ? float3(.045, .048, .055) : style == 0 ? float3(.72, .71, .68) : style == 2 ? float3(.09, .10, .10) : float3(.05, .055, .06);
 float g = win * (1 - frame);
 float3 col = lerp(lerp(wcol, fcol, frame), inside * .55, g);
-Rough = lerp(lerp(rough, .4, frame), .045 + .05 * N_.vn(float2(u, z) * .006), g); Spec = lerp(.45, .85, g);
+Rough = lerp(lerp(rough, .4, frame), .045 + .05 * N_.vn(float2(u, z) * .006), g); Spec = lerp(.45, .85, g); Metal = metal * (1 - win);
 Glow = glow + g * (inside * lit * warm * (ground ? 1.6 : 1.25) + lampd * lit * warm * 6) * nearF + g * lit * warm * .22 * (1 - nearF);
 // Recessed windows: bend the normal along the reveal, plus slightly uneven panes.
 float3 nn = Nv; float rim = smoothstep(7, 0, abs(d)) * nearF * (1 - g);
-nn += (dd.x < dd.y ? Ud * sign(fu - bw * .5) : float3(0, 0, sign(cz - (z0 + z1) * .5))) * rim * .5 * (style == 1 ? .3 : 1);
+nn += bend * (1 - win) + (Ud * sign(fu - mid) * rim2.x + float3(0, 0, sign(cz - (z0 + z1) * .5)) * rim2.y) * rim * .5 * (style == 1 ? .3 : 1);
 nn += (Ud * (r2 - .5) + float3(0, 0, r3 - .5)) * g * .012; Nrm = normalize(nn);
 return col;"""
 
@@ -650,8 +845,8 @@ return 1;
 if (GetShadowReplaceState() || length(P - Eye) > 3600) return 1;
 style &= 7; float3 L = P - D0; bool xf = abs(Nv.x) > .5; float s = xf ? sign(Nv.x) : sign(Nv.y);
 float W = xf ? D1.y : D1.x; float u = (xf ? -s * L.y : s * L.x) + W * .5, z = L.z;""" + WINDOWS + OPEN + """
-if ((style == 0 || style == 2 || ground) && wc.x < 2) opn = 0;
-if (style == 2 && abs(cz - lerp(z0, z1, .62)) < 2) opn = 0;
+if (!base && (style == 0 || style == 2 || ground) && wc.x < 2) opn = 0;
+if (!base && style == 2 && abs(cz - lerp(z0, z1, .62)) < 2) opn = 0;
 float dither = frac(52.9829189 * frac(dot(Parameters.SvPosition.xy + 5.588238 * (float)View.StateFrameIndexMod8, float2(.06711056, .00583715))));
 return opn > .02 + .96 * dither ? 0 : 1;
 #endif"""
@@ -669,11 +864,11 @@ def facade():
     b = Builder('M_Facade', blend='BLEND_MASKED', world_normal=True)
     zero = unreal.LinearColor(0, 0, 0, 1)
     d = [b.node('PerInstanceCustomData3Vector', data_index=i * 3, const_default_value=zero) for i in range(4)]
-    c = b.custom(FACADE, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'C': d[3], 'Snow': b.look('Snow'), 'Wet': b.look('Wet')},
-                 [('Rough', 1), ('Spec', 1), ('Glow', 3), ('Nrm', 3)])
-    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'SPECULAR', 'Spec'); b.out(c, 'EMISSIVE_COLOR', 'Glow'); b.out(c, 'NORMAL', 'Nrm')
+    c = b.custom(FACADE, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'C': d[3], 'Snow': b.look('Snow'), 'Wet': b.look('Wet'), 'Space': b.look('Space')},
+                 [('Rough', 1), ('Spec', 1), ('Metal', 1), ('Glow', 3), ('Nrm', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'METALLIC', 'Metal'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'SPECULAR', 'Spec'); b.out(c, 'EMISSIVE_COLOR', 'Glow'); b.out(c, 'NORMAL', 'Nrm')
     b.out(b.custom(INNER, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'D0': d[0], 'D1': d[1]}), 'WORLD_POSITION_OFFSET')
-    b.out(b.custom(HOLES, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'Eye': eye(b), 'O1': b.look('Open1'), 'O2': b.look('Open2')}, result=1), 'OPACITY_MASK')
+    b.out(b.custom(HOLES, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'Eye': eye(b), 'O1': b.look('Open1'), 'O2': b.look('Open2'), 'Space': b.look('Space')}, result=1), 'OPACITY_MASK')
     return b.done()
 
 
@@ -710,7 +905,7 @@ def house_glass():
     sky = b.node('SkyLightEnvMapSample')
     b.link(way, sky, 'Direction')
     b.link(b.num('Blur', .12), sky, 'Roughness')
-    inputs = {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'Eye': eye(b), 'O1': b.look('Open1'), 'O2': b.look('Open2'), 'Sky': sky}
+    inputs = {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'Eye': eye(b), 'O1': b.look('Open1'), 'O2': b.look('Open2'), 'Space': b.look('Space'), 'Sky': sky}
     for k in range(MOST_BROKEN):
         v = b.node('VectorParameter', parameter_name=f'Broken{k}', default_value=unreal.LinearColor(0, 0, 0, 0))
         inputs[f'B{k}'] = v_rgba(b, v)
@@ -726,6 +921,7 @@ float3 n = normalize(Nv), v = V;
 float aa = max(fwidth(P.x) + fwidth(P.y), fwidth(P.z)) + .001, nearF = saturate(1.2 - aa / 5);
 float f = N_.fbm(P.xy * .011 + P.z * .007 + seed), g = N_.vn(float2(P.x + P.y, P.z) * .13);
 float3 c = C.rgb, glow = 0; float rough = .6, metal = 0; Hole = 0;
+float3 accent = house == 0 ? float3(.62, .20, .03) : house == 1 ? float3(.55, .33, .05) : house == 2 ? float3(.05, .13, .34) : house == 3 ? float3(.60, .42, .04) : house == 4 ? float3(.03, .30, .30) : float3(.05, .12, .36);   // in space
 if (surf == 0)
 {
     // Furniture: the vertex alpha says painted (1), cloth or label in the colour of the house (.75), metal (.5) or light (0).
@@ -733,6 +929,38 @@ if (surf == 0)
     float3 tone = k == 0 ? float3(.9, .35, .25) : k == 1 ? float3(.35, .6, .75) : k == 2 ? float3(.85, .65, .3) : k == 3 ? float3(.45, .6, .4) : k == 4 ? float3(.75, .72, .66) : float3(.5, .4, .6);
     float lamp = step(A, .25); metal = step(.25, A) * step(A, .62); float tint = step(.62, A) * step(A, .87);
     c *= lerp(float3(1, 1, 1), tone, tint) * (.86 + .28 * f); rough = lerp(rough, .35, metal); glow = c * lamp * 1.6;
+}
+else if (surf == 1 && Space > .5)   // panels, a line of light and a band in the colour of the house, cables below the ceiling
+{
+    bool across = abs(n.x) > .5; float along = across ? P.y : P.x, up = q.z, id = floor(along / 120), x = (frac(along / 120) - .5) * 120, e = 60 - abs(x);
+    float who = frac(sin(id * 12.9898 + floor(D0.z / 340) * 3.1 + (across ? 5 : 0)) * 43758.5453), small = saturate(1.3 - aa * .6);
+    c = float3(.60, .62, .645) * (.95 + .08 * who + .05 * f); rough = .42;
+    if (up < 92) c = lerp(float3(.30, .315, .335), float3(.24, .25, .27), step(.7, who));
+    float seam = max(1 - smoothstep(.4, .9 + aa, e), max(1 - smoothstep(.4, .9 + aa, abs(up - 92)), 1 - smoothstep(.4, .9 + aa, abs(up - 186)))); c *= 1 - .6 * seam * small;
+    c = lerp(c, .30, smoothstep(1.2 + aa, .8, length(float2(e - 5, min(abs(up - 100), min(abs(up - 180), abs(up - 192)))))) * small);
+    if (who > .72 && up > 110 && up < 174 && abs(x) < 44)   // switches and small lamps
+    {
+        float2 g2 = float2(x + 44, up - 110) / 8.8, cell = floor(g2), off = abs(frac(g2) - .5); float h1 = frac(sin(dot(cell + id, float2(12.9898, 78.233))) * 43758.5453);
+        c = float3(.09, .095, .105);
+        if (max(off.x, off.y) < .33 && h1 > .35) { c = float3(.26, .27, .29); if (h1 > .72) glow += (h1 > .93 ? float3(1, .16, .05) : h1 > .84 ? float3(1, .62, .12) : float3(.2, .85, 1)) * .9 * small; }
+    }
+    else if (who > .58 && who < .66 && up > 12 && up < 80 && abs(x) < 46) c *= .35 + .65 * step(.4, frac(up / 5.5));   // a grid for the air
+    c = lerp(c, accent, step(abs(up - 252), 5));
+    if (up > 266) { c = float3(.20, .21, .225) * (.55 + .6 * abs(sin(up * .42))); rough = .5; }
+    if (abs(up - 96.5) < 1.4) { c = .7; glow += float3(.55, .80, 1) * 1.5; }
+    if (up < 13) c = float3(.06, .063, .07);
+    if (D2.z > .5)   // the windows of the front, as below
+    {
+        int style = (int)(D2.z + .5) - 1; float W = 2 * ((across ? H.y : H.x) + 30), u = (across ? q.y : q.x) + W * .5, z = q.z + (style > 3 ? 0 : 340);
+        style &= 3;""" + WINDOWS + """
+        float ed = d - fw;
+        if (ed > -16.5 && abs(u - W * .5) < W * .5 - 30)   // a ring of metal, the frame, and what there is outside
+        {
+            float pane = step(0, ed); Hole = pane; rough = .35;
+            c = ed > -7 ? float3(.05, .053, .06) : float3(.36, .375, .395); glow = 0;
+            if (pane > .5) c = Space < 1.5 ? lerp(float3(.16, .16, .165), float3(.004, .004, .006), step(105, q.z)) : lerp(float3(.34, .17, .09), float3(.52, .36, .25), saturate((q.z - 95) / 60));
+        }
+    }
 }
 else if (surf == 1)
 {
@@ -754,6 +982,16 @@ else if (surf == 1)
         }
     }
 }
+else if (surf == 2 && Space > .5)   // plates one does not slip on
+{
+    float2 id = floor(P.xy / float2(120, 60)), b = min(frac(P.xy / float2(120, 60)), 1 - frac(P.xy / float2(120, 60))) * float2(120, 60);
+    float2 t = abs(frac(P.xy * .09 + float2(0, .5 * fmod(abs(floor(P.x * .09)), 2))) - .5); float who = frac(sin(dot(id, float2(12.9898, 78.233))) * 43758.5453);
+    c = (house == 4 ? float3(.44, .46, .48) : float3(.205, .215, .23)) * (.86 + .28 * who) * (.9 + .2 * f);
+    c *= 1 + .35 * (smoothstep(.22, .14, max(t.x * .6, t.y * 1.6)) - .3) * saturate(1.2 - aa * .4);
+    c *= 1 - .65 * smoothstep(1.1 + aa, .5, min(b.x, b.y)) * nearF; rough = .38;
+    float2 rest = H - abs(q.xy); float edge = min(rest.x, rest.y);
+    c = lerp(c, accent, step(abs(edge - 32), 3)); if (abs(edge - 7) < 1.2) glow += float3(.55, .80, 1) * 1.2;
+}
 else if (surf == 2)
 {
     if (house < 2)
@@ -769,6 +1007,12 @@ else if (surf == 2)
         c = lerp(float3(.60, .59, .56), float3(.40, .42, .44), house == 5 ? .9 : fmod(abs(id.x + id.y), 2) * .55) * (.92 + .12 * f);
         c *= 1 - .5 * smoothstep(.7, .25, min(e.x, e.y)) * nearF; rough = .3;
     }
+}
+else if (Space > .5)   // pipes and trays for cables between plates
+{
+    float at = frac(P.y / 240) * 240; float2 b = min(frac(P.xy / float2(120, 60)), 1 - frac(P.xy / float2(120, 60))) * float2(120, 60);
+    c = float3(.50, .515, .535) * (1 - .45 * smoothstep(1.3 + aa, .6, min(b.x, b.y)) * nearF); rough = .6;
+    if (at < 42) { c = float3(.16, .17, .185) * (.5 + .8 * abs(sin(at * .45))); c = lerp(c, float3(.55, .34, .09), step(abs(at - 21), 3)); if (frac(P.x / 120) < .05) c = .32; }
 }
 else { float2 e = min(frac(P.xy / 60), 1 - frac(P.xy / 60)) * 60; c = float3(.68, .67, .64) * (1 - .35 * smoothstep(1, .4, min(e.x, e.y)) * nearF); rough = .9; }
 float3 warm = house == 0 ? float3(1, .88, .70) : house == 1 ? float3(1, .74, .48) : house == 2 ? float3(.95, .93, .88) : house == 3 ? float3(.92, .84, .68) : house == 4 ? float3(.90, 1, .98) : float3(.86, .94, 1.05);
@@ -807,7 +1051,7 @@ def room(name, blend='BLEND_OPAQUE'):
     zero = unreal.LinearColor(0, 0, 0, 1)
     d = [b.node('PerInstanceCustomData3Vector', data_index=i * 3, const_default_value=zero) for i in range(3)]
     v = b.node('VertexColor')
-    c = b.custom(INTERIOR, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'C': v, 'A': (v, 'A'), 'Light': b.num('Light', .5)},
+    c = b.custom(INTERIOR, {'P': b.position(), 'Nv': b.node('VertexNormalWS'), 'V': b.node('CameraVectorWS'), 'D0': d[0], 'D1': d[1], 'D2': d[2], 'C': v, 'A': (v, 'A'), 'Light': b.num('Light', .5), 'Space': b.look('Space')},
                  [('Rough', 1), ('Metal', 1), ('Glow', 3), ('Hole', 1)])
     b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'METALLIC', 'Metal'); b.out(c, 'EMISSIVE_COLOR', 'Glow')
     if blend == 'BLEND_MASKED':
@@ -949,8 +1193,21 @@ if (cloth)
         if (arm < .5) col *= 1 - .25 * smoothstep(.35, .10, abs(L.y)) * step(13, ax);
     }
 }
+if (Space_ > .5)   // a space suit: joints of grey bellows, rings of steel, stripes in the own colour
+{
+    bool limb = arm > .5; float t = limb ? along : L.z; float bell = limb ? smoothstep(5.8, 5.2, abs(along - 24)) : L.z < 90 ? smoothstep(8.2, 7.6, abs(L.z - 49)) : 0;
+    col = (limb || L.z > 90 ? float3(.60, .60, .625) : float3(.52, .52, .55)) * (.84 + .32 * H) * (1 + weave * .10); r = .8;
+    col = lerp(col, float3(.20, .205, .22) * (.65 + .5 * (.5 + .5 * sin(t * 3.3))), bell);
+    float mark = limb ? step(abs(along - 11), 1.7) + step(abs(along - 14.6), .4) : L.z < 90 ? step(abs(L.z - 74), 1.7) + step(abs(L.z - 70.5), .4) : 0; col = lerp(col, Stripe, saturate(mark));
+    if (limb && along > 47) { col = float3(.17, .175, .19); Soft = .4; }
+    if (!limb && L.z < 19.5) col = L.z < 3 ? float3(.05, .05, .05) : float3(.25, .255, .27);
+    if (limb ? abs(along - 46) < 1.2 : abs(L.z - 20.6) < 1.3) { col = float3(.45, .46, .49); r = .28; }
+    if (!limb && L.z > 93) col *= 1 - .45 * smoothstep(.35, .15, ax) * front - .35 * smoothstep(.32, .15, abs(L.z - 136));
+    if (L.z > 148 && !limb) col = .10;
+    Glow = 0;
+}
 Rough = r; return col * lerp(1, M.b, .35);""",
-                 {'L': vi, 'M': mra, 'Shirt': b.vec('Shirt', (.2, .35, .6)), 'Pants': b.vec('Pants', (.1, .1, .14)), 'Skin': b.vec('Skin', (.6, .4, .28)),
+                 {'Space_': b.num('SpaceSuit', 0), 'Stripe': b.vec('Stripe', (.2, .35, .6)), 'L': vi, 'M': mra, 'Shirt': b.vec('Shirt', (.2, .35, .6)), 'Pants': b.vec('Pants', (.1, .1, .14)), 'Skin': b.vec('Skin', (.6, .4, .28)),
                   'Shoes': b.vec('Shoes', (.05, .05, .055)), 'Sleeve': b.num('ShortSleeves', 0), 'Suit': b.num('Suit', 0), 'Tie': b.vec('Tie', (.02, .02, .022)),
                   'Open': b.num('OpenJacket', 0), 'Inner': b.vec('Inner', (.6, .6, .58)),
                   'Gloved': b.num('Gloved', 0), 'Gloves': b.vec('Gloves', (.1, .1, .1)), 'OwnShoes': b.num('OwnShoes', 0), 'Piping': b.num('Piping', 0), 'Trim': b.vec('Trim', (.7, .7, .7)), 'TrimGlow': b.num('TrimGlow', 0)}, [('Rough', 1), ('Soft', 1), ('Glow', 3), ('H', 1)])
@@ -989,49 +1246,184 @@ float sleeve = arm * smoothstep(cuff + 1, cuff - 1.5, ax) * 1.0;
 float hem = Suit * (1 - arm) * smoothstep(83, 88, L.z) * smoothstep(104, 90, L.z) * 1.2;
 float tuck = smoothstep(148.5, 152.5, L.z) * smoothstep(24, 14, ax) * -1.0;
 float seam = smoothstep(6, 12, ax) * smoothstep(36, 28, ax) * smoothstep(108, 122, L.z);   // the shoulder joint is split
-return Nv * ((legs + body + sleeve + hem) * (1 - seam) + tuck);""", {'L': pre, 'Nv': b.node('VertexNormalWS'), 'Sleeve': b.num('ShortSleeves', 0), 'Suit': b.num('Suit', 0)})
+// A space suit is thicker than the clothes below it, but the hands stay as they are.
+float thick = Space_ * lerp(smoothstep(149, 141, L.z) * lerp(1.1, 2.4, smoothstep(4, 14, L.z)), smoothstep(52, 47, (ax - 18.5) * .643 - (L.z - 141) * .766) * 2.2, arm);
+return Nv * ((legs + body + sleeve + hem + thick) * (1 - seam) + tuck * (1 - Space_));""", {'Space_': b.num('SpaceSuit', 0), 'L': pre, 'Nv': b.node('VertexNormalWS'), 'Sleeve': b.num('ShortSleeves', 0), 'Suit': b.num('Suit', 0)})
     b.out(w, 'WORLD_POSITION_OFFSET')
     # The blank head of the mannequin is cut off; heads.py provides a new one that covers the edge.
     b.out(b.custom('return L.z < 153 ? 1 : lerp(1, 0, Cut);', {'L': vi, 'Cut': b.num('CutHead', 1)}, result=1), 'OPACITY_MASK')
     return b.done()
 
 
-def face():
-    """Heads from heads.py. Vertex colour: hair, lips, mask, shade; the eyes and brows are drawn from the position."""
-    b = Builder('M_Face')
-    MEL.set_material_usage(b.m, unreal.MaterialUsage.MATUSAGE_NANITE)
-    v = b.node('VertexColor')
-    c = b.custom("""
-L.z += 165; float ax = abs(L.x); bool front = L.y > 5; float r = .46; float3 col = Skin;
+FACE_SHAPE = """
+#define SQ(v) ((v) * (v))
+L.z += 165; float ax = abs(L.x), s = L.x < 0 ? -1 : 1, z = L.z, front = smoothstep(0, 5, L.y); float3 q = L;
+K2.y = max(K2.y, Talk * max(0, .10 + .42 * sin(T * 13 + Phase * 40) * sin(T * 5.3 + Phase * 80)));
+q.x *= 1 + C.x * .13 * smoothstep(163.2, 158, z) * smoothstep(148.8, 152.5, z);                                             // the jaw
+q.y += C.y * .85 * exp(-SQ(z - 155.4) / 5.5 - ax * ax / 14) * front;                                                        // the chin
+float2 k = float2(ax - 5.0, z - 162.4); float cheek = exp(-dot(k, k) / 7) * front; q.x += s * C.z * .46 * cheek; q.y += C.z * .33 * cheek;
+k = float2(ax - 5.2, z - 158.8); q.x -= s * Z.x * .95 * exp(-dot(k, k) / 5.5) * front;                                      // hollow cheeks
+float nose = exp(-ax * ax / 2.9) * smoothstep(168.2, 166.2, z) * smoothstep(160.2, 161.0, z) * smoothstep(7, 8.6, L.y), tip = smoothstep(167.4, 162.2, z);
+q.y += B.x * 1.05 * nose * tip; q.z -= B.x * .34 * nose * tip;
+q.x *= 1 + B.y * .42 * exp(-SQ(z - 161.4) / 2.6) * smoothstep(2.9, 1.4, ax) * smoothstep(7.2, 8.4, L.y);
+q.x += s * A.y * .32 * exp(-SQ(z - 165.6) / 6) * smoothstep(.6, 2.2, ax) * smoothstep(6.6, 4.8, ax) * front;                // eyes further apart
+q.y += (A.w * .32 - .05) * exp(-SQ(z - 167.8) / 1.2) * smoothstep(6.4, 4.4, ax) * front;                                    // the brow
+q.y += B.w * .34 * exp(-SQ(z - 158.4) / 1.5 - ax * ax / 6) * front;                                                         // the lips
+float m = ax / (2.55 * (1 + .15 * B.z)), lips = exp(-SQ(z - 158.4) / 2.2) * front;
+q.x *= 1 + (.15 * B.z + K2.z - 1) * lips * smoothstep(5, 2.4, ax);
+q.z += K2.x * .55 * (m * m - .38) * lips * smoothstep(1.7, 1.0, m);                                                         // the corners of the mouth
+float falls = smoothstep(158.75, 157.6, z) * smoothstep(149.2, 152.6, z) * smoothstep(-2, 5, L.y); q.z -= K2.y * 1.7 * falls; q.y -= K2.y * .45 * falls;
+k = float2(ax - 4.1, z - 161.2); float lift = max(0, K2.x) * exp(-dot(k, k) / 5) * front; q.z += lift * .32; q.y += lift * .26;
+q.z -= C.w * .075 * clamp(165.9 - z, 0, 12.5) * smoothstep(149.2, 152.2, z) * smoothstep(-6, 0, L.y);                       // how long the face is
+return q - L;"""
+
+FACE_PAINT = """
+#define SQ(v) ((v) * (v))
+L.z += 165; float ax = abs(L.x), side = L.x < 0 ? -1 : 1, ahead = smoothstep(3.2, 6, L.y), r = .46, f = D * .001, px = 1 - smoothstep(.15, .5, f); bool front = L.y > 5; float3 col = Skin; Light = 0;
+bool sleeps = dot(Glow, 1) > .001; float age = X.x, kind = X.y, mark = X.z, lady = X.w, own = Phase;
+K2.y = max(K2.y, Talk * max(0, .10 + .42 * sin(T * 13 + Phase * 40) * sin(T * 5.3 + Phase * 80))); K2.w = max(K2.w, Talk * .5);
 float tone = N_.fbm(float2(L.x + L.y * .6, L.z) * .9), pore = N_.vn(float2(L.x + L.y * .5, L.z) * 9);
 col *= .93 + .14 * tone; col *= .97 + .06 * pore;
-float blush = exp(-(pow(ax - 4, 2) + pow(L.z - 161.6, 2)) / 5) * front + exp(-(ax * ax + pow(L.z - 161.4, 2)) / 1.5) * front * .7 + smoothstep(6.8, 7.6, ax) * smoothstep(160, 162, L.z) * .5;
-col *= 1 - saturate(blush) * float3(.01, .10, .11);
-float beard = Stubble * front * smoothstep(161.2, 159.6, L.z + .09 * (ax - 2) * (ax - 2) * step(2, ax)) * smoothstep(152, 154, L.z); col = lerp(col, Hair * .6 + Skin * .25, beard * (.45 + .25 * pore));
-float lip = smoothstep(.46, .58, F.g) * front; col = lerp(col, Skin * float3(.80, .60, .57), lip * .85); r = lerp(r, .34, lip);
-float bz = 168.0 + .05 * min(ax - 1.2, 2.6) - .25 * pow(max(ax - 3.6, 0), 1.3);
-float hairs = N_.vn(float2((ax * .8 - L.z) * 7, (ax + L.z * .3) * 2));
-float brow = smoothstep(.5, .1, abs(L.z - bz) + (hairs - .5) * .22) * smoothstep(1.0, 1.7, ax) * smoothstep(5.5, 4.6, ax) * front; col = lerp(col, Hair * .75, brow * .9); r = lerp(r, .7, brow);
-float3 E = float3(ax, L.yz) - float3(3.15, 6.95, 165.4); float e = length(E), sx = E.x / 1.62;
-if (e < 1.25 && front)
+float blush = exp(-(SQ(ax - 4) + SQ(L.z - 161.6)) / 5) * front * (mark > 3.5 ? 1.8 : 1) + exp(-(ax * ax + SQ(L.z - 161.4)) / 1.5) * front * .7 + smoothstep(6.8, 7.6, ax) * smoothstep(160, 162, L.z) * .5;
+if (sleeps) col *= 1 - .55 * exp(-(SQ(ax - 3.15) + SQ(L.z - 165.4)) / 3.2) * ahead; else col *= 1 - min(blush, 1.6) * float3(.01, .10, .11);
+float3 bare = col; float3 E = float3(ax, L.yz) - float3(3.15, 6.95, 165.4);
+// ---- marks ----
+if (mark > .5 && mark < 1.5)
 {
-    float i = length(float2(E.x + .05, E.z - .03)), a = atan2(E.z, E.x); float fib = N_.vn(float2(a * 9, i * 5));
-    float3 iris = Iris * (.55 + .9 * fib) * (1 - .6 * smoothstep(.44, .58, i));
-    col = i < .24 ? .004 : lerp(iris, float3(.66, .63, .60) * (1 - .25 * smoothstep(.9, 1.2, length(E.xz))), smoothstep(.55, .62, i)); col *= .55 + .45 * smoothstep(.62, .25, E.z); r = .07;
+    float2 g = L.xz * 3.2, i = floor(g), h = frac(sin(float2(dot(i, float2(127.1, 311.7)), dot(i, float2(269.5, 183.3))) + own * 40) * 43758.5453), at = frac(g) - .3 - .4 * h;
+    col *= 1 - .34 * smoothstep(.32, .12, length(at)) * step(.35, frac(h.x * 7 + h.y * 3)) * exp(-(SQ(ax - 2.8) + SQ(L.z - 162.4)) / 7.5) * px * ahead;
 }
-float up = .60 * max(0, 1 - sx * sx) + .05 * E.x, lo = .42 * max(0, 1 - sx * sx) - .05 * E.x;
-float every = 2.6 + 2.2 * Phase, since = frac(T / every + Phase * 7.3) * every; float shut = saturate(1 - abs(since - .10) / .09);   // a blink takes a fifth of a second
-if (front && e < 1.6 && abs(sx) < 1.04 && shut > .01) { float lid = lerp(up, -lo, shut); if (E.z > lid) { col = Skin * (.80 + .1 * tone); r = .46; } up = lid; }
-if (front && e < 2 && abs(sx) < 1.04) { col = lerp(col, .012, smoothstep(.11, .04, abs(E.z - up)) * .95); col = lerp(col, Skin * .35, smoothstep(.09, .03, abs(E.z + lo)) * .6); }
-float gape = Talk * (.10 + .34 * saturate(N_.vn(float2(T * 7.5, Phase * 50)) * 1.5 - .25)) * max(0, 1 - ax * ax / 4.2);
-if (front && Talk > .01 && L.y > 6) { float mz = abs(L.z - 158.42); float in_ = smoothstep(gape, gape - .07, mz) * step(.02, gape); col = lerp(col, L.z > 158.42 + gape * .35 ? float3(.5, .47, .43) : float3(.05, .008, .008), in_); }
-float str = N_.fbm(float2(atan2(L.x, -L.y - 1) * 26, L.z * .35 + L.y * .2)); float edge = F.r + (str - .5) * .16;
-float h = smoothstep(.49, .58, edge); col = lerp(col, Hair * (.55 + .95 * str), h); r = lerp(r, .52, h); col = lerp(col, Hair * .5 + Skin * .4, smoothstep(.40, .5, edge) * (1 - h) * .6);
+else if (mark > 1.5 && mark < 2.5) col *= 1 - .75 * smoothstep(.20 + f, .12, length(float2(L.x - (own > .5 ? 2.9 : -3.3), L.z - 160.6 + own * 1.3))) * ahead;
+else if (mark > 2.5 && mark < 3.5) { float at = L.x * (own > .5 ? 1 : -1) - 4.2 + (L.z - 162.8) * .45; col = lerp(col, bare * float3(1.22, .94, .90), smoothstep(.22 + f, .06, abs(at)) * smoothstep(2.7, 1.7, abs(L.z - 162.8)) * .8 * ahead); }
+// ---- lines of the years, and those that a face makes ----
+float lines = 0;
+for (int n = 0; n < 3; ++n) lines += smoothstep(.16 + f, .03, abs(L.z - 169.4 - n * .95 - ax * ax * .02 + .12 * sin(L.x * 1.5 + n * 2))) * smoothstep(4.8, 2.8, ax);
+lines *= max(age * .75, max(0, K1.x) * .9);
+lines += smoothstep(.15 + f, .03, abs(ax - .75)) * smoothstep(166.9, 167.5, L.z) * smoothstep(169.6, 168.7, L.z) * max(max(0, K1.y), age * .4);
+float2 fold = float2(ax - 2.15 - (161.3 - L.z) * .40 - max(0, K2.x) * .3, L.z - 159.9);
+lines += smoothstep(.22 + f, .03, abs(fold.x)) * smoothstep(2.1, 1.0, abs(fold.y)) * max(max(age * .9, max(0, K2.x) * .55), K1.w * .5);
+lines += smoothstep(.12 + f, .02, abs(frac((L.z - 165.2 + (ax - 5.3) * .5) * 1.25) - .5) / 1.25) * smoothstep(5.0, 5.5, ax) * smoothstep(7.0, 6.2, ax) * smoothstep(1.9, .7, abs(L.z - 165.4)) * max(age, K1.w) * .8;
+col *= 1 - .34 * min(lines, 1) * lerp(.45, 1, px) * ahead;
+float bag = smoothstep(.6, .12, abs(length(E.xz * float2(1, 1.15)) - 1.95)) * step(E.z, -.5) * smoothstep(1.9, 1.1, abs(E.x)); col = lerp(col, col * float3(.72, .62, .66), bag * saturate(max(age - .25, .75 - K1.z)) * .8 * ahead);
+// ---- beard: 1 a few days, 2 moustache, 3 around the mouth, 4 full ----
+float lip = smoothstep(.46, .58, F.g) * front, str2 = N_.vn(float2(L.x * 5 + L.y * 3, L.z * 3));
+if (kind > .5 && L.y > -2)
+{
+    float rag = tone - .5, edge = max(0, ax - 4.0), low = smoothstep(161.0, 158.6, L.z - edge * (.35 + edge * .22) + rag * 1.6) * smoothstep(152.6 + 5 * smoothstep(7.5, 3, L.y), 154.6 + 5 * smoothstep(7.5, 3, L.y), L.z + rag * 1.2);
+    float over = smoothstep(.75, .45, abs(L.z - 159.8 + ax * .12)) * smoothstep(3.3, 2.5, ax) * step(6, L.y), ring = smoothstep(2.6, 1.8, ax) * smoothstep(157.5, 156.9, L.z) * smoothstep(153, 154.4, L.z) * step(3, L.y) + smoothstep(.6, .35, abs(ax - 3.05)) * smoothstep(160, 159.4, L.z) * smoothstep(154.6, 156, L.z) * step(4, L.y);
+    float w = kind < 1.5 ? low : kind < 2.5 ? over : kind < 3.5 ? max(over, min(ring, 1)) : max(low, over); w *= 1 - lip;
+    col = lerp(col, Hair * (.5 + .7 * str2) + Skin * .04, w * (kind < 1.5 ? .22 + .28 * pore : .9)); r = lerp(r, .7, w);
+}
+col = lerp(col, bare * lerp(float3(.80, .60, .57), float3(.86, .34, .38), lady * (mark > 3.5 || own > .6 ? .75 : .2)), lip * (sleeps ? .35 : .85)); r = lerp(r, .34, lip);
+// ---- brows ----
+float bz = 168.0 + .05 * min(ax - 1.2, 2.6) - .25 * pow(max(ax - 3.6, 0), 1.3) + K1.x * .70 + K1.y * .27 * (ax - 3.15) - .16 * max(0, K1.y);
+float hairs = N_.vn(float2((ax * .8 - L.z) * 7, (ax + L.z * .3) * 2)), brow = smoothstep(.5 * (1 + .42 * A.w), .1, abs(L.z - bz) + (hairs - .5) * .22) * smoothstep(1.0, 1.7, ax) * smoothstep(5.5, 4.6, ax) * front; col = lerp(col, Hair * .75, brow * .9); r = lerp(r, .7, brow);
+// ---- eyes ----
+float size = 1 + .17 * A.x, every = 2.6 + 2.2 * Phase, since = frac(T / every + Phase * 7.3) * every, shut = saturate(1 - abs(since - .10) / .09);   // a blink takes a fifth of a second
+bool gone = sleeps && Z.z * side > .5; float wide = gone ? .35 : K1.z * (1 - shut);
+E.z -= E.x * A.z * .17; float sx = E.x / (1.62 * size), arch = max(0, 1 - sx * sx), e = length(E);
+float up = .60 * size * arch * min(wide, 1.5) * (1 - .42 * max(0, K1.y) * smoothstep(1.2, -1.2, E.x) - .35 * max(0, -K1.y) * smoothstep(-.8, 1.4, E.x)) + .05 * E.x, lo = .42 * size * arch * min(wide * 1.4, 1.1) * (1 - .7 * K1.w) - .05 * E.x;
+if (front && e < 2.1 && abs(sx) < 1.04)
+{
+    if (E.z < up && E.z > -lo && wide > .02)
+    {
+        float i = length(float2(E.x + .05, E.z - .03)), a = atan2(E.z, E.x), fib = N_.vn(float2(a * 9, i * 5)); float3 iris = Iris * (.55 + .9 * fib) * (1 - .6 * smoothstep(.44, .58, i));
+        col = i < (wide > 1.2 ? .18 : .24) ? .004 : lerp(iris, float3(.66, .63, .60) * (1 - .25 * smoothstep(.9, 1.2, length(E.xz))), smoothstep(.55, .62, i)); if (gone) col = .045;
+        col *= .55 + .45 * smoothstep(up + .06, up - .35, E.z); r = .07; if (sleeps && !gone) Light = Glow * (.25 + .75 * smoothstep(1.0, .4, i));
+    }
+    else if (e < 1.55 || (E.z < max(up, .62) + .1 && E.z > -.5)) { col = bare * (.80 + .1 * tone); r = .46; }
+    col = lerp(col, .012, smoothstep(.11 + .07 * lady + f * .5, .04, abs(E.z - up)) * (.85 + .1 * lady)); col = lerp(col, bare * .35, smoothstep(.09, .03, abs(E.z + lo)) * .6);
+}
+// ---- mouth ----
+float mx = L.x / (2.55 * (1 + .15 * B.z)), bow = max(0, 1 - mx * mx), gap = K2.y * .70 * pow(bow, .55), away = L.z - 158.44; if (K2.w > .05 && K2.y < .12) gap = max(gap, .22 * K2.w * pow(bow, .8));
+if (front && L.y > 6 && gap > .02)
+{
+    float in_ = smoothstep(gap + .05, gap - .05, abs(away)); float3 mouth = float3(.045, .010, .010); if (away < -gap * .25 && K2.y > .25) mouth = lerp(mouth, float3(.24, .055, .055), smoothstep(.75, .35, abs(mx)));
+    float teeth = (K2.y > .12 ? smoothstep(gap * .30 - .04, gap * .30 + .04, away) : 1) * K2.w * smoothstep(.98, .80, abs(mx)); teeth *= 1 - .28 * smoothstep(.05 + f, .01, abs(frac(L.x * 1.28) - .5) / 1.28) * px;
+    col = lerp(col, lerp(mouth, sleeps ? float3(.34, .31, .20) : float3(.60, .57, .51), teeth), in_); r = lerp(r, .25, in_);
+}
+// ---- those who sleep: cracks, veins, a seam ----
+if (sleeps)
+{
+    float crack = abs(N_.fbm(float2(L.x * .5 + own * 9, L.z * .5 + L.y * .3)) - .5), vein = abs(N_.fbm(float2(L.x * .85 - L.y * .4, L.z * .7) + own * 20) - .5);
+    col = lerp(col, col * float3(.24, .22, .24), smoothstep(.022, .004, crack) * Z.y * .9); col = lerp(col, col * float3(.45, .62, .62), smoothstep(.030, .006, vein) * Veins * .8);
+    if (Z.w > .05 && L.y > 0) { float at = L.x * (own > .5 ? 1 : -1) - 3.1 + .25 * (L.z - 165); col = lerp(col, col * .35, smoothstep(.20 + f, .06, abs(at)) * Z.w); col = lerp(col, .02, step(abs(frac(L.z * .9) - .5), .13) * step(abs(at), .7) * Z.w * px); }
+}
+// ---- hair, and the cloth of a mask ----
+float str = N_.fbm(float2(atan2(L.x, -L.y - 1) * 26, L.z * .35 + L.y * .2)); float edge2 = F.r + (str - .5) * .16;
+float h = smoothstep(.49, .58, edge2); col = lerp(col, Hair * (.55 + .95 * str), h); r = lerp(r, .52, h); Light *= 1 - h; col = lerp(col, Hair * .5 + Skin * .4, smoothstep(.40, .5, edge2) * (1 - h) * .6);
 float m = smoothstep(.48, .52, F.b); float wv = N_.vn(float2(L.x * 12, L.z * 12)); col = lerp(col, Mask * (.85 + .3 * wv), m); r = lerp(r, .9, m);
-Rough = r; return col * F.a;""", {'L': b.node('LocalPosition'), 'F': v_rgba(b, v), 'Skin': b.vec('Skin', (.6, .4, .28)), 'Hair': b.vec('Hair', (.03, .02, .015)),
-                                  'Iris': b.vec('Iris', (.13, .07, .035)), 'Mask': b.vec('Mask', (.015, .015, .017)), 'Stubble': b.num('Stubble', 0),
-                                  'T': b.node('Time'), 'Phase': b.num('Phase', .3), 'Talk': b.num('Talk', 0)}, [('Rough', 1)])
-    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(b.num('Specular', .42), 'SPECULAR')
+Rough = r; return col * F.a;"""
+
+
+def four(b, name, value=(0, 0, 0, 0)):
+    """A parameter of four numbers."""
+    return v_rgba(b, b.node('VectorParameter', parameter_name=name, default_value=unreal.LinearColor(*value)))
+
+
+def face():
+    """Heads from heads.py. Vertex colour: hair, lips, mask, shade; eyes, brows, mouth, beard and lines are drawn from the position.
+    A face is 12 numbers of its shape, 8 of what it shows (TTFaceLogic.h): the head is pulled into shape by them, and the paint follows. As in site/play/shaders.mjs."""
+    b = Builder('M_Face')
+    MEL.set_material_usage(b.m, unreal.MaterialUsage.MATUSAGE_NANITE)
+    b.m.set_editor_property('max_world_position_offset_displacement', 4.0)
+    v = b.node('VertexColor')
+    at = lambda: b.node('LocalPosition', included_offsets=unreal.PositionIncludedOffsets.EXCLUDE_OFFSETS)
+    both = {'A': four(b, 'ShapeA'), 'B': four(b, 'ShapeB'), 'C': four(b, 'ShapeC'), 'K1': four(b, 'LookA', (0, 0, 1, 0)), 'K2': four(b, 'LookB', (0, 0, 1, 0)), 'Z': four(b, 'Sleeper'),
+            'T': b.node('Time', ignore_pause=True), 'Phase': b.num('Phase', .3), 'Talk': b.num('Talk', 0)}
+    c = b.custom(FACE_PAINT, {'L': at(), 'F': v_rgba(b, v), 'Skin': b.vec('Skin', (.6, .4, .28)), 'Hair': b.vec('Hair', (.03, .02, .015)), 'Iris': b.vec('Iris', (.13, .07, .035)), 'Mask': b.vec('Mask', (.015, .015, .017)),
+                              'X': four(b, 'Traits'), 'Glow': b.vec('Glow', (0, 0, 0)), 'Veins': b.num('Veins', 0), 'D': b.node('PixelDepth'), **both}, [('Rough', 1), ('Light', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'EMISSIVE_COLOR', 'Light'); b.out(b.num('Specular', .42), 'SPECULAR')
+    w = b.custom(FACE_SHAPE, {'L': at(), **both})
+    turn = b.node('Transform', transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+    b.link(w, turn, '')
+    b.out(turn, 'WORLD_POSITION_OFFSET')
+    return b.done()
+
+
+def screen():
+    """What a guard machine has in front (TTFace::Screen): it shows the same moods as a face, with lights. The other lights of the head just shine. As in site/play/shaders.mjs."""
+    b = Builder('M_Screen')
+    c = b.custom("""
+float every = 2.6 + 2.2 * Phase, since = frac(T / every + Phase * 7.3) * every;                          // it blinks like we do
+float2 w = L.xz * .01; float ay = abs(w.x), tilt = K1.y * .34, wide = K1.z * (1 - saturate(1 - abs(since - .10) / .09)), f = min(D * .00001, .004), lit = 0, own = Phase; int front = int(Front + .5); Rough = .3;
+if (L.y < 3.5 || (ay > .0775 && front != 0) || (front == 0 && ay > .079)) { Light = C * E; return C * .5; }
+float flick = K1.w > .6 ? step(.45, frac(T * 11 + own)) * .7 + .3 : 1;                                   // a hit makes the lights flutter
+Rough = .1; float3 col = .01;
+if (front == 0)                                                                                          // a slot: two bars, and a glimmer that goes from side to side while it looks around
+{
+    float h = .0125 * min(wide, 1.35), z = w.y - .010 - tilt * (ay - .038) * .9 - K1.x * .002;
+    lit = smoothstep(.024 + f, .022, abs(ay - .040)) * smoothstep(h + f, h - f, abs(z - max(0, K2.x) * (.004 - (ay - .040) * (ay - .040) * 14)));
+    lit += .22 * smoothstep(.004, .001, abs(w.y - .010)) + .5 * step(abs(K1.y), .2) * smoothstep(.012, .004, abs(w.x - .07 * sin(T * 1.7 + own * 9))) * smoothstep(.012, .008, abs(w.y - .010));
+}
+else if (front == 1)                                                                                     // two lamps with lids, and a grille that speaks
+{
+    float2 l = float2(ay - .037, w.y - .012); float q = length(l), upper = .024 * (min(wide, 1.3) * 1.7 - .8) + tilt * l.x * 2.2;
+    if (w.y > -.020) lit = smoothstep(.0235 + f, .0225 - f, q) * smoothstep(upper + f, upper - f, l.y) * (.35 + .65 * smoothstep(.020, .006, q)) * step(-.018 + max(K1.w, max(0, K2.x) * .9) * .016 * (1 - l.x * l.x * 1500), l.y);
+    else { float bar = floor((w.x + .040) / .0135), h = .004 + .016 * max(K2.y, .10 + .10 * sin(T * 3 + bar + own * 6)) * (.55 + .45 * sin(T * 17 + bar * 2.3)); lit = .55 * step(abs(frac((w.x + .040) / .0135) - .5), .30) * smoothstep(h + f, h, abs(w.y + .059)); }
+}
+else if (front == 2)                                                                                     // one big lens: the ring gets wide when it is startled
+{
+    float2 l = float2(w.x, w.y - .010); float q = length(l), ring = .011 + .013 * clamp(wide, 0, 1.35), upper = .040 * (min(wide, 1.2) * 1.8 - .9) + tilt * abs(l.x) * 1.4, blades = .5 + .5 * cos(atan2(l.y, l.x) * 7 + T * (abs(K1.y) > .5 ? 2 : .4)); Rough = .06;
+    lit = (smoothstep(.0034 + f, .0016, abs(q - ring)) + smoothstep(.0062 + f, .0048, q) * 1.3 + .14 * smoothstep(ring, 0, q) + .18 * blades * smoothstep(.004, .001, abs(q - .036))) * smoothstep(upper + .004, upper - .002, l.y) * smoothstep(-.040 + max(0, K2.x) * .030, -.034 + max(0, K2.x) * .030, l.y);
+}
+else if (front == 3)                                                                                     // a bent slot: always a little cross
+{
+    float z = w.y - ay * .40 + .004 - tilt * .5 * (ay - .040), h = .0040 + .0090 * min(wide, 1.3) * smoothstep(.078, .030, ay);
+    lit = smoothstep(h + f, h - f, abs(z)) * smoothstep(.006, .012, ay) * (.6 + .4 * smoothstep(.05, .02, abs(ay - .036))) + .6 * smoothstep(.0022 + f, .0010, abs(ay - .004)) * step(K2.y, .2);
+}
+else                                                                                                     // a screen of small dots with a whole face on it
+{
+    float2 d = (floor(w / .0032) + .5) * .0032; float dots = smoothstep(.75, .45, length(frac(w / .0032) - .5) * 1.35); dots = lerp(dots, .62, smoothstep(.0012, .0035, f));
+    float dy = abs(d.x), eh = .0150 * min(wide, 1.35) * (1 - .3 * K1.w), top = d.y - .016 - tilt * (dy - .030), eye = step(abs(dy - .030), .0135) * step(abs(top), max(eh, .0022));
+    if (K2.x > .6) eye = step(abs(dy - .030), .0160) * step(abs(d.y - .012 - .012 * (1 - (dy - .030) * (dy - .030) / .000256)), .0042);                            // glad: two arches
+    else if (K1.w > .6) eye = step(abs(dy - .030), .0130) * step(abs(abs(dy - .030) - abs(d.y - .016)), .0040) * step(abs(d.y - .016), .0130);                    // hurt: two crosses
+    float mw = .026 * K2.z, my = d.y + .044 - K2.x * .010 * (d.x * d.x / (mw * mw) - .4), round_ = sqrt(max(0, 1 - d.x * d.x / (mw * mw))), mouth = step(dy, mw) * (K2.y > .2 ? step(abs(my), .0040 + .0130 * K2.y * round_) * (1 - .75 * step(abs(my), .0095 * K2.y * round_)) : step(abs(my), .0036));
+    lit = max(eye, mouth * .9) * dots + .02;
+}
+Light = C * E * lit * flick; return col;""", {'L': b.node('LocalPosition'), 'C': b.vec('Color', (.1, .7, 1)), 'E': b.num('Emissive', 7), 'Front': b.num('Front', 0), 'K1': four(b, 'LookA', (0, 0, 1, 0)), 'K2': four(b, 'LookB', (0, 0, 1, 0)),
+                                            'T': b.node('Time', ignore_pause=True), 'Phase': b.num('Phase', .3), 'D': b.node('PixelDepth')}, [('Rough', 1), ('Light', 3)])
+    b.out(c, 'BASE_COLOR', 'return'); b.out(c, 'ROUGHNESS', 'Rough'); b.out(c, 'EMISSIVE_COLOR', 'Light')
     return b.done()
 
 
@@ -1145,7 +1537,7 @@ return col;""", inputs, [('Rough', 1), ('Metal', 1), ('Glow', 3)])
 
 
 def build_all(textures):
-    for f in (look, solid, prop, detail, ruin, paint, glass, road, marking, paving, grass, sand, water, pond, lava, part, far, weather, field, concrete, walls, drawn, facade, house_glass, interior, shade, leaf, face, signal):
+    for f in (look, solid, prop, detail, ruin, paint, glass, road, marking, paving, grass, sand, water, pond, lava, part, far, stone, visor, space_sky, weather, field, concrete, walls, drawn, facade, house_glass, interior, shade, leaf, face, screen, signal):
         f()
         unreal.log(f'TTART material {f.__name__}')
     particles()

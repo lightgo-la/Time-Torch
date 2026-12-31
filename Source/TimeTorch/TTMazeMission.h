@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "TTBreachLogic.h"
+#include "TTCoverLogic.h"
 #include "TTMazeLogic.h"
 #include "TTStoryLogic.h"
 #include "TTMazeMission.generated.h"
@@ -82,6 +83,8 @@ public:
 	bool CellAt(const FVector& Where, TTMaze::Cell& OutCell) const;
 	FVector CellWorld(const TTMaze::Cell& Cell) const;
 	FVector GetEntranceLocation() const;
+	/** Low walls to hide behind. */
+	const std::vector<TTCover::Barrier>& GetBarriers() const { return Barriers; }
 
 	ETTMissionState GetState() const { return State; }
 	bool IsCarryingBox() const { return State == ETTMissionState::Escaping; }
@@ -127,6 +130,7 @@ private:
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> RestLayers;
 	/** By cell and side: its number among the walls, -1 where there is a passage. */
 	TArray<int32> WallNumbers;
+	std::vector<TTCover::Barrier> Barriers;
 	std::vector<TTMaze::WallBox> Boxes;
 	TArray<int32> HiddenWalls;
 	/** The passages the maze was built with. */

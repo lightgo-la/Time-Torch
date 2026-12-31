@@ -3,8 +3,10 @@
 #include "CoreMinimal.h"
 #include "GameFramework/SaveGame.h"
 #include "TTCoreLogic.h"
+#include "TTFeatLogic.h"
 #include "TTFolkLogic.h"
 #include "TTHeroLogic.h"
+#include "TTKeyLogic.h"
 #include "TTLessonLogic.h"
 #include "TTMapLogic.h"
 #include "TTRoyaleLogic.h"
@@ -32,6 +34,8 @@ public:
 	static int32 MapToBuild();
 	/** A part of the tutorial (TTLesson::Chapter) that begins after the journey: they are at home in the first city. */
 	int32 NextPart = INDEX_NONE;
+	/** A scene of the campaign (0 to 24) that begins after the journey. */
+	int32 NextScene = INDEX_NONE;
 	/** Shared screens: the next player is asked again. */
 	void ForgetPlayer();
 	/** Results and settings as in a new game, and no file any more. The region stays as the first suggestion. */
@@ -99,11 +103,28 @@ public:
 	/** Softer flashes and no colour fringes while the torch burns. */
 	UPROPERTY() bool bCalmEffects = false;
 
+	/** Colors for players who tell some of them apart badly: 0 = as they are, 1 = green-weak, 2 = red-weak, 3 = blue-weak. */
+	UPROPERTY() uint8 ColorSight = 0;
+	static constexpr int32 Sights = 4;
+
+	/** The keys of the keyboard: a name for each TTKey::Action. Empty = as in the beginning. */
+	UPROPERTY() TArray<FString> KeyNames;
+	TTKey::Set Keys = TTKey::First();
+	/** Action gets the key, or everything as in the beginning. */
+	void SetKey(TTKey::Action Action, int32 Key);
+	void ResetKeys();
+
 	UPROPERTY() bool bTutorialDone = false;
 	/** The parts of the tutorial that are finished or skipped (TTLesson::IsFinished, IsSettled). */
 	UPROPERTY() int32 Lessons = 0;
 	UPROPERTY() int32 VaultsCleared = 0;
 	UPROPERTY() int32 TotalScore = 0;
+	/** The story campaign (TTTaleLogic.h): the scene that comes next, a bit for every act that is done, and what is remembered (TTTalk::Memory). */
+	UPROPERTY() int32 TaleScene = 0;
+	UPROPERTY() int32 TaleDone = 0;
+	UPROPERTY() int32 TaleKept = 0;
+	/** A bit for every scene that was seen: these can be chosen. */
+	UPROPERTY() int32 TaleSeen = 0;
 	UPROPERTY() int32 BestScore = 0;
 	UPROPERTY() float BestSeconds = 0.f;
 	UPROPERTY() uint8 BestRank = 0;
@@ -111,6 +132,10 @@ public:
 	UPROPERTY() uint8 Level = TTStory::NormalLevel;
 	/** Best rank on each level. */
 	UPROPERTY() TArray<uint8> LevelRanks;
+	/** What was counted (TTFeat::Count). Achievements follow from it. */
+	UPROPERTY() TArray<int32> Tally;
+	int32 GetTally(TTFeat::Count What) const { return Tally.IsValidIndex(static_cast<int32>(What)) ? Tally[static_cast<int32>(What)] : 0; }
+	int32 CountFeats() const;
 	/** Steps per tier when this was saved; 0 = from the time when there were only five levels. */
 	UPROPERTY() uint8 LevelSteps = 0;
 

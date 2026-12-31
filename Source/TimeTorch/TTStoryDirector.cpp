@@ -11,15 +11,18 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/WorldSettings.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
+#include "Rendering/SlateRenderer.h"
 #include "Scalability.h"
 #include "TTEffects.h"
 #include "TTEnvironment.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHeistQuest.h"
+#include "TTTale.h"
 #include "TTHouses.h"
 #include "TTPedestrian.h"
 #include "TTMazeMission.h"
@@ -112,7 +115,17 @@ std::string FTTResult::ShareWords() const
 	return bRoyale ? TTRoyale::ShareText(Place, Crowd, Level, Out, TTShare::Clock(Whole), Score) : TTShare::Text(Vault, Level, Whole, Rank, Score);
 }
 
-int32 ATTStoryDirector::GetVault() const { return Profile ? Profile->GetVault() : 1; }
+int32 ATTStoryDirector::GetVault() const
+{
+	const ATTGameMode* GM = GameMode();
+	return IsTale() ? GM->Tale->GetVault() : Profile ? Profile->GetVault() : 1;
+}
+
+bool ATTStoryDirector::IsTale() const
+{
+	const ATTGameMode* GM = GameMode();
+	return GM && GM->Tale && GM->Tale->IsOn();
+}
 
 void ATTStoryDirector::MakeTitleCamera()
 {
@@ -123,6 +136,15 @@ void ATTStoryDirector::MakeTitleCamera()
 		TitleCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity, Params);
 		TitleCamera->GetCameraComponent()->SetConstraintAspectRatio(false);
 	}
+}
+
+void ATTStoryDirector::Focus(float Distance, float Opening)
+{
+	FPostProcessSettings& S = TitleCamera->GetCameraComponent()->PostProcessSettings;
+	S.bOverride_DepthOfFieldFocalDistance = S.bOverride_DepthOfFieldFstop = S.bOverride_DepthOfFieldSensorWidth = Distance > 0.f;
+	S.DepthOfFieldFocalDistance = Distance;
+	S.DepthOfFieldFstop = Opening;
+	S.DepthOfFieldSensorWidth = 36.f;
 }
 
 void ATTStoryDirector::AimAtHero(const FVector& Body, float Yaw, float Room)
@@ -142,6 +164,7 @@ void ATTStoryDirector::AimAtHero(const FVector& Body, float Yaw, float Room)
 	const FVector From = FRotator(0.f, Yaw, 0.f).Vector();
 	TitleCamera->SetActorLocationAndRotation(Body + From * Distance + FVector(0.f, 0.f, Middle), FRotator(0.f, Yaw + 180.f - FMath::RadiansToDegrees(Turn), 0.f));
 	TitleCamera->GetCameraComponent()->SetFieldOfView(2.f * FMath::RadiansToDegrees(FMath::Atan(High * Aspect)));
+	Focus(Distance, 2.4f);
 }
 
 float ATTStoryDirector::RoomTo(float Yaw, float Most) const
@@ -171,6 +194,7 @@ void ATTStoryDirector::AimPhoto(const FTTPhoto& Photo, float Yaw)
 	const FVector Ground = Body - FVector(0.f, 0.f, Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 	TitleCamera->SetActorLocationAndRotation(Ground + FRotator(0.f, Yaw, 0.f).Vector() * Far + FVector(0.f, 0.f, bSelfie ? 177.f : 150.f), FRotator(bSelfie ? -5.7f : 2.9f, Yaw + 180.f - Turn, 0.f));
 	TitleCamera->GetCameraComponent()->SetFieldOfView(2.f * FMath::RadiansToDegrees(FMath::Atan(Half)));
+	Focus(Far, bSelfie ? 2.f : 2.8f); // what stands behind the person is a little out of focus
 	// As bright on the face from every distance.
 	HeroLight->SetIntensity(1400.f * FMath::Square(FMath::Clamp(Far, 60.f, 300.f) / 290.f));
 }
@@ -232,6 +256,11 @@ void ATTStoryDirector::StartGame()
 	{
 		ApplyMode();
 		Queue.Reset();
+		if (IsTale())
+		{
+			StartLesson(TTStory::Lesson::Done); // the campaign has its own words
+			return;
+		}
 		if (Profile->VaultsCleared == 0 && !IsRoyale())
 		{
 			Say(TTStory::Moment::Intro);
@@ -243,6 +272,7 @@ void ATTStoryDirector::StartGame()
 			{
 				const TTMap::Said& S = TTMap::HeardOn(TTMap::Chosen()).Arrival;
 				Speak({{S.Id, S.Speaker, S.Text}}, false);
+				TellRule();
 			}
 		}
 	}
@@ -337,6 +367,13 @@ void ATTStoryDirector::ApplySettings()
 		PC->LookSpeed = Profile->LookSpeed;
 		PC->bInvertY = Profile->bInvertY;
 	}
+	// The whole picture with menus and all: moves what somebody does not see to colors which they do see.
+	if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+	{
+		static const EColorVisionDeficiency Kinds[] = {EColorVisionDeficiency::NormalVision, EColorVisionDeficiency::Deuteranope, EColorVisionDeficiency::Protanope, EColorVisionDeficiency::Tritanope};
+		const int32 Sight = FMath::Clamp<int32>(Profile->ColorSight, 0, UTTProfile::Sights - 1);
+		FSlateApplication::Get().GetRenderer()->SetColorVisionDeficiencyType(Kinds[Sight], Sight > 0 ? 10 : 0, Sight > 0, false);
+	}
 }
 
 // ---- radio -------------------------------------------------------------------------------------
@@ -424,19 +461,20 @@ void ATTStoryDirector::UpdateTorch(float RealSeconds)
 	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
 	ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
 	const bool bCan = bStarted && PC && Player && !Player->IsDead() && !GM->IsPlayerRespawning();
-	const bool bBurns = !IsRoyale() || TTRoyale::bTorchBurns;
+	const bool bDark = IsTale() && GM->Tale->IsDark(); // still has to be found
+	const bool bBurns = (!IsRoyale() || TTRoyale::bTorchBurns) && !bDark;
 	if (bCan && !bBurns && (PC->WasInputKeyJustPressed(EKeys::Q) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Right)))
 	{
-		GM->ShowMessage(TEXT("NO TIME TORCH IN BATTLE ROYALE"), 1.5f);
+		GM->ShowMessage(bDark ? TEXT("YOU DO NOT HAVE YOUR TORCH YET") : TEXT("NO TIME TORCH IN BATTLE ROYALE"), 1.5f);
 	}
 	const bool bWanted = bCan && bBurns && (PC->IsInputKeyDown(EKeys::Q) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Right));
 	// The health of the level, and what was bought for good; in a battle royale nobody has bought anything.
-	Torch.BurnScale = TTFolk::BurnScale(Profile->Upgrades, TTStory::BurnSeconds);
+	Torch.BurnScale = TTFolk::BurnScale(Profile->Upgrades, TTStory::BurnSeconds) / TTRule::Now().Burn;
 	if (Player)
 	{
 		Player->SetMostHealth(static_cast<float>(TTStory::LevelFor(Player->GetLevel()).Own + (IsRoyale() ? 0.0 : TTFolk::VestHealth * TTFolk::StepOf(Profile->Upgrades, TTFolk::Vest))));
 	}
-	Torch.RefillScale = GM && GM->Mission ? TTStory::LevelFor(GM->Mission->GetLevel()).Refill : 1.0;
+	Torch.RefillScale = (GM && GM->Mission ? TTStory::LevelFor(GM->Mission->GetLevel()).Refill : 1.0) * TTRule::Now().Refill;
 	if (Torch.Update(RealSeconds, bWanted) && GM && GM->Effects)
 	{
 		GM->Effects->Play2D(Torch.bLit ? TEXT("S_TorchOn") : TEXT("S_TorchOff"), 0.8f);
@@ -814,7 +852,7 @@ void ATTStoryDirector::UpdateLesson(float RealSeconds)
 void ATTStoryDirector::OnVaultOpened()
 {
 	Rewinds = 0;
-	bGuardSpoke = bGuardFell = false;
+	bHurt = bGuardSpoke = bGuardFell = false;
 	// With a robbery on the way Wick speaks about that one.
 	const ATTGameMode* GM = GameMode();
 	if (bStarted && !Profile->bSkipIntro && !(GM && GM->Heist && GM->Heist->IsBetweenVaults()))
@@ -866,7 +904,7 @@ void ATTStoryDirector::OnSecured(float Seconds, float Par, int32 RobbersSent, in
 	ResultLeft = 9.f;
 
 	Say(TTStory::Moment::Secured, true);
-	if (Result.Vault == TTStory::Chapters)
+	if (Result.Vault == TTStory::Chapters && !IsTale())
 	{
 		Say(TTStory::Moment::Ending);
 	}
@@ -889,8 +927,18 @@ void ATTStoryDirector::OnSecured(float Seconds, float Par, int32 RobbersSent, in
 		Result.Money = TTFolk::ForVault(Result.Level, static_cast<int32>(Result.Rank));
 		GameMode()->Folk->Earn(Result.Money, true);
 	}
-	++Profile->VaultsCleared;
+	if (!IsTale())
+	{
+		++Profile->VaultsCleared; // the vaults of the campaign are not those of the jobs
+	}
 	NoteEarned(Before);
+	Count(TTFeat::Count::Vaults);
+	Count(TTFeat::Count::Maps, 1 << TTMap::Chosen());
+	if (!IsExplorer())
+	{
+		Count(TTFeat::Count::Unhurt, bHurt || Rewinds > 0 ? 0 : 1);
+		Count(TTFeat::Count::Masters, Result.Level >= TTStory::LevelCount - TTStory::StepsPerTier ? 1 : 0);
+	}
 	Profile->Save();
 	Deeds.bSecured = true;
 	Rewinds = 0;
@@ -972,6 +1020,7 @@ void ATTStoryDirector::FrameHero(bool bOn, bool bBack, const FTTPhoto* Photo, co
 		bFramed = false;
 		Player->SetPhotoPose(-1, 0);
 		Player->SetPosing(false);
+		Player->ShowClothes(false);
 		Player->SetActorRotation(FacedBefore);
 		HeroLight->SetVisibility(false);
 		PC->SetViewTarget(ViewBefore.IsValid() && ViewBefore != TitleCamera ? ViewBefore.Get() : PC->GetPawn());
@@ -1016,6 +1065,7 @@ void ATTStoryDirector::FrameHero(bool bOn, bool bBack, const FTTPhoto* Photo, co
 			Player->SetPosing(true);
 		}
 		Player->SetPhotoPose(Photo ? Photo->Pose : -1, Photo ? Photo->View : 0);
+		Player->ShowClothes(!Photo);
 		if (Photo)
 		{
 			const float Yaw = FrameYaw + Photo->Turn * 360.f / TTPhoto::Turns;
@@ -1134,11 +1184,103 @@ void ATTStoryDirector::NoteEarned(const TTWardrobe::Progress& Before)
 	}
 }
 
+void ATTStoryDirector::Count(TTFeat::Count What, int32 By)
+{
+	int32* Saved = Profile && Profile->Tally.IsValidIndex(static_cast<int32>(What)) ? &Profile->Tally[static_cast<int32>(What)] : nullptr;
+	if (!Saved || By <= 0)
+	{
+		return;
+	}
+	const int32 Was = *Saved, Known = NewFeats.Num();
+	*Saved = TTFeat::Add(What, Was, By);
+	for (int32 K = 0; K < static_cast<int32>(TTFeat::Feats().size()); ++K)
+	{
+		const TTFeat::Feat& F = TTFeat::Feats()[K];
+		if (F.What == What && !TTFeat::Has(F, Was) && TTFeat::Has(F, *Saved))
+		{
+			NewFeats.Add(K);
+		}
+	}
+	if (NewFeats.Num() > Known)
+	{
+		Profile->Save();
+	}
+}
+
+bool ATTStoryDirector::GetNotice(FNotice& Out) const
+{
+	if (FeatLeft <= 0.f || NewFeats.Num() == 0)
+	{
+		return false;
+	}
+	Out.Share = FMath::Clamp(FMath::Min(FeatLeft, FeatFor - FeatLeft) / 0.3f, 0.f, 1.f);
+	if (NewFeats[0] <= FirstStory)
+	{
+		Out.Head = FString::Printf(TEXT("STORIES OF THE CITY   %d / %d"), TTFeat::Worth(TTFeat::Count::Stories, Profile->GetTally(TTFeat::Count::Stories)), TTScript::Stories);
+		Out.Title = UTF8_TO_TCHAR(TTScript::StoryOf(FirstStory - NewFeats[0]).Name);
+		Out.Text = TEXT("You can hear it again under RECORDS.");
+		return true;
+	}
+	if (NewFeats[0] <= FirstTape)
+	{
+		Out.Head = FString::Printf(TEXT("ROSA'S TAPES   %d / %d"), TTFeat::Worth(TTFeat::Count::Tapes, Profile->GetTally(TTFeat::Count::Tapes)), TTTale::Tapes);
+		Out.Title = UTF8_TO_TCHAR(TTTale::TapeOf(FirstTape - NewFeats[0]).Title);
+		Out.Text = TEXT("You can hear it again in the case file.");
+		return true;
+	}
+	const TTRule::Rule& R = TTRule::Now();
+	const bool bRule = NewFeats[0] == INDEX_NONE;
+	const TTFeat::Feat& F = TTFeat::Feats()[bRule ? 0 : NewFeats[0]];
+	Out.Head = bRule ? TEXT("THE RULE OF THIS MAP") : TEXT("ACHIEVEMENT");
+	Out.Title = UTF8_TO_TCHAR(bRule ? R.Name : F.Title);
+	Out.Text = UTF8_TO_TCHAR(bRule ? IsExplorer() ? R.Plain : R.Text : F.Text);
+	return true;
+}
+
+void ATTStoryDirector::TellRule()
+{
+	const TTRule::Rule& R = TTRule::Now();
+	if (TTMap::Chosen() != 0 && *(IsExplorer() ? R.Plain : R.Text) && !NewFeats.Contains(INDEX_NONE))
+	{
+		NewFeats.Add(INDEX_NONE);
+	}
+}
+
+void ATTStoryDirector::UpdateRecords(float RealSeconds)
+{
+	if (FeatLeft > 0.f)
+	{
+		FeatLeft -= RealSeconds;
+		if (FeatLeft <= 0.f)
+		{
+			NewFeats.RemoveAt(0);
+		}
+	}
+	else if (NewFeats.Num() > 0)
+	{
+		const bool bRule = NewFeats[0] == INDEX_NONE;
+		FeatLeft = FeatFor = bRule ? 9.f : 5.f;
+		if (const ATTGameMode* GM = GameMode(); GM && GM->Effects && !bRule)
+		{
+			GM->Effects->Play2D(TEXT("S_Unlock"), 0.7f);
+		}
+	}
+	// Written down from time to time, and with every vault, purchase and achievement.
+	Played += FMath::Min(RealSeconds, 1.f);
+	if (Played >= 30.f)
+	{
+		Played -= 30.f;
+		Count(TTFeat::Count::Seconds, 30);
+		Profile->Save();
+	}
+}
+
 void ATTStoryDirector::OnMatchBegins()
 {
 	ResultLeft = 0.f;
 	Rewinds = 0;
 	Torch = TTStory::Torch();
+	TellRule();
 }
 
 void ATTStoryDirector::OnMatchOver(int32 Place, int32 Crowd, int32 Out, int32 Level, float Seconds)
@@ -1163,6 +1305,8 @@ void ATTStoryDirector::OnMatchOver(int32 Place, int32 Crowd, int32 Out, int32 Le
 		Best = Best == 0 ? Place : FMath::Min(Best, Place);
 	}
 	NoteEarned(Before);
+	Count(TTFeat::Count::Matches);
+	Count(TTFeat::Count::Crowns, Place == 1 ? 1 : 0);
 	Profile->TotalScore += Result.Score;
 	Profile->Save();
 	ATTGameMode* GM = GameMode();
@@ -1214,6 +1358,7 @@ void ATTStoryDirector::OnGuard(bool bDown)
 void ATTStoryDirector::OnHeistWon()
 {
 	Torch.Refill(1.0);
+	Count(TTFeat::Count::Robberies);
 	Say(TTStory::Moment::HeistWon);
 	if (ATTGameMode* GM = GameMode(); GM && GM->Effects)
 	{
@@ -1456,6 +1601,7 @@ void ATTStoryDirector::Tick(float DeltaSeconds)
 				FMath::Lerp(TitleHeights[Near % 360], TitleHeights[(Near + 1) % 360], Degrees - Near));
 			TitleCamera->SetActorLocationAndRotation(Eye, (FVector(0.f, 0.f, 3200.f) - Eye).Rotation());
 			TitleCamera->GetCameraComponent()->SetFieldOfView(62.f);
+			Focus(0.f, 0.f);
 		}
 	}
 	ResultLeft -= RealSeconds;
@@ -1469,6 +1615,7 @@ void ATTStoryDirector::Tick(float DeltaSeconds)
 		UpdateRadio(RealSeconds);
 		UpdateLesson(RealSeconds);
 		UpdateClothes(RealSeconds);
+		UpdateRecords(RealSeconds);
 	}
 	HearMap(RealSeconds);
 	UpdateMusic(RealSeconds);

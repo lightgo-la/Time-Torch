@@ -10,7 +10,7 @@ struct FTTStopped
 	/** Before BeginPlay of the body: the clothes of everybody, but without colour. */
 	static void Colour(FLinearColor& Shirt, FLinearColor& Pants, FLinearColor& Skin);
 	static void AddEyes(AActor* Body, UStaticMeshComponent* Head, TArray<TObjectPtr<UStaticMeshComponent>>& Eyes);
-	static void LightEyes(const TArray<TObjectPtr<UStaticMeshComponent>>& Eyes, bool bHunts, bool bOff);
+	static void LightEyes(ATTRobber* Body, const TArray<TObjectPtr<UStaticMeshComponent>>& Eyes, bool bHunts, bool bOff);
 	/** Moans, or talks in its sleep while it does not hunt. */
 	static void Moan(const ATTRobber* Body);
 	static void Claw(const ATTRobber* Body);

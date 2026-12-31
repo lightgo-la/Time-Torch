@@ -11,42 +11,50 @@ import * as S from './shaders.mjs';
 import {boardCell, posterCell, shopCell} from './street.mjs';
 import {buildBodies} from './bodies.mjs';
 import {buildProps, buildTrims} from './shapes.mjs';
+import {BASE} from './base.mjs';
+import {rule} from './laws.mjs';
 import {DECORS, DECOS, SHAPES, accentsOf, falls, isSmall, paintOf, roundOf, shadeOf, trimsOf} from './trims.mjs';
-import {MODELS} from './traffic.mjs';
 import {checkLook, dress} from './wardrobe.mjs';
+import {MOOD, faceOf, headOf, machineHead, moodOfMachine, moodOfPerson, moodOfPlayer, moodOfSleeper, ownFace, since, sleeperHead} from './faces.mjs';
 import {MESHES, Scene, Props, Crowd, ROW, ROWS, GLOWS, made, frame, put, drawPlayer, drawPerson, drawZombie, drawMachine, drawClothes, drawCoin, drawCase, drawThing} from './figures.mjs';
 
 const unit = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const SUN = unit([-0.42, -0.5, 0.76]);
-const SEA = 1, PEAKS = 2, DESERT = 3, TOWERS = 4, HILLS = 5, VOLCANO = 6, FOREST = 7, BAY = 8; // what lies around a map, see Outside in TTMapLogic.h
+const SEA = 1, PEAKS = 2, DESERT = 3, TOWERS = 4, HILLS = 5, VOLCANO = 6, FOREST = 7, BAY = 8, MOON = 9, MARS = 10; // what lies around a map, see Outside in TTMapLogic.h
 /** The shore of every map, and a second colour for the leaves of some. */
-const SANDS = [[0.46, 0.37, 0.25], [0.70, 0.73, 0.78], [0.10, 0.095, 0.10], [0.60, 0.50, 0.34], [0.42, 0.29, 0.16], [0.42, 0.35, 0.25], [0.46, 0.38, 0.28], [0.40, 0.32, 0.20], [0.20, 0.185, 0.16], [0.12, 0.085, 0.045], [0.05, 0.046, 0.045]];
+const SANDS = [[0.46, 0.37, 0.25], [0.70, 0.73, 0.78], [0.10, 0.095, 0.10], [0.60, 0.50, 0.34], [0.42, 0.29, 0.16], [0.42, 0.35, 0.25], [0.46, 0.38, 0.28], [0.40, 0.32, 0.20], [0.20, 0.185, 0.16], [0.12, 0.085, 0.045], [0.05, 0.046, 0.045], [0.185, 0.185, 0.19], [0.36, 0.165, 0.085]];
+/** What the boulders of the Moon and of Mars are made of. */
+const TYRES = [['wheel', 0.35], ['carWheelTruck', 0.5], ['carWheelBike', 0.31], ['carWheelScooter', 0.23], ['carWheelRover', 0.42]]; // by CARS[].tyre, with the size they are made in
+const STONES = {[MOON]: [0.50, 0.50, 0.515], [MARS]: [0.86, 0.41, 0.23]};
 const LEAVES = {6: [0.74, 0.47, 0.54], 7: [0.50, 0.30, 0.035]};
 const COAST = 46; // so wide is the beach where the sea is on all sides
 /** The light of a map as the shaders take it. The first map has the numbers of the browser edition from before there were others; they are a little brighter than those in TTMapLogic.h. */
 function lightOf(map, k) {
-  const by = (a, b) => a.map((v, i) => v * b[i]), all = (a, f) => a.map(v => v * f), lum = map.ground[0].reduce((a, b) => a + b) / 3, soft = Math.min(1, lum * 2.2), more = f => f.map(v => v + (1.12 - v) * (k ? soft : 0));
+  const by = (a, b) => a.map((v, i) => v * b[i]), all = (a, f) => a.map(v => v * f), lum = map.ground[0].reduce((a, b) => a + b) / 3, soft = Math.min(1, lum * 2.2), bare = map.beyond >= MOON, more = f => f.map(v => bare ? 1 : v + (1.12 - v) * (k ? soft : 0)); // nothing green in the ground there
   const high = k ? Math.min(62, Math.max(20, map.height * 1.35)) : 49.3, turn = -130.03 + map.turn - 38, a = Math.PI / 180, sun = all(map.sun, map.power);
   return {
     sun: k ? [Math.cos(turn * a) * Math.cos(high * a), Math.sin(turn * a) * Math.cos(high * a), Math.sin(high * a)] : SUN,
     uSunLight: all(sun, 2.3), uSkyLight: by(all(map.horizon.map((v, i) => v + map.zenith[i]), 0.29 * map.sky), [1.0101, 1.0427, 1.0811]),
-    uBounce: by(all(sun, 0.5), [0.6, 0.561, 0.5614]).map((v, i) => v + map.snow * 0.16 * map.horizon[i]), uHorizon: map.horizon, uZenith: map.zenith, uHalo: all(by(sun, [1, 0.878, 0.7368]), 0.45),
-    uClouds: by(map.horizon, [1 / 0.86, 1 / 0.87, 1 / 0.86]), uWeather: [k ? 1 + (map.haze - 1) * 0.6 : 1, map.snow, map.wet, map.night ? 1 : 0],
+    uBounce: by(all(sun, 0.5), [0.6, 0.561, 0.5614]).map((v, i) => v + map.snow * 0.16 * map.horizon[i]), uHorizon: map.horizon, uZenith: map.zenith, uHalo: all(by(sun, map.beyond === MARS ? [0.42, 0.80, 1.35] : [1, 0.878, 0.7368]), 0.45), // on Mars the dust makes the light around the sun blue
+    uClouds: by(map.horizon, [1 / 0.86, 1 / 0.87, 1 / 0.86]), uWeather: [k ? 1 + (map.haze - 1) * 0.6 : 1, map.snow, map.beyond === DESERT || map.beyond >= MOON ? -0.25 : map.wet, map.night ? 1 : 0], uSpace: map.beyond === MOON ? 1 : map.beyond === MARS ? 2 : 0,
     uGrassA: k ? by(map.ground[0], more([1.5, 1.7, 1.07])) : [0.075, 0.150, 0.030], uGrassB: k ? by(map.ground[1], more([1.43, 1.63, 1.15])) : [0.160, 0.225, 0.055], uGrassC: k ? all(map.ground[2], 1.15) : [0.24, 0.215, 0.10],
     uPavement: map.pavement, uPath: map.path, uSand: SANDS[k]
   };
 }
 /** A frame that is wide times as wide and high times as high: mountains. */
 const vast = (x, y, z, yaw, wide, high) => frame(x, y, z, yaw).map((v, k) => k < 6 ? v * wide : k === 8 ? high : v);
+const VISOR = 'wearSpaceVisor';
 const SHADOW = 2048, SHADOW_HALF = 36, SHADOW_DEEP = 400, FAR_HALF = 210, FAR_STEP = 14, NEAR = 0.1, FAR = 1700;
 const KIND = {wall: 0, paving: 1, apron: 2, grass: 3, dark: 4, trim: 5, land: 6, plain: 7, street: 8, block: 9, sand: 10, sea: 11, top: 12, room: 13, floor: 14, ceiling: 15, way: 16, lawn: 17, water: 18, lava: 19, cut: 20};
 const CHUNK = CELL * 8;
 /** The light in the houses, by their kind. */
 const ROOM_LIGHT = [[1.0, 0.88, 0.70], [1.0, 0.74, 0.48], [0.95, 0.93, 0.88], [0.92, 0.84, 0.68], [0.90, 1.0, 0.98], [0.86, 0.94, 1.05]];
 /** How far the things of the street are drawn, and their radius. */
-const REACH = {doorframe: [130, 2], shelf: [38, 1.6], island: [38, 1.6], counter: [38, 1.6], table: [38, 1.4], sofa: [38, 1.4], crates: [38, 1.4], plant: [38, 1.2], bed: [38, 1.4], locker: [38, 1.6], ceilinglamp: [46, 1], lamp: [190, 8], bin: [55, 1], hydrant: [70, 1], bollard: [90, 1], busstop: [130, 3], bench: [70, 1.5], cross: [400, 2], canopy: [300, 6], band: [400, 8], hedge: [110, 1.8], planter: [120, 1.5], signal: [200, 7], billboard: [420, 8], unit: [200, 2], tank: [420, 5], solar: [240, 1.8], seat: [90, 1.4], garden: [170, 1.6], duct: [170, 1.6], skylight: [170, 1.7], mast: [420, 3], pad: [420, 6], hutframe: [150, 2]};
+const REACH = {doorframe: [130, 2], shelf: [38, 1.6], island: [38, 1.6], counter: [38, 1.6], table: [38, 1.4], sofa: [38, 1.4], crates: [38, 1.4], plant: [38, 1.2], bed: [38, 1.4], locker: [38, 1.6], ceilinglamp: [46, 1], lamp: [190, 8], bin: [55, 1], hydrant: [70, 1], bollard: [90, 1], busstop: [130, 3], bench: [70, 1.5], quayrail: [110, 2.3], cross: [400, 2], canopy: [300, 6], band: [400, 8], hedge: [110, 1.8], stones: [110, 1.8], planter: [120, 1.5], glassbed: [130, 1.7], signal: [200, 7], billboard: [420, 8], unit: [200, 2], tank: [420, 5], solar: [240, 1.8], seat: [90, 1.4], garden: [170, 1.6], duct: [170, 1.6], skylight: [170, 1.7], mast: [420, 3], pad: [420, 6], hutframe: [150, 2]};
+
+for (const name of Object.keys(BASE)) REACH['base' + name] = REACH[name] || [38, 1.8];
 
 /** How the walls look where they break: the mesh along the edge of a hole, its colour, that of the pieces that fly, and how light the dust is. */
 const RUINS = {
@@ -104,6 +112,9 @@ const PLAIN = dress(checkLook([], {ranks: {}}));
 /** The hands of a street musician at the guitar, as poses in PHOTO: ahead, outwards, up from the shoulder, the same for the elbow, the turn of the hand. */
 const strum = time => [[0.24, 0.24 + 0.03 * Math.sin(Math.floor(time / 1.8) * 2.1), -0.29, -0.25, 1, -0.75, -60], [0.25, -0.14, -0.33 + 0.045 * Math.sin(time * 9.5), -0.3, 1, -0.35, 30]];
 
+/** The mesh that stands for one of the other maps in a house on the Moon or on Mars. */
+const inBase = (h, name) => h.plan.base && REACH['base' + name] ? 'base' + name : name;
+
 /** One floor of a house: walls, floor and ceiling, and the edge of the opening for the stairs that lead on. broken: its fronts with holes. */
 function storey(b, h, level, place, broken = []) {
   const q = h.plan, part = House.partOf(q, level), color = [House.lookOf(q, level), 0, 0, 0], z = floorAt(level), up = z + House.CEILING / 100, next = floorAt(level + 1) + 0.02;
@@ -123,16 +134,16 @@ function storey(b, h, level, place, broken = []) {
 /** What stands on it, and its lamps. The colour of cloth and labels is another in every house. */
 function furnish(h, level, inside) {
   const out = [], part = House.partOf(h.plan, level), z = floorAt(level), lamp = z + House.CEILING / 100, tone = [[0.9, 0.35, 0.25], [0.35, 0.6, 0.75], [0.85, 0.65, 0.3], [0.45, 0.6, 0.4], [0.75, 0.72, 0.66], [0.5, 0.4, 0.6]][(h.n + (level < ALWAYS ? 0 : level)) % 6];
-  for (const p of inside) if (p.what !== House.STAIRS || p.from === level) out.push({name: House.THINGS[p.what], row: made(frame(p.x / 100, p.y / 100, z + 0.02, p.turn * Math.PI / 2, 1), tone), x: p.x / 100, y: p.y / 100, z: z + 1, reach: 38, r: p.what === House.STAIRS ? 4.5 : 1.6, room: h, floor: level,
+  for (const p of inside) if (p.what !== House.STAIRS || p.from === level) out.push({name: inBase(h, House.THINGS[p.what]), row: made(frame(p.x / 100, p.y / 100, z + 0.02, p.turn * Math.PI / 2, 1), tone), x: p.x / 100, y: p.y / 100, z: z + 1, reach: 38, r: p.what === House.STAIRS ? 4.5 : 1.6, room: h, floor: level,
     shade: p.what === House.STAIRS ? null : [p.x / 100, p.y / 100, z + 0.045, p.turn * Math.PI / 2, House.SIZES[p.what][1] / 200, House.SIZES[p.what][0] / 200, roundOf(p.what) / 100, shadeOf(p.what)]});
   for (const a of accentsOf(h.plan, level, inside)) {
     const f = frame(a.x / 100, a.y / 100, z + 0.02 + a.up / 100, a.turn * Math.PI / 2, 1);
-    for (let k = 0; k < 3; ++k) { f[k] *= a.deep; f[3 + k] *= a.wide; }
-    out.push({name: DECORS[a.what], row: made(f, tone), x: a.x / 100, y: a.y / 100, z: z + 1, reach: 38, r: 1.8, room: h, floor: level, hangs: a.side < 0 ? null : {side: a.side, sign: a.sign, a: a.along, up: level * House.STOREY + a.up}});
+    for (let k = 0; k < 3; ++k) { f[k] *= a.deep; f[3 + k] *= a.wide; f[6 + k] *= a.high; }
+    out.push({name: inBase(h, DECORS[a.what]), row: made(f, tone), x: a.x / 100, y: a.y / 100, z: z + 1, reach: 38, r: 1.8, room: h, floor: level, hangs: a.side < 0 ? null : {side: a.side, sign: a.sign, a: a.along, up: level * House.STOREY + a.up}});
   }
   for (const a of [-1, 1]) for (const b of [-1, 1]) {
     const x = h.x + a * (part.sx / 200 - 0.3) / 2, y = h.y + b * (part.sy / 200 - 0.3) / 2;
-    out.push({name: 'ceilinglamp', row: made(frame(x, y, lamp, 0, 1)), x, y, z: lamp, reach: REACH.ceilinglamp[0], r: REACH.ceilinglamp[1], room: h, floor: level});
+    out.push({name: inBase(h, 'ceilinglamp'), row: made(frame(x, y, lamp, 0, 1)), x, y, z: lamp, reach: REACH.ceilinglamp[0], r: REACH.ceilinglamp[1], room: h, floor: level});
   }
   return out;
 }
@@ -144,6 +155,7 @@ export class Renderer {
     if (!gl) throw new Error('This browser or graphics card has no WebGL 2.');
     this.hdr = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
     this.scale = 1;
+    this.fine = this.hdr; // soft shadows, rays of light, reflections; the first thing to go on a slow card
     this.jolt = {at: -9, roll: 0};
     this.slow = 0;
     this.frames = 0;
@@ -157,21 +169,28 @@ export class Renderer {
       house: this.program(S.HOUSE_VS, S.HOUSE_FS), glass: this.program(S.HOUSE_VS, S.GLASS_FS), prop: this.program(S.PROP_VS, S.PROP_FS), body: this.program(S.BODY_VS, S.BODY_FS),
       shadowWorld: this.program(S.SHADOW_WORLD_VS, S.SHADOW_FS), shadowThing: this.program(S.SHADOW_THING_VS, S.SHADOW_FS), shadowHouse: this.program(S.SHADOW_HOUSE_VS, S.SHADOW_FS), shadowBody: this.program(S.SHADOW_BODY_VS, S.SHADOW_FS),
       beam: this.program(S.SPRITE_VS, S.BEAM_FS), puff: this.program(S.SPRITE_VS, S.PUFF_FS), shade: this.program(S.SHADE_VS, S.SHADE_FS), name: this.program(S.NAME_VS, S.NAME_FS), panel: this.program(S.PANEL_VS, S.PANEL_FS), weather: this.program(S.WEATHER_VS, S.WEATHER_FS),
-      down: this.program(S.FULL_VS, S.DOWN_FS), up: this.program(S.FULL_VS, S.UP_FS), final: this.program(S.FULL_VS, S.FINAL_FS), corners: this.program(S.FULL_VS, S.AO_FS)
+      meter: this.program(S.FULL_VS, S.METER_FS), grass: this.program(S.GRASS_VS, S.GRASS_FS), down: this.program(S.FULL_VS, S.DOWN_FS), up: this.program(S.FULL_VS, S.UP_FS), final: this.program(S.FULL_VS, S.FINAL_FS), corners: this.program(S.FULL_VS, S.AO_FS)
     };
-    this.lit = ['world', 'room', 'thing', 'house', 'glass', 'prop', 'body', 'sky', 'panel'].map(k => this.programs[k]);
+    this.lit = ['world', 'room', 'thing', 'house', 'glass', 'prop', 'body', 'sky', 'panel', 'corners', 'grass'].map(k => this.programs[k]);
     this.empty = gl.createVertexArray();
     this.noise = this.makeNoise();
     this.mazeTexture = gl.createTexture();
     this.near = this.shadowTarget();
+    this.plain = gl.createSampler(); // reads the depths of the sharp map themselves
+    for (const [name, value] of [[gl.TEXTURE_COMPARE_MODE, gl.NONE], [gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.samplerParameteri(this.plain, name, value);
+    gl.bindSampler(13, this.plain);
+    this.turf = null;
+    this.used = null; // how bright the pictures were lately
     this.far = this.shadowTarget();
 
     this.scene = new Scene();
     this.things = this.batches(Object.entries(MESHES).map(([name, m]) => [name, m, null]), 5);
     const props = buildProps();
-    this.props = new Props(Object.keys(props));
-    this.propBatches = this.batches(Object.entries(props).map(([name, m]) => [name, m, m.col]), 4);
-    this.trimBatches = this.batches(Object.entries(buildTrims()).map(([name, m]) => [name, m, m.col]), 4);
+    this.props = new Props(Object.keys(props).filter(name => name !== VISOR));
+    this.props.clear_ = new Props([VISOR]);
+    this.visors = this.batches([[VISOR, props[VISOR], props[VISOR].col]], 4);
+    this.propBatches = this.batches(Object.entries(props).filter(([name]) => name !== VISOR).map(([name, m]) => [name, m, m.col]), 4);
+    this.frontBatches = [false, true].map(base => this.batches(Object.entries(buildTrims(base)).map(([name, m]) => [name, m, m.col]), 4));
     this.crowd = new Crowd();
     this.bodies = this.makeBodies(buildBodies());
     this.shades = this.makeShades();
@@ -204,7 +223,7 @@ export class Renderer {
     }
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error('Shader: ' + p.parts.map(s => gl.getShaderInfoLog(s)).join('\n') + gl.getProgramInfoLog(p));
-    const u = {}, units = {uShadowMap: 0, uNoise: 1, uMaze: 2, uImage: 3, uBloom: 4, uShadowFarMap: 5, uBones: 6, uWall: 7, uRelief: 8, uDepth: 9, uShade: 10, uSigns: 11, uPosters: 12};
+    const u = {}, units = {uShadowMap: 0, uNoise: 1, uMaze: 2, uImage: 3, uBloom: 4, uShadowFarMap: 5, uBones: 6, uWall: 7, uRelief: 8, uDepth: 9, uShade: 10, uSigns: 11, uPosters: 12, uShadowDeep: 13, uMirror: 14, uUsed: 15, uTurf: 16};
     gl.useProgram(p);
     for (let k = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0; k < n; ++k) {
       const name = gl.getActiveUniform(p, k).name.replace('[0]', '');
@@ -365,7 +384,9 @@ export class Renderer {
     for (const g of this.crowd.groups) {
       const metal = g.kind === 'machine';
       gl.uniform1i(u.uFirst, g.first);
-      for (const [mesh, kind] of [[g.kind, metal ? 1 : 0], [g.kind + 'Head', metal ? 3 : 2]]) {
+      // Bodies and faces in one go; hair and helmets by their cut.
+      for (const [mesh, kind] of g.cut === undefined ? metal ? [[g.kind, 1]] : [[g.kind, 0], [g.kind + 'Face', 2]] : [[g.kind + (metal ? 'Head' : 'Hair') + g.cut, metal ? 3 : 2]]) {
+        if (!this.bodies[mesh]) continue; // no hair
         const m = this.bodies[mesh][shadow ? 1 : g.far];
         if (!shadow) gl.uniform1i(u.uKind, kind);
         gl.bindVertexArray(m.vao);
@@ -389,7 +410,7 @@ export class Renderer {
     gl.useProgram(this.programs.shade.p);
     gl.uniformMatrix4fv(this.programs.shade.u.uView, false, view);
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+    gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     gl.depthMask(false);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(-1, -2);
@@ -493,31 +514,74 @@ export class Renderer {
     this.names = this.makeNames(this.names);
     this.panels = this.makePanels(this.panels);
     this.fixed = this.cityItems();
+    this.trimBatches = this.frontBatches[map.beyond >= MOON ? 1 : 0];
   }
 
   /** Everything that stands still in the city: {name, row, x, y, z, reach, r}. */
   cityItems() {
     const out = [], plan = C.cityPlan();
     const item = (name, x, y, z, yaw, size = 1) => out.push({name, row: made(frame(x, y, z, yaw, size)), x, y, z, reach: REACH[name][0], r: REACH[name][1] * size});
+    const under = C.mapNow().beyond >= MOON ? {hedge: 'stones', planter: 'glassbed', doorframe: 'basedoorframe'} : {}; // nothing grows in the open there
     for (const i of plan.items) {
-      item(i.kind, i.x, i.y, i.z, i.yaw, i.size);
+      item(under[i.kind] || i.kind, i.x, i.y, i.z, i.yaw, i.size);
       if (i.kind === 'signal') out[out.length - 1].light = i;
     }
     for (const h of plan.houses) {
       for (const [level, inside] of [h.inside, h.above].entries()) out.push(...furnish(h, level, inside));
       // The roof: seen from the street, from other roofs and by whoever has climbed up there.
       const q = h.plan, z = floorAt(q.floors), part = House.partOf(q, q.floors), way = House.stairs(q, q.floors - 1), top = House.top(way), foot = House.foot(way), tone = [[0.9, 0.35, 0.25], [0.35, 0.6, 0.75], [0.85, 0.65, 0.3], [0.45, 0.6, 0.4]][h.n % 4];
-      for (const p of House.furniture(q, q.floors)) if (p.what !== House.STAIRS) { const name = House.THINGS[p.what], [reach, r] = REACH[name][0] > 60 ? REACH[name] : [90, 1.5]; out.push({name, row: made(frame(p.x / 100, p.y / 100, z, p.turn * Math.PI / 2, 1), tone), x: p.x / 100, y: p.y / 100, z: z + (name === 'mast' || name === 'tank' ? 2 : 0.6), reach, r}); }
+      for (const p of House.furniture(q, q.floors)) if (p.what !== House.STAIRS) { const name = House.THINGS[p.what], [reach, r] = REACH[name][0] > 60 ? REACH[name] : [90, 1.5]; out.push({name: inBase(h, name === 'table' && q.base ? 'rooftable' : name), row: made(frame(p.x / 100, p.y / 100, z, p.turn * Math.PI / 2, 1), tone), x: p.x / 100, y: p.y / 100, z: z + (name === 'mast' || name === 'tank' ? 2 : 0.6), reach, r}); }
       const yaw = Math.atan2(top[1] - foot[1], top[0] - foot[0]), l = Math.hypot(top[0] - foot[0], top[1] - foot[1]), out1 = House.HALF_LONG / 100 + 0.06;
-      item('hutframe', way.x / 100 + (top[0] - foot[0]) / l * out1, way.y / 100 + (top[1] - foot[1]) / l * out1, z, yaw);
+      item(inBase(h, 'hutframe'), way.x / 100 + (top[0] - foot[0]) / l * out1, way.y / 100 + (top[1] - foot[1]) / l * out1, z, yaw);
       if (House.roofOf(q) === House.LANDING) item('pad', h.x, h.y, z + 0.004, h.n % 2 * Math.PI / 2, Math.min(1, part.sx / 1700, part.sy / 1700));
     }
     for (const t of plan.trees) out.push(this.tree(t));
     return out;
   }
   tree(t) {
-    const q = (t.turn * 7.3) % 1, leaf = this.leaves[0].map((v, k) => v + (this.leaves[1][k] - v) * q);
+    const q = (t.turn * 7.3) % 1, leaf = t.kind > 12 ? STONES[C.mapNow().beyond] || [0.6, 0.58, 0.55] : t.kind > 10 ? [1, 1, 1] : this.leaves[0].map((v, k) => v + (this.leaves[1][k] - v) * q);
     return {name: 'tree' + t.kind, simple: 'far' + t.kind, row: made(frame(t.x, t.y, t.z, t.turn, t.size), [t.tone * leaf[0], (0.92 + 0.1 * t.tone) * leaf[1], 0.95 * leaf[2]]), x: t.x, y: t.y, z: t.z + 3.4 * t.size, reach: 520, r: 4 * t.size, tree: true};
+  }
+
+  /** Where the ground is a lawn, in squares of half a metre: the same as grass and paths in WORLD_FS. */
+  sow([x0, y0, x1, y1]) {
+    const gl = this.gl, w = Math.ceil((x1 - x0) * 2), h = Math.ceil((y1 - y0) * 2), turf = new Uint8Array(w * h);
+    const lay = (a0, b0, a1, b1, high, grows) => {
+      const i0 = Math.max(0, Math.ceil((a0 - x0) * 2)), i1 = Math.min(w, Math.floor((a1 - x0) * 2)), j0 = Math.max(0, Math.ceil((b0 - y0) * 2)), j1 = Math.min(h, Math.floor((b1 - y0) * 2));
+      for (let j = j0; j < j1; ++j) {
+        if (!grows) { if (i1 > i0) turf.fill(high, j * w + i0, j * w + i1); continue; }
+        for (let i = i0; i < i1; ++i) if (grows(Math.abs(x0 + (i + 0.5) / 2 - (a0 + a1) / 2), Math.abs(y0 + (j + 0.5) / 2 - (b0 + b1) / 2))) turf[j * w + i] = high;
+      }
+    };
+    for (const l of this.lawns) lay(...l, 1);
+    for (let i = 0; i < C.BLOCKS; ++i) for (let j = 0; j < C.BLOCKS; ++j) {
+      const what = '.PLW'.indexOf(C.blockAt(i, j)), x = C.nodeX(C.node(i, j)) + C.PITCH / 2, y = C.nodeY(C.node(i, j)) + C.PITCH / 2;
+      if (what < 1) continue;
+      lay(x - 19, y - 19, x + 19, y + 19, 2, (a, b) => {
+        const r = Math.hypot(a, b);
+        return what === 1 ? Math.min(a, b) > 1.6 && a + b > 5.7 : what === 2 ? r > 14.5 && Math.min(a, b) > 1.6 : Math.abs(a - b) > 1.6;
+      });
+    }
+    for (const q of C.cityPlan().ways) if (q.kind === C.LAWN) {
+      const dx = q.x1 - q.x0, dy = q.y1 - q.y0, run = dx > dy + 1 ? 0 : dy > dx + 1 ? 1 : dx < 13 ? 0 : dy < 13 ? 1 : 2;
+      if (run < 2) lay(q.x0, q.y0, q.x1, q.y1, 2, (a, b) => (run ? a : b) > 1.45);
+    }
+    this.turf ||= {texture: gl.createTexture()};
+    Object.assign(this.turf, {at: [x0, y0], w, h, map: turf});
+    gl.bindTexture(gl.TEXTURE_2D, this.turf.texture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, w, h, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, turf);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    this.sampling(gl.NEAREST, gl.CLAMP_TO_EDGE);
+  }
+  /** Is there a lawn within reach? One look every two metres is enough. */
+  green(eye, reach) {
+    const {at, w, h, map} = this.turf;
+    for (let y = -reach; y <= reach; y += 2) for (let x = -reach; x <= reach; x += 2) {
+      const i = Math.floor((eye[0] + x - at[0]) * 2), j = Math.floor((eye[1] + y - at[1]) * 2);
+      if (i >= 0 && j >= 0 && i < w && j < h && map[j * w + i]) return true;
+    }
+    return false;
   }
 
   setMaze(game) {
@@ -532,6 +596,13 @@ export class Renderer {
 
     for (const w of game.walls.list) {
       if (w.maze) { const place = `${Math.floor(w.maze.x / CHUNK)},${Math.floor(w.maze.y / CHUNK)}`; b.part(`m${w.maze.c}:${w.maze.d}`, place, () => this.mazeWall(b, w, place, false)); continue; }
+      if (w.kind === 'barrier') { // of concrete, wider at its foot, with a line of light
+        const x = w.x1 - w.x0 < w.y1 - w.y0 ? 0.1 : 0, y = 0.1 - x;
+        b.box(w.x0, w.y0, 0, w.x1, w.y1, 0.34, KIND.plain);
+        b.box(w.x0 + x, w.y0 + y, 0.34, w.x1 - x, w.y1 - y, w.h, KIND.plain);
+        b.box(w.x0 + x - 0.012, w.y0 + y - 0.012, w.h - 0.2, w.x1 - x + 0.012, w.y1 - y + 0.012, w.h - 0.14, KIND.trim);
+        continue;
+      }
       if (w.kind === 'bollard') { b.box(w.x0, w.y0, 0, w.x1, w.y1, w.h, KIND.dark); b.box(w.x0 - 0.01, w.y0 - 0.01, w.h - 0.16, w.x1 + 0.01, w.y1 + 0.01, w.h - 0.1, KIND.trim); continue; }
       b.box(w.x0, w.y0, 0, w.x1, w.y1, w.h, w.kind === 'kerb' ? KIND.plain : KIND.wall);
       if (w.kind === 'kerb') { b.box(w.x0 - 0.04, w.y0 - 0.04, w.h, w.x1 + 0.04, w.y1 + 0.04, w.h + 0.07, KIND.plain); continue; }
@@ -543,7 +614,7 @@ export class Renderer {
     b.box(-0.42, -2.1, 3.55, 0.42, 2.1, 5.0, KIND.plain);
     b.box(-0.45, -2.1, 5.0, 0.45, 2.1, 5.09, KIND.dark);
     b.box(-0.44, -2.1, 3.55, 0.44, 2.1, 3.6, KIND.trim);
-    const A = APRON, flat = (x0, y0, x1, y1, z, kind, place = 'ground') => { if (x1 > x0 && y1 > y0) b.quad([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], [0, 0, 1], kind, [0, 0, 0, 0], place); };
+    const lawns = [], A = APRON, flat = (x0, y0, x1, y1, z, kind, place = 'ground') => { if (kind === KIND.grass) lawns.push([x0, y0, x1, y1]); if (x1 > x0 && y1 > y0) b.quad([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], [0, 0, 1], kind, [0, 0, 0, 0], place); };
     flat(0, -half, far, half, 0, KIND.paving);
     flat(A.x0, -A.y, 0, A.y, 0, KIND.apron);
     flat(A.x0, A.y, 0, side, 0, KIND.grass); flat(A.x0, -side, 0, -A.y, 0, KIND.grass);
@@ -562,13 +633,14 @@ export class Renderer {
       else b.box(w.x0, w.y0, 0, w.x1, w.y1, C.KERB, w.kind === C.LAWN ? KIND.lawn : KIND.way, [run, 0, 0, 0], place);
     }
     // The first two floors of all houses. Those above are made around the player.
+    this.lawns = lawns; // see sow()
     for (const h of C.cityPlan().houses) {
       const name = 'house' + h.n;
       for (let level = 0; level < ALWAYS; ++level) storey(b, h, level, name);
       Object.assign(b.chunks.get(name), {house: h, level: 0});
     }
     flat(south, C.EDGE, top, side, 0, KIND.grass); flat(south, -side, top, -C.EDGE, 0, KIND.grass);
-    const number = C.mapNumber(), around = C.mapNow().beyond, ocean = around === SEA || around === BAY, dry = around === DESERT || around === FOREST || around === VOLCANO || around === PEAKS;
+    const number = C.mapNumber(), around = C.mapNow().beyond, ocean = around === SEA || around === BAY, space = around >= MOON, dry = space || around === DESERT || around === FOREST || around === VOLCANO || around === PEAKS;
     const reach = ocean ? COAST : 400;
     if (ocean) flat(south - 11, -side, south, side, -0.005, KIND.grass); else flat(south - 11, -side - 400, south, side + 400, -0.005, KIND.grass);
     // Beach and sea in the south, land in the other directions.
@@ -597,6 +669,7 @@ export class Renderer {
     if (!ocean) { flat(south - 11, side, north, 1700, -0.08, KIND.land, 'land'); flat(south - 11, -1700, north, -side, -0.08, KIND.land, 'land'); }
 
     this.world = this.solid(b, this.world);
+    this.sow([south - 11, -side, Math.max(north, far), side]);
 
     // Houses of the city, then a ring of villages and towers in the haze.
     this.fronts = new Map(); // the rows of the walls of every front, and the walls in cm
@@ -613,7 +686,7 @@ export class Renderer {
     this.makeTrims();
     // Round every roof runs a low wall with a coping of stone; a cornice below it closes the front. The house over the stairs has the colour of the building.
     for (const h of C.cityPlan().houses) {
-      const q = h.plan, low = House.lowFloors(q.floors), {color, style} = C.cityPlan().buildings.find(b => b.house === h) || {color: [0.3, 0.29, 0.27], style: 0}, stone = style === 1 || style === 3 ? color.map(v => v * 0.55 + 0.06) : [0.50, 0.48, 0.44];
+      const q = h.plan, low = House.lowFloors(q.floors), {color, style} = C.cityPlan().buildings.find(b => b.house === h) || {color: [0.3, 0.29, 0.27], style: 0}, stone = q.base ? [0.33, 0.34, 0.36] : style === 1 || style === 3 ? color.map(v => v * 0.55 + 0.06) : [0.50, 0.48, 0.44];
       const block = (b, z, tone, grow = 0) => put1((b.x0 + b.x1) / 200, (b.y0 + b.y1) / 200, z + b.z0 / 100, (b.z1 - b.z0) / 100, (b.x1 - b.x0) / 100 + 2 * grow, (b.y1 - b.y0) / 100 + 2 * grow, 4, 0, tone, 0);
       for (const level of low < q.floors ? [low, q.floors] : [low]) for (const b of House.rim(level < q.floors ? q : House.partOf(q, level))) {
         const z = floorAt(level);
@@ -646,11 +719,11 @@ export class Renderer {
     this.houses.n = houses.length / 20;
     this.houses.close = close;
 
-    const shrub = around === DESERT ? [3.4, 1.5, 2.2] : around === VOLCANO ? [1.1, 0.42, 1.2] : [1, 1, 1];
-    const hedge = (x, y, yaw) => ({name: 'hedge', row: made(frame(x, y, 0, yaw, 1.5), shrub), x, y, z: 0, reach: REACH.hedge[0], r: 2.7}), hedges = [];
+    const shrub = space ? STONES[around] : around === DESERT ? [3.4, 1.5, 2.2] : around === VOLCANO ? [1.1, 0.42, 1.2] : [1, 1, 1];
+    const hedge = (x, y, yaw) => ({name: space ? 'stones' : 'hedge', row: made(frame(x, y, 0, yaw, 1.5), shrub), x, y, z: 0, reach: REACH.hedge[0], r: 2.7}), hedges = [];
     for (const s of [-1, 1]) for (let x = south - 9; x < north; x += 2.9) hedges.push(hedge(x, s * (side - 0.6), Math.PI / 2));
     for (let y = -side + 1; y < side; y += 2.9) hedges.push(hedge(north - 0.6, y, 0));
-    this.items = [...this.fixed, ...hedges, ...game.walls.trees.map(t => this.tree(t)), ...woods.map(t => this.tree(t)), ...vista];
+    this.items = [...this.fixed, ...hedges, ...game.walls.trees.map(t => this.tree(space ? {...t, kind: 13 + t.kind % 2, size: t.size * 0.45} : t)), ...woods.map(t => this.tree(t)), ...vista];
     this.farPlace = null;
   }
 
@@ -668,7 +741,7 @@ export class Renderer {
     /** A place outside: a from 0 to 1 once around the city, out metres away from its edge. */
     const around = (a, out) => { const t = a * 2 * Math.PI, c = Math.cos(t), s = Math.sin(t), q = 1 / Math.max(Math.abs(c) / X, Math.abs(s) / side); return [midX + c * (q + out), s * (q + out)]; };
     const big = (name, x, y, wide, high, tint, sink = 0.06) => vista.push({name, row: made(vast(x, y, -high * sink, rand(0, 6.28), wide, high), tint), x, y, z: high * 0.4, reach: 1700, r: Math.max(wide, high)});
-    const wood = (n, from, to, small, large) => { for (let k = 0; k < n; ++k) { const [x, y] = around(rand(0, 1), from + (to - from) * r.unit() ** 1.4); if (x > shore + 2.5 || kind === DESERT || kind === FOREST) woods.push({x, y, z: -0.1, size: rand(small, large), turn: rand(0, 6), tone: rand(0.7, 1.15), kind: [[0, 1, 2], [3, 4, 3], [5, 6, 5], [7, 8, 7], [9, 10, 9]][C.mapNow().trees][r.range(3)]}); } };
+    const wood = (n, from, to, small, large) => { for (let k = 0; k < n; ++k) { const [x, y] = around(rand(0, 1), from + (to - from) * r.unit() ** 1.4); if (x > shore + 2.5 || kind === DESERT || kind === FOREST || kind >= MOON) woods.push({x, y, z: -0.1, size: rand(small, large), turn: rand(0, 6), tone: rand(0.7, 1.15), kind: [[0, 1, 2], [3, 4, 3], [5, 6, 5], [7, 8, 7], [9, 10, 9], [13, 14, 13]][C.mapNow().trees][r.range(3)]}); } };
     const lit = C.mapNow().night ? 0.6 : 0.25, walls = C.mapNow().walls;
     const towers = (n, from, to, least, most, seaside) => { for (let k = 0; k < n; ++k) { const [x, y] = around(seaside ? rand(-0.36, 0.36) : rand(0, 1), rand(from, to)), w = walls[r.range(5)], f = rand(0.7, 1.05); put1(x, y, -0.1, Math.round(rand(least, most) / C.FLOOR) * C.FLOOR, rand(18, 40), rand(18, 40), r.range(4), k % 97, w.map(v => v * f), lit); } };
     const huts = n => { for (let k = 0; k < n; ++k) {
@@ -702,6 +775,14 @@ export class Renderer {
     } else if (kind === FOREST) {
       wood(1500, 7, 190, 1.1, 2.2);
       for (let k = 0; k < 30; ++k) { const [x, y] = around(k / 30, rand(270, 480)); big('hill', x, y, rand(140, 230), rand(34, 90), [0.10, 0.23, 0.10], 0.1); }
+    } else if (kind === MOON) { // old round hills with craters, near and far
+      for (let k = 0; k < 44; ++k) { const [x, y] = around(k / 44 + rand(-0.01, 0.01), k % 2 ? rand(230, 330) : rand(470, 700)), f = rand(0.62, 0.86); big('crater', x, y, k % 2 ? rand(90, 150) : rand(180, 300), k % 2 ? rand(16, 38) : rand(60, 135), [f, f, f * 1.02], 0.08); }
+      wood(420, 10, 240, 0.7, 2.6);
+    } else if (kind === MARS) { // the walls of a wide valley, dunes and stones
+      for (let k = 0; k < 22; ++k) { const [x, y] = around(k / 22 + rand(-0.015, 0.015), k % 2 ? rand(300, 400) : rand(480, 680)); big('mesa', x, y, k % 2 ? rand(50, 100) : rand(130, 230), k % 2 ? rand(30, 70) : rand(90, 170), [0.84, 0.70, 0.60], 0.02); }
+      for (let k = 0; k < 34; ++k) { const [x, y] = around(rand(0, 1), rand(120, 420)); big('hill', x, y, rand(50, 120), rand(4, 14), [1.30, 0.60, 0.31], 0.2); }
+      const [x, y] = around(0.93, 640); big('volcano', x, y, 430, 210, [0.62, 0.42, 0.34], 0.01); // it has been cold for a long time
+      wood(460, 10, 260, 0.6, 2.3);
     }
   }
 
@@ -897,6 +978,9 @@ export class Renderer {
     } else if (e.type === 'tracer') this.tracers.push({...e, life: 0.11});
     else if (e.type === 'shot' && !this.calm) this.flashes.push({x: e.x, y: e.y, z: e.z, life: 0.085, size: (e.weapon === 2 ? 1.6 : 1.15) * (0.85 + 0.3 * Math.random()), rays: Array.from({length: 7}, () => { const a = Math.random() * 6.283, h = Math.random() * 2 - 1, r = 0.10 + 0.13 * Math.random(), w = Math.sqrt(1 - h * h); return [Math.cos(a) * w * r, Math.sin(a) * w * r, h * r]; })});
     else if (e.type === 'blast') this.explode(e, game);
+    else if (e.type === 'shield') this.spray(e, e.broken ? 40 : 10, [0, 0, 0.6], e.broken ? [1, 7, 6] : [6, 6, 3]);
+    else if (e.type === 'splash') this.spray(e, 14, [0, 0, 0.8], [0.5, 2.4, 0.3]);
+    else if (e.type === 'burst') for (let k = 0; k < 6; ++k) this.spray({x: e.x, y: e.y, z: e.z - 0.6 + 0.25 * k}, 16, [0, 0, 0.5], [0.7, 2.4, 0.3]);
     else if (e.type === 'crack') this.spray(e, 8, e.n, RUINS[e.material][2].map(v => v * 1.6));
     else if (e.type === 'crumble') this.crumble(e);
     else if (e.type === 'glass') this.spray(e, 24, e.n.map(v => v * 0.5), [0.75, 0.9, 1], 0.8);
@@ -951,7 +1035,7 @@ export class Renderer {
       d.life -= dt;
       const low = d.floor + d.size[2] / 2;
       if (d.still) continue;
-      d.v[2] -= (d.leaves ? 4 : 9.8) * dt;
+      d.v[2] -= (d.leaves ? 4 : 9.8) * rule().gravity * dt;
       d.x += d.v[0] * dt; d.y += d.v[1] * dt; d.z += d.v[2] * dt; d.a += d.spin * dt;
       if (d.z < low) { d.z = low; d.still = Math.abs(d.v[2]) < 1.2; d.v = [d.v[0] * 0.45, d.v[1] * 0.45, d.v[2] * -0.28]; d.spin *= 0.4; if (d.still) d.a = Math.round(d.a / Math.PI) * Math.PI; }
     }
@@ -963,8 +1047,8 @@ export class Renderer {
     // Tyres that slide and broken engines smoke.
     for (const c of game.traffic.cars) {
       const fx = Math.cos(c.yaw), fy = Math.sin(c.yaw);
-      if (c.slip > 4.2 && this.puffs.length < 70 && Math.random() < dt * 40) for (const s of [-0.8, 0.8]) this.puffs.push({x: c.x - fx * 1.4 - fy * s, y: c.y - fy * 1.4 + fx * s, z: 0.25, rise: 0.5, size: 0.5, life: 0.9, full: 0.9, tone: 0.72});
-      if (c.damage > 0.55 && this.puffs.length < 70 && Math.random() < dt * 9 * c.damage) this.puffs.push({x: c.x + fx * 1.7, y: c.y + fy * 1.7, z: 1, rise: 1.3, size: 0.4, life: 1.6, full: 1.6, tone: 0.12});
+      if (c.slip > 4.2 && this.puffs.length < 70 && Math.random() < dt * 40) for (const s of c.kind.track ? [-c.kind.track, c.kind.track] : [0]) this.puffs.push({x: c.x + fx * c.kind.rear - fy * s, y: c.y + fy * c.kind.rear + fx * s, z: 0.25, rise: 0.5, size: 0.5, life: 0.9, full: 0.9, tone: 0.72});
+      if (c.damage > 0.55 && this.puffs.length < 70 && Math.random() < dt * 9 * c.damage) this.puffs.push({x: c.x + fx * (c.kind.long - 0.5), y: c.y + fy * (c.kind.long - 0.5), z: 1, rise: 1.3, size: 0.4, life: 1.6, full: 1.6, tone: 0.12});
     }
   }
 
@@ -997,7 +1081,11 @@ export class Renderer {
       gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h);
       this.sampling(gl.NEAREST, gl.CLAMP_TO_EDGE);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, d, 0);
-      this.corners = target(Math.max(1, w >> 1), Math.max(1, h >> 1));
+      const half = this.corners = target(Math.max(1, w >> 1), Math.max(1, h >> 1)), more = this.mirror = target(half.w, half.h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, half.frame);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, more.texture, 0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      if (this.hdr && !this.used) { this.used = target(1, 1); this.used.fresh = true; }
     }
     const samples = this.low ? 0 : Math.min(4, (gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) || [0])[0] || 0);
     const f = gl.createFramebuffer(), color = gl.createRenderbuffer(), depth = gl.createRenderbuffer();
@@ -1010,7 +1098,7 @@ export class Renderer {
     this.main = {frame: f, buffers: [color, depth], w, h};
     this.bloom = [];
     for (let k2 = 1; k2 <= 5 && (k2 === 1 || (h >> k2) > 8); ++k2) this.bloom.push(target(Math.max(1, w >> k2), Math.max(1, h >> k2)));
-    this.targets = [this.main, this.picture, ...(this.corners ? [this.corners] : []), ...this.bloom];
+    this.targets = [this.main, this.picture, ...(this.corners ? [this.corners, this.mirror] : []), ...this.bloom];
   }
   /** Fewer dots while the pictures come too slowly. seconds: time since the last picture. */
   adapt(seconds) {
@@ -1029,6 +1117,7 @@ export class Renderer {
     if (this.limit && mean < this.limit) return;
     if (mean > 0.024 && this.scale > 0.5) this.first ||= {mean, scale: this.scale};
     if (mean > 0.028 && this.scale <= 0.5 && !this.low) { this.low = true; this.size = ''; } // no smooth edges and a shorter view of small things
+    else if (mean > 0.024 && this.fine && this.scale < 0.9) { this.fine = false; this.good = 0; this.first = null; }
     else if (mean > 0.024 && this.scale > 0.5) { this.scale = Math.max(0.5, this.scale * 0.85); this.good = 0; }
     else if (mean < 0.0206 && this.scale < 1 && ++this.good > 8) { this.first = null; this.scale = Math.min(1, this.scale * 1.1); this.good = 0; }
   }
@@ -1135,6 +1224,7 @@ export class Renderer {
     this.trim(game, eye);
     this.upload(this.scene.lists, this.things);
     this.upload(this.props.lists, this.propBatches);
+    this.upload(this.props.clear_.lists, this.visors);
     this.crowd.finish();
     this.bind(6, this.bones);
     if (this.crowd.n) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ROW, this.crowd.n, gl.RGBA, gl.FLOAT, this.crowd.data);
@@ -1146,6 +1236,7 @@ export class Renderer {
 
     this.bind(0, this.near.map);
     this.bind(5, this.far.map);
+    this.bind(13, this.near.map);
     this.bind(1, this.noise);
     this.bind(2, this.mazeTexture);
     if (this.dressed) { this.bind(7, this.pictures[0]); this.bind(8, this.pictures[1]); }
@@ -1166,7 +1257,8 @@ export class Renderer {
     for (const {p: program, u} of this.lit) {
       gl.useProgram(program);
       gl.uniform3fv(u.uSun, sun);
-      for (const name in this.light) if (u[name]) this.light[name].length === 4 ? gl.uniform4fv(u[name], this.light[name]) : gl.uniform3fv(u[name], this.light[name]);
+      for (const name in this.light) if (u[name] && !this.light[name].length) gl.uniform1f(u[name], this.light[name]); else if (u[name]) this.light[name].length === 4 ? gl.uniform4fv(u[name], this.light[name]) : gl.uniform3fv(u[name], this.light[name]);
+      if (u.uFine) gl.uniform1f(u.uFine, this.fine ? 1 : 0);
       if (u.uEye) gl.uniform3fv(u.uEye, eye);
       if (u.uView) gl.uniformMatrix4fv(u.uView, false, view);
       if (u.uShadow) gl.uniformMatrix4fv(u.uShadow, false, shadow);
@@ -1193,7 +1285,9 @@ export class Renderer {
     this.drawBatches(this.things);
     gl.useProgram(this.programs.prop.p);
     this.drawBatches(this.propBatches);
+    gl.uniform1f(this.programs.prop.u.uClear, 0.95);
     this.drawBatches(this.trimBatches);
+    gl.uniform1f(this.programs.prop.u.uClear, 0);
     gl.useProgram(this.programs.house.p);
     this.drawHouses();
     gl.useProgram(this.programs.world.p);
@@ -1211,6 +1305,18 @@ export class Renderer {
         gl.uniform2f(at.uFront, h.plan.style, low < h.plan.floors ? low : -1);
         gl.drawElements(gl.TRIANGLES, c.count, gl.UNSIGNED_INT, c.first * 4);
       }
+    }
+    // Blades of grass, where no snow lies on them.
+    const blades = this.fine && this.turf && eye[2] < 14 && C.mapNow().snow < 0.3 && C.mapNow().beyond !== VOLCANO && C.mapNow().beyond < MOON;
+    if (blades && this.green(eye, 16)) {
+      const {p: grass, u} = this.programs.grass, side = 150;
+      gl.useProgram(grass);
+      gl.uniform3fv(u.uForward, cam.forward);
+      gl.uniform4f(u.uTurfAt, ...this.turf.at, 2, C.KERB);
+      gl.uniform2f(u.uGrid, side, 0.21);
+      this.bind(16, this.turf.texture);
+      gl.bindVertexArray(this.empty);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, side * side);
     }
     this.drawPanels();
     this.drawShades(view);
@@ -1238,16 +1344,22 @@ export class Renderer {
     gl.enable(gl.BLEND);
     if (glass) {
       const {p: pane, u} = this.programs.glass, broken = [...game.broken.values()].map(q => [Math.hypot(q.x - eye[0], q.y - eye[1]), q]).filter(q => q[0] < glass).sort((a, b) => a[0] - b[0]).slice(0, 16);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
       gl.useProgram(pane);
       gl.uniform1i(u.uBrokenCount, broken.length);
       if (broken.length) gl.uniform4fv(u.uBroken, broken.flatMap(([, q]) => [q.x, q.y, q.z, 1]));
       this.drawHouses(this.houses.close);
       gl.bindVertexArray(this.empty);
     }
+    if (this.props.clear_.lists[VISOR].n) { // the glass of the helmets
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      gl.useProgram(this.programs.prop.p);
+      this.drawBatches(this.visors);
+      gl.bindVertexArray(this.empty);
+    }
     const puff = this.programs.puff;
     if (this.puffs.length) {
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
       gl.useProgram(puff.p);
       gl.uniformMatrix4fv(puff.u.uView, false, view);
       for (const q of this.puffs) {
@@ -1263,7 +1375,7 @@ export class Renderer {
     const map = C.mapNow(), fall = !game.zombies && map.air ? Math.round([0, 2600, 3200, 420, 300, 46, 1500][map.air] * map.thick * (this.low ? 0.4 : 1)) : 0;
     if (fall) {
       const {p: program, u} = this.programs.weather, k = 0.30 + 0.55 * map.power;
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
       gl.useProgram(program);
       gl.uniformMatrix4fv(u.uView, false, view);
       gl.uniform3fv(u.uEye, eye); gl.uniform3fv(u.uAcross, cam.right); gl.uniform3fv(u.uUpward, cam.up);
@@ -1292,14 +1404,32 @@ export class Renderer {
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.picture.frame);
     gl.blitFramebuffer(0, 0, this.main.w, this.main.h, 0, 0, this.main.w, this.main.h, gl.COLOR_BUFFER_BIT | (this.corners ? gl.DEPTH_BUFFER_BIT : 0), gl.NEAREST);
     gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
-    const {down, up, final} = this.programs;
+    const {down, up, final, meter} = this.programs;
     if (this.corners) {
       const {corners} = this.programs;
       gl.useProgram(corners.p);
       gl.uniform3f(corners.u.uLens, lx, ly, 0);
+      gl.uniform3fv(corners.u.uForward, cam.forward);
+      gl.uniform3fv(corners.u.uRight, cam.right);
+      gl.uniform3fv(corners.u.uUp, cam.up);
+      this.bind(3, this.picture.texture);
       this.bind(9, this.picture.depth);
       this.full(corners, this.corners);
       this.bind(10, this.corners.texture);
+      this.bind(14, this.mirror.texture);
+    }
+    if (this.fine && this.used) { // the eye needs about a second to get used to another light
+      this.bind(3, this.picture.texture);
+      gl.useProgram(meter.p);
+      gl.uniform1f(meter.u.uTime, time % 10);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+      gl.blendColor(0, 0, 0, this.used.fresh ? 1 : Math.min(1, dt * 2.2));
+      this.used.fresh = false;
+      this.full(meter, this.used);
+      gl.disable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      this.bind(15, this.used.texture);
     }
     let from = this.picture;
     this.bloom.forEach((t, k) => {
@@ -1316,6 +1446,10 @@ export class Renderer {
     const hurt = Math.max(0, 1 - (game.real - p.hurtAt) * 2) * (this.calm ? 0.35 : 0.8) + (p.health < 45 && !look ? 0.3 : 0);
     gl.uniform1f(final.u.uGlow, game.glow);
     gl.uniform1f(final.u.uCorners, this.corners ? 1 : 0);
+    gl.uniform1f(final.u.uFine, this.fine && this.corners ? 1 : 0);
+    const tint = (color, k) => { const mean = (color[0] + color[1] + color[2]) / 3 || 1; return color.map(v => 1 + (Math.min(1.6, Math.max(0.5, v / mean)) - 1) * k); };
+    gl.uniform3fv(final.u.uCool, tint(this.light.uSkyLight, game.zombies ? 0 : 0.22));
+    gl.uniform3fv(final.u.uWarm, tint(this.light.uSunLight, game.zombies ? 0 : 0.14));
     gl.uniform1f(final.u.uHurt, look ? 0 : Math.min(1, hurt));
     gl.uniform1f(final.u.uCalm, this.calm ? 1 : 0);
     gl.uniform1f(final.u.uFade, game.respawn > 0 ? Math.max(0, 1 - game.respawn / 0.7) * (this.calm ? 0.4 : 0.9) : 0);
@@ -1328,7 +1462,13 @@ export class Renderer {
   /** Puts the figures and things into the scene; returns the lamps, the most important first. */
   fill(game, cam, look) {
     const s = this.scene, props = this.props, crowd = this.crowd, p = game.player, eye = cam.eye, lamps = [], time = game.time, {lx, ly} = this.view;
-    s.clear(); props.clear(); crowd.clear();
+    // The face of the player: what happens to him or her is seen in it.
+    const mine = (hat, mood) => {
+      const c = game.outfit || PLAIN, hats = hat || (c.cap || c.worn.some(w => w.head && w.mesh !== 'wearShades' && w.mesh !== 'wearRoundGlasses' && w.mesh !== 'wearGoggles') ? 1 : 0), won = game.state === 'complete' && (!game.royale || game.royale.match.place === 1);
+      return headOf(p, !game.man, mood || moodOfPlayer({down: p.dead, hurt: game.real - p.hurtAt, health: p.health / p.maxHealth, falls: p.z - (p.foot ?? p.z) > 0.9, aims: p.aiming || p.combat, sprints: p.sprinting, talks: !!game.talks.chat, won}), game.real, {talks: !!game.talks.chat, hat: hats, face: ownFace(c.face || 0, !game.man)});
+    };
+    s.clear(); props.clear(); props.clear_.clear(); crowd.clear();
+    const space = C.mapNow().beyond >= MOON; // people wear suits
     this.beams = [];
     const shades = this.shades.rows = [], broken = game.breaches.faces;
     const seen = (x, y, z, up = home) => game.walls.sees(eye[0], eye[1], eye[2] < 4.1 || up ? eye[2] : 4.1, x, y, up ? z : Math.min(z, 4.1));
@@ -1360,6 +1500,7 @@ export class Renderer {
       if (!shown(x, y, z + sz / 2, Math.hypot(sx, sy, sz) / 2, Math.min(1200, (60 + 60 * Math.max(sx, sy, sz)) * k))) continue;
       const g = frame(x, y, z, turn * Math.PI / 180), shine = glow ? color.map(v => v * glow) : undefined;
       if (shape === 2 || shape === 3) { const l = shape === 2 ? 'cone' : 'pyramid'; s.put(l, g, 0, 0, 0, sx, sy, sz, color, 0.8, shine); }
+      else if (shape === 5) s.put('ball', g, 0, 0, 0, sx, sy, 2 * sz, color, 0.35, shine); // a dome: the upper half of a ball
       else s.put(shape === 1 ? 'rod' : shape === 4 ? 'container' : 'box', g, 0, 0, sz / 2, sx, sy, sz, color, shape === 4 ? 0.55 : 0.75, shine);
     }
     // The leaves of the doors slide into the walls.
@@ -1367,22 +1508,36 @@ export class Renderer {
       const x = d.x / 100 - d.ox * 0.12, y = d.y / 100 - d.oy * 0.12;
       if (!shown(x, y, 1.3, 1.6, 60)) return;
       const yaw = Math.atan2(d.oy, d.ox), open = game.indoors.state[h.n].doors[n], side = 0.82 + open * open * (3 - 2 * open) * 0.77, cs = Math.cos(yaw), sn = Math.sin(yaw);
-      props.put('doorleaf', frame(x - sn * side, y + cs * side, C.KERB, yaw));
-      props.put('doorleaf', put.twist(frame(x + sn * side, y - cs * side, C.KERB, yaw), Math.PI));
+      props.put(inBase(h, 'doorleaf'), frame(x - sn * side, y + cs * side, C.KERB, yaw));
+      props.put(inBase(h, 'doorleaf'), put.twist(frame(x + sn * side, y - cs * side, C.KERB, yaw), Math.PI));
     });
     // Cars.
     const blink = Math.floor(game.real * 4) % 2, near = [];
     for (const c of game.traffic.cars) {
-      const d = shown(c.x, c.y, 0.8, 2.6, 260);
+      const K = c.kind, L = K.load, d = shown(c.x, c.y, 0.8, K.long + 0.6, 260) || (L && shown(c.x - Math.cos(c.turned) * 5, c.y - Math.sin(c.turned) * 5, 1.8, 5.2, 260));
       if (!d) continue;
-      const M = MODELS[c.model], body = put.roll(put.tilt(frame(c.x, c.y, c.z, c.yaw), c.pitch), c.lean), siren = c.siren ? (this.calm ? 6 : blink ? 2 : 4) : 0;
-      if (d < 80) shades.push([c.x, c.y, c.z + 0.05, c.yaw, 2.15, 0.86, 0.35, 0.6]);
-      props.put('car' + c.model, body, c.paint, (c.braking ? 1 : 0) + siren + (c.police ? 8 : 0));
-      if (c.police) props.put('skid', put.move(body, -0.12, 0, 1.43), undefined, siren);
-      if (d < 120) for (const front of [1, 0]) for (const side of [-1, 1]) {
-        const w = frame(c.x, c.y, c.z, c.yaw), hub = put.twist(put.move(w, front ? M.front : M.rear, side * 0.8, 0.35), front ? c.steer : 0);
-        props.put('wheel', put.tilt(side > 0 ? hub : put.twist(hub, Math.PI), side > 0 ? -c.rolled : c.rolled));
+      const flat = frame(c.x, c.y, c.z, c.yaw), body = put.roll(put.tilt(frame(c.x, c.y, c.z, c.yaw), c.pitch), c.lean), siren = c.siren ? (this.calm ? 6 : blink ? 2 : 4) : 0;
+      if (d < 80) shades.push([c.x, c.y, c.z + 0.05, c.yaw, K.long - 0.05, K.wide - 0.09, 0.35, 0.6]);
+      props.put('car' + (c.model < 5 ? c.model : K.shape), body, c.paint, (c.braking ? 1 : 0) + siren + (c.police ? 8 : 0));
+      if (c.police) props.put('skid', c.model ? put.move(body, -0.92, 0, 2.36) : put.move(body, -0.12, 0, 1.43), undefined, siren);
+      const [tyre, size] = TYRES[K.tyre], turned = (hub, side) => put.grow(put.tilt(side > 0 ? hub : put.twist(hub, Math.PI), side > 0 ? -c.rolled : c.rolled), K.radius / size);
+      if (d < 140) K.axles.forEach((x, k) => {
+        if (!K.track) { props.put(tyre, turned(put.twist(put.move(body, x, 0, K.radius), k ? 0 : c.steer), 1)); return; }
+        for (const side of [-1, 1]) {
+          props.put(tyre, turned(put.twist(put.move(flat, x, side * K.track, K.radius), k ? 0 : c.steer), side));
+          if (k && K.tyre === 1 && d < 45) props.put(tyre, turned(put.move(flat, x, side * (K.track - 0.3), K.radius), side)); // two next to each other
+        }
+      });
+      if (L) {
+        const [hx, hy] = c.hitch, t = frame(hx, hy, c.z, c.turned);
+        if (d < 90) shades.push([hx - Math.cos(c.turned) * 3.6, hy - Math.sin(c.turned) * 3.6, c.z + 0.05, c.turned, 4.3, 1.08, 0.4, 0.55]);
+        props.put('car' + L.shape, t, c.load, c.braking ? 1 : 0);
+        if (d < 140) for (const x of L.axles) for (const side of [-1, 1]) { props.put(tyre, turned(put.move(t, -x, side * K.track, K.radius), side)); if (d < 45) props.put(tyre, turned(put.move(t, -x, side * (K.track - 0.3), K.radius), side)); }
       }
+      // Who sits in the open. The helmet has the colour of the machine.
+      const sits = K.seat && d < 130 && !crowd.full ? {ride: K.ride, steer: c.steer, time, far: d > 16, far2: d > 70, space, speed: 0, walked: 0, gun: -1, helmet: K.seat === 1 ? c.paint : null} : null;
+      if (sits && c.player && !p.dead) drawPlayer(s, crowd, props, body, {...sits, far: false, far2: false, man: game.man, look: game.outfit || PLAIN, head: mine(K.seat === 1 ? 2 : 0), torch: 0, flinch: Math.max(0, 1 - (game.real - p.hurtAt) * 4)});
+      else if (sits && c.driver && c.rider) drawPerson(s, crowd, props, body, {...sits, head: headOf(c.rider, c.rider.woman, K.seat === 1 ? MOOD.focus : MOOD.calm, time, {hat: K.seat === 1 ? 2 : 0})}, c.rider);
       if (siren && d < 60) near.push({d: d * 0.5, x: c.x, y: c.y, z: 2.2, reach: 13, color: siren === 2 ? [5, 0.3, 0.2] : [0.3, 0.8, 6]});
     }
     // People.
@@ -1390,16 +1545,18 @@ export class Renderer {
     for (const o of game.traffic.people) { const d = shown(o.x, o.y, 1, 1.2, 130 * k, 25); if (d) bodies.push({d, o}); }
     bodies.sort((a, b) => a.d - b.d);
     for (const {d, o} of bodies.slice(0, 48)) {
+      const talks = o.talk > 0 && time % 7 < 4.6 || game.real - (o.spokeAt ?? -9) < 2.2, mood = moodOfPerson({down: o.down > 0, hurt: time - (o.hitAt ?? -99), flees: o.state === 'flee', fright: time - (o.scaredAt ?? -99), hunts: !!(o.engaged && o.cop) || !!o.aiming, shoots: time - o.shotAt < 0.25, talks: talks || o.phone, rests: faceOf(o, o.woman).rests});
+      const head = headOf(o, o.woman, mood, time, {talks, hat: o.cop || o.cap || o.worn?.some(w => w.head) ? 1 : 0});
       const down = o.down ? Math.min(1, (time - o.downAt) * 2.6, o.down * 1.6) : 0;
       if (d < 40 && !down) shades.push([o.x, o.y, o.z + 0.03, 0, 0.22, 0.22, 0.22, 0.5]);
-      drawPerson(s, crowd, props, frame(o.x, o.y, o.z, o.yaw, o.tall), {speed: down ? 0 : o.speed, walked: o.walked, aim: o.aiming, pitch: o.pitch, gun: o.cop && o.engaged && game.traffic.level > 1 ? 0 : -1, kick: Math.max(0, 1 - (time - o.shotAt) * 8), time: time + o.walked, phone: o.phone && !down && o.state !== 'flee', down, far: d > 16, far2: d > 70, ...(o.busker && !down && o.state !== 'flee' ? {arms: strum(time)} : {})}, o);
+      drawPerson(s, crowd, props, frame(o.x, o.y, o.z, o.yaw, o.tall), {space, speed: down ? 0 : o.speed, walked: o.walked, aim: o.aiming, pitch: o.pitch, gun: o.cop && o.engaged && game.traffic.level > 1 ? 0 : -1, kick: Math.max(0, 1 - (time - o.shotAt) * 8), time: time + o.walked, phone: o.phone && !down && o.state !== 'flee', head, down, far: d > 16, far2: d > 70, ...(o.busker && !down && o.state !== 'flee' ? {arms: strum(time)} : {})}, o);
     }
 
     if (!p.car && (look ? !look.empty : game.cam.distance > 0.75)) {
       const down = p.dead ? Math.min(1, (game.real - p.deadAt) * 2.2) : 0;
       const shows = p.shows; // the pose for a photo
-      shades.push([p.x, p.y, (p.foot ?? p.z) + 0.03, 0, 0.22, 0.22, 0.22, 0.5 * Math.max(0, 1 - (p.z - (p.foot ?? p.z)))]);
-      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {...(shows ? {arms: shows.arms, tilt: shows.tilt, turn: -shows.turn} : {}), speed: p.speed, walked: p.walked, aim: p.combat || p.ready || p.reloadEnd > 0, out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer || (shows && !shows.weapon) ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * (p.weapon === GRENADE ? 2.4 : 8)), empty: !p.ammo[p.weapon].mag, torch: shows ? shows.torch : game.glow, time: game.real, calm: this.calm, down, man: game.man, look: game.outfit || PLAIN,
+      shades.push([p.x, p.y, (p.foot ?? p.z) + 0.03, p.face, 0.22 + 0.55 * p.flat, 0.22 + 0.04 * p.flat, 0.22, 0.5 * Math.max(0, 1 - (p.z - (p.foot ?? p.z)))]);
+      drawPlayer(s, crowd, props, frame(p.x, p.y, p.z, p.face), {...(shows ? {arms: shows.arms, tilt: shows.tilt, turn: -shows.turn} : {}), space: space && (!look || !!shows), speed: p.speed, walked: p.walked, low: shows ? 0 : p.low, flat: shows ? 0 : p.flat, slope: p.slope, slide: p.slide, aim: p.combat || p.ready || p.reloadEnd > 0 || (p.flat > 0 && p.weapon !== GRENADE), out: look ? 0 : 0.15, pitch: p.pitch, gun: game.explorer || (shows && !shows.weapon) ? -1 : p.weapon, kick: Math.max(0, 1 - (game.real - p.shotAt) * (p.weapon === GRENADE ? 2.4 : 8)), empty: !p.ammo[p.weapon].mag, torch: shows ? shows.torch : game.glow, time: game.real, calm: this.calm, down, man: game.man, look: game.outfit || PLAIN, head: mine(0, shows && (shows.mood ?? MOOD.smile)),
         load: p.reloadEnd ? Math.min(1, Math.max(0.001, 1 - (p.reloadEnd - p.own) / WEAPONS[p.weapon].reload)) : 0, flinch: Math.max(0, 1 - (game.real - p.hurtAt) * 4)});
     }
     const torch = p.shows ? p.shows.torch * 0.8 : game.glow;
@@ -1435,16 +1592,17 @@ export class Renderer {
       if (d < 40 && !m.dead && !m.leap) shades.push([m.x, m.y, (m.z || 0) + 0.03, 0, 0.24 * m.size, 0.24 * m.size, 0.24 * m.size, 0.5]);
       if (m.person) {
         const down = m.dead ? Math.max(0.001, Math.min(1, (time - m.deadAt) * 1.6)) : 0;
-        drawPerson(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {speed: down ? 0 : m.speed / m.size, walked: m.walked / m.size, aim: !down && (m.aiming || (m.blade && m.hunting)), pitch: m.pitch, gun: down ? -1 : m.spec.gun, kick: Math.max(0, 1 - (time - m.shotAt) * (m.blade ? 3 : 8)),
-          flinch: Math.max(0, 1 - (time - m.hitAt) * 4), load: 0, time: time + m.number, down, far: d > 18 * near2, far2: d > 70 * near2}, m.person);
+        drawPerson(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {space, speed: down ? 0 : m.speed / m.size, walked: m.walked / m.size, aim: !down && (m.aiming || (m.blade && m.hunting)), pitch: m.pitch, gun: down ? -1 : m.spec.gun, kick: Math.max(0, 1 - (time - m.shotAt) * (m.blade ? 3 : 8)),
+          flinch: Math.max(0, 1 - (time - m.hitAt) * 4), load: 0, time: time + m.number, down, far: d > 18 * near2, far2: d > 70 * near2,
+          head: headOf(m, m.person.woman, moodOfPerson({down: m.dead, hurt: time - m.hitAt, hunts: m.hunting, shoots: time - m.shotAt < 0.3, rests: MOOD.focus}), time, {hat: m.person.cap || m.person.worn?.some(w => w.head) ? 1 : 0})}, m.person);
         continue;
       }
       if (m.zombie) {
         m.arms = (m.arms || 0) + ((m.reach ? 1 : 0) - (m.arms || 0)) * (1 - Math.exp(-7.7 * this.passed));
-        drawZombie(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {look: m.look, speed: m.speed / m.size, walked: m.walked / m.size, hunting: m.hunting, reach: m.arms, time, far: d > 18, kick: Math.max(0, 1 - (time - m.shotAt) * 3), flinch: Math.max(0, 1 - (time - m.hitAt) * 4), off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0});
+        drawZombie(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {type: m.type, scream: m.screams > 0, look: m.look, head: sleeperHead(m, Math.floor(m.look * 997) % 2 === 1, m.type, moodOfSleeper({off: m.dead, hurt: time - m.hitAt, hunts: m.hunting, strikes: m.screams > 0 || m.arms > 0.6 || time - m.shotAt < 0.5}), time), speed: m.speed / m.size, walked: m.walked / m.size, hunting: m.hunting, reach: m.arms, time, far: d > 18, kick: Math.max(0, 1 - (time - m.shotAt) * 3), flinch: Math.max(0, 1 - (time - m.hitAt) * 4), off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0});
         continue;
       }
-      drawMachine(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {type: m.type, gun: m.spec.gun, speed: m.speed / m.size, walked: m.walked / m.size, aim: m.aiming || (m.type === 3 && m.hunting), pitch: m.pitch, hunting: m.hunting, time, far: d > 18,
+      drawMachine(s, crowd, props, frame(m.x, m.y, m.z || 0, m.yaw, m.size), {type: m.type, head: machineHead(m, m.type, moodOfMachine({off: m.dead, hurt: time - m.hitAt, hunts: m.hunting, seen: since(m, m.hunting, time), won: p.dead && d < 30}), time), shield: m.shield / m.shieldFull, struck: Math.max(0, 1 - (time - (m.shieldAt ?? -9)) * 6), gun: m.spec.gun, low: m.low, speed: m.speed / m.size, walked: m.walked / m.size, aim: m.aiming || (m.type === 3 && m.hunting), pitch: m.pitch, hunting: m.hunting, time, far: d > 18,
         kick: Math.max(0, 1 - (time - m.shotAt) * (m.type === 3 ? 3 : 8)), flinch: Math.max(0, 1 - (time - m.hitAt) * 4),
         load: m.loadEnd > time && !m.dead ? Math.max(0.001, (time - m.loadAt) / (m.loadEnd - m.loadAt)) : 0, off: m.dead ? Math.max(0.001, (time - m.deadAt) / 1.6) : 0, flash: !this.calm && time - m.hitAt < 0.07});
       if (!m.dead && d < 22) near.push({d, x: m.x + Math.cos(m.yaw) * 0.4, y: m.y + Math.sin(m.yaw) * 0.4, z: 1.2 * m.size + (m.z || 0), reach: 4.5, color: (m.hunting ? [1, 0.12, 0.06] : GLOWS[m.type]).map(v => v * 0.6)});
@@ -1462,9 +1620,10 @@ export class Renderer {
     }
     if (!look) {
       const job = game.errands, green = [0.3, 1.25, 0.45];
-      for (const t of job.things) {
+      for (const t of game.tale ? game.tale.shown : job.things) {
         const d = Math.hypot(t.x - eye[0], t.y - eye[1]);
-        if (t.kind !== 'beacon') this.beams.push({x: t.x, y: t.y, z: t.z, wide: 0.8, tall: 3 - 0.3 * !!t.level, color: green, strength: 0.8}); // that one has to be heard
+        if (t.kind === 'tape') { if (d < 9) this.beams.push({x: t.x, y: t.y, z: t.z, wide: 0.5, tall: 1.6, color: [1.1, 0.45, 0.7], strength: 0.5 * (1 - d / 9)}); } // has to be found
+        else if (t.kind !== 'beacon' || game.tale) this.beams.push({x: t.x, y: t.y, z: t.z, wide: 0.8, tall: 3 - 0.3 * !!t.level, color: green, strength: 0.8}); // that one has to be heard
         if (d < 60) drawThing(s, props, t, game.real);
       }
       if (job.posted) this.beams.push({x: job.post.at[0] / 100, y: job.post.at[1] / 100, wide: 1, tall: 16, color: green, strength: 0.8});
@@ -1500,6 +1659,12 @@ export class Renderer {
     }
     if (!look && (game.state === 'goToMaze' || game.state === 'escaping')) this.beams.push({x: 0, y: 0, wide: 2.6, tall: eye[0] < -30 ? 90 : 22, color: game.state === 'escaping' ? [0.3, 1.7, 0.6] : [1.2, 0.66, 0.16], strength: 0.55});
 
+    for (const b of game.kinds.beams) s.line(b.from, b.to, b.wide, gold, b.color);
+    for (const q of game.kinds.spits) {
+      s.line(q.was, [q.x, q.y, q.z], 0.06, [0.2, 0.4, 0.05], [0.5, 2.6, 0.3]);
+      s.put('ball', frame(q.x, q.y, q.z), 0, 0, 0, 0.09, 0.09, 0.09, [0.2, 0.45, 0.06], 0.2, [0.4, 2, 0.25]);
+      lamps.push({x: q.x, y: q.y, z: q.z, reach: 4, color: [0.25, 1.1, 0.15]});
+    }
     for (const t of this.tracers) s.line(t.from, t.to, t.own ? 0.02 : 0.017, gold, t.own ? [11, 6.5, 2.2] : [11, 2.2, 0.8]);
     for (const m of this.marks) {
       if (Math.abs(m.x - eye[0]) + Math.abs(m.y - eye[1]) > 45) continue;

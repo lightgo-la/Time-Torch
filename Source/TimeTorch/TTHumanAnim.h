@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimInstanceProxy.h"
+#include "TTCarLogic.h"
 #include "TTHumanAnim.generated.h"
 
 class UAnimSequence;
@@ -47,6 +48,15 @@ struct FTTHumanPose
 	float HeadTilt = 0.f;
 	float HeadTurn = 0.f;
 	float HeadLift = 0.f;
+	/** Crouched: 0 to 1. */
+	float Low = 0.f;
+	/** From there flat on the ground: 0 to 1. Slope: how much higher the head lies than the feet (rad); Slid: moved ahead (cm). */
+	float Flat = 0.f, Slope = 0.f, Slid = 0.f;
+	/** How far it has crawled (rad, one turn is a pull of each arm), and how much of the movement is seen. */
+	float Crawled = 0.f, Crawl = 0.f;
+	/** On a vehicle: where its kind has the seat, the bars and the rests; how far the front wheel is turned (degrees), and how large the person is. */
+	const TTCar::Kind* Seat = nullptr;
+	float Steer = 0.f, Size = 1.f;
 };
 
 /** One locomotion set: idle, then walk and jog in four directions (forward, back, left, right). */
@@ -93,11 +103,17 @@ struct FTTHumanAnimProxy : public FAnimInstanceProxy
 	float FootRight = 0.f;
 	const TTPhoto::Arm* Arms[2] = {nullptr, nullptr};
 	float ArmBlend[2] = {1.f, 1.f};
+	float Low = 0.f, Flat = 0.f, Slope = 0.f, Slid = 0.f, Crawled = 0.f, Crawl = 0.f;
+	/** 1 when the feet stand still. */
+	float Still = 1.f;
 	float HeadTilt = 0.f;
 	float HeadTurn = 0.f;
 	float HeadLift = 0.f;
+	const TTCar::Kind* Seat = nullptr;
+	float Steer = 0.f, Size = 1.f;
 
 private:
+	void Sit(FPoseContext& Output) const;
 	void PlantFeet(FPoseContext& Output) const;
 	void PlaceArms(FPoseContext& Output) const;
 };

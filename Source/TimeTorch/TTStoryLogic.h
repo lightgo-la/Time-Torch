@@ -2,6 +2,7 @@
 #pragma once
 
 #include "TTMazeLogic.h"
+#include "TTRuleLogic.h"
 
 #include <string>
 
@@ -226,6 +227,14 @@ namespace TTStory
 		D.Radio = L.Radio;
 		D.Shooters = L.Shooters;
 		D.Tactics = L.Tactics;
+		// What the map makes of it.
+		const TTRule::Rule& R = TTRule::Now();
+		D.Accuracy *= R.Accuracy;
+		D.Reaction *= R.Reaction;
+		D.Damage *= R.Damage;
+		D.Health *= R.Health;
+		D.Speed *= R.Speed;
+		D.Sight *= R.Sight;
 		return D;
 	}
 
@@ -239,6 +248,8 @@ namespace TTStory
 		for (int K = 0; K < Count; ++K) Out.push_back(All[Order[K == 0 ? 0 : 1 + (K - 1) % 9]]);
 		// Larger crews have more than one vault guard.
 		for (int E = 1; E < LevelFor(LevelIndex).Elites && E * 6 < Count; ++E) Out[E * 6] = TTWeapons::RobberType::Boss;
+		// Every fifth one is of a special kind.
+		for (int K = 3; K < Count && TTWeapons::SpecialsKnown(Vault, LevelIndex) > 0; K += 5) if (Out[K] != TTWeapons::RobberType::Boss) Out[K] = TTWeapons::Special(K / 5, Vault, LevelIndex);
 		return Out;
 	}
 

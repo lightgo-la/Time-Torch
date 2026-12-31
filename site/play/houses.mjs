@@ -1,6 +1,7 @@
 // The houses from the ground floor to the top: doors, stairs, furniture, things to find and the way in, up, down and out.
 // A port of Source/TimeTorch/TTHouseLogic.h, in cm like there; city.mjs and game.mjs turn the numbers into metres.
 import {COFFEE, MEAL, OIL, PILLS, VITAMINS} from './bag.mjs';
+import {rule} from './laws.mjs';
 import {Rng} from './rules.mjs';
 import {boardAt, boardSide, shopIndex} from './street.mjs';
 
@@ -11,7 +12,7 @@ export const THINGS = ['shelf', 'island', 'counter', 'table', 'sofa', 'crates', 
 /** Along the wall, deep, high. */
 export const SIZES = [[200, 45, 205], [200, 90, 145], [220, 70, 106], [190, 80, 76], [190, 85, 80], [150, 95, 150], [60, 60, 150], [205, 95, 78], [200, 50, 195], [160, 560, 340],
   [120, 200, 128], [260, 260, 470], [210, 150, 96], [180, 62, 88], [210, 90, 96], [230, 70, 74], [240, 150, 62], [110, 110, 420]];
-const SHOP = 0, CAFE = 1, LOBBY = 2, STORE = 3, HOSPITAL = 4, STATION = 5;
+export const SHOP = 0, CAFE = 1, LOBBY = 2, STORE = 3, HOSPITAL = 4, STATION = 5;
 const BY_SHOP = [SHOP, CAFE, SHOP, CAFE, SHOP, STORE, CAFE, SHOP, CAFE, SHOP, CAFE, SHOP, CAFE, LOBBY, LOBBY, SHOP, STORE, SHOP];
 
 /** Towers step back once: so many of their floors have the full size. An even number, so that the last flight below the step is one of the inner lane. */
@@ -21,7 +22,7 @@ export const lowFloors = floors => floors > 18 ? 2 * Math.floor(floors * 0.31 + 
 export const partOf = (h, level) => lowFloors(h.floors) < h.floors && level >= lowFloors(h.floors) ? {...h, sx: h.sx * NARROW, sy: h.sy * NARROW} : h;
 
 export const baysOf = wide => Math.max(1, Math.floor(wide / 480 + 0.5));
-/** A house: {x, y, sx, sy, signX, signY, pick, floors, hospital, station, style}; style: the front, 0 plaster, 1 glass, 2 brick, 3 concrete. */
+/** A house: {x, y, sx, sy, signX, signY, pick, floors, hospital, station, style, base}; style: the front, 0 plaster, 1 glass, 2 brick, 3 concrete; base: a module on the Moon or on Mars, with round corners at the windows. */
 export function doorBay(h, side) {
   const bays = baysOf(side ? h.sx : h.sy);
   if (h.hospital || h.station) return Math.floor(bays / 2);
@@ -123,15 +124,19 @@ const across = (s, a0, a1, w0, w1, z0, z1) => {
 };
 /** The steps, as solid blocks from the floor. */
 export const steps = (s, n) => Array.from({length: n}, (_, k) => across(s, HALF_LONG - k * 2 * HALF_LONG / n, HALF_LONG - (k + 1) * 2 * HALF_LONG / n, -HALF_WIDE, HALF_WIDE, 0, (k + 1) * STOREY / n));
-/** What nobody walks through: both sides of the flight, the wall below its upper end, and the rail round the opening upstairs. */
+/**
+ * What nobody walks through: the handrails on both sides of the flight, the wall below its upper end, and the railing round the opening upstairs.
+ * As high as a hip: one sees and shoots over it, and a jump leads across.
+ */
+export const RAIL_HIGH = 95;
 export function rails(s) {
-  const all = [], part = 2 * HALF_LONG / 5;
+  const all = [], parts = 10, part = 2 * HALF_LONG / parts;
   for (const side of [-1, 1]) {
     const w0 = side * (HALF_WIDE - 6), w1 = side * HALF_WIDE;
-    for (let k = 0; k < 5; ++k) all.push(across(s, HALF_LONG - k * part, HALF_LONG - (k + 1) * part, w0, w1, 0, (k + 1) * STOREY / 5 + 60));
-    all.push(across(s, -HALF_LONG, HALF_LONG, w0, w1, STOREY, STOREY + 100));
+    for (let k = 0; k < parts; ++k) all.push(across(s, HALF_LONG - k * part, HALF_LONG - (k + 1) * part, w0, w1, 0, (k + 0.5) * STOREY / parts + RAIL_HIGH));
+    all.push(across(s, -HALF_LONG, HALF_LONG, w0, w1, STOREY, STOREY + RAIL_HIGH));
   }
-  all.push(across(s, HALF_LONG - 6, HALF_LONG, -HALF_WIDE, HALF_WIDE, STOREY, STOREY + 100), across(s, -HALF_LONG, -HALF_LONG + 6, -HALF_WIDE, HALF_WIDE, 0, 260));
+  all.push(across(s, HALF_LONG - 6, HALF_LONG, -HALF_WIDE, HALF_WIDE, STOREY, STOREY + RAIL_HIGH), across(s, -HALF_LONG, -HALF_LONG + 6, -HALF_WIDE, HALF_WIDE, 0, 260));
   return all;
 }
 /**
@@ -188,16 +193,34 @@ export const shopWindows = (h, level) => level === 0 || (h.floors > 18 && level 
 export function glassOf(h, level, side) {
   const p = partOf(h, level), shop = shopWindows(h, level), s = Math.max(0, Math.min(3, h.style || 0)), wide = side ? p.sx : p.sy;
   const bays = Math.max(1, Math.floor(wide / (shop ? 480 : [340, 190, 290, 420][s]) + 0.5)), bay = wide / bays;
-  return {wide, bay, bays, half: shop ? bay * 0.5 - 22 : s === 0 ? bay * 0.31 : s === 1 ? bay * 0.5 - 3 : s === 2 ? bay * 0.25 : bay * 0.5 - 4,
-    z0: shop ? 24 : [90, 16, 78, 118][s], z1: shop ? 258 : [272, 330, 284, 276][s], frame: shop ? 7 : 5.5};
+  const half = shop ? bay * 0.5 - 22 : s === 0 ? bay * 0.31 : s === 1 ? bay * 0.5 - 3 : s === 2 ? bay * 0.25 : bay * 0.5 - 4, z0 = shop ? 24 : [90, 16, 78, 118][s], z1 = shop ? 258 : [272, 330, 284, 276][s];
+  return {wide, bay, bays, half, z0, z1, frame: shop ? 7 : 5.5, round: h.base ? 0.75 * Math.min(half, (z1 - z0) * 0.5) : 0};
+}
+/** How far from the end of a front no window is: the walls of the other two sides end there, and in space the round corner of the house. */
+export const cornerOf = h => h.base ? 74 : WALL;
+/** One window of a front, with its middle from the middle of the front (mid). In space the first and the last one end where the round corner of the house begins, everywhere else the wall hides what is behind it. */
+export function paneOf(h, g, k) {
+  const mid = (k + 0.5) * g.bay - g.wide * 0.5;
+  if (!h.base) return {...g, mid};
+  const ends = g.wide * 0.5 - cornerOf(h), from = Math.max(mid - g.half, -ends), to = Math.min(mid + g.half, ends), half = (to - from) * 0.5;
+  return {...g, mid: (from + to) * 0.5, half, round: 0.75 * Math.min(half, (g.z1 - g.z0) * 0.5)};
+}
+/** Half the width that is free between the frames of a window at a height over the lower edge of the opening: at round corners less than in the middle. */
+export function halfAt(g, up) {
+  const b = g.round - Math.min(up, g.z1 - g.z0 - up), r = g.round - g.frame;
+  return b <= 0 ? g.half - g.frame : g.half - g.round + Math.sqrt(Math.max(0, r * r - b * b));
 }
 /** The window that is at a place of a front, or -1. along: from the middle of the front, up: from the floor. */
 export function paneAt(h, level, side, along, up) {
   if (level < 0 || level >= h.floors) return -1;
-  const g = glassOf(h, level, side);
-  if (Math.abs(along) > g.wide * 0.5 - WALL) return -1; // the walls of the other two sides end there
-  const k = Math.max(0, Math.min(g.bays - 1, Math.floor((along + g.wide * 0.5) / g.bay)));
-  return Math.abs(along + g.wide * 0.5 - (k + 0.5) * g.bay) < g.half - g.frame && up > g.z0 + g.frame && up < Math.min(g.z1 - g.frame, CEILING) ? k : -1;
+  const front = glassOf(h, level, side);
+  if (Math.abs(along) > front.wide * 0.5 - cornerOf(h)) return -1;
+  const k = Math.max(0, Math.min(front.bays - 1, Math.floor((along + front.wide * 0.5) / front.bay)));
+  const g = paneOf(h, front, k), off = Math.abs(along - g.mid);
+  if (off >= g.half - g.frame || up <= g.z0 + g.frame || up >= Math.min(g.z1 - g.frame, CEILING)) return -1;
+  // Near a round corner the frame is where the circle is.
+  const a = off - (g.half - g.round), b = Math.abs(up - (g.z0 + g.z1) * 0.5) - ((g.z1 - g.z0) * 0.5 - g.round);
+  return g.round > 0 && a > 0 && b > 0 && Math.hypot(a, b) >= g.round - g.frame ? -1 : k;
 }
 
 /** Nothing high stands before the windows to the street: who is outside sees and shoots into the house, and out of it. */
@@ -422,6 +445,8 @@ export class Room {
     this.toDoor = this.open.map(d => this.field(d.inside));
     this.goals = new Map(); // the steps to the last places somebody went to: several people walk through the same room
   }
+  /** Can somebody stand there: not in the furniture, over the stairs, in a wall or beyond the edge of a roof? */
+  free([x, y]) { const h = this.h; return Math.abs(x - h.x) < h.sx * 0.5 && Math.abs(y - h.y) < h.sy * 0.5 && !this.full[Math.min(this.nx - 1, this.ci(x)) * this.ny + Math.min(this.ny - 1, this.cj(y))]; }
   /** Has a shot met what stands here? up: cm above the floor. */
   onWood(x, y, up) {
     return up > 3 && this.inside.some((p, k) => { const b = this.blocks[k]; return p.what !== STAIRS && p.what !== PLANT && x > b.x0 - 4 && x < b.x1 + 4 && y > b.y0 - 4 && y < b.y1 + 4 && up < b.z1 + 4; });
@@ -507,7 +532,7 @@ export class Room {
  * other one; nobody survives six floors. drop: from the highest point to the ground, in cm.
  */
 export const SAFE_FALL = 300, FALL_LEAVES = 0.1; // who only explores does not die of it: so much is always left
-export const fallShare = drop => drop <= SAFE_FALL ? 0 : Math.min(1, 0.1 + (drop - SAFE_FALL) / 1500);
+export const fallShare = drop => { const d = drop * rule().gravity; return d <= SAFE_FALL ? 0 : Math.min(1, 0.1 + (d - SAFE_FALL) / 1500); };
 /** A jump through a window: out of a floor, or in from the ground or from the step of a tower. See leapAt. */
 export const LEAP = {seconds: 0.5, break: 0.4, reach: 135, speed: 280, lean: 155}; // the glass breaks after this share of the time; reach: from the wall; speed: how fast one leaves it
 const soft = t => { const q = Math.max(0, Math.min(1, t)); return q * q * (3 - 2 * q); };
@@ -564,9 +589,9 @@ export class Home {
       if ((dir[0] * ox + dir[1] * oy) * (here ? 1 : -1) < 0.5) continue;
       const face = (side ? part.sy : part.sx) * 0.5, far = (p[0] - h.x) * ox + (p[1] - h.y) * oy, gap = here ? face - WALL - far : far - face;
       if (gap < 0 || gap > short) continue;
-      const along = side ? p[0] - h.x : p[1] - h.y, g = glassOf(h, level, side), k = Math.max(0, Math.min(g.bays - 1, Math.floor((along + g.wide * 0.5) / g.bay)));
-      const middle = (k + 0.5) * g.bay - g.wide * 0.5, free = Math.max(0, g.half - g.frame - 40), put = Math.max(middle - free, Math.min(middle + free, along));
-      if (Math.abs(put - along) > 75 || Math.abs(put) > g.wide * 0.5 - WALL - 40) continue;
+      const along = side ? p[0] - h.x : p[1] - h.y, front = glassOf(h, level, side), k = Math.max(0, Math.min(front.bays - 1, Math.floor((along + front.wide * 0.5) / front.bay)));
+      const g = paneOf(h, front, k), free = Math.max(0, halfAt(g, 40) - 40), put = Math.max(g.mid - free, Math.min(g.mid + free, along));
+      if (Math.abs(put - along) > 75 || Math.abs(put) > g.wide * 0.5 - cornerOf(h) - 40) continue;
       if (!level && doors(h).some(d => d.side === side && (side ? d.oy : d.ox) === sign && Math.abs(put - d.along) < DOOR * 0.5 + 45)) continue;
       const point = n => [h.x + ox * n + (side ? put : 0), h.y + oy * n + (side ? 0 : put)], {blocks} = this.on(level);
       let to = point(face + 56), open = here;
@@ -585,14 +610,14 @@ export class Home {
     all[l] = [];
     const part = partOf(h, l), room = this.on(l), walks = room.field(l ? top(this.flights[l - 1]) : foot(this.flights[0])), z = l * STOREY;
     for (const side of [0, 1]) for (const sign of [-1, 1]) {
-      const [ox, oy] = side ? [0, sign] : [sign, 0], face = (side ? part.sy : part.sx) * 0.5, g = glassOf(h, l, side);
-      for (let k = 0; k < g.bays; ++k) {
-        const middle = (k + 0.5) * g.bay - g.wide * 0.5;
+      const [ox, oy] = side ? [0, sign] : [sign, 0], face = (side ? part.sy : part.sx) * 0.5, front = glassOf(h, l, side);
+      for (let k = 0; k < front.bays; ++k) {
+        const g = paneOf(h, front, k), middle = g.mid;
         if (paneAt(h, l, side, middle + g.half * 0.5, (g.z0 + g.z1) * 0.5) !== k) continue;
         // Right in front of it, or beside what stands there.
         let best = {goes: false, comes: false};
         for (const off of [0, 50, -50, 100, -100, 150, -150]) {
-          if (Math.abs(off) > g.half - g.frame - 40) continue;
+          if (Math.abs(off) > halfAt(g, 40) - 40) continue;
           const along = middle + off, point = n => [h.x + ox * n + (side ? along : 0), h.y + oy * n + (side ? 0 : along)], w = {level: l, side, sign, pane: k, in: point(face - WALL - 62), out: point(face + 80)};
           const c = room.ci(w.in[0]) * room.ny + room.cj(w.in[1]), go = this.leapAt(w.in, z, [ox, oy]), come = l ? null : this.leapAt(w.out, 0, [-ox, -oy]);
           w.goes = !room.full[c] && walks[c] >= 0 && !!go && go.pane === k;
@@ -637,10 +662,10 @@ export class Home {
       if (dir[0] * ox + dir[1] * oy < 0.5 || gap > short) continue;
       let put = side ? p[0] - h.x : p[1] - h.y, high = 150;
       if (!roof) {
-        const g = glassOf(h, level, side), middle = (Math.max(0, Math.min(g.bays - 1, Math.floor((put + g.wide * 0.5) / g.bay))) + 0.5) * g.bay - g.wide * 0.5, free = g.half - g.frame - 18, at = Math.max(middle - free, Math.min(middle + free, put));
-        if (Math.abs(at - put) > 60 || Math.abs(at) > g.wide * 0.5 - WALL - 18) continue;
+        const front = glassOf(h, level, side), g = paneOf(h, front, Math.max(0, Math.min(front.bays - 1, Math.floor((put + front.wide * 0.5) / front.bay)))), lean = Math.max(g.z0 + 34, Math.min(g.z1 - 26, high)), free = halfAt(g, lean - g.z0) - 18, at = Math.max(g.mid - free, Math.min(g.mid + free, put));
+        if (Math.abs(at - put) > 60 || Math.abs(at) > g.wide * 0.5 - cornerOf(h) - 18) continue;
         put = at;
-        high = Math.max(g.z0 + 34, Math.min(g.z1 - 26, high));
+        high = lean;
       }
       short = gap;
       eye = [h.x + ox * (face + (roof ? 24 : 16)) + (side ? put : 0), h.y + oy * (face + (roof ? 24 : 16)) + (side ? 0 : put), level * STOREY + high];

@@ -51,7 +51,7 @@ ATTBitcoinBox::ATTBitcoinBox()
 	Glow = CreateDefaultSubobject<UPointLightComponent>(TEXT("Glow"));
 	Glow->SetupAttachment(Trigger);
 	Glow->SetRelativeLocation(FVector(0.f, 0.f, 120.f));
-	Glow->SetIntensity(6000.f);
+	TT::SoftLight(Glow.Get(), 8.f, 12.f);
 	Glow->SetAttenuationRadius(700.f);
 	Glow->SetLightColor(FLinearColor(1.f, 0.62f, 0.1f));
 	Glow->SetCastShadows(false);
@@ -86,7 +86,7 @@ void ATTBitcoinBox::Tick(float DeltaSeconds)
 	Visual->SetRelativeLocation(FVector(0.f, 0.f, 10.f * FMath::Sin(Phase * 2.f)));
 	Visual->SetRelativeRotation(FRotator(0.f, Phase * 30.f, 0.f));
 	Coin->SetRelativeRotation(FRotator(0.f, Phase * 110.f, 90.f));
-	Glow->SetIntensity(4500.f + 2500.f * FMath::Sin(Phase * 4.f));
+	Glow->SetIntensity(6.f + 3.3f * FMath::Sin(Phase * 4.f));
 }
 
 void ATTBitcoinBox::SetLocked(bool bInLocked)

@@ -12,6 +12,7 @@
 #include "../../Source/TimeTorch/TTStreetLogic.h"
 #include "../../Source/TimeTorch/TTFolkLogic.h"
 #include "../../Source/TimeTorch/TTErrandLogic.h"
+#include "../../Source/TimeTorch/TTTaleLogic.h"
 #include "../../Source/TimeTorch/TTHouseLogic.h"
 #include "../../Source/TimeTorch/TTTrimLogic.h"
 #include "../../Source/TimeTorch/TTBlastLogic.h"
@@ -20,6 +21,10 @@
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 #include "../../Source/TimeTorch/TTMindLogic.h"
 #include "../../Source/TimeTorch/TTLessonLogic.h"
+#include "../../Source/TimeTorch/TTFeatLogic.h"
+#include "../../Source/TimeTorch/TTCarLogic.h"
+#include "../../Source/TimeTorch/TTFaceLogic.h"
+#include "../../Source/TimeTorch/TTKeyLogic.h"
 #include "../../Source/TimeTorch/TTCallLogic.h"
 #include "../../Source/TimeTorch/TTStepLogic.h"
 
@@ -258,7 +263,8 @@ static void TestMaps()
 		Names.insert(TTMap::At(K).Name);
 		Plans.insert(Plan);
 	}
-	CHECK(TTMap::Count == 11 && Names.size() == 11 && Plans.size() == 11, "ten more maps, all different");
+	CHECK(TTMap::Count == 13 && Names.size() == 13 && Plans.size() == 13, "twelve more maps, all different");
+	for (int K = 0; K < TTMap::Count; ++K) CHECK(TTMap::InSpace(K) == (K > 10) && (TTRule::At(K).Gravity < 1.0) == TTMap::InSpace(K), "on the Moon and on Mars one wears a suit and weighs less");
 	TTMap::Use(99);
 	CHECK(TTMap::Chosen() == 0, "an unknown map is the first one");
 }
@@ -776,6 +782,278 @@ static void TestTorch()
 	CHECK(T.Fuel == 1.0, "refill is capped");
 }
 
+static void TestFaces()
+{
+	using namespace TTFace;
+	// The people of the campaign keep their faces: Rosa is the same in three acts, and nobody else looks like her.
+	{
+		using TTTalk::Person;
+		CHECK(TTTalk::FaceOf(Person::Rosa1).Seed == TTTalk::FaceOf(Person::Rosa2).Seed && TTTalk::FaceOf(Person::Rosa1).Seed == TTTalk::FaceOf(Person::Rosa3).Seed, "one Rosa");
+		std::set<unsigned> Seeds;
+		for (int P = 0; P < TTTalk::People; ++P) { Seeds.insert(TTTalk::FaceOf(static_cast<Person>(P)).Seed); CHECK(TTTalk::FaceOf(static_cast<Person>(P)).Age > 0 && TTTalk::FaceOf(static_cast<Person>(P)).Age <= 1, "an age"); }
+		CHECK(static_cast<int>(Seeds.size()) == TTTalk::People - 2, "everybody else has a face of their own");
+	}
+	// Everything is used, and stays inside its limits.
+	int Cut[2][Cuts] = {}, Beards[5] = {}, Marks_[5] = {}, Eyes[6] = {}, Rests[static_cast<int>(Mood::Count)] = {};
+	double Sum[Parts] = {};
+	for (unsigned Seed = 0; Seed < 4000; ++Seed)
+	{
+		const bool bWoman = Seed % 2 == 1;
+		const Face F = Make(Seed * 7919u + 13u, bWoman);
+		CHECK(F.Cut >= 0 && F.Cut < Cuts && F.Beard >= 0 && F.Beard < 5 && F.Mark >= 0 && F.Mark < 5 && F.Iris >= 0 && F.Iris < 6 && F.Age >= 0 && F.Age <= 1, "faces: check 1");
+		CHECK(!bWoman || F.Beard == 0, "faces: check 2");
+		CHECK(bWoman || F.Cut != 4 || F.Age >= 0.25, "faces: check 3"); // nobody loses the hair that early
+		for (int K = 0; K < Parts; ++K) { CHECK(F.Shape[K] >= -1 && F.Shape[K] <= 1, "faces: check 4"); Sum[K] += F.Shape[K]; }
+		++Cut[bWoman][F.Cut]; ++Beards[F.Beard]; ++Marks_[F.Mark]; ++Eyes[F.Iris]; ++Rests[static_cast<int>(F.Rests)];
+	}
+	for (int K = 0; K < Cuts; ++K) CHECK(Cut[0][K] > 100 && Cut[1][K] > 200, "faces: check 5");
+	for (int K = 0; K < 5; ++K) CHECK(Beards[K] > 80 && Marks_[K] > 80, "faces: check 6");
+	for (int K = 0; K < 6; ++K) CHECK(Eyes[K] > 400, "faces: check 7");
+	CHECK(Rests[static_cast<int>(Mood::Calm)] > 1200 && Rests[static_cast<int>(Mood::Smile)] > 700 && Rests[static_cast<int>(Mood::Sad)] > 100, "faces: check 8");
+	for (int K = 0; K < Parts; ++K) CHECK(Sum[K] / 4000 > -0.3 && Sum[K] / 4000 < 0.3, "faces: check 9");
+	// What somebody shows, by what matters most.
+	CHECK(OfPerson(true, 0, true, 0, true, true, true, Mood::Smile) == Mood::Asleep, "faces: check 10");
+	CHECK(OfPerson(false, 0.3, true, 0, true, true, true, Mood::Smile) == Mood::Pain, "faces: check 11");
+	CHECK(OfPerson(false, 9, true, 0.3, false, false, false, Mood::Calm) == Mood::Surprise && OfPerson(false, 9, true, 2, false, false, false, Mood::Calm) == Mood::Fear, "faces: check 12");
+	CHECK(OfPerson(false, 9, false, 9, true, false, false, Mood::Calm) == Mood::Anger && OfPerson(false, 9, false, 9, true, true, false, Mood::Calm) == Mood::Shout, "faces: check 13");
+	CHECK(OfPerson(false, 9, false, 9, false, false, true, Mood::Calm) == Mood::Smile && OfPerson(false, 9, false, 9, false, false, true, Mood::Sad) == Mood::Sad, "faces: check 14");
+	CHECK(OfPlayer(false, 9, 1, false, false, false, false, true) == Mood::Laugh && OfPlayer(false, 9, 0.2, false, false, false, false, false) == Mood::Tired && OfPlayer(false, 9, 0.2, false, true, false, false, false) == Mood::Focus, "faces: check 15");
+	CHECK(OfMachine(false, 9, true, 0.1, false) == Mood::Surprise && OfMachine(false, 9, true, 3, false) == Mood::Anger && OfMachine(false, 9, true, 3, true) == Mood::Laugh && OfMachine(true, 0, true, 0, true) == Mood::Asleep, "faces: check 16");
+	CHECK(OfSleeper(false, 9, false, false) == Mood::Tired && OfSleeper(false, 9, true, false) == Mood::Anger && OfSleeper(false, 9, true, true) == Mood::Shout, "faces: check 17");
+	// Every kind of machine has two fronts at most, and all five are used; those who sleep walk in three kinds.
+	bool bScreens[static_cast<int>(Screen::Count)] = {}, bWalkers[3] = {};
+	for (int T = 0; T < 9; ++T) for (unsigned Seed = 0; Seed < 60; ++Seed)
+	{
+		const Screen Q = ScreenOf(T, Seed);
+		CHECK(Q == Screens[T][0] || Q == Screens[T][1], "faces: check 18");
+		bScreens[static_cast<int>(Q)] = true;
+		const int Z = static_cast<int>(&SleeperOf(T, Seed) - Sleepers);
+		CHECK(T >= 3 && T < 8 ? Z == T : Z >= 0 && Z < 3, "faces: check 19");
+		if (Z < 3) bWalkers[Z] = true;
+	}
+	for (bool b : bScreens) CHECK(b, "faces: check 20");
+	for (bool b : bWalkers) CHECK(b, "faces: check 21");
+	// The faces of the player: one for every choice in the wardrobe, the first without anything special.
+	CHECK(TTWardrobe::CountOf(TTWardrobe::Face) == OwnCount, "faces: check 22");
+	for (int W = 0; W < 2; ++W) for (int K = 0; K < OwnCount; ++K)
+	{
+		const Face F = OwnFace(K, W == 1);
+		CHECK(F.Cut >= 0 && F.Cut < Cuts && (W == 0 || F.Beard == 0) && F.Rests == Mood::Calm, "faces: check 23");
+		double Off = 0;
+		for (double V : F.Shape) Off += V * V;
+		CHECK(K == 0 ? Off == 0 && F.Beard == 0 && F.Mark == 0 : Off > 0.2, "faces: check 24");
+	}
+}
+
+static void TestCars()
+{
+	using namespace TTCar;
+	std::set<std::string> Names;
+	for (int I = 0; I < Count; ++I)
+	{
+		const Kind& K = Of(I);
+		CHECK(Names.insert(K.Name).second && K.Mesh && *K.Mesh, "Every kind has a name of its own and a shape");
+		CHECK(K.Front < K.Long && K.Rear > -K.Long && K.Front - K.Rear > K.Long * 0.7 && (K.Rear2 == 0 || K.Rear2 < K.Rear), "The axles are below the body");
+		CHECK(K.Radius > 20 && K.Radius < 60 && K.High > K.Radius * 2, "The wheels fit below the roof");
+		CHECK(K.Top > 5.5 && K.Top <= 50 && K.Push > 3 && K.Brake >= 10 && K.Weight > 0 && K.Tough > 0 && K.Cover > 0 && K.Cover <= 1, "It drives, it stops, and it can be hurt");
+		CHECK(K.Earth + K.Space > 0 && !(K.Earth && K.Space), "It is seen in the cities or in space, not in both");
+		CHECK(IsBike(I) == (K.Driver == Seat::Saddle) && (K.Track > 0 || K.Rear2 == 0), "Something on two wheels has a saddle");
+		CHECK(K.Trailer < Loads && (K.Driver == Seat::Hidden || (K.HipZ > 50 && K.HandX > K.HipX && K.FootZ > 20 && K.FootZ < K.HipZ)), "Who sits there reaches the bars and the rests");
+		// The heavier, the tougher and the slower. A scooter is light and slow all the same: its motor is small.
+		for (int J = 0; J < Count; ++J)
+		{
+			if (!IsBike(I) && Of(J).Weight > K.Weight * 1.9)
+			{
+				CHECK(Of(J).Tough > K.Tough && Of(J).Push < K.Push + 1.5, "A heavier one is tougher and gets going more slowly");
+			}
+		}
+		// The top speed of the table is the one of the drag.
+		double V = 0;
+		for (int N = 0; N < 60 * 120; ++N) { V += (K.Push - Drag(K) * V * V) / 60; }
+		CHECK(std::fabs(V - K.Top) < 0.4, "The speed settles where the table says");
+		CHECK(Inertia(K) > 0, "It can be turned");
+	}
+	CHECK(&Of(-1) == &Kinds[0] && &Of(Count) == &Kinds[0], "An unknown kind is a sedan");
+	for (const bool bSpace : {false, true})
+	{
+		const Kind& P = Of(Police(bSpace));
+		CHECK(P.Driver == Seat::Hidden && (bSpace ? P.Space : P.Earth) > 0, "The police drives what is common there");
+		int Seen[Count] = {};
+		int Sum = 0;
+		for (const Kind& K : Kinds) { Sum += bSpace ? K.Space : K.Earth; }
+		for (unsigned R = 0; R < static_cast<unsigned>(Sum); ++R)
+		{
+			++Seen[Pick(bSpace, R, true)];
+			CHECK(Of(Pick(bSpace, R, false)).Trailer < 0, "No trailer where there is no room for it");
+		}
+		for (int I = 0; I < Count; ++I) { CHECK(Seen[I] == (bSpace ? Of(I).Space : Of(I).Earth), "Every kind comes as often as the table says"); }
+		for (unsigned R = 0; R < 200; ++R)
+		{
+			CHECK(!IsBike(Parked(bSpace, 0, R)) && !IsLong(Parked(bSpace, 0, R)) && IsBike(Parked(bSpace, 1, R)), "First a car for everybody, then something with two wheels");
+			for (int Place = 0; Place < 8; ++Place) { CHECK(Of(Parked(bSpace, Place, R)).Trailer < 0 && (bSpace ? Of(Parked(bSpace, Place, R)).Space : Of(Parked(bSpace, Place, R)).Earth) > 0, "Kerbside there is what belongs there, without a trailer"); }
+		}
+	}
+	// A trailer that stands across comes back behind the tractor when it goes straight on, and never swings to the other side.
+	for (const Load& L : Trailers)
+	{
+		CHECK(L.Axle1 < L.Axle2 && L.Axle2 < L.Tail && L.Skirt < L.Axle1 && L.Low < L.Roof, "Its wheels are below it");
+		const double Axle = (L.Axle1 + L.Axle2) * 0.5;
+		for (double Yaw = -MaxFold; Yaw <= MaxFold; Yaw += 0.05)
+		{
+			double Now = Yaw;
+			for (int N = 0; N < 60 * 8; ++N)
+			{
+				const double Next = Follow(Now, 800, 0, std::sin(Now), std::cos(Now), Axle, 1.0 / 60);
+				CHECK(std::fabs(Next) <= std::fabs(Now) + 1e-12 && Next * Now >= -1e-12, "It only gets straighter");
+				Now = Next;
+			}
+			CHECK(std::fabs(Now) < 0.02, "After 64 metres it is behind the tractor again");
+		}
+	}
+}
+
+static void TestRules()
+{
+	const int Was = TTMap::Chosen();
+	std::set<std::string> Names;
+	TTMap::Use(0);
+	const TTStory::Difficulty Home = TTStory::ForVault(2, 12);
+	const double Heard = TTRoyale::SkillFor(12).Hearing;
+	for (int K = 0; K < TTMap::Count; ++K)
+	{
+		const TTRule::Rule& R = TTRule::At(K);
+		TTMap::Use(K);
+		CHECK(&TTRule::Now() == &R && Names.insert(R.Name).second && *R.Text, "Every map has a rule with a name of its own");
+		// What helps the player, and what it costs: always both, and never much.
+		const double Helps[] = {1 / R.Sight, 1 / R.Noise, 1 / R.Accuracy, R.Reaction, 1 / R.Damage, 1 / R.Health, 1 / R.Speed, R.Pace, R.Burn, 1 / R.Refill, 1 / R.Price, std::sqrt(1 / R.Gravity)};
+		int Good = 0, Bad = 0;
+		double All = 1.0;
+		for (const double H : Helps) { Good += H > 1.001; Bad += H < 0.999; All *= H; CHECK(H > 0.6 && H < 2.01, "No rule turns the game over"); }
+		CHECK(K == 0 ? Good == 0 && Bad == 0 : Good > 0 && Bad > 0, "Something helps and something costs; nothing in the first city");
+		const bool bPlain = R.Pace != 1.0 || R.Burn != 1.0 || R.Refill != 1.0 || R.Price != 1.0 || R.Gravity != 1.0;
+		CHECK(bPlain == (*R.Plain != 0), "Explorers hear about it when it touches them");
+		const TTStory::Difficulty D = TTStory::ForVault(2, 12);
+		CHECK(std::fabs(D.Sight - Home.Sight * R.Sight) < 1e-9 && std::fabs(D.Health - Home.Health * R.Health) < 1e-9 && std::fabs(D.Speed - Home.Speed * R.Speed) < 1e-9 && std::fabs(D.Damage - Home.Damage * R.Damage) < 1e-9
+			&& std::fabs(D.Accuracy - Home.Accuracy * R.Accuracy) < 1e-9 && std::fabs(D.Reaction - Home.Reaction * R.Reaction) < 1e-9 && D.Robbers == Home.Robbers, "The monsters of a map are what the level says and the map makes of it");
+		CHECK(std::fabs(TTRoyale::SkillFor(12).Hearing - Heard * R.Noise) < 1e-6, "Also in a battle royale");
+		// A jump stays below the walls of the maze with a hand between, and a fall costs what it would from so much of the height.
+		CHECK(520.0 * 520.0 / (2.0 * 980.0 * R.Gravity) < TTMaze::WallHeight - 60.0, "Nobody jumps over the maze");
+		CHECK(std::fabs(TTHouse::FallShare(1100.0) - (1100.0 * R.Gravity <= TTHouse::SafeFall ? 0.0 : std::min(1.0, 0.1 + (1100.0 * R.Gravity - TTHouse::SafeFall) / 1500.0))) < 1e-9, "Who weighs less falls softer");
+		for (const double Far : {700.0, 1200.0, 1700.0})
+		{
+			// The bow of a grenade is as wide as before; it only takes less strength.
+			const double Raise = TTKind::ThrowPitch(), Force = TTKind::ThrowShare(Far, -80.0);
+			TTBlast::Flight F = TTBlast::Launch(TTWeapons::Weapon::Grenade, {0, 0, 150}, {std::cos(Raise), 0, std::sin(Raise)});
+			F.Speed = {F.Speed.X * Force, F.Speed.Y * Force, F.Speed.Z * Force};
+			while (F.At.Z > 70.0 || F.Speed.Z > 0) F.At = TTBlast::Step(F, TTBlast::Of(TTWeapons::Weapon::Grenade), 0.004);
+			CHECK(std::fabs(F.At.X - Far) < 25.0, "A thrown grenade comes down where it should, whatever it weighs");
+		}
+		for (const int Price : {15, 25, 45, 90, 205, 250, 750}) CHECK(TTRule::Cost(Price) <= Price && TTRule::Cost(Price) % 5 == 0 && TTRule::Cost(Price) >= Price * R.Price - 2.6, "Prices stay round");
+		for (const TTFolk::Offer& O : TTFolk::OffersOf(TTHouse::Kind::Store, 3, true, 0, 0)) CHECK(O.Price > 0 && O.Price % 5 == 0, "Every price is asked for");
+	}
+	TTMap::Use(Was);
+}
+
+static void TestKeys()
+{
+	using namespace TTKey;
+	std::set<std::string> Names, Engine, Web;
+	for (const Key& K : Keys())
+	{
+		CHECK(Names.insert(K.Name).second && Engine.insert(K.Engine).second && (!*K.Web || Web.insert(K.Web).second), "Every key is there once");
+		CHECK(std::string("1234567PT").find(K.Name) == std::string::npos, "What the game needs for something else cannot be chosen");
+	}
+	std::set<int> Used;
+	for (int K = 0; K < Actions; ++K) CHECK(First()[K] >= 0 && Used.insert(First()[K]).second && *Keys()[First()[K]].Web, "Every action has a key of its own from the start, in both editions");
+	Set S = First();
+	for (int K = 0; K < (int)Keys().size(); ++K) CHECK(Means(S, K) == K, "In the beginning every key means itself");
+	// The torch on E, which nobody used: Q does nothing any more.
+	Assign(S, Action::Torch, Find("E"));
+	CHECK(Means(S, Find("E")) == Find("Q") && Means(S, Find("Q")) == -1 && Means(S, Find("J")) == Find("J"), "A free key takes over, the old one rests");
+	// F for running: whoever had F gets Shift.
+	Assign(S, Action::Run, Find("F"));
+	CHECK(Means(S, Find("F")) == Find("Shift") && Means(S, Find("Shift")) == Find("F"), "Two actions change places");
+	CHECK(Written("Hold [Q], then [F] or [Shift] - not [LT] or [1]", S) == "Hold [E], then [Shift] or [F] - not [LT] or [1]" && Written("a [ and ] b", S) == "a [ and ] b" && Written("[", S) == "[", "Texts name the keys as they are now");
+	std::vector<std::string> Saved;
+	for (int K = 0; K < Actions; ++K) Saved.push_back(NameOf(S, (Action)K));
+	CHECK(Checked(Saved) == S && Checked({}) == First() && Checked({"nonsense", "S"}) == First(), "Saved and read again");
+	CHECK(Checked({"S"}) == First(), "Two actions on one key: as in the beginning");
+	// However often somebody changes them, every action keeps a key of its own.
+	TTMaze::Rng R(5);
+	for (int N = 0; N < 2000; ++N)
+	{
+		Assign(S, (Action)R.Range(Actions), R.Range((int)Keys().size()));
+		std::set<int> Now(S.begin(), S.end()), Meant;
+		for (const int K : S) Meant.insert(Means(S, K));
+		CHECK((int)Now.size() == Actions && (int)Meant.size() == Actions && !Meant.count(-1), "Every action can be reached");
+	}
+}
+
+static void TestFeats()
+{
+	using namespace TTFeat;
+	std::set<std::string> Titles;
+	int Calm = 0;
+	for (const Feat& F : Feats())
+	{
+		CHECK(Titles.insert(F.Title).second && F.Need > 0 && std::string(F.Text).size() <= 52, "Every achievement has a name of its own and fits on the page");
+		Calm += F.bWeapons ? 0 : 1;
+		CHECK(!Has(F, 0) && Has(F, IsBits(F.What) ? (1 << F.Need) - 1 : F.Need), "An achievement comes with its number");
+		if (F.What != Count::Maps) CHECK(!Has(F, F.Need - 1), "... and not before");
+	}
+	CHECK(Calm >= 8, "Explorer mode has achievements as well");
+	CHECK(Add(Count::Vaults, 3, 2) == 5 && Add(Count::Vaults, -4, 1) == 1 && Add(Count::Shots, Most, 5) == Most && Add(Count::Shots, 7, -3) == 7, "Counting only goes up");
+	CHECK(Worth(Count::Maps, Add(Count::Maps, Add(Count::Maps, 1, 1), 8)) == 2, "A map counts once");
+	CHECK(Accuracy(0, 0) == 0 && Accuracy(3, 2) == 67 && Accuracy(4, 9) == 100 && Value(Count::Hits, 2, 3) == "67 %" && Value(Count::Hits, 0, 0) == "-", "Accuracy");
+	CHECK(TimeText(59) == "0 min" && TimeText(7300) == "2 h 1 min" && Value(Count::Maps, 5, 0) == "2", "Words of the records");
+	const Feat Long = {"", "", Count::Seconds, 5 * 3600, false};
+	CHECK(TTFeat::Progress(Long, 7300) == "2 / 5 h" && TTFeat::Progress(Long, 5 * 3600) == "DONE" && TTFeat::Progress(Feats()[0], 0) == "0 / 1", "How far an achievement is");
+	for (const Feat& F : Feats()) if (F.What == Count::Maps && F.Need > 3) CHECK(F.Need == TTMap::Count, "WORLD TOUR means all maps");
+}
+
+static void TestKinds()
+{
+	using namespace TTKind;
+	using TTWeapons::RobberType;
+	// They come one after the other, and never fewer of them on a harder level or in a later vault.
+	for (int L = 0; L < TTStory::LevelCount; ++L)
+	{
+		CHECK(BeamSeconds(L) >= 0.8 && BeamSeconds(L) > 2.0 * BeamStill && (L == 0 || BeamSeconds(L) <= BeamSeconds(L - 1)), "time to get out of the beam");
+		CHECK(ThrowEvery(L) >= 5.0 && (L == 0 || ThrowEvery(L) <= ThrowEvery(L - 1)), "grenades come one at a time");
+		for (int V = 1; V < 12; ++V)
+		{
+			CHECK(TTWeapons::SpecialsKnown(V, L) <= TTWeapons::SpecialsKnown(V + 1, L), "more kinds in later vaults");
+			std::set<RobberType> Seen;
+			for (const RobberType T : TTStory::Crew(V, L)) if (T >= RobberType::Sniper) Seen.insert(T);
+			CHECK((int)Seen.size() <= TTWeapons::SpecialsKnown(V, L) && (TTWeapons::SpecialsKnown(V, L) == 0 || !Seen.empty()), "only known kinds, and some of them");
+			std::set<RobberType> Dead;
+			for (const RobberType T : TTZombie::Horde(V, L)) if (T >= RobberType::Sniper) { Dead.insert(T); CHECK(T == Screamer || T == Spitter || T == Bloater, "zombies have three special kinds"); }
+			CHECK(L + V < 3 || !Dead.empty(), "special zombies");
+		}
+	}
+	std::set<RobberType> All;
+	for (const RobberType T : TTStory::Crew(3, 20)) All.insert(T);
+	CHECK(All.size() == (size_t)RobberType::Count, "a large crew has every kind");
+	// A grenade that is thrown with this aim comes down there.
+	const TTBlast::Kind& K = TTBlast::Of(TTWeapons::Weapon::Grenade);
+	for (double Far = ThrowNear; Far <= ThrowFar; Far += 50.0)
+	{
+		for (const double Up : {-150.0, -100.0, 0.0})
+		{
+			const double A = ThrowPitch(), Share = ThrowShare(Far, Up);
+			TTBlast::Flight F = TTBlast::Launch(TTWeapons::Weapon::Grenade, {0.0, 0.0, 0.0}, {std::cos(A), 0.0, std::sin(A)});
+			F.Speed = {F.Speed.X * Share, 0.0, F.Speed.Z * Share};
+			double Least = 1e9, When = 0.0;
+			while (F.Age < 3.0 && F.At.X < Far + 100.0) { F.At = TTBlast::Step(F, K, 1.0 / 240.0); if (const double Off = std::hypot(F.At.X - Far, F.At.Z - Up); Off < Least) { Least = Off; When = F.Age; } }
+			CHECK(Least < 60.0 && When < K.Fuse, "the grenade gets there before it bursts");
+		}
+	}
+	// The shield: in front it stops, at the side and behind it does not, also across the seam of the circle.
+	CHECK(Stops(0.0, 0.0) && Stops(0.0, 60.0) && Stops(0.0, -60.0) && !Stops(0.0, 70.0) && !Stops(0.0, 180.0) && Stops(175.0, -175.0) && Stops(-170.0, 540.0) && !Stops(90.0, -90.0), "the shield covers the front");
+	CHECK(BurstAt(100.0, 0.0) == 100.0 && BurstAt(100.0, BurstRadius) == 0.0 && BurstAt(100.0, 200.0) > BurstAt(100.0, 300.0), "a burst is strongest in the middle");
+	CHECK(SpitFar / SpitSpeed > 0.8, "there is time to step aside");
+}
+
 static void TestProgress()
 {
 	using namespace TTStory;
@@ -794,9 +1072,18 @@ static void TestProgress()
 		const std::vector<TTWeapons::RobberType> C = Crew(1, L);
 		CHECK((int)std::count(C.begin(), C.end(), TTWeapons::RobberType::Boss) == LevelFor(L).Elites, "vault guards of the level");
 	}
-	std::sort(Full.begin(), Full.end());
-	std::sort(All.begin(), All.end());
-	CHECK(Full == All, "the full crew is the whole roster");
+	{
+		// Every fifth one is special, the others are the whole roster in the order of the crew.
+		const std::vector<TTWeapons::RobberType> Plain = Crew(1, 0);
+		for (size_t K = 0; K < Plain.size(); ++K) CHECK(Plain[K] < TTWeapons::RobberType::Sniper, "no special ones at the beginning");
+		int Special = 0;
+		for (size_t K = 0; K < Full.size(); ++K)
+		{
+			if (Full[K] >= TTWeapons::RobberType::Sniper) { ++Special; CHECK(K % 5 == 3, "only every fifth one is special"); }
+			else { const auto At = std::find(All.begin(), All.end(), Full[K]); CHECK(At != All.end(), "the others are of the roster"); if (At != All.end()) All.erase(At); }
+		}
+		CHECK(Special == 2 && All.size() == 2, "two special ones among ten");
+	}
 
 	for (int Steps = 1; Steps < 120; Steps += 7)
 	{
@@ -1442,6 +1729,251 @@ static void TestErrands()
 	CHECK((Long.BurnScale < Plain.BurnScale), "the torch burns longer");
 }
 
+/** Every way through a conversation: it ends, and nobody says the same twice. Kept: what can be remembered in the end. */
+static void Walk(TTTalk::Chat C, int Deep, std::set<unsigned>& Kept, std::set<int>& Heard)
+{
+	Heard.insert(C.At);
+	CHECK((Deep < 12), "a conversation ends");
+	if (C.bOver) { Kept.insert(C.Kept); return; }
+	const int Many = static_cast<int>(C.Open().size());
+	CHECK((Many >= 1 && Many <= TTTalk::MostAnswers), "there is always something to say");
+	for (int K = 0; K < Many; ++K)
+	{
+		TTTalk::Chat Next = C;
+		CHECK((Next.Choose(K) && (Next.bOver || !(C.Seen >> Next.At & 1u))), "an answer leads on");
+		Walk(Next, Deep + 1, Kept, Heard);
+	}
+	TTTalk::Chat Same = C;
+	CHECK((!Same.Choose(Many) && !Same.Choose(-1) && Same.At == C.At), "no such answer");
+}
+
+static void TestTalk()
+{
+	using namespace TTTalk;
+	std::set<std::string> Ids;
+	const auto Try = [&Ids](const Talk& T) {
+		Chat C;
+		C.Begin(T);
+		std::set<unsigned> Kept;
+		std::set<int> Heard;
+		Walk(C, 0, Kept, Heard);
+		CHECK((Heard.size() == T.All.size()), "all words can be heard");
+		for (const Said& S : T.All)
+		{
+			CHECK((!S.Text.empty() && S.Text.size() < 135), "short enough to read");
+			for (const Answer& A : S.To) CHECK((A.Next >= Bye && A.Next < static_cast<int>(T.All.size()) && std::string(A.Text).size() < 56), "answers fit on the screen");
+		}
+		return Kept;
+	};
+	for (int P = 0; P < TTTalk::People; ++P)
+	{
+		const Cast& C = CastOf(static_cast<Person>(P));
+		const std::set<unsigned> Kept = Try(C.With);
+		for (const Said& S : C.With.All) CHECK((Ids.insert(S.Id).second), "every recording has its own name");
+		const Person Who = static_cast<Person>(P);
+		const unsigned Bit = Who == Person::Coat ? Twelve : Who == Person::Vera ? Forgave : Who == Person::Elder ? Hour : Who == Person::Rosa2 ? Asked : 0u;
+		CHECK((Kept == (Bit ? std::set<unsigned>{0u, Bit} : std::set<unsigned>{0u})), "what the player decides is remembered");
+	}
+	for (int R = 0; R < TTFolk::Roles; ++R)
+		if (HasTime(static_cast<TTFolk::Role>(R)))
+			for (bool bWoman : {false, true})
+			{
+				Try(CityTalk(static_cast<TTFolk::Role>(R), bWoman, "Hello", "Hello."));
+				Chat C;
+				C.Begin(CityTalk(static_cast<TTFolk::Role>(R), bWoman, "Hello", "Hello.", true));
+				CHECK((C.Open().size() == 3), "explorers do not ask for the machines");
+			}
+	CHECK((CheckedKept(-1) == Everything && CheckedKept(99) <= Everything), "nothing unknown is remembered");
+	// Everybody has a story: a woman and a man in every role, the keepers, and two officers.
+	std::set<int> Told;
+	std::set<std::string> Names;
+	for (int R = 0; R < TTFolk::Roles; ++R)
+		for (bool bWoman : {true, false})
+		{
+			const TTFolk::Role Is = static_cast<TTFolk::Role>(R);
+			const int Story = TTScript::StoryFor(Is, bWoman);
+			if (Story < 0) { CHECK((TTFolk::CharacterOf(Is).Woman[0][0] == 0 && bWoman), "only who does not exist has no story"); continue; }
+			CHECK((Told.insert(Story).second && std::string(TTScript::StoryOf(Story).Voice) == TTCalls::StreetVoice(Is, bWoman)), "each voice has a story of its own");
+			for (bool bExplorer : {false, true})
+			{
+				const Talk T = CityTalk(Is, bWoman, "Hello", "Hello.", bExplorer, Story);
+				CHECK((T.Story == Story && T.Ends == static_cast<int>(T.All.size()) - 1 && T.All[T.Ends].Text == TTScript::StoryOf(Story).Second), "the story ends the conversation about it");
+				if (!bExplorer) Try(T);
+				Chat C;
+				C.Begin(T);
+				const std::vector<int> Open = C.Open();
+				int Ask = -1;
+				for (size_t K = 0; K < Open.size(); ++K) if (std::string(C.Line().To[Open[K]].Text) == TTScript::WhoAreYou) Ask = static_cast<int>(K);
+				CHECK((static_cast<int>(Open.size()) <= MostAnswers && Ask >= 0 && C.Choose(Ask) && C.At == T.Ends - 1 && C.Choose(0) && C.At == T.Ends), "who asks twice has heard it");
+			}
+		}
+	for (int K = 0; K < TTHouse::Kinds; ++K) CHECK((Told.insert(TTScript::StoryAt(static_cast<TTHouse::Kind>(K))).second && std::string(TTScript::StoryOf(TTScript::StoryAt(static_cast<TTHouse::Kind>(K))).Voice) == TTFolk::KeeperOf(static_cast<TTHouse::Kind>(K)).Voice), "every keeper has a story");
+	for (bool bWoman : {true, false}) { CHECK((Told.insert(TTScript::StoryOnPatrol(bWoman)).second), "and the officers"); Try(PatrolTalk(bWoman)); }
+	CHECK((static_cast<int>(Told.size()) == TTScript::Stories && TTScript::Stories < 31), "all stories are told by somebody, and each is a bit");
+	for (int K = 0; K < TTScript::Stories; ++K)
+	{
+		const TTScript::Story& S = TTScript::StoryOf(K);
+		CHECK((Names.insert(S.Name).second && std::string(S.First).size() < 110 && std::string(S.Second).size() < 135 && std::string(S.Again).size() < 60 && std::string(S.Asked).size() < 56), "names of their own, and short enough to read");
+	}
+	for (int K = 0; K < TTScript::Banters; ++K) CHECK((TTScript::BanterOf(K).From != TTScript::BanterOf(K).To && TTScript::BanterOf(K).From < TTCalls::BotVoices && TTScript::BanterOf(K).To < TTCalls::BotVoices), "two different voices talk to each other");
+}
+
+static void TestTale()
+{
+	using namespace TTTale;
+	std::vector<TTHouse::House> Town;
+	for (int I = 0; I < 14; ++I)
+		for (int J = 0; J < 14; ++J)
+		{
+			TTHouse::House H;
+			H.At = TTLogic::Vec2(I * 3000.0 - 19500.0, J * 3000.0 - 19500.0);
+			H.SizeX = H.SizeY = 1800.0;
+			H.Pick = TTLogic::Hash(I, J, 1337);
+			H.Floors = 1 + (I * J) % 30;
+			H.bHospital = I == 3 && J == 5;
+			Town.push_back(H);
+		}
+	const TTLogic::Vec2 Gate(26300.0, 0.0);
+	const int Home = HomeIn(Town, Gate);
+	CHECK((Home >= 0 && Town[Home].Floors > Seventh + 1 && HomeIn({}, Gate) == -1), "there is a house with a seventh floor");
+	const Place Room = RoomIn(Town, Home);
+	CHECK((Room.Level == 6 && TTHouse::Contains(Town[Home], Room.At)), "the campaign begins on the seventh floor");
+	std::set<std::string> Ids, Titles;
+	std::set<int> Maps, Met;
+	for (int A = 0; A < Acts; ++A)
+	{
+		const Act& This = ActOf(A);
+		CHECK((Maps.insert(This.Map).second && This.Map < TTMap::Count), "every act has a city of its own");
+		CHECK((This.All[Scenes - 1].What == Goal::Vault), "every act ends in a vault");
+		CHECK((LevelOfAct(A) / 5 == A && LevelOf(A, 0) == A * 5), "an act for each difficulty");
+		for (int S = 0; S < Scenes; ++S)
+		{
+			const Scene& Now = SceneOf(A, S);
+			CHECK((Titles.insert(Now.Title).second && std::string(Now.Task).size() < 48), "every scene has its own title");
+			if (Now.Who != Person::None) CHECK((Met.insert(static_cast<int>(Now.Who)).second), "everybody has one scene");
+			const bool bFight = Now.What == Goal::Beat || Now.What == Goal::Hold;
+			CHECK((bFight ? *Now.Crew != 0 : *Now.Crew == 0 || Now.What == Goal::Take || Now.What == Goal::Leave), "who has to be fought, and who gets in the way");
+			for (bool bPlain : {false, true})
+			{
+				const Goal What = GoalFor(Now, bPlain);
+				CHECK((!bPlain || (What != Goal::Beat && What != Goal::Hold)), "nobody fights in explorer mode");
+				CHECK((*TaskFor(Now, bPlain) != 0), "there is always something to do");
+				const std::vector<Place> To = PlacesFor(Town, Home, A, S, bPlain);
+				CHECK((To.size() == (What == Goal::Take ? static_cast<size_t>(Now.Count) : What == Goal::Vault || What == Goal::Leave ? 0u : 1u)), "a place for everything");
+				for (const Place& P : To) CHECK((P.House >= 0 && P.Level <= Town[P.House].Floors && TTHouse::Contains(Town[P.House], P.At)), "everything is in a house or on its roof");
+				if (Now.At == Where::OtherRoof) CHECK((To[0].Level == Town[To[0].House].Floors && To[0].House != Home), "the roof of another house");
+				if (Now.At == Where::Town) for (size_t K = 1; K < To.size(); ++K) CHECK((To[K].House != To[K - 1].House), "each in another house");
+				const Place Who = PersonIn(Town, Home, A, S);
+				CHECK(((Now.Who == Person::None) == (Who.House < 0)), "a place for whoever waits");
+				if (Who.House >= 0) CHECK((TTHouse::Contains(Town[Who.House], Who.At)), "in a house or on its roof");
+				const double Seconds = SecondsFor(A, S, Room, To, bPlain);
+				CHECK(((Seconds > 0.0) == (Now.Seconds > 0.0 && What == Now.What)), "a clock where there is one");
+				if (Now.Seconds == 1.0 && Seconds > 0.0)
+				{
+					double Way = What == Goal::Leave ? TTErrand::Travel(Room, {-1, 0, Room.At}) : 0.0;
+					Place At = Room;
+					for (const Place& P : To) { Way += TTErrand::Travel(At, P); At = P; }
+					CHECK((Seconds > Way * 1.3 + 15.0), "enough time for the way");
+				}
+				// It can be done, whatever it is about.
+				Run R;
+				R.Begin(A, S, bPlain, Seconds, 0);
+				int Alive = 0, Most = 0, Sent = 0;
+				Event End = Event::None;
+				for (int K = 0; K < 20000 && !R.bOver; ++K)
+				{
+					if (R.What() == Goal::Vault) { End = R.End(Event::Done); break; }
+					if (R.What() == Goal::Talk) { R.Hear(); End = R.Heard(); break; }
+					if (R.What() == Goal::Take && K % 20 == 19) ++R.Got;
+					if (Alive && K % 50 == 49) --Alive;
+					End = R.Update(0.1, Alive, R.What() != Goal::Leave || K < 40);
+					if (End == Event::Send) { ++Alive; ++Sent; }
+					Most = std::max(Most, Alive);
+				}
+				CHECK((R.bOver && End == Event::Done), "every scene can be finished");
+				CHECK((Most <= Together(A)), "not too many at once");
+				CHECK((What != Goal::Beat || Sent == R.CrewSize()), "all of them come");
+				// Whoever does nothing at all runs out of time, where there is a clock.
+				Run Idle;
+				Idle.Begin(A, S, bPlain, Seconds, 0);
+				Event Final = Event::None;
+				for (int K = 0; K < 20000 && !Idle.bOver; ++K) Final = Idle.Update(0.1, 1, true);
+				CHECK((What == Goal::Hold ? Final == Event::Done || Idle.bMeets : (Final == Event::Failed) == (Seconds > 0.0)), "the clock decides");
+				// The star: a way that can be made in time, for the way or for the crew.
+				const Extra Star = ExtraOf(A, S, bPlain);
+				const double Par = ParFor(A, S, Room, To, bPlain);
+				CHECK((!bPlain || Star == Extra::Quick || Star == Extra::Steady), "explorers get no task with weapons");
+				if (Star == Extra::Quick)
+				{
+					double Way = What == Goal::Leave ? TTErrand::Travel(Room, {-1, 0, Room.At}) : 0.0;
+					Place At = Room;
+					for (const Place& P : To) { Way += TTErrand::Travel(At, P); At = P; }
+					CHECK((Par > (What == Goal::Beat || What == Goal::Hold ? 20.0 : Way * 1.2 + 10.0)), "quick can be done");
+				}
+				CHECK((!TextOf(Star, Par).empty() && TextOf(Star, Par).size() < 42), "the task for the star");
+				CHECK((Earned(Star, Run(), 1.0)), "whoever does nothing wrong gets it");
+				if (!bPlain && What != Goal::Vault) CHECK((HalfFor(A, S).size() == 1), "somebody speaks in the middle");
+				for (const When W : {When::Start, When::Meet, When::End, When::Half})
+					for (unsigned Kept = 0; Kept <= TTTalk::Everything; ++Kept)
+						for (const TTStory::Line& L : LinesFor(A, S, W, bPlain, Kept))
+						{
+							Ids.insert(L.Id);
+							CHECK((std::string(L.Text).size() > 10 && std::string(L.Text).size() < 150), "radio lines fit under the picture");
+						}
+				CHECK((!LinesFor(A, S, When::Start, bPlain).empty()), "every scene begins with a word");
+				if (Now.Who != Person::None && Now.What != Goal::Talk) CHECK((!LinesFor(A, S, When::Meet, bPlain).empty()), "somebody is announced");
+			}
+		}
+	}
+	CHECK((static_cast<int>(Met.size()) == TTTalk::People && Ids.size() > 60), "everybody of the story appears");
+	CHECK((CrewOf(4, 3, 0).size() == CrewOf(4, 3, TTTalk::Twelve).size() + 2 && CrewOf(0, 1, TTTalk::Twelve).size() == 2), "whoever was let go helps");
+	CHECK((std::string(LinesFor(4, 4, When::End, false, 0)[0].Id) != LinesFor(4, 4, When::End, false, TTTalk::Hour)[0].Id), "two endings");
+	// What is said in the middle is said once, and at the right time.
+	{
+		Run R;
+		R.Begin(2, 0, false, 0.0, 0);
+		int Halves = 0;
+		for (int K = 0; K < 400 && !R.bOver; ++K)
+		{
+			if (K % 100 == 99) ++R.Got;
+			if (R.Update(0.1, 0, true) != Event::Half) continue;
+			++Halves;
+			CHECK((R.Got == 2), "after two of three pages");
+		}
+		CHECK((Halves == 1 && R.bOver && R.Sent == 3 && std::fabs(R.Took - 30.0) < 0.3), "once, and they come to stop the player");
+		R.Begin(2, 0, true, 0.0, 0);
+		for (int K = 0; K < 100; ++K) CHECK((R.Update(0.1, 0, true) != Event::Send), "nobody comes in explorer mode");
+		R.Hurt = 0.4; R.Shots = 1; R.Falls = 1; R.Took = 50.0;
+		for (const Extra E : {Extra::Whole, Extra::Quick, Extra::Quiet, Extra::Steady}) CHECK((!Earned(E, R, 49.0)), "a star can be missed");
+	}
+	for (int A = 0; A < Acts; ++A)
+	{
+		CHECK((RecapFor(A).size() == (A ? 1u : 0u)), "what happened before");
+		for (int K = 0; K < TapesInAct; ++K)
+		{
+			const Place P = TapeIn(Town, Home, A, K);
+			CHECK((P.House == Home && P.Level > 0 && P.Level <= Town[Home].Floors && TTHouse::Contains(Town[Home], P.At)), "the tapes are in the house with the room");
+			for (int S = 0; S < Scenes; ++S) for (const Place& Q : PlacesFor(Town, Home, A, S)) CHECK((Q.House != P.House || Q.Level != P.Level || (Q.At - P.At).Length() > 100.0), "not where something else is");
+		}
+		CHECK((TapeIn(Town, Home, A, 0).Level != TapeIn(Town, Home, A, 1).Level), "on two floors");
+	}
+	for (int N = 0; N < Tapes; ++N) CHECK((Ids.insert(TapeOf(N).Id).second && std::string(TapeOf(N).Text).size() < 150), "every tape is another one, and fits under the picture");
+	for (int N = 0; N < Choices; ++N)
+	{
+		const Choice& C = ChoiceOf(N);
+		const Person Who = SceneOf(C.Scene / Scenes, C.Scene % Scenes).Who;
+		unsigned Bits = 0;
+		CHECK((Who != Person::None), "somebody asked");
+		if (Who != Person::None) for (const TTTalk::Said& Said : TTTalk::CastOf(Who).With.All) for (const TTTalk::Answer& Answer : Said.To) Bits |= Answer.Keeps;
+		CHECK((Bits == C.Bit), "what is written down was decided in this scene");
+	}
+	CHECK((SeenBy(0, 0) == 0 && SeenBy(7, 0) == 0xE0 && SeenBy(0, 1) == 0x1F && SeenBy(6, 1) == 0x7F && CheckedSeen(-1) == (1 << Last) - 1), "what was seen before it was counted");
+	CHECK((IsPast(0x3, 0, 0) && !IsPast(0x3, 0, 1) && IsPast(0, 1, 4) && !IsPast(0x1F, 0, 4)), "past or not");
+	CHECK((SceneOf(LastRoof / Scenes, LastRoof % Scenes).Who == Person::Elder && SceneOf(4, 3).Crew[0] == 'B'), "the last roof has a guard");
+	CHECK((Rewinds_(0, 0.5) && !Rewinds_(1, 0.5) && Rewinds_(1, 0.2) && !Rewinds_(2, 0.1) && !Rewinds_(0, 0.0) && !Rewinds_(0, 0.9)), "it goes back twice");
+	CHECK((CheckedScene(-3) == 0 && CheckedScene(24) == 24 && CheckedScene(25) == 0 && CheckedDone(255) == 31), "a saved game can be read");
+}
+
 static void TestHouses()
 {
 	using namespace TTHouse;
@@ -1573,7 +2105,16 @@ static void TestHouses()
 				const Flight& F = Whole.Flights[L];
 				CHECK((F.From == L && Near(F.Rise(F.Foot()), 0, 1e-9) && Near(F.Rise(F.Top()), Storey, 1e-9) && Near(F.Rise(F.At), Storey * 0.5, 1e-9) && F.On(F.At) && !F.On(F.Foot()) && !F.On(F.Top())), "a flight of stairs");
 				CHECK((Near(Whole.Floor(F.At, (L + 0.5) * Storey), (L + 0.5) * Storey, 1e-9) && Near(Whole.Floor(F.Foot(), L * Storey), L * Storey, 1e-9) && Near(Whole.Floor(F.Top(), (L + 1) * Storey), (L + 1) * Storey, 1e-9)), "heights on the stairs");
-				for (const Box& B : F.Rails()) Build(B, L * Storey);
+				int Beside = 0, Round = 0;
+				for (const Box& B : F.Rails())
+				{
+					Build(B, L * Storey);
+					// Beside every step there is a handrail as high as a hip, and round the opening upstairs a railing.
+					const double Step = F.Rise(Vec2((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5));
+					if (B.Z0 >= Storey) { ++Round; CHECK(Near(B.Z1 - B.Z0, Flight::RailHigh, 1e-9), "a railing upstairs"); }
+					else if (B.Z1 != 260.0) { ++Beside; CHECK(Near(B.Z1 - Step, Flight::RailHigh, 1.0), "a handrail beside the steps"); }
+				}
+				CHECK((Beside == 20 && Round == 3), "handrails on both sides, a railing on three");
 				// Who comes up stands beside the foot of the next flight.
 				if (L) CHECK(((F.Foot() - Whole.Flights[L - 1].Top()).Length() < 480.0 && R.Steps(Whole.Flights[L - 1].Top(), F.Foot()) >= 0), "from one flight to the next");
 			}
@@ -1811,6 +2352,7 @@ static void TestTrims()
 		H.Pick = TTLogic::Hash(I, 7, 1337);
 		H.Floors = 3 + Rng.Range(I % 5 ? 12 : 30);
 		H.Style = I % 4;
+		H.bBase = I / 4 % 3 == 2;
 		const std::vector<Ornament> All = TrimsOf(H);
 		++Houses;
 		Most = std::max(Most, All.size());
@@ -1828,6 +2370,8 @@ static void TestTrims()
 			// One looks, shoots and jumps through the windows: only flowers, and cloth from above, are in front of the glass.
 			const int Pane = TTHouse::PaneAt(H, O.Level, O.Side, O.Along, O.Up + O.High * 0.5);
 			CHECK((Pane < 0 || O.What == Deco::Flowers || O.What == Deco::Fin || O.What == Deco::Awning || O.What == Deco::Blind), "windows stay free");
+			if (H.bBase) CHECK((Pane < 0 || O.What == Deco::Awning || O.What == Deco::Blind), "in space nothing but the shields hangs before a window");
+			CHECK((H.bBase || O.What != Deco::Strut), "round corners only in space");
 			// The places for names: a name, or cloth.
 			if (O.What == Deco::Awning || O.What == Deco::Blind)
 			{
@@ -1839,6 +2383,23 @@ static void TestTrims()
 			CHECK((!Falls(O, O.Level + 1, -9000.0, 9000.0, 0.0, 340.0)), "only its own floor");
 		}
 		CHECK((Named == 0), "no awning over a name");
+		if (H.bBase)
+		{
+			// Every corner of a house has one tube, up to the step of a tower and from there to its roof.
+			std::vector<std::pair<int, int>> Corners;
+			double Long = 0.0;
+			for (const Ornament& O : All) if (O.What == Deco::Strut)
+			{
+				const TTHouse::House Part = TTHouse::PartOf(H, O.Level);
+				const double X = O.Side ? O.Along : O.Sign * Part.SizeX * 0.5, Y = O.Side ? O.Sign * Part.SizeY * 0.5 : O.Along;
+				CHECK((std::fabs(X) > Part.SizeX * 0.5 - 31.0 && std::fabs(Y) > Part.SizeY * 0.5 - 31.0), "a tube stands at a corner");
+				if (!O.Level) Corners.push_back({X > 0.0, Y > 0.0});
+				Long += O.High;
+			}
+			std::sort(Corners.begin(), Corners.end());
+			CHECK((Corners.size() == 4 && std::unique(Corners.begin(), Corners.end()) == Corners.end()), "one tube at every corner");
+			CHECK((std::fabs(Long - 4.0 * H.Floors * TTHouse::Storey) < 0.1), "from the ground to the roof");
+		}
 		for (int Level = 0; Level < H.Floors; ++Level)
 		{
 			const std::vector<TTHouse::Piece> Inside = TTHouse::Furniture(H, Level);
@@ -1850,7 +2411,17 @@ static void TestTrims()
 				const TTHouse::House P = TTHouse::PartOf(H, Level);
 				CHECK((std::fabs(A.At.X - P.At.X) <= P.SizeX * 0.5 - TTHouse::Wall + 0.1 && std::fabs(A.At.Y - P.At.Y) <= P.SizeY * 0.5 - TTHouse::Wall + 0.1), "rugs and pictures are in the room");
 				if (A.Side < 0) continue;
-				CHECK((TTHouse::PaneAt(H, Level, A.Side, A.Along - 37.0, A.Up) < 0 && TTHouse::PaneAt(H, Level, A.Side, A.Along + 37.0, A.Up) < 0), "no picture before a window");
+				if (A.What == Decor::Curtain || A.What == Decor::Blind)
+				{
+					CHECK((TTHouse::PaneAt(H, Level, A.Side, A.Along, 170.0) >= 0), "cloth hangs at a window");
+					CHECK((A.What == Decor::Curtain ? A.Up < TTHouse::Ceiling - 108.0 : A.Up <= TTHouse::Ceiling && A.Up - 100.0 * A.High > 200.0), "one still sees and shoots through it");
+				}
+				else if (A.What == Decor::Radiator) CHECK((A.Up + 26.0 < TTHouse::GlassOf(H, Level, A.Side).Z0), "a heater below a window");
+				else
+				{
+					const double Half = A.What == Decor::Picture || A.What == Decor::Print || A.What == Decor::Notice ? 37.0 : A.What == Decor::Exit ? 30.0 : 8.0;
+					CHECK((TTHouse::PaneAt(H, Level, A.Side, A.Along - Half, A.Up) < 0 && TTHouse::PaneAt(H, Level, A.Side, A.Along + Half, A.Up) < 0), "no picture before a window");
+				}
 			}
 			CHECK((Clocks < 2), "one clock is enough");
 		}
@@ -1900,6 +2471,36 @@ static void TestMinds()
 		CHECK(M.Memory >= 6.0 && M.Memory < 25.0 && M.Search >= 1 && M.Foresee < 2.0 && M.Cover < 0.5 && M.Weave < 300.0 && M.Flank < 0.7 && M.Homes < 0.6 && M.Floors <= 5 && M.Rage > 1.0, "nobody is perfect");
 		if (bZombie) CHECK(M.Cover == 0.0 && M.Weave == 0.0 && (L >= 2 * TTStory::StepsPerTier || (M.Foresee == 0.0 && M.Flank == 0.0)) && M.Foresee < TTMind::MindFor(L, false).Foresee + 1e-9 && M.Flank <= TTMind::MindFor(L, false).Flank && M.Search <= TTMind::MindFor(L, false).Search, "zombies learn later and less");
 		TestHand(TTMind::HandFor(L, bZombie), TTMind::HandFor(std::max(0, L - 1), bZombie), L);
+	}
+	// Shot at from a roof or out of a window: the better ones know sooner from where, on which floor, shoot further and go in more often.
+	for (const bool bZombie : {false, true}) for (int L = 0; L < TTStory::LevelCount; ++L)
+	{
+		const TTMind::Mind M = TTMind::MindFor(L, bZombie), W = TTMind::MindFor(std::max(0, L - 1), bZombie);
+		CHECK(M.Trace <= W.Trace && M.Astray <= W.Astray && M.Reach >= W.Reach && M.Storm >= W.Storm && M.Many >= W.Many && M.Pin >= W.Pin, "every level answers better than the one before");
+		CHECK(M.Trace >= 0.5 && M.Trace < 4.0 && M.Astray > 0.0 && M.Astray <= 0.6 && M.Reach >= 1.0 && M.Reach <= 1.61 && M.Many >= 2 && M.Many <= 10 && (L >= TTStory::StepsPerTier || M.Pin == 0.0), "but nobody knows it at once");
+		if (bZombie) CHECK(M.Trace > TTMind::MindFor(L, false).Trace && M.Reach == 1.0 && M.Pin == 0.0 && TTMind::GoesIn(M, L, true), "zombies only come up");
+		int Inside = 0;
+		for (int K = 0; K < 20; ++K) Inside += TTMind::GoesIn(M, K, false);
+		CHECK(bZombie ? Inside == 20 : Near(Inside, M.Storm * 20.0, 1.0) && Inside >= 4 && Inside < 15, "some go in, the others keep an eye on the windows");
+		for (int Level = 0; Level <= 5; ++Level) for (int K = 0; K <= 10; ++K)
+		{
+			const double Dice = K / 10.0;
+			const int Right = TTMind::FloorFor(M, Level, 5, Dice, 0.2), Other = TTMind::FloorFor(M, Level, 5, Dice, 0.8);
+			CHECK(Dice >= M.Astray ? Right == Level && Other == Level : std::abs(Right - Level) == 1 && std::abs(Other - Level) == 1 && std::min(Right, Other) >= 0 && std::max(Right, Other) <= 5, "the right floor or the one next to it");
+		}
+		CHECK(TTMind::FloorFor(M, 0, 0, 0.0, 0.9) == 0, "a house without another floor");
+		for (int Guess = 0; Guess <= 5; ++Guess)
+		{
+			std::set<int> Seen = {Guess};
+			int Done = 0;
+			for (int Next = 0; (Next = TTMind::NextFloor(M, Guess, 5, Done)) >= 0; ++Done)
+			{
+				CHECK(Next <= 5 && std::abs(Next - Guess) == 1 && Seen.insert(Next).second, "the floors beside the one where nobody was, each once");
+				if (!Done && Guess < 5) CHECK(Next == Guess + 1, "... the one above first");
+			}
+			CHECK(Done >= 1 && Done <= TTMind::FloorsMore(M), "at least one more floor");
+		}
+		CHECK(TTMind::NextFloor(M, 0, 0, 0) < 0, "a house without another floor has none beside it");
 	}
 	CHECK(TTMind::MindFor(0, false).Flank == 0.0 && !TTMind::MindFor(4, false).bWindows && TTMind::MindFor(5, true).bWindows, "beginners meet simple ones");
 	int Some = 0;
@@ -2001,19 +2602,27 @@ static void TestWindows()
 		H.Pick = TTLogic::Hash(N, 3, 77);
 		H.Floors = 2 + N * 7 % 38;
 		H.Style = N % 4;
+		H.bBase = N / 4 % 3 == 2;
 		for (int Level : {0, 1, LowFloors(H.Floors) - 1, std::min(H.Floors - 1, LowFloors(H.Floors)), H.Floors - 1}) for (int Side = 0; Side < 2; ++Side)
 		{
-			const Glass G = GlassOf(H, Level, Side);
-			CHECK(G.Half > 40.0 && G.Half < G.Bay * 0.5 && G.Z1 - G.Z0 > 150.0, "a window is large enough to shoot through");
-			CHECK(PaneAt(H, Level, Side, G.Width * 0.5 - 10.0, 150.0) == -1, "no window where the walls meet");
+			const Glass Front = GlassOf(H, Level, Side);
+			CHECK(Front.Half > 40.0 && Front.Half < Front.Bay * 0.5 && Front.Z1 - Front.Z0 > 150.0, "a window is large enough to shoot through");
+			CHECK(PaneAt(H, Level, Side, Front.Width * 0.5 - 10.0, 150.0) == -1, "no window where the walls meet");
 			CHECK(PaneAt(H, Level, Side, 0.0, 5.0) == -1 && PaneAt(H, Level, Side, 0.0, 335.0) == -1, "no window at the floor and at the ceiling");
 			CHECK(PaneAt(H, H.Floors, Side, 0.0, 150.0) == -1 && PaneAt(H, -1, Side, 0.0, 150.0) == -1, "no window above the roof");
-			for (int K = 0; K < G.Bays; ++K)
+			for (int K = 0; K < Front.Bays; ++K)
 			{
-				const double Mid = (K + 0.5) * G.Bay - G.Width * 0.5;
-				if (std::fabs(Mid) < G.Width * 0.5 - Wall) CHECK(PaneAt(H, Level, Side, Mid, 150.0) == K, "a window in the middle of every bay");
-				CHECK(PaneAt(H, Level, Side, Mid, 150.0) == PaneAt(H, Level, Side, Mid + G.Half - G.Frame - 1.0, 150.0) || std::fabs(Mid) + G.Half > G.Width * 0.5 - Wall, "up to its frame");
+				const Glass G = PaneOf(H, Front, K);
+				const double Mid = G.Mid;
+				CHECK((H.bBase ? G.Half > 40.0 && std::fabs(Mid) + G.Half < G.Width * 0.5 - CornerOf(H) + 0.01 : G.Half == Front.Half && Mid == (K + 0.5) * G.Bay - G.Width * 0.5), "in space every window ends before the corner of the house");
+				const double Half = (G.Z0 + G.Z1) * 0.5, Ends = G.Width * 0.5 - CornerOf(H);
+				if (std::fabs(Mid) < Ends) CHECK(PaneAt(H, Level, Side, Mid, Half) == K, "a window in the middle of every bay");
+				CHECK(PaneAt(H, Level, Side, Mid, Half) == PaneAt(H, Level, Side, Mid + G.Half - G.Frame - 1.0, Half) || std::fabs(Mid) + G.Half > Ends, "up to its frame");
+				for (const double Up : {10.0, 40.0, 80.0}) if (std::fabs(Mid) + G.Half < Ends + 0.01 && G.Z1 - G.Z0 - Up > G.Frame) CHECK((PaneAt(H, Level, Side, Mid + HalfAt(G, Up) - 0.5, G.Z0 + Up) == K && PaneAt(H, Level, Side, Mid + HalfAt(G, Up) + 0.5, G.Z0 + Up) == -1), "as wide as it says at every height");
 				CHECK(PaneAt(H, Level, Side, Mid + G.Half + 1.0, 150.0) == -1, "the wall between two windows is solid");
+				// In space the corners of a window belong to its frame, everywhere else to the glass.
+				if (std::fabs(Mid) + G.Half < Ends + 0.01) for (const double Up : {G.Z0 + G.Frame + 2.0, std::min(G.Z1 - G.Frame, Ceiling) - 2.0}) for (const double Way : {-1.0, 1.0})
+					CHECK((PaneAt(H, Level, Side, Mid + Way * (G.Half - G.Frame - 2.0), Up) == (H.bBase && !(Up > 300.0) ? -1 : K) || Up > 300.0), "round corners only in space");
 			}
 		}
 		// From the street into the first two floors: at least a third of the windows is not hidden by furniture.
@@ -2260,7 +2869,7 @@ static void TestCalls()
 	}
 	for (const std::string& Step : Steps) CHECK(Has(Step) && Has(Step + "2") && Has(Step + "3"), "and three steps for each");
 	CHECK(TTSteps::IsHard("S_Tile") && TTSteps::IsHard("S_Rubble") && !TTSteps::IsHard("S_Snow"), "shells ring where it is hard");
-	CHECK(std::string(TTSteps::Outside(TTMap::At(1), false)) == "S_Snow" && std::string(TTSteps::Outside(TTMap::At(4), true)) == "S_Sand" && std::string(TTSteps::Outside(TTMap::At(0), true)) == "S_Grass", "winter, desert and lawn");
+	CHECK(std::string(TTSteps::Outside(TTMap::At(1), false)) == "S_Snow" && std::string(TTSteps::Outside(TTMap::At(4), true)) == "S_Sand" && std::string(TTSteps::Outside(TTMap::At(11), true)) == "S_Sand" && std::string(TTSteps::Outside(TTMap::At(12), false)) == "S_Step" && std::string(TTSteps::Outside(TTMap::At(0), true)) == "S_Grass", "winter, desert and lawn");
 }
 
 static void TestStreet()
@@ -2596,7 +3205,7 @@ int main(int argc, char** argv)
 		{"TestCalls", TestCalls},
 		{"TestFolk", TestFolk},
 		{"TestBag", TestBag},
-		{"TestErrands", TestErrands},
+		{"TestErrands", TestErrands}, {"TestTalk", TestTalk}, {"TestTale", TestTale},
 		{"TestShare", TestShare},
 		{"TestPhoto", TestPhoto},
 		{"TestZombies", TestZombies},
@@ -2609,6 +3218,7 @@ int main(int argc, char** argv)
 		{"TestJobs", TestJobs},
 		{"TestWeapons", TestWeapons},
 		{"TestTorch", TestTorch},
+		{"TestKinds", TestKinds}, {"TestFeats", TestFeats}, {"TestKeys", TestKeys}, {"TestRules", TestRules}, {"TestCars", TestCars}, {"TestFaces", TestFaces},
 		{"TestProgress", TestProgress},
 		{"TestStory", TestStory},
 		{"TestAge", TestAge},

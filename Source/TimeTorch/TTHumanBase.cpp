@@ -17,10 +17,14 @@
 #include "TTArt.h"
 #include "TTEffects.h"
 #include "TTFolkLogic.h"
+#include "TTGameMode.h"
 #include "TTHouses.h"
+#include "TTMapLogic.h"
+#include "TTRuleLogic.h"
 #include "TTPlayerCharacter.h"
 #include "TTStepLogic.h"
 #include "TTHumanAnim.h"
+#include "TTCoverLogic.h"
 #include "TTPhotoLogic.h"
 #include "TTShared.h"
 #include "TTVehicle.h"
@@ -53,6 +57,7 @@ ATTHumanBase::ATTHumanBase()
 	};
 	Cap = MakePart(TEXT("Cap"));
 	Head = MakePart(TEXT("Head"));
+	Head->SetWorldPositionOffsetDisableDistance(2500); // from there on nobody sees whose nose is longer
 	Gun = MakePart(TEXT("Gun"));
 	Rocket = MakePart(TEXT("Rocket"));
 	Rocket->SetupAttachment(Gun);
@@ -66,12 +71,16 @@ ATTHumanBase::ATTHumanBase()
 	Move->MaxStepHeight = 45.f;
 	Move->JumpZVelocity = 520.f;
 	Move->AirControl = 0.3f;
+	Move->GetNavAgentPropertiesRef().bCanCrouch = true;
+	Move->SetCrouchedHalfHeight(static_cast<float>(TTCover::LowBody * 0.5));
+	Move->bCanWalkOffLedgesWhenCrouching = true;
 }
 
 void ATTHumanBase::BeginPlay()
 {
 	Super::BeginPlay();
 	Health = MaxHealth;
+	GetCharacterMovement()->GravityScale = static_cast<float>(TTRule::Now().Gravity); // for people only: the cars know their own weight
 	DressBody();
 }
 
@@ -126,7 +135,10 @@ void ATTHumanBase::DressBody()
 		BodyMIDs.Add(MID);
 	}
 	ApplyColors();
-
+	if (FaceSeed == 0)
+	{
+		FaceSeed = 1 + FMath::RandRange(0, 0xFFFFFF);
+	}
 	if (bAndroid)
 	{
 		DressAsMachine();
@@ -144,20 +156,15 @@ void ATTHumanBase::DressBody()
 		Cap->SetRelativeTransform(Wanted.GetRelativeTransform(HeadAt));
 
 		// The head meshes are modelled in the space of the reference pose, with the pivot 165 cm up.
-		static const TCHAR* Names[2][3] = {{TEXT("M0"), TEXT("M1"), TEXT("M2")}, {TEXT("F0"), TEXT("F1"), TEXT("F2")}};
-		const FString Name = TEXT("SM_Head_") + (HeadName.IsEmpty() ? FString(Names[Type][FMath::RandRange(0, 2)]) : HeadName);
-		if (UStaticMesh* HeadMesh = TTArt::IsAvailable() && !bAndroid ? TTArt::Mesh(*Name) : nullptr)
+		if (TTArt::IsAvailable() && !bAndroid)
 		{
-			Head->SetStaticMesh(HeadMesh);
 			Head->AttachToComponent(Skin, FAttachmentTransformRules::KeepRelativeTransform, TEXT("head"));
 			Head->SetRelativeTransform(FTransform(FVector(0.f, 0.f, 165.f)).GetRelativeTransform(HeadAt));
 			Head->SetVisibility(true);
 			FaceMID = UMaterialInstanceDynamic::Create(TTArt::Material(TEXT("M_Face")), this);
-			static const FLinearColor Irises[] = {FLinearColor(0.13f, 0.07f, 0.035f), FLinearColor(0.07f, 0.04f, 0.02f), FLinearColor(0.16f, 0.22f, 0.28f), FLinearColor(0.14f, 0.17f, 0.08f)};
-			FaceMID->SetVectorParameterValue(TEXT("Iris"), Irises[FMath::RandRange(0, 3)]);
-			FaceMID->SetScalarParameterValue(TEXT("Stubble"), Type == 0 ? FMath::FRandRange(0.f, 0.8f) : 0.f);
-			FaceMID->SetScalarParameterValue(TEXT("Phase"), FMath::FRand());
 			FaceMID->SetScalarParameterValue(TEXT("Talk"), Talking);
+			HeadName.Reset();
+			UpdateFace();
 			Head->SetMaterial(0, FaceMID);
 		}
 		ApplyColors();
@@ -165,6 +172,225 @@ void ATTHumanBase::DressBody()
 	Gun->AttachToComponent(Skin, FAttachmentTransformRules::KeepRelativeTransform, TEXT("HandGrip_R"));
 	SetGun(GunLook);
 	SetCap(CapColor);
+	UpdateSpaceSuit();
+}
+
+bool ATTHumanBase::NeedsSpaceSuit() const { return !bAndroid && !bReaches && TTMap::InSpace(TTMap::Chosen()); }
+
+FLinearColor ATTHumanBase::GetStripe() const
+{
+	if (StripeColor.A >= 0.f)
+	{
+		return StripeColor;
+	}
+	const float Dark = FMath::Max3(ShirtColor.R, ShirtColor.G, ShirtColor.B) > 0.12f ? 0.f : 1.f; // black stripes are none
+	return FLinearColor(ShirtColor.R * (1.f + Dark) + 0.14f * Dark, ShirtColor.G * (1.f + Dark) + 0.14f * Dark, ShirtColor.B * (1.f + Dark) + 0.14f * Dark);
+}
+
+void ATTHumanBase::UpdateSpaceSuit()
+{
+	bSpaceSuit = NeedsSpaceSuit() && GetMesh()->GetSkeletalMeshAsset() && TTArt::IsAvailable();
+	if (bSpaceSuit && SuitParts.Num() == 0)
+	{
+		// The same parts as in the browser edition (site/play/wear.mjs). Small ones only close to the camera.
+		const FVector Zero = FVector::ZeroVector;
+		const struct { const TCHAR* Shape; bool bOnHead; float VisibleTo; } Parts[] = {{TEXT("SM_Wear_SpaceHelmet"), true, 0.f}, {TEXT("SM_Wear_SpaceVisor"), true, 4500.f}, {TEXT("SM_Wear_SpacePack"), false, 12000.f}, {TEXT("SM_Wear_SpaceChest"), false, 7000.f}};
+		for (const auto& P : Parts)
+		{
+			if (UStaticMeshComponent* Part = AddBodyPart(P.Shape, P.bOnHead ? TEXT("head") : TEXT("spine_05"), &Zero, false))
+			{
+				Part->SetCullDistance(P.VisibleTo);
+				SuitParts.Add(Part);
+			}
+		}
+	}
+	else if (!bSpaceSuit)
+	{
+		for (UStaticMeshComponent* Part : SuitParts)
+		{
+			if (Part)
+			{
+				RemoveInstanceComponent(Part);
+				Part->DestroyComponent();
+			}
+		}
+		SuitParts.Reset();
+	}
+	// What is worn over the clothes has no place in it; a guitar stays in the hands.
+	for (const TPair<int32, TObjectPtr<UStaticMeshComponent>>& W : Worn)
+	{
+		if (W.Value)
+		{
+			W.Value->SetVisibility(!bSpaceSuit || W.Value->GetStaticMesh()->GetName().Contains(TEXT("Guitar")));
+		}
+	}
+	SetCap(CapColor);
+	ApplyColors();
+}
+
+// ---- the face ------------------------------------------------------------------------------------
+
+void ATTHumanBase::SetFace(uint32 Seed, double Age)
+{
+	FaceSeed = Seed;
+	FaceAge = Age;
+	UpdateFace();
+}
+
+void ATTHumanBase::TakeAfter(const ATTHumanBase& Other, double Age)
+{
+	OwnFace = Other.OwnFace;
+	SkinColor = Other.SkinColor;
+	SetFace(Other.FaceSeed, Age);
+}
+
+float ATTHumanBase::SinceHurt() const { return static_cast<float>(GetWorld()->GetTimeSeconds()) - HurtAt; }
+int32 ATTHumanBase::GetEyeOut() const { return TTFace::SleeperOf(GetKindNumber(), FaceSeed).OneEye < 0.5 ? 0 : TTFace::Dice(FaceSeed, 42) < 0.5 ? -1 : 1; }
+
+void ATTHumanBase::SetEyeGlow(const FLinearColor& Glow)
+{
+	if (FaceMID)
+	{
+		FaceMID->SetVectorParameterValue(TEXT("Glow"), Glow);
+	}
+}
+
+void ATTHumanBase::UpdateFace()
+{
+	const bool bWoman = BodyType == 1;
+	// Grey hair belongs to an old face.
+	const float Least = FMath::Min3(HairColor.R, HairColor.G, HairColor.B), Most = FMath::Max3(HairColor.R, HairColor.G, HairColor.B);
+	const bool bGrey = HairColor.A >= 0.f && Least > 0.14f && Most - Least < 0.08f;
+	Face = OwnFace >= 0 ? TTFace::OwnFace(OwnFace, bWoman) : TTFace::Make(FaceSeed, bWoman, FaceAge >= 0.0 ? FaceAge : bGrey ? 0.8 : -1.0);
+	if (OwnFace >= 0 && FaceAge >= 0.0)
+	{
+		Face.Age = FaceAge;
+	}
+	bFaceNew = true;
+	if (!FaceMID)
+	{
+		return;
+	}
+	const auto Four = [this](const TCHAR* Name, double A, double B, double C, double D) { FaceMID->SetVectorParameterValue(Name, FLinearColor(static_cast<float>(A), static_cast<float>(B), static_cast<float>(C), static_cast<float>(D))); };
+	const double* P = Face.Shape;
+	Four(TEXT("ShapeA"), P[0], P[1], P[2], P[3]);
+	Four(TEXT("ShapeB"), P[4], P[5], P[6], P[7]);
+	Four(TEXT("ShapeC"), P[8], P[9], P[10], P[11]);
+	const TTFace::Sleeper Sleeps = bReaches ? TTFace::SleeperOf(GetKindNumber(), FaceSeed) : TTFace::Sleeper{};
+	Four(TEXT("Traits"), Face.Age, bReaches ? (Face.Beard == 1 ? 1 : 0) : Face.Beard, bReaches ? 0 : Face.Mark, bWoman ? 1 : 0);
+	Four(TEXT("Sleeper"), Sleeps.Hollow, Sleeps.Cracks, bReaches ? GetEyeOut() : 0, Sleeps.Seam);
+	const double* Iris = TTFace::Irises[Face.Iris];
+	Four(TEXT("Iris"), Iris[0], Iris[1], Iris[2], 1.0);
+	FaceMID->SetScalarParameterValue(TEXT("Veins"), static_cast<float>(Sleeps.Veins));
+	FaceMID->SetScalarParameterValue(TEXT("Phase"), static_cast<float>(TTFace::Dice(FaceSeed, 52)));
+	ApplyColors();
+	UpdateHead();
+}
+
+void ATTHumanBase::UpdateHead()
+{
+	if (bAndroid || !FaceMID)
+	{
+		return;
+	}
+	// 1: a hat, 2: a helmet or the space suit. The curls and the quiff would come through (as in site/play/faces.mjs).
+	int32 Hat = bSpaceSuit || Helmet ? 2 : CapColor.A >= 0.f ? 1 : 0;
+	for (const TPair<int32, TObjectPtr<UStaticMeshComponent>>& W : Worn)
+	{
+		if (Hat == 0 && W.Value && W.Value->GetAttachSocketName() == TEXT("head"))
+		{
+			const FString What = W.Value->GetStaticMesh() ? W.Value->GetStaticMesh()->GetName() : FString();
+			Hat = What.EndsWith(TEXT("Shades")) || What.EndsWith(TEXT("Glasses")) || What.EndsWith(TEXT("Goggles")) ? 0 : 1;
+		}
+	}
+	const bool bWoman = BodyType == 1;
+	int32 Cut = bReaches && TTFace::Dice(FaceSeed, 43) < 0.4 ? (bWoman ? 5 : TTFace::Bald) : Face.Cut;
+	Cut = Hat == 2 ? (bWoman ? 5 : 1) : Hat == 0 ? Cut : bWoman ? (Cut == 4 ? 0 : Cut) : Cut == 0 || Cut == 2 || Cut == 3 ? 1 : Cut;
+	static const TCHAR* Names[2][TTFace::Cuts] = {{TEXT("M0"), TEXT("M2"), TEXT("M3"), TEXT("M4"), TEXT("M5"), TEXT("M6")}, {TEXT("F1"), TEXT("F0"), TEXT("F2"), TEXT("F3"), TEXT("F4"), TEXT("F5")}};
+	const FString Name = !bWoman && Cut == 0 && TTFace::Dice(FaceSeed, 44) < 0.5 ? TEXT("M1") : Names[bWoman ? 1 : 0][Cut];
+	if (Name != HeadName)
+	{
+		HeadName = Name;
+		Head->SetStaticMesh(TTArt::Mesh(*(TEXT("SM_Head_") + Name)));
+	}
+}
+
+TTFace::Mood ATTHumanBase::GetMood() const
+{
+	const float Time = static_cast<float>(GetWorld()->GetTimeSeconds());
+	if (bAndroid)
+	{
+		const ATTPlayerCharacter* Player = Cast<ATTPlayerCharacter>(GetWorld()->GetFirstPlayerController() ? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr);
+		return TTFace::OfMachine(bDead, SinceHurt(), IsAngry(), Time - AngryAt, Player && Player->IsDead() && GetDistanceTo(Player) < 3000.f);
+	}
+	if (bReaches)
+	{
+		return TTFace::OfSleeper(bDead, SinceHurt(), IsAngry(), bWantsAimPose || Time - FiredAt < 0.5f);
+	}
+	return TTFace::OfPerson(bDead || IsDown(), SinceHurt(), IsFleeing(), Time - ScaredAt, IsAngry(), Time - FiredAt < 0.25f, Talking > 0.f, Face.Rests);
+}
+
+void ATTHumanBase::ShowMood(TTFace::Mood Wanted, bool bAtOnce)
+{
+	MoodWanted = Wanted;
+	if (bAtOnce)
+	{
+		bFaceNew = true;
+		ShowFace(100.f);
+	}
+}
+
+void ATTHumanBase::ShowFace(float DeltaSeconds)
+{
+	const float Time = static_cast<float>(GetWorld()->GetTimeSeconds());
+	if (IsAngry() != bWasAngry)
+	{
+		bWasAngry = !bWasAngry;
+		AngryAt = bWasAngry ? Time : AngryAt;
+	}
+	FiredAt = Recoil > 0.f ? Time : FiredAt;
+	UMaterialInstanceDynamic* MID = bAndroid ? VisorMID : FaceMID;
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const FVector Eye = PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
+	if (!MID || (!bFaceNew && FVector::DistSquared(Eye, GetActorLocation()) > FMath::Square(3000.f)))
+	{
+		return; // too far away to be seen
+	}
+	Mood = MoodWanted != TTFace::Mood::Count ? MoodWanted : GetMood();
+	const TTFace::Look& L = TTFace::Of(Mood);
+	const double To[8] = {L.BrowUp, L.BrowIn, L.Eye, L.Squint, L.Curve, L.Open, L.Wide, L.Teeth};
+	const double Way = 1.0 - FMath::Exp(-(TTFace::IsQuick(Mood) ? TTFace::Quick : TTFace::Turn) * DeltaSeconds);
+	double Now[8];
+	for (int32 K = 0; K < 8; ++K)
+	{
+		Feels[K] += (To[K] - Feels[K]) * Way;
+		Now[K] = Feels[K];
+	}
+	if (bReaches) // the jaw hangs
+	{
+		const double Hangs = TTFace::SleeperOf(GetKindNumber(), FaceSeed).Hangs;
+		Now[5] = FMath::Max(Now[5], Hangs * (0.8 + 0.2 * FMath::Sin(Time * 1.3 + FaceSeed % 100)));
+		Now[7] = FMath::Max(Now[7], 0.8 * Hangs);
+	}
+	else if (bAndroid && Mood == TTFace::Mood::Anger && MoodWanted == TTFace::Mood::Count && FMath::Sin(Time * 0.9 + FaceSeed % 100) > 0.3)
+	{
+		Now[5] = FMath::Max(Now[5], 0.10 + 0.42 * FMath::Sin(Time * 13.0) * FMath::Sin(Time * 5.3 + FaceSeed % 50)); // it calls the others
+	}
+	bool bChanged = bFaceNew;
+	for (int32 K = 0; K < 8; ++K)
+	{
+		bChanged |= FMath::Abs(Now[K] - Painted[K]) > 0.004;
+	}
+	if (bChanged)
+	{
+		for (int32 K = 0; K < 8; ++K)
+		{
+			Painted[K] = static_cast<float>(Now[K]);
+		}
+		MID->SetVectorParameterValue(TEXT("LookA"), FLinearColor(Painted[0], Painted[1], Painted[2], Painted[3]));
+		MID->SetVectorParameterValue(TEXT("LookB"), FLinearColor(Painted[4], Painted[5], Painted[6], Painted[7]));
+		bFaceNew = false;
+	}
 }
 
 UStaticMeshComponent* ATTHumanBase::AddBodyPart(const TCHAR* MeshName, FName Bone, const FVector* Origin, bool bMirror)
@@ -213,7 +439,19 @@ void ATTHumanBase::DressAsMachine()
 	};
 	const FString Tail = bBossBody ? TEXT("_Boss") : TEXT("");
 	const FVector Neck(0.f, 0.f, 165.f), Chest(0.f, 0.f, 130.f);
-	VisorMID = Lit(AddBodyPart(bBossBody ? TEXT("SM_Android_Boss") : TEXT("SM_Android_Head"), TEXT("head"), &Neck, false));
+	// One of five fronts: it shows with lights what the others show with a face.
+	const int32 Screen = static_cast<int32>(bBossBody ? TTFace::Screen::Panel : TTFace::ScreenOf(GetKindNumber(), FaceSeed));
+	HeadName = bBossBody ? TEXT("SM_Android_Boss") : Screen == 0 ? TEXT("SM_Android_Head") : *FString::Printf(TEXT("SM_Android_Head%d"), Screen);
+	VisorMID = nullptr;
+	if (UStaticMeshComponent* Front = AddBodyPart(*HeadName, TEXT("head"), &Neck, false); Front && Front->GetNumMaterials() > 1)
+	{
+		VisorMID = TTArt::Make(this, TEXT("M_Screen"), FLinearColor::White, {});
+		VisorMID->SetScalarParameterValue(TEXT("Front"), static_cast<float>(Screen));
+		VisorMID->SetScalarParameterValue(TEXT("Phase"), static_cast<float>(TTFace::Dice(FaceSeed, 52)));
+		Front->SetMaterial(1, VisorMID);
+		MachineParts.Add(Front);
+	}
+	bFaceNew = true;
 	for (UStaticMeshComponent* Part : {AddBodyPart(*(TEXT("SM_Android_Chest") + Tail), TEXT("spine_05"), &Chest, false),
 		AddBodyPart(*(TEXT("SM_Android_Shoulder") + Tail), TEXT("upperarm_l"), nullptr, false), AddBodyPart(*(TEXT("SM_Android_Shoulder") + Tail), TEXT("upperarm_r"), nullptr, true)})
 	{
@@ -258,8 +496,47 @@ void ATTHumanBase::SetTalking(float Amount)
 void ATTHumanBase::SetCap(const FLinearColor& Color)
 {
 	CapColor = Color;
-	Cap->SetVisibility(Color.A >= 0.f && Cap->GetStaticMesh());
+	Cap->SetVisibility(Color.A >= 0.f && Cap->GetStaticMesh() && !bSpaceSuit && !Helmet);
 	TTArt::Tint(Cap, 0, Color);
+	UpdateHead();
+}
+
+void ATTHumanBase::Ride(ATTVehicle* On)
+{
+	Rides = On;
+	if (On)
+	{
+		GetCharacterMovement()->StopMovementImmediately();
+		GetCharacterMovement()->DisableMovement();
+		SetActorEnableCollision(false);
+		AttachToComponent(On->GetSeat(), FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		SetActorRelativeLocation(-GetMesh()->GetRelativeLocation() * GetActorScale3D()); // the animation knows where the seat is
+	}
+	if (Helmet)
+	{
+		RemoveInstanceComponent(Helmet);
+		Helmet->DestroyComponent();
+		Helmet = nullptr;
+	}
+	const FVector Zero = FVector::ZeroVector;
+	if (On && On->GetKind().Driver == TTCar::Seat::Saddle && !bSpaceSuit && GetMesh()->GetSkeletalMeshAsset())
+	{
+		Helmet = AddBodyPart(TEXT("SM_Wear_RideHelmet"), TEXT("head"), &Zero, false);
+		if (Helmet)
+		{
+			TTArt::Tint(Helmet, 0, On->GetPaint());
+		}
+	}
+	// What is on the head has no place under it, and the hands are at the bars.
+	for (const TPair<int32, TObjectPtr<UStaticMeshComponent>>& W : Worn)
+	{
+		if (W.Value && !bSpaceSuit && W.Value->GetAttachSocketName() == TEXT("head"))
+		{
+			W.Value->SetVisibility(!Helmet);
+		}
+	}
+	SetCap(CapColor);
+	Gun->SetHiddenInGame(On != nullptr, true);
 }
 
 void ATTHumanBase::SetGun(ETTGunLook Look)
@@ -374,6 +651,7 @@ void ATTHumanBase::Dress(const TTFolk::Dress& Look)
 	if (Look.Hair.IsSet())
 	{
 		HairColor = Paint(Look.Hair);
+		UpdateFace(); // grey hair, an old face
 	}
 	if (Look.Top.IsSet())
 	{
@@ -414,8 +692,10 @@ void ATTHumanBase::SetWorn(int32 Slot, const FString& Shape, bool bOnHead, const
 	if (Part)
 	{
 		TTArt::Tint(Part, 0, Color);
+		Part->SetVisibility(!bSpaceSuit || Shape == TEXT("Guitar"));
 		Worn.Add(Slot, Part);
 	}
+	UpdateHead();
 }
 
 void ATTHumanBase::PaintGun()
@@ -482,6 +762,7 @@ void ATTHumanBase::PlayAction(ETTAction Action, float Seconds)
 void ATTHumanBase::Flinch(const FVector& From)
 {
 	const float Time = GetWorld()->GetTimeSeconds();
+	HurtAt = Time;
 	if (Time < NextFlinch || bDead || IsDown())
 	{
 		return;
@@ -569,11 +850,24 @@ void ATTHumanBase::ApplyColors()
 		MID->SetScalarParameterValue(TEXT("Piping"), static_cast<float>(Piping));
 		MID->SetVectorParameterValue(TEXT("Trim"), TrimColor);
 		MID->SetScalarParameterValue(TEXT("TrimGlow"), TrimGlow);
+		if (!bAndroid)
+		{
+			MID->SetScalarParameterValue(TEXT("SpaceSuit"), bSpaceSuit ? 1.f : 0.f);
+			MID->SetVectorParameterValue(TEXT("Stripe"), GetStripe());
+		}
+	}
+	for (UStaticMeshComponent* Part : SuitParts)
+	{
+		if (Part && Part->GetNumMaterials() > 1) // the visor has only its glass
+		{
+			TTArt::Tint(Part, 0, GetStripe());
+		}
 	}
 	if (FaceMID)
 	{
 		FaceMID->SetVectorParameterValue(TEXT("Skin"), SkinColor);
-		FaceMID->SetVectorParameterValue(TEXT("Hair"), HairColor);
+		const float White = static_cast<float>(FMath::Clamp((Face.Age - TTFace::Greys) / (1.0 - TTFace::Greys), 0.0, 1.0));
+		FaceMID->SetVectorParameterValue(TEXT("Hair"), FMath::Lerp(HairColor, FLinearColor(0.42f, 0.42f, 0.43f), OwnFace >= 0 && FaceAge < 0.0 ? 0.f : White));
 	}
 }
 
@@ -627,17 +921,81 @@ void ATTHumanBase::Landed(const FHitResult& Hit)
 		return; // on somebody's head or on a car: the fall is not over yet
 	}
 	AirTop = static_cast<float>(Z);
-	if (!bDead && Drop > TTHouse::SafeFall)
+	if (!bDead && TTHouse::FallShare(Drop) > 0.0)
 	{
 		OnFell(static_cast<float>(Drop));
 	}
 }
 
+void ATTHumanBase::SetLow(bool bOn)
+{
+	if (bOn && !bDead)
+	{
+		Crouch();
+	}
+	else
+	{
+		UnCrouch();
+	}
+}
+
+void ATTHumanBase::SetFlat(bool bOn)
+{
+	if (!bIsCrouched)
+	{
+		bFlat = false; // the engine has made the body as high as it is on the feet
+		return;
+	}
+	if (bOn == bFlat)
+	{
+		return;
+	}
+	UCapsuleComponent* Body = GetCapsuleComponent();
+	const float Wide = Body->GetUnscaledCapsuleRadius(), Size = Body->GetShapeScale(), Was = Body->GetUnscaledCapsuleHalfHeight(), Is = FMath::Max(Wide, static_cast<float>((bOn ? TTCover::FlatBody : TTCover::LowBody) * 0.5));
+	const FVector Up(0.0, 0.0, (Is - Was) * Size);
+	if (Is > Was && GetWorld()->OverlapAnyTestByObjectType(GetActorLocation() + Up + FVector(0.0, 0.0, 2.0), FQuat::Identity, TT::StaticObjects(), FCollisionShape::MakeCapsule(Wide * Size * 0.9f, Is * Size - 1.f)))
+	{
+		return; // under something
+	}
+	Body->SetCapsuleSize(Wide, Is, true);
+	SetActorLocation(GetActorLocation() + Up, false, nullptr, ETeleportType::TeleportPhysics);
+	FVector Hangs = GetMesh()->GetRelativeLocation();
+	Hangs.Z += Was - Is;
+	GetMesh()->SetRelativeLocation(Hangs);
+	BaseTranslationOffset.Z = Hangs.Z;
+	bFlat = bOn;
+}
+
+double ATTHumanBase::RaisedTo(double Standing) const
+{
+	return Standing - GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() - TTCover::Sinks * Sunk - (TTCover::FlatSinks - TTCover::Sinks) * Laid;
+}
+
+void ATTHumanBase::Settle(float DeltaSeconds)
+{
+	const FVector Foot = GetActorLocation() - FVector(0.0, 0.0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), Ahead = GetActorForwardVector().GetSafeNormal2D();
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(TTSettle), false, this);
+	double Free[2], Up[2];
+	for (int32 K = 0; K < 2; ++K)
+	{
+		const FVector Way = K ? -Ahead : Ahead, From = Foot + FVector(0.0, 0.0, 32.0);
+		FHitResult Hit;
+		Free[K] = GetWorld()->LineTraceSingleByObjectType(Hit, From, From + Way * TTCover::FlatLong, TT::StaticObjects(), Params) ? Hit.Distance : TTCover::FlatLong;
+		const FVector Over = Foot + Way * FMath::Min(60.0, Free[K] - 3.0);
+		Up[K] = GetWorld()->LineTraceSingleByObjectType(Hit, Over + FVector(0.0, 0.0, 50.0), Over - FVector(0.0, 0.0, 50.0), TT::StaticObjects(), Params) && !Hit.bStartPenetrating ? Hit.ImpactPoint.Z - Foot.Z : 0.0;
+	}
+	Slid = FMath::FInterpTo(Slid, static_cast<float>(FMath::Clamp(Free[0] - Free[1], -60.0, 60.0)), DeltaSeconds, 8.f);
+	Slope = FMath::FInterpTo(Slope, static_cast<float>(FMath::Clamp(FMath::Atan2(Up[0] - Up[1], 120.0), -0.6, 0.6)), DeltaSeconds, 8.f);
+}
+
 int32 ATTHumanBase::GetMarks(FVector (&Out)[3]) const
 {
 	const double Size = GetActorScale3D().Z;
-	Out[0] = GetActorLocation() + FVector(0.0, 0.0, 25.0 * Size);
-	Out[1] = GetActorLocation() + FVector(0.0, 0.0, 70.0 * Size);
+	const FVector Foot = GetActorLocation() - FVector(0.0, 0.0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	for (int32 K = 0; K < 2; ++K)
+	{
+		Out[K] = Foot + FVector(0.0, 0.0, (bFlat && bIsCrouched ? TTCover::FlatMarks : bIsCrouched ? TTCover::LowMarks : TTCover::Marks)[K] * Size);
+	}
 	return 2;
 }
 
@@ -645,11 +1003,12 @@ void ATTHumanBase::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	MoveLeap(DeltaSeconds);
-	const bool bOnSomebody = GetMovementBase() && Cast<APawn>(GetMovementBase()->GetOwner());
+	const UPrimitiveComponent* Below = Cast<UPrimitiveComponent>(GetMovementBaseObject());
+	const bool bOnSomebody = Below && Cast<APawn>(Below->GetOwner());
 	AirTop = IsInAir() || bOnSomebody ? FMath::Max(AirTop, static_cast<float>(GetActorLocation().Z)) : static_cast<float>(GetActorLocation().Z);
 	if (DropSpeed >= 0.f)
 	{
-		DropSpeed += 980.f * DeltaSeconds;
+		DropSpeed += 980.f * static_cast<float>(TTRule::Now().Gravity) * DeltaSeconds;
 		FVector At = GetActorLocation();
 		At.Z = FMath::Max(static_cast<double>(GroundZ), At.Z - DropSpeed * DeltaSeconds);
 		DropSpeed = At.Z <= GroundZ ? -1.f : DropSpeed;
@@ -678,6 +1037,7 @@ void ATTHumanBase::Tick(float DeltaSeconds)
 			OnGotUp();
 		}
 	}
+	ShowFace(DeltaSeconds);
 	Recoil = FMath::Max(0.f, Recoil - DeltaSeconds * 7.f);
 	const bool bHeld = HoldBlend[0] + HoldBlend[1] > 0.f;
 	MoveArms(DeltaSeconds);
@@ -697,6 +1057,26 @@ void ATTHumanBase::Tick(float DeltaSeconds)
 		{
 			PoseArms(Pose);
 		}
+		bFlat &= bIsCrouched;
+		Laid = FMath::FInterpConstantTo(Laid, bFlat && !bDead ? 1.f : 0.f, DeltaSeconds, 1.f / static_cast<float>(TTCover::FlatSeconds));
+		Sunk = Laid > 0.f ? 1.f : FMath::FInterpConstantTo(Sunk, bIsCrouched ? 1.f : 0.f, DeltaSeconds, 1.f / static_cast<float>(TTCover::Seconds));
+		Pose.Low = Sunk;
+		Pose.Flat = FMath::SmoothStep(0.f, 1.f, Laid);
+		if (Laid > 0.f)
+		{
+			Settle(DeltaSeconds);
+			Crawled += static_cast<float>(FVector::DotProduct(Velocity, GetActorForwardVector()) < -10.0 ? -1.0 : 1.0) * Pose.Speed * DeltaSeconds * PI / static_cast<float>(TTCover::FlatPull);
+			Pose.Slope = Slope;
+			Pose.Slid = Slid;
+			Pose.Crawled = Crawled;
+			Pose.Crawl = FMath::SmoothStep(3.f, 40.f, Pose.Speed) * Pose.Flat;
+			Pose.Speed *= 1.f - Pose.Flat; // what lies below the crawling is somebody who stands still
+		}
+		else
+		{
+			Slid = Slope = 0.f;
+			Pose.Crawl = 0.f;
+		}
 		Pose.bInAir = IsInAir();
 		Pose.bRising = Velocity.Z > 50.0;
 		FeelGround(DeltaSeconds);
@@ -705,6 +1085,16 @@ void ATTHumanBase::Tick(float DeltaSeconds)
 		Pose.FootRight = Feet.Y;
 		Pose.bDown = bDead || DownTimer > 0.f;
 		Pose.DownVariant = DownVariant;
+		const ATTVehicle* On = Rides.Get();
+		Pose.Seat = On ? &On->GetKind() : nullptr;
+		if (On)
+		{
+			Pose.Steer = On->GetSteer();
+			Pose.Size = static_cast<float>(GetActorScale3D().Z);
+			Pose.Speed = Pose.Direction = Pose.Low = Pose.Flat = Pose.FootLeft = Pose.FootRight = 0.f;
+			Pose.bAiming = Pose.bInAir = false;
+			Pose.Arms[0] = Pose.Arms[1] = nullptr;
+		}
 	}
 }
 
@@ -728,6 +1118,7 @@ void ATTHumanBase::SetPhotoPose(int32 Pose, int32 View)
 	const TTPhoto::Pose* P = Pose >= 0 ? &TTPhoto::Poses[Pose] : nullptr;
 	Gun->SetVisibility(Gun->GetStaticMesh() && (!P || P->bWeapon));
 	ShowLoaded(bLoaded);
+	ShowMood(!P ? TTFace::Mood::Count : P->bWeapon ? TTFace::Mood::Focus : TTFace::Mood::Smile, true);
 	if (UTTHumanAnim* Anim = Cast<UTTHumanAnim>(GetMesh()->GetAnimInstance()))
 	{
 		for (int32 Side = 0; Side < 2; ++Side)
@@ -912,6 +1303,17 @@ float ATTHumanBase::MoveTowards(const FVector& Target, float DeltaSeconds)
 		if (Step.SizeSquared() > 1.0)
 		{
 			Dir = Step.GetUnsafeNormal();
+		}
+	}
+	// The player is not one of those who avoid each other: whoever has them in the way, and wants to go on behind them, walks round them.
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	if (const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr; Player && Player != this)
+	{
+		const FVector Off = Player->GetActorLocation() - GetActorLocation();
+		const double Ahead = Off.X * Dir.X + Off.Y * Dir.Y, Across = Dir.X * Off.Y - Dir.Y * Off.X;
+		if (FMath::Abs(Off.Z) < 150.0 && Ahead > 0.0 && Ahead < 170.0 && FMath::Abs(Across) < 80.0 && Dist > Ahead + 60.0)
+		{
+			Dir = (Dir * 0.5 + FVector(-Dir.Y, Dir.X, 0.0) * (Across > 0.0 ? -1.0 : 1.0)).GetSafeNormal();
 		}
 	}
 	if (AvoidTime > 0.f)

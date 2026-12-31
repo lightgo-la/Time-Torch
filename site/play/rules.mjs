@@ -1,7 +1,8 @@
 // The rules of Time Torch in JavaScript: a port of Source/TimeTorch/TTMazeLogic.h and TTStoryLogic.h.
 // Tests/Web/rules.test.mjs compares it with the C++ version. Tables and texts come from data.mjs.
 // Lengths are metres; x points north, y points east, the gate is at (0, 0).
-import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES, CROWD, HEIST, HERO, ZOMBIES, ZOMBIE_LINES, REGIONS, COUNTRIES, VOICES} from './data.mjs';
+import {LEVELS, JOBS, WEAPONS, ROBBERS, LINES, MORE_LINES, CROWD, HEIST, HERO, ZOMBIES, ZOMBIE_LINES, REGIONS, COUNTRIES, VOICES, COVER, KIND} from './data.mjs';
+import {rule} from './laws.mjs';
 
 export const CELL = 4.2, WALL = 0.4, WALL_HEIGHT = 4.2;
 export const CHAPTERS = JOBS.length, NORMAL = 5;
@@ -21,6 +22,27 @@ export class Rng {
 
 // ---- the maze ----------------------------------------------------------------------------------
 // A cell is a number: i * size + j, i counts north from the gate, j east.
+
+/** Low walls on one side of straight corridors (TTCoverLogic.h): {c, x, y, alongX}, metres. The same for the same maze. */
+export function barriers(maze) {
+  let seed = 2166136261;
+  for (const o of maze.open) seed = Math.imul(seed ^ o, 16777619) >>> 0;
+  const r = new Rng(seed), out = [], beside = (CELL - WALL - COVER.barrier[0]) / 2;
+  for (let c = 0; c < maze.open.length; ++c) {
+    const open = maze.open[c] & 15;
+    if ((open !== 5 && open !== 10) || c === maze.box || maze.manhattan(c, maze.entrance) < 3 || r.range(COVER.every)) continue;
+    const side = r.range(2) ? beside : -beside, alongX = open === 10;
+    out.push({c, x: maze.x(c) + (alongX ? side : 0), y: maze.y(c) + (alongX ? 0 : side), alongX});
+  }
+  return out;
+}
+/** Where one hides behind a barrier from somebody at x, y. */
+/** The way there for somebody at mx, my: along the middle of the corridor, past the barrier when they stand on its other side. */
+export function wayBehind(maze, b, mx, my, x, y) {
+  const to = behind(b, x, y), cx = maze.x(b.c), cy = maze.y(b.c);
+  return (b.alongX ? my > b.y !== to[1] > b.y : mx > b.x !== to[0] > b.x) ? [[cx, cy], b.alongX ? [cx, to[1]] : [to[0], cy], to] : [to];
+}
+export const behind = (b, x, y) => { const out = COVER.barrier[1] / 2 + 0.42; return b.alongX ? [b.x, b.y + (y > b.y ? -out : out)] : [b.x + (x > b.x ? -out : out), b.y]; };
 
 export class Maze {
   constructor(size) {
@@ -199,21 +221,25 @@ export function tourSteps(m, stops, last) {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export function forVault(vault, level) {
-  const n = Math.max(1, vault) - 1, L = LEVELS[level], grown = Math.min(n, 8);
+  const n = Math.max(1, vault) - 1, L = LEVELS[level], grown = Math.min(n, 8), here = rule(); // what the map makes of it
   return {
     robbers: Math.trunc((L.robbers * (8 - grown) + L.maxRobbers * grown + 7) / 8),
-    accuracy: Math.min(1.2, 0.70 + 0.08 * n) * L.accuracy,
-    reaction: Math.max(0.6, 1.5 - 0.13 * n) * L.reaction,
-    damage: Math.min(1.15, 0.70 + 0.07 * n) * L.damage,
-    size: L.size, health: L.health, speed: L.speed, cadence: L.cadence, sight: L.sight, radio: L.radio / 100, shooters: L.shooters, tactics: L.tactics
+    accuracy: Math.min(1.2, 0.70 + 0.08 * n) * L.accuracy * here.accuracy,
+    reaction: Math.max(0.6, 1.5 - 0.13 * n) * L.reaction * here.reaction,
+    damage: Math.min(1.15, 0.70 + 0.07 * n) * L.damage * here.damage,
+    size: L.size, health: L.health * here.health, speed: L.speed * here.speed, cadence: L.cadence, sight: L.sight * here.sight, radio: L.radio / 100, shooters: L.shooters, tactics: L.tactics
   };
 }
 
 const ROSTER = [4, 2, 2, 1, 1, 0, 0, 0, 3, 3], ORDER = [0, 5, 3, 6, 1, 8, 4, 7, 2, 9];
+const SPECIAL = [7, 8, 6, 5], DEAD_KINDS = [KIND.bloater, KIND.screamer, KIND.spitter];
 export function crewFor(vault, level) {
   const count = forVault(vault, level).robbers, out = [];
   for (let k = 0; k < count; ++k) out.push(ROSTER[ORDER[k === 0 ? 0 : 1 + (k - 1) % 9]]);
   for (let e = 1; e < LEVELS[level].elites && e * 6 < count; ++e) out[e * 6] = 4;
+  // Every fifth one is of a special kind.
+  const known = Math.max(0, Math.min(4, Math.trunc((level + 2 * (Math.max(1, vault) - 1)) / 2)));
+  for (let k = 3; k < count && known > 0; k += 5) if (out[k] !== 4) out[k] = SPECIAL[(Math.trunc(k / 5) + Math.max(1, vault) - 1) % known];
   return out;
 }
 
@@ -222,7 +248,12 @@ export function zombieSkill(vault, level) {
   const d = forVault(vault, level);
   return {...d, tactics: 0, radio: d.radio * 0.5, robbers: Math.max(d.robbers, Math.min(ZOMBIES.most, Math.trunc(d.robbers * 8 / 5) + 2))};
 }
-export const hordeFor = (vault, level) => Array.from({length: zombieSkill(vault, level).robbers}, (_, k) => k % 8 === 0 && k / 8 < LEVELS[level].elites ? 4 : k % 4 === 3 ? 3 : 0);
+/** Every sixth one is of a special kind; they come one after the other, on the harder levels at once. */
+export function zombieKind(number, vault, level) {
+  const known = Math.max(0, Math.min(3, Math.trunc((level + 2 * (Math.max(1, vault) - 1) + 1) / 2)));
+  return known > 0 && number % 6 === 4 ? DEAD_KINDS[(Math.trunc(number / 6) + Math.max(1, vault) - 1) % known] : number % 4 === 3 ? 3 : 0;
+}
+export const hordeFor = (vault, level) => Array.from({length: zombieSkill(vault, level).robbers}, (_, k) => k % 8 === 0 && k / 8 < LEVELS[level].elites ? 4 : zombieKind(k, vault, level));
 export const zombieLoot = (number, type) => ZOMBIES.loot[type === 4 ? 8 : number % 8];
 
 export const jobFor = vault => JOBS[vault <= CHAPTERS ? Math.max(1, vault) - 1 : 1 + (vault - CHAPTERS - 1) % 4];

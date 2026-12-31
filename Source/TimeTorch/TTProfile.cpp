@@ -1,5 +1,7 @@
 #include "TTProfile.h"
 
+#include "TTTaleLogic.h"
+
 #include "Internationalization/Culture.h"
 #include "Internationalization/Internationalization.h"
 #include "Engine/World.h"
@@ -99,6 +101,10 @@ UTTProfile* UTTProfile::LoadOrCreate()
 	// A damaged or edited file must not break the game.
 	P->Audience = FMath::Min<uint8>(P->Audience, 2);
 	P->VaultsCleared = FMath::Clamp(P->VaultsCleared, 0, 100000);
+	P->TaleScene = TTTale::CheckedScene(P->TaleScene);
+	P->TaleDone = TTTale::CheckedDone(P->TaleDone);
+	P->TaleKept = static_cast<int32>(TTTalk::CheckedKept(P->TaleKept));
+	P->TaleSeen = TTTale::CheckedSeen(P->TaleSeen) | TTTale::SeenBy(P->TaleScene, P->TaleDone);
 	P->Volume = FMath::Clamp(P->Volume, 0.f, 1.f);
 	P->MusicVolume = FMath::Clamp(P->MusicVolume, 0.f, 1.f);
 	P->LookSpeed = FMath::Clamp(P->LookSpeed, 0.2f, 3.f);
@@ -115,6 +121,13 @@ UTTProfile* UTTProfile::LoadOrCreate()
 	{
 		P->Picture = FMath::Clamp(Asked, 0, TTPicture::Auto);
 	}
+	std::vector<std::string> Names;
+	for (const FString& Name : P->KeyNames)
+	{
+		Names.push_back(TCHAR_TO_UTF8(*Name));
+	}
+	P->Keys = TTKey::Checked(Names);
+	P->ColorSight = P->ColorSight < Sights ? P->ColorSight : 0;
 	P->BestRank = FMath::Min<uint8>(P->BestRank, 4);
 	if (P->LevelSteps == 0)
 	{
@@ -151,6 +164,25 @@ UTTProfile* UTTProfile::LoadOrCreate()
 		P->RoyaleBest[K] = FMath::Clamp(P->RoyaleBest[K], 0, TTRoyale::Crowds[K / TTStory::LevelCount] + 1);
 		P->RoyaleScores[K] = Points(P->RoyaleScores[K]);
 	}
+	if (P->Tally.IsEmpty())
+	{
+		// Results from before anything was counted.
+		P->Tally.SetNumZeroed(TTFeat::Counts);
+		P->Tally[static_cast<int32>(TTFeat::Count::Vaults)] = P->VaultsCleared;
+		for (int32 K = TTStory::LevelCount - TTStory::StepsPerTier; K < TTStory::LevelCount; ++K)
+		{
+			P->Tally[static_cast<int32>(TTFeat::Count::Masters)] += P->LevelRanks[K] > 0 ? 1 : 0;
+		}
+		for (const int32 Place : P->RoyaleBest)
+		{
+			P->Tally[static_cast<int32>(TTFeat::Count::Crowns)] += Place == 1 ? 1 : 0;
+		}
+	}
+	P->Tally.SetNumZeroed(TTFeat::Counts);
+	for (int32& Value : P->Tally)
+	{
+		Value = Points(Value);
+	}
 	P->Lessons = TTLesson::Checked(bSkip ? TTLesson::Everything : P->Lessons);
 	P->FoundItems &= (1 << TTWardrobe::ItemCount) - 1;
 	P->Upgrades = TTFolk::CheckedUpgrades(P->Upgrades);
@@ -169,6 +201,7 @@ void UTTProfile::ForgetPlayer()
 	RoyaleCrowd = TTRoyale::SmallCrowd;
 	Map = 0;
 	Level = TTStory::NormalLevel;
+	TaleScene = TaleDone = TaleKept = TaleSeen = 0;
 	VaultsCleared = TotalScore = BestScore = FoundItems = Lessons = Upgrades = Bag = 0;
 	Money = TTFolk::StartMoney;
 	BestSeconds = 0.f;
@@ -176,9 +209,37 @@ void UTTProfile::ForgetPlayer()
 	LevelRanks.Init(0, TTStory::LevelCount);
 	RoyaleBest.Init(0, TTRoyale::CrowdCount * TTStory::LevelCount);
 	RoyaleScores.Init(0, TTRoyale::CrowdCount * TTStory::LevelCount);
+	Tally.Init(0, TTFeat::Counts);
+	ResetKeys();
 	Look.Reset();
 	CheckLook();
 	Worn = Look;
+}
+
+void UTTProfile::SetKey(TTKey::Action Action, int32 Key)
+{
+	TTKey::Assign(Keys, Action, Key);
+	KeyNames.Reset();
+	for (int32 K = 0; K < TTKey::Actions; ++K)
+	{
+		KeyNames.Add(UTF8_TO_TCHAR(TTKey::NameOf(Keys, static_cast<TTKey::Action>(K))));
+	}
+}
+
+void UTTProfile::ResetKeys()
+{
+	Keys = TTKey::First();
+	KeyNames.Reset();
+}
+
+int32 UTTProfile::CountFeats() const
+{
+	int32 N = 0;
+	for (const TTFeat::Feat& F : TTFeat::Feats())
+	{
+		N += TTFeat::Has(F, GetTally(F.What)) ? 1 : 0;
+	}
+	return N;
 }
 
 TTWardrobe::Progress UTTProfile::GetProgress() const
@@ -237,6 +298,7 @@ void UTTProfile::DeleteSaved()
 	bInvertY = New.bInvertY;
 	bSubtitles = New.bSubtitles;
 	bCalmEffects = New.bCalmEffects;
+	ColorSight = New.ColorSight;
 	if (!bTemporary)
 	{
 		UGameplayStatics::DeleteGameInSlot(SlotName(), 0);

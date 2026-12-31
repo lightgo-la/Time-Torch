@@ -1,6 +1,8 @@
 // Bodies of people and guard machines. No model file: a body is a formula (distance to its surface), turned into a mesh when
 // the page loads and bent by a skeleton. Rest pose: x forward, y to the right, z up, feet on z = 0, arms a little away from the body.
-import {BLADE} from './data.mjs';
+import {BLADE, COVER} from './data.mjs';
+
+const FLAT = COVER.flat;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -59,13 +61,14 @@ function surface(field, part, lo, hi, cell) {
       f[at(a, b, d)] = skip ? c : field(lo[0] + a * cell, lo[1] + b * cell, lo[2] + d * cell);
   }
   const index = new Int32Array(nx * ny * nz).fill(-1), pos = [], idx = [];
-  const corner = [0, 1, 2, 3, 4, 5, 6, 7].map(c => [c & 1, c >> 1 & 1, c >> 2 & 1]), edges = [];
+  const corner = [0, 1, 2, 3, 4, 5, 6, 7].map(c => [c & 1, c >> 1 & 1, c >> 2 & 1]), edges = [], S = [ny * nz, nz, 1], ways = corner.map(c => c[0] * S[0] + c[1] * S[1] + c[2]), v = new Float64Array(8);
   for (let a = 0; a < 8; ++a) for (const b of [1, 2, 4]) if (!(a & b)) edges.push([a, a | b]);
   for (let i = 0; i + 1 < nx; ++i) for (let j = 0; j + 1 < ny; ++j) for (let k = 0; k + 1 < nz; ++k) {
-    const v = corner.map(c => f[at(i + c[0], j + c[1], k + c[2])]);
-    let inside = 0;
-    for (const q of v) if (q < 0) ++inside;
-    if (!inside || inside === 8) continue;
+    const o = at(i, j, k), first = f[o] < 0;
+    let c = 1;
+    while (c < 8 && f[o + ways[c]] < 0 === first) ++c;
+    if (c === 8) continue;
+    for (c = 0; c < 8; ++c) v[c] = f[o + ways[c]];
     let x = 0, y = 0, z = 0, m = 0;
     for (const [a, b] of edges) if ((v[a] < 0) !== (v[b] < 0)) {
       const t = v[a] / (v[a] - v[b]), A = corner[a], C = corner[b];
@@ -74,7 +77,6 @@ function surface(field, part, lo, hi, cell) {
     index[at(i, j, k)] = pos.length / 3;
     pos.push(lo[0] + (i + x / m) * cell, lo[1] + (j + y / m) * cell, lo[2] + (k + z / m) * cell);
   }
-  const S = [ny * nz, nz, 1];
   for (let i = 1; i + 1 < nx; ++i) for (let j = 1; j + 1 < ny; ++j) for (let k = 1; k + 1 < nz; ++k) {
     const o = at(i, j, k), a = f[o] < 0;
     for (let d = 0; d < 3; ++d) {
@@ -85,18 +87,22 @@ function surface(field, part, lo, hi, cell) {
     }
   }
   const count = pos.length / 3, nrm = new Float32Array(count * 3), more = new Float32Array(count * 2), e = cell * 0.6;
+  // The slope from four places around, a quarter less work than from six.
+  let a, b, c, l;
+  const slope = (x, y, z) => {
+    const p = field(x + e, y - e, z - e), q = field(x - e, y - e, z + e), r = field(x - e, y + e, z - e), s = field(x + e, y + e, z + e);
+    a = p - q - r + s; b = r + s - p - q; c = q + s - p - r; l = Math.sqrt(a * a + b * b + c * c) || 1; a /= l; b /= l; c /= l; l /= 4 * e;
+  };
   for (let v = 0; v < count; ++v) {
-    let [x, y, z] = [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]];
-    const g = () => { const a = field(x + e, y, z) - field(x - e, y, z), b = field(x, y + e, z) - field(x, y - e, z), c = field(x, y, z + e) - field(x, y, z - e), l = Math.hypot(a, b, c) || 1; return [a / l, b / l, c / l, l / (2 * e)]; };
-    let q = g();
+    let x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2];
+    slope(x, y, z);
     // One step towards the real surface makes small shapes crisp.
-    const d = clamp(field(x, y, z) / Math.max(q[3], 0.4), -cell * 0.4, cell * 0.4);
-    x -= q[0] * d; y -= q[1] * d; z -= q[2] * d;
+    const d = clamp(field(x, y, z) / Math.max(l, 0.4), -cell * 0.4, cell * 0.4);
+    x -= a * d; y -= b * d; z -= c * d;
     pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z;
-    q = g();
-    nrm.set(q.slice(0, 3), v * 3);
-    let open = 0;
-    for (const [w, s] of [[0.5, 0.03], [0.3, 0.07], [0.2, 0.14]]) open += w * clamp(field(x + q[0] * s, y + q[1] * s, z + q[2] * s) / s, 0, 1);
+    slope(x, y, z);
+    nrm[v * 3] = a; nrm[v * 3 + 1] = b; nrm[v * 3 + 2] = c;
+    const open = 0.5 * clamp(field(x + a * 0.03, y + b * 0.03, z + c * 0.03) / 0.03, 0, 1) + 0.3 * clamp(field(x + a * 0.07, y + b * 0.07, z + c * 0.07) / 0.07, 0, 1) + 0.2 * clamp(field(x + a * 0.14, y + b * 0.14, z + c * 0.14) / 0.14, 0, 1);
     more[v * 2] = part ? part(x, y, z) : 0;
     more[v * 2 + 1] = 0.35 + 0.65 * open;
   }
@@ -205,8 +211,8 @@ function person(woman) {
   return {field, part, lo: [-0.2, -0.68, -0.02], hi: [0.26, 0.68, 1.56]};
 }
 
-/** Heads stand at their place on the body. part > 0 is hair. */
-function head(woman) {
+/** Heads stand at their place on the body: the face without hair, or only the hair. cut: bun, bob, long, ponytail, curls, very short for a woman; short, crop, quiff, curls, bald, long for a man. */
+function head(woman, cut, onlyHair) {
   const c = [0.012, 0, 1.648];
   const skull = union(0.03, ball([c[0] - 0.012, 0, c[2] + 0.028], [0.094, 0.074, 0.086]), ball([c[0] + 0.028, 0, c[2] - 0.028], [0.063, 0.059, 0.082]), ball([c[0] + 0.040, 0, c[2] - 0.078], [0.036, woman ? 0.032 : 0.04, 0.026]));
   const features = union(0.012,
@@ -219,16 +225,29 @@ function head(woman) {
   const bare = (x, y, z) => { let d = melt(skull(x, y, z), features(x, y, z), 0.022); d = Math.max(d, -melt(eyes(x, y, z), 1, 0.01) + 0.004); d = melt(d, ears(x, y, z), 0.008); return melt(d, neck(x, y, z), 0.03); };
   const eyeballs = both(s => ball([c[0] + 0.070, s * 0.031, c[2] + 0.008], [0.0155, 0.0155, 0.0135]));
   // Hair: a thick cap that ends at a line above the forehead and behind the ears.
-  const cap = ball([c[0] - 0.02, 0, c[2] + 0.038], woman ? [0.103, 0.084, 0.092] : [0.099, 0.081, 0.089]), back = ball([c[0] - 0.052, 0, c[2] + 0.0], woman ? [0.062, 0.074, 0.088] : [0.058, 0.072, 0.074]);
-  const lock = woman ? union(0.02, limb([c[0] + 0.052, -0.036, c[2] + 0.094], [c[0] + 0.004, 0.066, c[2] + 0.066], 0.017, 0.014), ball([c[0] - 0.086, 0, c[2] + 0.104], [0.047, 0.047, 0.043])) : limb([c[0] + 0.058, -0.04, c[2] + 0.094], [c[0] + 0.062, 0.04, c[2] + 0.1], 0.02, 0.022);
+  const at = (x, y, z) => [c[0] + x, y, c[2] + z], curls = cut === (woman ? 4 : 3), thin = cut === (woman ? 5 : 1), grown = curls ? (woman ? 0.021 : 0.010) : thin ? -0.0042 : 0;
+  const more = woman ? {
+    1: union(0.02, both(s => limb(at(0.020, s * 0.074, 0.045), at(0.014, s * 0.080, -0.068), 0.020, 0.017)), ball(at(-0.046, 0, -0.022), [0.062, 0.080, 0.088]), limb(at(0.080, -0.040, 0.066), at(0.080, 0.040, 0.066), 0.015, 0.015)),
+    2: union(0.022, both(s => limb(at(0.024, s * 0.072, 0.050), at(-0.004, s * 0.084, -0.150), 0.019, 0.017)), ball(at(-0.056, 0, -0.070), [0.044, 0.082, 0.128]), limb(at(0.060, -0.030, 0.092), at(0.012, 0.062, 0.070), 0.016, 0.013)),
+    3: union(0.012, limb(at(-0.092, 0, 0.066), at(-0.136, 0, 0.010), 0.024, 0.026), limb(at(-0.136, 0, 0.010), at(-0.122, 0, -0.105), 0.026, 0.013), limb(at(0.058, -0.030, 0.090), at(0.010, 0.060, 0.070), 0.015, 0.012)),
+    5: union(0.016, limb(at(0.070, -0.050, 0.060), at(0.050, 0.046, 0.092), 0.013, 0.018), both(s => limb(at(0.034, s * 0.068, 0.030), at(0.034, s * 0.066, -0.014), 0.010, 0.006)))
+  }[cut] : {
+    2: union(0.02, limb(at(0.060, -0.032, 0.100), at(0.066, 0.034, 0.112), 0.022, 0.026), ball(at(0.022, 0, 0.112), [0.058, 0.050, 0.026])),
+    5: union(0.02, both(s => limb(at(0.016, s * 0.072, 0.046), at(-0.020, s * 0.078, -0.082), 0.016, 0.014)), ball(at(-0.052, 0, -0.040), [0.050, 0.078, 0.096]))
+  }[cut];
+  const cap = ball([c[0] - 0.02, 0, c[2] + 0.038], (woman ? [0.103, 0.084, 0.092] : [0.099, 0.081, 0.089]).map(v => v + grown)), back = ball([c[0] - 0.052, 0, c[2] + 0.0], (woman ? [0.062, 0.074, 0.088] : [0.058, 0.072, 0.074]).map(v => v + grown));
+  const lock = cut ? more : woman ? union(0.02, limb([c[0] + 0.052, -0.036, c[2] + 0.094], [c[0] + 0.004, 0.066, c[2] + 0.066], 0.017, 0.014), ball([c[0] - 0.086, 0, c[2] + 0.104], [0.047, 0.047, 0.043])) : limb([c[0] + 0.058, -0.04, c[2] + 0.094], [c[0] + 0.062, 0.04, c[2] + 0.1], 0.02, 0.022);
   const hair = (x, y, z) => {
-    const strands = 0.0007 * Math.sin(Math.atan2(y, x - c[0] + 0.02) * 30 + (z - c[2]) * 40 + Math.sin(x * 40) * 1.5);
+    const strands = curls ? 0.0042 * Math.sin(x * 190 + Math.sin(z * 90) * 2) * Math.sin(y * 200 + Math.sin(x * 80) * 2) * Math.sin(z * 185) : 0.0007 * Math.sin(Math.atan2(y, x - c[0] + 0.02) * 30 + (z - c[2]) * 40 + Math.sin(x * 40) * 1.5);
     const line = (x - c[0]) * 0.95 - 0.056 - (z - c[2]) * 0.22, low = c[2] - 0.004 + (x - c[0]) * 0.75 - z;
     const shell = Math.max(union(0.02, cap, back)(x, y, z), x > c[0] - 0.02 ? Math.max(Math.min(line, c[2] + 0.062 - z), low) : c[2] - 0.072 - z);
-    return melt(shell, lock(x, y, z), 0.014) + strands;
+    // Nothing grows over the face.
+    const free = x > c[0] + 0.02 && z < c[2] + 0.052 ? 0.056 - Math.abs(y) : -1;
+    return Math.max(lock ? melt(shell, lock(x, y, z), 0.014) : shell, free) + strands;
   };
-  const face = (x, y, z) => Math.min(bare(x, y, z), eyeballs(x, y, z));
-  return {field: (x, y, z) => Math.min(face(x, y, z), hair(x, y, z)), part: (x, y, z) => clamp((face(x, y, z) - hair(x, y, z)) * 60, -1, 1), lo: [-0.14, -0.1, 1.5], hi: [0.15, 0.1, 1.82]};
+  // The hair lies on the skull: what is inside of it is left out.
+  const inside = (x, y, z) => -0.006 - skull(x, y, z);
+  return {field: onlyHair ? (x, y, z) => Math.max(hair(x, y, z), inside(x, y, z)) : (x, y, z) => Math.min(bare(x, y, z), eyeballs(x, y, z)), part: () => onlyHair ? 1 : -1, lo: [cut === 3 && woman ? -0.18 : -0.145, -0.112, woman && cut === 2 ? 1.44 : 1.5], hi: [0.15, 0.112, 1.83]};
 }
 
 // ---- guard machines ----------------------------------------------------------------------------
@@ -267,24 +286,39 @@ function machine() {
   const frame = (x, y, z) => Math.min(ribs(x, y, z), rods(x, y, z));
   return {field: (x, y, z) => Math.max(Math.min(frame(x, y, z), armour(x, y, z)), -z), part: (x, y, z) => clamp((frame(x, y, z) - armour(x, y, z)) * 80, -1, 1), lo: [-0.22, -0.72, -0.02], hi: [0.28, 0.72, 1.6]};
 }
-/** The helmet of a machine: part > 0 shell, the visor is a slot that the shader lights. */
-function helmet() {
+/** The helmet of a machine: part > 0 shell. In front, lit by the shader: 0 a slot, 1 two lamps over a grille, 2 one big lens, 3 a bent slot, 4 a screen with a whole face. */
+function helmet(kind) {
   const c = [0.008, 0, 1.655];
   const shell = union(0.035, ball([c[0] - 0.012, 0, c[2] + 0.018], [0.112, 0.092, 0.104]), box([c[0] + 0.012, 0, c[2] - 0.045], [0.078, 0.064, 0.060], 0.034));
   const jaw = union(0.012, box([c[0] + 0.046, 0, c[2] - 0.084], [0.056, 0.044, 0.028], 0.018), box([c[0] + 0.05, 0, c[2] - 0.028], [0.054, 0.05, 0.04], 0.02)), neck = limb([0, 0, 1.46], [0, 0, 1.58], 0.046, 0.044);
   const slot = box([c[0] + 0.10, 0, c[2] + 0.006], [0.055, 0.12, 0.0185], 0.008), visor = ball([c[0] - 0.012, 0, c[2] + 0.014], [0.104, 0.084, 0.09]);
   const cups = both(s => ball([c[0] - 0.012, s * 0.09, c[2] - 0.004], [0.036, 0.016, 0.036])), ridge = box([c[0] - 0.012, 0, c[2] + 0.112], [0.07, 0.013, 0.018], 0.008);
-  const armour = (x, y, z) => Math.min(Math.max(shell(x, y, z), -slot(x, y, z)), Math.min(cups(x, y, z), ridge(x, y, z))), frame = (x, y, z) => Math.min(Math.min(visor(x, y, z), jaw(x, y, z)), neck(x, y, z));
-  return {field: (x, y, z) => Math.min(armour(x, y, z), frame(x, y, z)), part: (x, y, z) => clamp((frame(x, y, z) - armour(x, y, z)) * 80, -1, 1), lo: [-0.15, -0.13, 1.45], hi: [0.15, 0.13, 1.81]};
+  const at = (x, y, z) => [c[0] + x, y, c[2] + z], bent = (x, y, z) => slot(x, y, z - Math.abs(y) * 0.40 + 0.010);
+  const holes = [slot, both(s => ball(at(0.095, s * 0.037, 0.012), [0.050, 0.027, 0.027])), ball(at(0.095, 0, 0.010), [0.060, 0.043, 0.043]), bent, box(at(0.110, 0, -0.012), [0.060, 0.066, 0.064], 0.02)][kind];
+  const extra = [null,
+    union(0.006, both(s => limb(at(-0.030, s * 0.060, 0.085), at(-0.075, s * 0.066, 0.140), 0.010, 0.004)), box(at(0.066, 0, -0.058), [0.040, 0.050, 0.030], 0.014)),
+    union(0.006, limb(at(-0.020, 0.098, 0.020), at(-0.036, 0.104, 0.175), 0.0075, 0.0035), ball(at(-0.036, 0.104, 0.178), [0.009, 0.009, 0.009]), box(at(0.020, 0, 0.100), [0.062, 0.022, 0.016], 0.01)),
+    union(0.006, both(s => limb(at(0.020, s * 0.070, 0.070), at(-0.105, s * 0.092, 0.135), 0.018, 0.003)), both(s => limb(at(0.075, s * 0.040, -0.030), at(0.066, s * 0.052, -0.095), 0.016, 0.008))),
+    union(0.006, both(s => ball(at(-0.012, s * 0.098, 0.004), [0.044, 0.018, 0.044])), limb(at(-0.060, -0.060, 0.090), at(-0.080, -0.066, 0.165), 0.006, 0.003))][kind];
+  // What is lit lies behind the hole.
+  const inner = [null, both(s => ball(at(0.070, s * 0.037, 0.012), [0.024, 0.025, 0.025])), ball(at(0.066, 0, 0.010), [0.034, 0.040, 0.040]), null, box(at(0.052, 0, -0.012), [0.030, 0.064, 0.062], 0.018)][kind];
+  const armour = (x, y, z) => Math.min(Math.max(extra ? melt(shell(x, y, z), extra(x, y, z), 0.008) : shell(x, y, z), -holes(x, y, z)), Math.min(cups(x, y, z), kind === 4 ? 1 : ridge(x, y, z)));
+  const frame = (x, y, z) => Math.min(Math.min(visor(x, y, z), kind === 4 ? 1 : jaw(x, y, z)), Math.min(neck(x, y, z), inner ? inner(x, y, z) : 1));
+  return {field: (x, y, z) => Math.min(armour(x, y, z), frame(x, y, z)), part: (x, y, z) => clamp((frame(x, y, z) - armour(x, y, z)) * 80, -1, 1), lo: [-0.15, -0.13, 1.45], hi: [0.15, 0.13, kind ? 1.85 : 1.81]};
 }
 
 /** All meshes: near ones and simple ones for the distance. */
 export function buildBodies() {
   const make = (s, cell, only) => weights(surface(s.field, s.part, s.lo, s.hi, cell), only);
-  const W = person(true), M = person(false), K = machine(), hw = head(true), hm = head(false), hk = helmet();
+  const W = person(true), M = person(false), K = machine(), heads = {};
+  for (const who of ['woman', 'man']) {
+    const f = head(who === 'woman', 0, false);
+    heads[who + 'Face'] = [make(f, 0.0062, 2), make(f, 0.016, 2)];
+    for (let k = 0; k < 6; ++k) if (who === 'woman' || k !== 4) { const h = head(who === 'woman', k, true); heads[who + 'Hair' + k] = [make(h, 0.0070, 2), make(h, 0.017, 2)]; }
+  }
+  for (let k = 0; k < 5; ++k) { const h = helmet(k); heads['machineHead' + k] = [make(h, 0.0075, 2), make(h, 0.017, 2)]; }
   return {
-    woman: [make(W, 0.0155), make(W, 0.032)], man: [make(M, 0.0155), make(M, 0.032)], machine: [make(K, 0.0125), make(K, 0.026)],
-    womanHead: [make(hw, 0.0062, 2), make(hw, 0.016, 2)], manHead: [make(hm, 0.0062, 2), make(hm, 0.016, 2)], machineHead: [make(hk, 0.0075, 2), make(hk, 0.017, 2)]
+    woman: [make(W, 0.0155), make(W, 0.032)], man: [make(M, 0.0155), make(M, 0.032)], machine: [make(K, 0.0125), make(K, 0.026)], ...heads
   };
 }
 
@@ -308,60 +342,66 @@ const inFrame = (f, x, y, z) => [f[0] * x + f[3] * y + f[6] * z + f[9], f[1] * x
 /**
  * The frames of all bones in the frame of the figure, and where the weapon is.
  * o: speed, walked (metres), aim, out (how far the weapon is held to the right), pitch, gun (-1 none), kick (1 to 0 after a shot), torch, time, still (seconds of standing), panic,
- * load (0 to 1 while reloading), flinch (1 to 0 after a hit), arms (for a photo: left and right as in PHOTO, or null), tilt (the head leans to its right side)
+ * low (0 to 1: crouches), flat (0 to 1: from there to lying face down, crawling by speed and walked), load (0 to 1 while reloading), flinch (1 to 0 after a hit), arms (for a photo: left and right as in PHOTO, or null), tilt (the head leans to its right side)
  */
 export function pose(o) {
+  if (o.ride) return sits(o);
   const run = smooth(2.6, 6.2, o.speed), go = smooth(0.05, 1.5, o.speed), phase = o.walked * 2 * Math.PI / (1.5 + run * 1.15), breath = Math.sin((o.time || 0) * 1.7) * (1 - go), aim = o.aim ? 1 : 0;
   const flinch = o.flinch || 0, load = o.load || 0, busy = smooth(0, 0.12, load) * (1 - smooth(0.85, 1, load));
-  const lean = aim * 0.06 + 0.05 * go * (1 - aim) + 0.24 * run - 0.2 * flinch, bob = Math.abs(Math.sin(phase)) * (0.03 + 0.03 * run) * go - 0.018 - 0.028 * run - aim * 0.035;
+  const low = o.low || 0, k = smooth(0, 1, o.flat || 0), pull = k > 0 ? o.walked * Math.PI / FLAT.pull : 0, crawl = k * smooth(0.03, 0.4, o.speed), beat = Math.sin(pull) * crawl;
+  const lie = (v, w) => k > 0 ? v.map((x, n) => mix(x, w[n], k)) : v, lean = aim * 0.06 + 0.05 * go * (1 - aim) + 0.24 * run - 0.2 * flinch + low * (0.42 - 0.3 * aim), bob = Math.abs(Math.sin(phase)) * (0.03 + 0.03 * run) * go - 0.018 - 0.028 * run - aim * 0.035 - 0.44 * low;
   const twist = Math.sin(phase) * (0.10 + 0.16 * run) * go * (1 - aim) + 0.16 * flinch, hipY = Math.cos(phase) * 0.018 * go;
-  const hip = [0, hipY, J.hip[2] + bob], pelvis = turned(-twist * 0.5, lean * 0.45, hip), chest = turned(twist + (aim && o.gun > 0 ? -0.42 : aim * -0.1), lean, inFrame(pelvis, 0, 0, J.chest[2] - J.hip[2]));
+  const hip = lie([0, hipY, J.hip[2] + bob], [0.10, -beat * 0.03, 0.165]), pelvis = turned(mix(-twist * 0.5, beat * 0.12, k), mix(lean * 0.45, 1.5, k), hip), chest = turned(mix(twist + (aim && o.gun > 0 ? -0.42 : aim * -0.1), -beat * 0.12 - 0.06, k), mix(lean, 1.1, k), inFrame(pelvis, 0, 0, J.chest[2] - J.hip[2]));
   chest[11] += breath * 0.003;
-  const neck = inFrame(chest, 0, 0, J.neck[2] - J.chest[2]), look = o.aim ? clamp(-(o.pitch || 0), -0.6, 0.6) : lean * 0.25 + (o.nod || 0);
+  const neck = inFrame(chest, 0, 0, J.neck[2] - J.chest[2]), look = mix(o.aim ? clamp(-(o.pitch || 0), -0.6, 0.6) : lean * (0.25 - 0.75 * low) + (o.nod || 0), clamp(-(o.pitch || 0), -0.35, 0.4), k);
   const head = turned((aim ? 0.04 : twist * 0.2) + (o.turn || 0), look, inFrame(chest, 0.01, 0, J.head[2] - J.chest[2]));
   if (o.tilt) for (let k = 0, c = Math.cos(o.tilt), s = Math.sin(o.tilt); k < 3; ++k) { const y = head[3 + k], z = head[6 + k]; head[3 + k] = y * c - z * s; head[6 + k] = z * c + y * s; }
   const out = [pelvis, chest, head], tips = {};
   for (const s of [-1, 1]) {
-    const leg = phase + (s > 0 ? 0 : Math.PI), reach = (0.29 + 0.24 * run) * go, lift = Math.max(0, Math.cos(leg)) * (0.09 + 0.30 * run) * go, stand = aim && go < 0.3 ? -s * 0.15 : 0;
-    const a = inFrame(pelvis, 0, s * 0.095, -0.02), foot = [Math.sin(leg) * reach - 0.02 - lean * 0.12 + stand, s * (0.102 + 0.045 * aim * (1 - go) - 0.03 * run), 0.085 + lift];
-    const knee = joint(a, foot, 0.436, 0.40, [1, s * 0.14, 0]), toe = Math.max(0, -Math.sin(leg)) * (0.45 + 0.5 * run) * go - Math.max(0, Math.sin(leg)) * 0.25 * go * (lift > 0.01 ? 1 : 0.2);
-    out.push(boneFrame(a, knee), boneFrame(knee, foot), turned(s * 0.12 * (1 - run), Math.max(0, toe), foot));
+    const leg = phase + (s > 0 ? 0 : Math.PI), reach = (0.29 + 0.24 * run) * go, lift = Math.max(0, Math.cos(leg)) * (0.09 + 0.30 * run) * go, stand = aim && go < 0.3 ? -s * 0.15 : low * (1 - go) * -s * 0.17;
+    const a = inFrame(pelvis, 0, s * 0.095, -0.02), draw = Math.max(0, s * Math.sin(pull)) * crawl; // lying: the leg is pulled up beside the body while the other arm reaches out
+    const foot = lie([Math.sin(leg) * reach - 0.02 - lean * 0.12 + stand, s * (0.102 + 0.045 * aim * (1 - go) - 0.03 * run), 0.085 + lift], [hip[0] - 0.80 + 0.36 * draw, s * (0.15 + 0.12 * draw), 0.07]);
+    const knee = joint(a, foot, 0.436, 0.40, lie([1, s * 0.14, 0], [0.12, s, -0.02])), toe = Math.max(0, -Math.sin(leg)) * (0.45 + 0.5 * run) * go - Math.max(0, Math.sin(leg)) * 0.25 * go * (lift > 0.01 ? 1 : 0.2);
+    out.push(boneFrame(a, knee), boneFrame(knee, foot), turned(mix(s * 0.12 * (1 - run), s * 0.3, k), mix(Math.max(0, toe), 2.25, k), foot));
   }
   for (const s of [-1, 1]) {
     const leg = phase + (s > 0 ? 0 : Math.PI), swing = -Math.sin(leg) * (0.36 + 0.62 * run) * go + 0.03, bend = 0.20 + 0.26 * go + 1.15 * run, spread = 0.10 + 0.05 * run;
     const a = inFrame(chest, 0, s * 0.185, 1.41 - J.chest[2]), elbow = [a[0] + Math.sin(swing) * 0.28, a[1] + s * 0.28 * spread, a[2] - Math.cos(swing) * 0.275];
     const wrist = [elbow[0] + Math.sin(swing + bend) * 0.258, elbow[1] - s * 0.02 * (1 + 3 * run), elbow[2] - Math.cos(swing + bend) * 0.258];
     tips[s] = [a, elbow, wrist];
+    if (k > 0) { const w = lie(wrist, [a[0] + 0.19 - s * beat * 0.13, s * 0.15, 0.05 + 0.05 * Math.max(0, -s * Math.cos(pull)) * crawl]); tips[s] = [a, joint(a, w, 0.28, 0.258, [-0.2, s, -0.25]), w]; }
   }
+  // Where a hand that stands at (x, y, z) goes when the body is lower.
+  const hand = ([x, y, z]) => lie([x, y, z + bob], [chest[9] + 0.2 + x * 0.8, y, Math.max(0.07, z - 1.02)]);
   let gun = null;
   const kick = o.kick || 0;
   if (o.gun >= 0 && o.gun !== 4 && o.gun !== BLADE) {
-    const p = aim ? (o.pitch || 0) + kick * 0.05 + 0.3 * busy : -0.62 - 0.1 * run, c = Math.cos(p), q = Math.sin(p), long = o.gun > 0, yaw = aim ? 0 : long ? -0.5 : 0;
+    const p = aim ? (o.pitch || 0) + kick * 0.05 + 0.3 * busy : -0.62 - 0.1 * run, c = Math.cos(p), q = Math.sin(p), long = o.gun > 0, yaw = aim ? beat * 0.05 : long ? -0.5 : 0;
     const ahead = (o.gun === 5 ? 0.20 : aim ? (long ? 0.27 : 0.46) : long ? 0.17 : 0) - kick * 0.05;
     if (aim || long) {
-      const grip = [c * ahead + neck[0] * 0.5, aim ? (long ? 0.10 : 0.07) + (o.out || 0) : 0.17, (aim ? 1.405 : 1.04) + bob + q * ahead], along = [c * Math.cos(yaw), c * Math.sin(yaw), q], fore = FRONT_HAND[o.gun];
+      const grip = lie([c * ahead + neck[0] * 0.5, aim ? (long ? 0.10 : 0.07) + (o.out || 0) : 0.17, (aim ? 1.405 : 1.04) + bob + q * ahead], [chest[9] + 0.25 + c * ahead * 0.85 + beat * 0.05, 0.09 + beat * 0.015, Math.max(0.12, 0.26 + q * ahead)]), along = [c * Math.cos(yaw), c * Math.sin(yaw), q], fore = FRONT_HAND[o.gun];
       const left = [grip[0] + along[0] * fore[0] - q * fore[1], grip[1] + along[1] * fore[0] - 0.02, grip[2] + along[2] * fore[0] + c * fore[1]];
-      const reach = v => [v[0] - along[0] * 0.07, v[1] - along[1] * 0.07, v[2] - along[2] * 0.07 - 0.01], r = reach(grip), l = reach(left);
+      const reach = v => [v[0] - along[0] * 0.07, v[1] - along[1] * 0.07, v[2] - along[2] * 0.07 - 0.01], r = reach(grip), l = reach(left), down = lie([-0.25, 0.55, -0.9], [-0.1, 0.8, -0.8]), down2 = lie([0.1, -0.6, -0.9], [-0.1, -0.8, -0.8]);
       const away = smooth(0.05, 0.28, load) * (1 - smooth(0.42, 0.66, load)); // to the belt for a magazine and back
-      if (away > 0) { const belt = [0.02, -0.25, 0.98 + bob]; for (let k = 0; k < 3; ++k) l[k] = mix(l[k], belt[k], away); }
-      tips[1] = [tips[1][0], joint(tips[1][0], r, 0.28, 0.258, [-0.25, 0.55, -0.9]), r];
-      if (o.torch < 0.5 || !o.torch) tips[-1] = [tips[-1][0], joint(tips[-1][0], l, 0.28, 0.258, [0.1, -0.6, -0.9]), l];
+      if (away > 0) { const belt = hand([0.02, -0.25, 0.98]); for (let k = 0; k < 3; ++k) l[k] = mix(l[k], belt[k], away); }
+      tips[1] = [tips[1][0], joint(tips[1][0], r, 0.28, 0.258, down), r];
+      if (o.torch < 0.5 || !o.torch) tips[-1] = [tips[-1][0], joint(tips[-1][0], l, 0.28, 0.258, down2), l];
       gun = {at: grip, pitch: p, yaw};
     } else {
       const w = tips[1][2], d = unit(sub(w, tips[1][1]));
       gun = {at: [w[0] + d[0] * 0.07, w[1], w[2] + d[2] * 0.07], pitch: Math.atan2(d[2], d[0]) + 0.35, yaw: 0};
     }
   } else if (o.gun === 4) { // a grenade: beside the head, then the arm swings forward and down
-    const t = kick > 0 ? 1 - kick : 1, up = [-0.06, 0.34, 1.60 + bob], out = [0.52, 0.12, 1.62 + bob], low = [0.40, -0.02, 1.16 + bob], w = aim ? t < 0.4 ? low.map((v, k) => mix(out[k], v, t / 0.4)) : up.map((v, k) => mix(low[k], v, (t - 0.4) / 0.6)) : tips[1][2].slice();
+    const t = kick > 0 ? 1 - kick : 1, up = hand([-0.06, 0.34, 1.60]), out = hand([0.52, 0.12, 1.62]), low = hand([0.40, -0.02, 1.16]), w = aim ? t < 0.4 ? low.map((v, k) => mix(out[k], v, t / 0.4)) : up.map((v, k) => mix(low[k], v, (t - 0.4) / 0.6)) : tips[1][2].slice();
     if (aim) tips[1] = [tips[1][0], joint(tips[1][0], w, 0.28, 0.258, [-0.2, 0.9, -0.3]), w];
     if (!(kick > 0 || o.empty || (load > 0 && load < 0.45))) gun = {at: [w[0] + 0.04, w[1], w[2] + (aim ? 0.05 : -0.05)], pitch: aim ? 0.2 : -1.2, yaw: 0};
   } else if (o.gun === BLADE) {
-    const s = kick, w = aim ? [0.32 + 0.36 * s, 0.24 - 0.34 * s, 1.28 - 0.18 * s] : tips[1][2].slice();
+    const s = kick, w = aim ? hand([0.32 + 0.36 * s, 0.24 - 0.34 * s, 1.28 - 0.18 * s]) : tips[1][2].slice();
     if (aim) tips[1] = [tips[1][0], joint(tips[1][0], w, 0.28, 0.258, [-0.2, 0.7, -0.8]), w];
     gun = {at: [w[0] + 0.05, w[1], w[2] - 0.02], pitch: aim ? 0.6 - 1.0 * s : -0.3, yaw: -0.5 * s};
   }
   if (o.torch > 0.02) { // the hour glass is held up in the left hand
-    const t = o.torch, w = tips[-1][2].map((v, k) => mix(v, [0.36, -0.26, 1.42 + bob][k], t));
+    const t = o.torch, held = hand([0.36, -0.26, 1.42]), w = tips[-1][2].map((v, k) => mix(v, held[k], t));
     tips[-1] = [tips[-1][0], joint(tips[-1][0], w, 0.28, 0.258, [0.1, -0.7, -0.8]), w];
   }
   if (o.reach > 0) for (const s of [-1, 1]) { // a zombie stretches out its arms and strikes with them
@@ -379,6 +419,24 @@ export function pose(o) {
   }
   for (const s of [-1, 1]) { const [a, b, c] = tips[s], f = boneFrame(b, c); if (twists[s]) for (let k = 0, p = Math.cos(twists[s]), q = Math.sin(twists[s]); k < 3; ++k) { const x = f[k], y = f[3 + k]; f[k] = x * p + y * q; f[3 + k] = y * p - x * q; } out.push(boneFrame(a, b), f, [...f.slice(0, 9), ...c]); }
   return {bones: out, gun, left: tips[-1][2], right: tips[1][2], head, chest};
+}
+
+/** Somebody on the saddle or the open seat of a vehicle, in the frame of the vehicle. o.ride: hip, back, hand and foot of its kind (TTCarLogic.h); o.steer: how far the front wheel is turned. */
+function sits(o) {
+  const R = o.ride, hip = R.hip, turnBars = (o.steer || 0) * 0.5, flinch = o.flinch || 0;
+  const pelvis = turned(0, R.back * 0.35 - 0.1, hip), chest = turned(turnBars * 0.12, R.back - 0.15 * flinch, inFrame(pelvis, 0, 0, J.chest[2] - J.hip[2]));
+  chest[11] += Math.sin((o.time || 0) * 1.7) * 0.003;
+  const head = turned(o.turn || 0, (o.nod || 0) + clamp(-(o.pitch || 0), -0.3, 0.3) * 0.4, inFrame(chest, 0.01 + R.back * 0.03, 0, J.head[2] - J.chest[2])), out = [pelvis, chest, head], tips = {};
+  for (const s of [-1, 1]) {
+    const a = inFrame(pelvis, 0, s * 0.095, -0.02), foot = [R.foot[0], hip[1] + s * R.foot[1], R.foot[2] + 0.085], knee = joint(a, foot, 0.436, 0.40, [1, s * 0.3, 0.7]);
+    out.push(boneFrame(a, knee), boneFrame(knee, foot), turned(s * 0.1, 0.12, foot));
+  }
+  for (const s of [-1, 1]) {
+    const a = inFrame(chest, 0, s * 0.185, 1.41 - J.chest[2]), w = [R.hand[0] - 0.07 - s * R.hand[1] * Math.sin(turnBars), hip[1] + s * R.hand[1], R.hand[2] + 0.035], b = joint(a, w, 0.28, 0.258, [-0.1, s * 0.75, -0.45]), f = boneFrame(b, w);
+    tips[s] = [a, b, w];
+    out.push(boneFrame(a, b), f, [...f.slice(0, 9), ...w]);
+  }
+  return {bones: out, gun: null, left: tips[-1][2], right: tips[1][2], head, chest};
 }
 
 const inverse = restFrames.map(f => { const t = [f[9], f[10], f[11]]; return {r: f, t: [-dot(f.slice(0, 3), t), -dot(f.slice(3, 6), t), -dot(f.slice(6, 9), t)]}; });

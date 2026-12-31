@@ -65,7 +65,7 @@ test('every map is a city of its own: houses, parks, two public houses, trees; a
     for (const [, , id] of m.say) assert.ok(fs.existsSync(new URL(`../../site/play/voice/${id}.mp3`, import.meta.url)), id);
     for (const s of [`M_Map${k}`, `A_Map${k}`, `S_Map${k}`, `N_Map${k}W1`, `N_Map${k}M1`]) assert.ok(fs.existsSync(new URL(`../../site/play/sound/${s}.mp3`, import.meta.url)), s);
   });
-  assert.equal(seen.size, 11);
+  assert.equal(seen.size, 13);
   assert.ok(MAP_LATER > 30 && MAP_FAR[0] < MAP_FAR[1]);
   C.useMap(0);
   assert.equal(JSON.stringify(C.cityPlan()), first);

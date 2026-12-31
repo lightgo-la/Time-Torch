@@ -19,6 +19,7 @@
 #include "TTRobber.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include "TTTale.h"
 #include "TTTrafficManager.h"
 #include "TTWantedSystem.h"
 
@@ -26,18 +27,18 @@ namespace
 {
 	using TTErrand::Place;
 	/** The middle of a standing person above the floor. */
-	constexpr double Standing = 92.0;
+	constexpr double ErrandStanding = 92.0;
 	/** Who has nothing more to do leaves when the player is so far away. */
 	constexpr double GoneBeyond = 4500.0;
 	const FLinearColor GoodColor(0.5f, 1.f, 0.5f), BadColor(1.f, 0.45f, 0.3f);
 
-	Place Street(const TTLogic::Vec2& At)
+	Place PlaceInStreet(const TTLogic::Vec2& At)
 	{
 		Place P;
 		P.At = At;
 		return P;
 	}
-	FVector OnPavement(const TTLogic::Vec2& At) { return TT::ToVector(At, TTLogic::SidewalkHeight + Standing); }
+	FVector OnPavement(const TTLogic::Vec2& At) { return TT::ToVector(At, TTLogic::SidewalkHeight + ErrandStanding); }
 }
 
 ATTErrands::ATTErrands()
@@ -53,7 +54,7 @@ ATTErrands::ATTErrands()
 		Shapes[K]->SetVisibility(false);
 		Lights[K] = CreateDefaultSubobject<UPointLightComponent>(*FString::Printf(TEXT("Light%d"), K));
 		Lights[K]->SetupAttachment(GetRootComponent());
-		Lights[K]->SetIntensity(2500.f);
+		TT::SoftLight(Lights[K].Get(), 6.f, 6.f);
 		Lights[K]->SetAttenuationRadius(320.f);
 		Lights[K]->SetCastShadows(false);
 		Lights[K]->MaxDrawDistance = 6000.f;
@@ -136,6 +137,10 @@ void ATTErrands::ForEachHelper(TFunctionRef<void(ATTGuest*)> Do) const
 			Do(G.Get());
 		}
 	}
+	if (const ATTTale* Tale = ATTTale::Get(this); Tale && Tale->GetPerson())
+	{
+		Do(Tale->GetPerson());
+	}
 }
 
 ATTGuest* ATTErrands::Hire(EPart Part, int32 InNumber, const TTFolk::Dress& Look, bool bWoman, TTFolk::Role Job, const FVector& At, float Yaw, int32 House, int32 Level)
@@ -162,6 +167,12 @@ void ATTErrands::Dismiss()
 		}
 	}
 	Helpers.Reset();
+}
+
+void ATTErrands::Adopt(ATTGuest* Who)
+{
+	Who->Release();
+	Leaving.Add(Who);
 }
 
 void ATTErrands::Tidy()
@@ -204,6 +215,10 @@ FString ATTErrands::GetPrompt(const ATTPedestrian* Who) const
 	{
 		return FString();
 	}
+	if (const ATTTale* Tale = ATTTale::Get(this); Tale && Who == Tale->GetPerson())
+	{
+		return Tale->GetPrompt(Who);
+	}
 	if (IsPosted() && IsGiver(Who))
 	{
 		return FString(TEXT("Ask: ")) + UTF8_TO_TCHAR(GetJob().Name);
@@ -221,6 +236,10 @@ bool ATTErrands::Talk(ATTPedestrian* Who)
 	using namespace TTErrand;
 	ATTGameMode* GM = ATTGameMode::Get(this);
 	const Words& Job = GetJob();
+	if (GM->Tale && Who && Who == GM->Tale->GetPerson())
+	{
+		return GM->Tale->Talk(Who);
+	}
 	if (IsPosted() && IsGiver(Who) && IsFree())
 	{
 		Board.Ask();
@@ -435,7 +454,7 @@ double ATTErrands::Start()
 			Bombs.Add(P);
 		}
 		Places.Add(Bombs[0]);
-		return BombSeconds(Street(Here), Bombs[0], 0);
+		return BombSeconds(PlaceInStreet(Here), Bombs[0], 0);
 	default:
 		for (const Place& P : PagesFor(All, Post.At, NextDice()))
 		{
@@ -477,6 +496,7 @@ void ATTErrands::Finish(TTErrand::Event What)
 	if (What == Event::Won)
 	{
 		GM->Story->RefillTorch();
+		GM->Story->Count(TTFeat::Count::Errands);
 		GM->Folk->Earn(Job.Pay, true);
 		Message(FString::Printf(TEXT("%s: DONE   +$%d"), UTF8_TO_TCHAR(Job.Name), Job.Pay), 3.5f, true);
 		GM->Effects->Play2D(TEXT("S_Win"), 0.6f);
@@ -517,7 +537,7 @@ bool ATTErrands::Reaches(const FVector& What) const
 {
 	using namespace TTErrand;
 	const ATTPlayerCharacter* Player = ATTGameMode::Get(this)->GetPlayerCharacter();
-	const FVector Off = Player ? Player->GetActorLocation() - FVector(0.0, 0.0, Standing) - What : FVector::ZeroVector;
+	const FVector Off = Player ? Player->GetActorLocation() - FVector(0.0, 0.0, ErrandStanding) - What : FVector::ZeroVector;
 	return Player && !Player->IsInVehicle() && !Player->IsDead() && FMath::Abs(Off.Z) < 170.0 && Off.Size2D() < HandReach;
 }
 
@@ -544,7 +564,7 @@ void ATTErrands::Tick(float DeltaSeconds)
 	{
 		Song = 0;
 	}
-	if (!bEnabled || GM->Story->IsCityEmpty() || Player->IsDead() || GM->IsPlayerRespawning() || GM->Mission->IsInMaze(Pawn->GetActorLocation(), 400.f))
+	if (!bEnabled || (GM->Tale && GM->Tale->IsOn()) || GM->Story->IsCityEmpty() || Player->IsDead() || GM->IsPlayerRespawning() || GM->Mission->IsInMaze(Pawn->GetActorLocation(), 400.f))
 	{
 		Stop();
 		return;
@@ -590,9 +610,9 @@ void ATTErrands::TickParcel()
 	}
 	if (!Taker && bFloor)
 	{
-		Taker = Hire(EPart::Taker, INDEX_NONE, TTFolk::CharacterOf(TTFolk::Role::Office).Look, false, TTFolk::Role::Office, Spot(Goal) + FVector(0.0, 0.0, Standing), Board.Roll(4) * 90.f, Goal.House, Goal.Level);
+		Taker = Hire(EPart::Taker, INDEX_NONE, TTFolk::CharacterOf(TTFolk::Role::Office).Look, false, TTFolk::Role::Office, Spot(Goal) + FVector(0.0, 0.0, ErrandStanding), Board.Roll(4) * 90.f, Goal.House, Goal.Level);
 	}
-	if (!Taker || Taker->IsDown() || !Reaches(Taker->GetActorLocation() - FVector(0.0, 0.0, Standing)))
+	if (!Taker || Taker->IsDown() || !Reaches(Taker->GetActorLocation() - FVector(0.0, 0.0, ErrandStanding)))
 	{
 		return;
 	}
@@ -652,7 +672,7 @@ void ATTErrands::TickSignal(float DeltaSeconds)
 {
 	using namespace TTErrand;
 	const ATTGameMode* GM = ATTGameMode::Get(this);
-	const FVector Here = GM->GetPlayerPawn()->GetActorLocation(), Off = Spot(Places[0]) + FVector(0.0, 0.0, Standing) - Here;
+	const FVector Here = GM->GetPlayerPawn()->GetActorLocation(), Off = Spot(Places[0]) + FVector(0.0, 0.0, ErrandStanding) - Here;
 	Loud = Strength(TT::ToVec2(Off), Off.Z);
 	if ((Beep -= DeltaSeconds) <= 0.0)
 	{
@@ -740,7 +760,7 @@ void ATTErrands::ShowThings()
 			Lights[K]->SetWorldLocation(At + FVector(30.0, 0.0, 95.0));
 			// The lamp of the transmitter blinks, that of a bomb goes with the seconds.
 			const bool bLit = bFloats || GM->Effects->IsCalm() || (Board.Which == Kind::Bombs ? FMath::Fmod(T, 1.0) < 0.5 : FMath::Fmod(T, 0.8) < 0.2);
-			Lights[K]->SetIntensity(bLit ? 2500.f : 300.f);
+			Lights[K]->SetIntensity(bLit ? 6.f : 0.7f);
 		}
 	}
 	const bool bTicks = IsActive() && Board.Which == Kind::Bombs && !Places.IsEmpty();

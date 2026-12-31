@@ -43,6 +43,8 @@ public:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> SteerAction;     // Axis1D: + right
 	UPROPERTY(Transient) TObjectPtr<UInputAction> HandbrakeAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> ReloadAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> CrouchAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> LieAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> Weapon1Action;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> Weapon2Action;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> Weapon3Action;
@@ -68,6 +70,13 @@ public:
 	FTTMenu Menu;
 	/** The device used last: the HUD shows its buttons. */
 	bool IsUsingGamepad() const { return bGamepad; }
+	/** The key that belongs to the same action from the start; an invalid one when another key does its work now. */
+	FKey GetMeaning(const FKey& Key) const;
+	/** The place in TTKey::Keys(), or INDEX_NONE. */
+	static int32 PlaceOf(const FKey& Key);
+	/** The [keys] in a text as they are now. A text for the gamepad stays as it is. */
+	FString WithKeys(const FString& Text) const;
+	const class UTTProfile* GetProfile() const;
 	double GetIdleSeconds() const { return FPlatformTime::Seconds() - LastInputTime; }
 
 	/** Applies a look delta directly to the control rotation (independent of legacy input scales). */

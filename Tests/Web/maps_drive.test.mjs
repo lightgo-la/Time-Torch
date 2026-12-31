@@ -19,7 +19,7 @@ function wayFrom(c) {
 /** Walks to a car, drives to the gate along the streets; as in city.test.mjs. */
 function drive(game, seconds) {
   const p = game.player, input = {...STILL}, dt = 1 / 60;
-  let way = null, at = 0, back = 0, slow = 0;
+  let way = null, at = 0, back = 0, slow = 0, past = 0;
   for (let t = 0; t < seconds; t += dt) {
     Object.assign(input, {forward: 0, right: 0, use: false, sprint: true, brake: false, yaw: p.yaw});
     if (!p.car) {
@@ -32,11 +32,13 @@ function drive(game, seconds) {
       const c = p.car;
       if (!way) { way = wayFrom(c); way.push([-19.5, 0]); at = 0; }
       while (at < way.length - 1 && Math.hypot(way[at][0] - c.x, way[at][1] - c.y) < 5) ++at;
-      const [x, y] = way[at], d = Math.hypot(x - c.x, y - c.y), steer = steerTowards(c, x, y), jam = game.traffic.probe(c, 14, false);
+      const [x, y] = way[at], d = Math.hypot(x - c.x, y - c.y), jam = game.traffic.probe(c, 14, false);
+      past -= dt; // round what stands at the kerb ahead, as anybody would
+      const steer = past > 0 && at === 0 ? steerTowards(c, c.x + (x - c.x) / d * 7 + (y - c.y) / d * 5, c.y + (y - c.y) / d * 7 - (x - c.x) / d * 5) : steerTowards(c, x, y);
       if (at === way.length - 1 && d < 6) { input.brake = true; input.use = c.fast < 1 && Math.round(t * 10) % 2 === 0; }
       else {
         slow = c.fast < 0.5 ? slow + dt : 0;
-        if (slow > 4) { back = 1.5; slow = 0; }
+        if (slow > 4) { back = 1.5; slow = 0; past = 5; }
         back -= dt;
         input.forward = back > 0 ? -0.8 : throttleFor(Math.min(d < 16 || Math.abs(steer) > 0.4 ? 6 : 15, jam ? Math.max(0, jam.d - 2) : 99), c.speed);
         input.right = back > 0 ? -steer : steer;

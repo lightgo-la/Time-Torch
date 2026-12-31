@@ -44,6 +44,8 @@ ATTEnvironment::ATTEnvironment()
 	Sun->LightSourceAngle = 0.9f;
 	Sun->CastShadows = true;
 	Sun->bCastCloudShadows = false;
+	Sun->ContactShadowLength = 0.012f; // blades of grass, buttons and door handles are too small for the shadow map
+	Sun->VolumetricScatteringIntensity = 1.f;
 
 	SkyLight = CreateDefaultSubobject<USkyLightComponent>(TEXT("SkyLight"));
 	SkyLight->SetupAttachment(Root);
@@ -63,8 +65,13 @@ ATTEnvironment::ATTEnvironment()
 	Fog->FogDensity = 0.011f;
 	Fog->FogHeightFalloff = 0.11f;
 	Fog->FogInscatteringLuminance = FLinearColor(0.09f, 0.11f, 0.15f);
-	Fog->DirectionalInscatteringExponent = 7.f;
-	Fog->DirectionalInscatteringLuminance = FLinearColor(0.5f, 0.3f, 0.14f);
+	Fog->DirectionalInscatteringExponent = 16.f;
+	Fog->DirectionalInscatteringLuminance = FLinearColor(0.40f, 0.31f, 0.21f);
+	// The air close to the camera catches the light: rays between the houses, cones below the lamps. Only with the qualities HIGH and BEST (r.VolumetricFog belongs to the shadows).
+	Fog->bEnableVolumetricFog = true;
+	Fog->VolumetricFogScatteringDistribution = 0.55f;
+	Fog->VolumetricFogAlbedo = FColor(238, 242, 250);
+	Fog->VolumetricFogDistance = 9000.f;
 
 	Clouds = CreateDefaultSubobject<UVolumetricCloudComponent>(TEXT("Clouds"));
 	Clouds->SetupAttachment(Root);
@@ -104,6 +111,11 @@ ATTEnvironment::ATTEnvironment()
 	Set(&FPostProcessSettings::LocalExposureShadowContrastScale, 0.78f);
 	PostProcess->Settings.bOverride_MotionBlurAmount = true;
 	Set(&FPostProcessSettings::MotionBlurAmount, 0.2f);
+	// Smoothing the edges over several frames takes a little of the fine lines away; this brings them back.
+	PostProcess->Settings.bOverride_Sharpen = true;
+	Set(&FPostProcessSettings::Sharpen, 0.7f);
+	PostProcess->Settings.bOverride_LensFlareIntensity = true;
+	Set(&FPostProcessSettings::LensFlareIntensity, 0.12f);
 }
 
 void ATTEnvironment::BeginPlay()
@@ -133,6 +145,7 @@ void ATTEnvironment::SetNight(bool bOn)
 	Dusk.Falloff = 0.06f;
 	Dusk.Mist = FLinearColor(0.035f, 0.045f, 0.035f);
 	Dusk.Glare = FLinearColor(0.12f, 0.08f, 0.03f);
+	Dusk.Glow = 0.0035f;
 	Show(bOn ? Dusk : Day);
 	if (Weather)
 	{
@@ -153,6 +166,13 @@ void ATTEnvironment::Show(const FLook& Look)
 	Fog->SetFogHeightFalloff(Look.Falloff);
 	Fog->SetFogInscatteringColor(Look.Mist);
 	Fog->SetDirectionalInscatteringColor(Look.Glare);
+	Fog->SetVolumetricFogEmissive(Look.Mist * Look.Glow);
+	if (SpaceLook)
+	{
+		const FVector To = -Look.Sun.Vector();
+		SpaceLook->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(static_cast<float>(To.X), static_cast<float>(To.Y), static_cast<float>(To.Z)));
+		SpaceLook->SetScalarParameterValue(TEXT("Night"), bNight ? 1.f : 0.f);
+	}
 }
 
 // ---- the other maps ----------------------------------------------------------------------------
@@ -161,7 +181,7 @@ namespace
 {
 	/** The shore of every map, and a second colour for the leaves of some; the same as in site/play/render.mjs. */
 	const FLinearColor Sands[TTMap::Count] = {{0.46f, 0.37f, 0.25f}, {0.70f, 0.73f, 0.78f}, {0.10f, 0.095f, 0.10f}, {0.60f, 0.50f, 0.34f}, {0.42f, 0.29f, 0.16f}, {0.42f, 0.35f, 0.25f},
-		{0.46f, 0.38f, 0.28f}, {0.40f, 0.32f, 0.20f}, {0.20f, 0.185f, 0.16f}, {0.12f, 0.085f, 0.045f}, {0.05f, 0.046f, 0.045f}};
+		{0.46f, 0.38f, 0.28f}, {0.40f, 0.32f, 0.20f}, {0.20f, 0.185f, 0.16f}, {0.12f, 0.085f, 0.045f}, {0.05f, 0.046f, 0.045f}, {0.185f, 0.185f, 0.19f}, {0.36f, 0.165f, 0.085f}};
 	constexpr int32 NightLamps = 20;
 	constexpr float Mean(const FLinearColor& C) { return (C.R + C.G + C.B) / 3.f; }
 }
@@ -175,15 +195,17 @@ void ATTEnvironment::SetMap(const ATTCityGenerator* InCity)
 		return; // everything has its values already
 	}
 	const TTMap::Look &V = TTMap::View(), &First = TTMap::At(0).View;
+	const bool bSpace = TTMap::InSpace(Map);
 
 	// The ground, the leaves and what lies on them.
 	if (UMaterialParameterCollection* Look = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/Game/TT/Materials/MPC_Map.MPC_Map")))
 	{
 		auto Number = [&](const TCHAR* Name, double Value) { UKismetMaterialLibrary::SetScalarParameterValue(this, Look, Name, static_cast<float>(Value)); };
 		auto Color = [&](const TCHAR* Name, const FLinearColor& Value) { UKismetMaterialLibrary::SetVectorParameterValue(this, Look, Name, Value); };
-		const FLinearColor Leaf = TT::ToColor(V.Leaf), Sand = Sands[Map];
+		const FLinearColor Leaf = bSpace ? FLinearColor(0.085f, 0.17f, 0.05f) : TT::ToColor(V.Leaf), Sand = Sands[Map]; // the plants under glass are green everywhere
 		Number(TEXT("Snow"), V.Snow);
-		Number(TEXT("Wet"), V.Beyond == TTMap::Outside::Desert ? -0.25 : V.Wet);
+		Number(TEXT("Wet"), V.Beyond == TTMap::Outside::Desert || bSpace ? -0.25 : V.Wet);
+		Number(TEXT("Space"), V.Beyond == TTMap::Outside::Moon ? 1.0 : bSpace ? 2.0 : 0.0);
 		Number(TEXT("Dark"), V.bNight ? 1.0 : 0.0);
 		Color(TEXT("GroundA"), TT::ToColor(V.Ground));
 		Color(TEXT("GroundB"), TT::ToColor(V.Ground2));
@@ -193,7 +215,8 @@ void ATTEnvironment::SetMap(const ATTCityGenerator* InCity)
 		Color(TEXT("Leaf"), Leaf);
 		Color(TEXT("Leaf2"), Map == 6 ? FLinearColor(0.74f, 0.47f, 0.54f) : Map == 7 ? FLinearColor(0.50f, 0.30f, 0.035f) : Leaf * FLinearColor(1.18f, 1.1f, 0.9f));
 		// Hedges stay green where the trees have flowers or red leaves; without rain they are dry.
-		Color(TEXT("Bush"), V.Beyond == TTMap::Outside::Desert ? FLinearColor(0.16f, 0.15f, 0.065f) : V.Beyond == TTMap::Outside::Volcano ? FLinearColor(0.07f, 0.062f, 0.052f)
+		Color(TEXT("Bush"), V.Beyond == TTMap::Outside::Moon ? FLinearColor(0.50f, 0.50f, 0.515f) : V.Beyond == TTMap::Outside::Mars ? FLinearColor(0.86f, 0.41f, 0.23f) // there the stones have this colour
+			: V.Beyond == TTMap::Outside::Desert ? FLinearColor(0.16f, 0.15f, 0.065f) : V.Beyond == TTMap::Outside::Volcano ? FLinearColor(0.07f, 0.062f, 0.052f)
 			: Map == 6 || Map == 7 ? FLinearColor(0.07f, 0.115f, 0.035f) : Leaf);
 		const bool bIsland = V.Beyond == TTMap::Outside::Sea || V.Beyond == TTMap::Outside::Bay;
 		Color(TEXT("Coast"), bIsland ? FLinearColor(static_cast<float>(TTCity::ShoreX), static_cast<float>(TTCity::NorthEdge + TTCity::Coast), static_cast<float>(-TTCity::WorldEdge - TTCity::Coast), static_cast<float>(TTCity::WorldEdge + TTCity::Coast))
@@ -225,8 +248,21 @@ void ATTEnvironment::SetMap(const ATTCityGenerator* InCity)
 	}
 	Day.Sky = 2.3f * static_cast<float>(V.SkyPower) * FMath::Clamp(Mean(Horizon * 0.86f + Zenith * 0.35f) / 1.21f / FMath::Max(0.05f, Mean(Wanted)), 0.6f, 1.6f);
 	Day.Fog = 0.011f * (1.f + (static_cast<float>(V.Haze) - 1.f) * 0.7f);
+	// Shade has the colour of the sky, light that of the sun: every map gets its own mood.
+	auto Tint = [](const FLinearColor& Color, float Share)
+	{
+		const float Even = FMath::Max(0.001f, Mean(Color));
+		return FVector4(1.f + (FMath::Clamp(Color.R / Even, 0.5f, 1.6f) - 1.f) * Share, 1.f + (FMath::Clamp(Color.G / Even, 0.5f, 1.6f) - 1.f) * Share, 1.f + (FMath::Clamp(Color.B / Even, 0.5f, 1.6f) - 1.f) * Share, 1.f);
+	};
+	Cool = Tint(Horizon * 0.86f + Zenith * 0.5f, 0.20f);
+	Warm = Tint(Day.Color, 0.14f);
+	SetTorch(LastGlow, bLastCalm);
 	Day.Mist *= Horizon;
 	Day.Glare *= SunNow;
+	if (bSpace)
+	{
+		MakeSpaceSky();
+	}
 	Show(Day);
 
 	if (V.Weather != TTMap::Air::Clear && V.Thick > 0.0)
@@ -250,6 +286,38 @@ void ATTEnvironment::SetMap(const ATTCityGenerator* InCity)
 	SetActorTickEnabled(Weather || LampLights.Num() > 0);
 }
 
+void ATTEnvironment::MakeSpaceSky()
+{
+	const TTMap::Look& V = TTMap::View();
+	const bool bMoon = V.Beyond == TTMap::Outside::Moon;
+	// No blue sky and no clouds, and on the Moon nothing at all between the eye and the hills.
+	Atmosphere->SetVisibility(false);
+	Clouds->SetVisibility(false);
+	Fog->SetVisibility(!bMoon);
+	Sun->SetAtmosphereSunLight(false);
+	Sun->SetLightSourceAngle(bMoon ? 0.53f : 0.35f);
+	const FLinearColor Light = TT::ToColor(V.Sun);
+	Day.Color = Light * (1.f / FMath::Max3(Light.R, Light.G, Light.B));
+	Day.Power = 9.f * static_cast<float>(V.SunPower) * 0.78f; // so much of it the air of the Earth lets through at this height
+	Day.Sky = 2.3f;
+
+	SpaceLook = UMaterialInstanceDynamic::Create(TTArt::Material(TEXT("M_SpaceSky")), this);
+	SpaceLook->SetVectorParameterValue(TEXT("Horizon"), TT::ToColor(V.Horizon));
+	SpaceLook->SetVectorParameterValue(TEXT("Zenith"), TT::ToColor(V.Zenith));
+	SpaceSky = NewObject<UStaticMeshComponent>(this, TEXT("SpaceSky"));
+	SpaceSky->SetMobility(EComponentMobility::Movable);
+	SpaceSky->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TT::SpherePath()));
+	SpaceSky->SetMaterial(0, SpaceLook);
+	SpaceSky->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SpaceSky->SetCastShadow(false);
+	SpaceSky->bAffectDistanceFieldLighting = false;
+	SpaceSky->bAffectDynamicIndirectLighting = false;
+	SpaceSky->bVisibleInRayTracing = false;
+	SpaceSky->SetRelativeScale3D(FVector(9000.f)); // 4.5 km, far behind the last hill
+	SpaceSky->SetupAttachment(GetRootComponent());
+	SpaceSky->RegisterComponent();
+}
+
 void ATTEnvironment::SwitchLamps()
 {
 	const bool bMap = TTMap::View().bNight, bOn = bMap || bNight;
@@ -265,6 +333,7 @@ void ATTEnvironment::SwitchLamps()
 			Light->SetAttenuationRadius(1700.f);
 			Light->SetSourceRadius(20.f);
 			Light->SetLightColor(FLinearColor(1.f, 0.72f, 0.42f));
+			Light->SetVolumetricScatteringIntensity(2.f);
 			Light->SetVisibility(false);
 			Light->RegisterComponent();
 			LampLights.Add(Light);
@@ -386,12 +455,13 @@ void ATTEnvironment::SetTorch(float Glow, bool bCalm)
 	LastGlow = Glow;
 	bLastCalm = bCalm;
 	FPostProcessSettings& S = PostProcess->Settings;
-	const float Colour = FMath::Lerp(bNight ? 0.72f : 1.06f, 0.74f, Glow);
+	const float Colour = FMath::Lerp(bNight ? 0.72f : 1.09f, 0.74f, Glow);
 	S.ColorSaturation = FVector4(Colour, Colour, Colour, 1.f);
-	const float Contrast = FMath::Lerp(1.06f, 1.16f, Glow);
+	const float Contrast = FMath::Lerp(1.09f, 1.16f, Glow);
 	S.ColorContrast = FVector4(Contrast, Contrast, Contrast, 1.f);
 	S.VignetteIntensity = FMath::Lerp(0.32f, bCalm ? 0.5f : 0.72f, Glow);
-	S.ColorGainHighlights = FMath::Lerp(FVector4(1.04f, 1.f, 0.95f, 1.f), FVector4(1.08f, 0.97f, 0.78f, 1.f), Glow);
+	S.ColorGainHighlights = FMath::Lerp(bNight ? FVector4(1.04f, 1.f, 0.95f, 1.f) : Warm, FVector4(1.08f, 0.97f, 0.78f, 1.f), Glow);
+	S.ColorGainShadows = bNight ? FVector4(0.97f, 1.f, 1.05f, 1.f) : Cool;
 	S.bOverride_ColorGain = true;
 	S.ColorGain = FMath::Lerp(FVector4(1.f, 1.f, 1.f, 1.f), FVector4(1.04f, 0.92f, 0.72f, 1.f), Glow);
 	S.bOverride_SceneFringeIntensity = true;

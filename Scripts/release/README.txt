@@ -17,4 +17,7 @@ AGE        The author recommends the full game from 15, 16 or 17 years, dependin
 
 PRIVACY    The game needs no account and sends nothing. Settings and progress stay in %LOCALAPPDATA%\TimeTorch.
 
+CREDITS    Developer: lightgo-la, https://github.com/lightgo-la. Source code: https://github.com/lightgo-la/Time-Torch
+           Made for the Ultimate AI Game Hackathon (30 November 2026 to 31 January 2027). Voices, sounds and music: ElevenLabs.
+
 LICENCE    See LICENSE.txt and THIRD_PARTY_NOTICES.txt.

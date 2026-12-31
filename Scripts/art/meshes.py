@@ -18,7 +18,7 @@ PAINTED, METAL, LAMP = 1.0, 0.5, 0.0
 
 
 def xf(loc=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1)):
-    """rot = (roll, pitch, yaw) in degrees."""
+    """rot = (roll, pitch, yaw) in degrees: +pitch lifts +X and takes the top of what stands to -X, +roll takes it to +Y. In the browser edition the first angle has the other sign."""
     return unreal.Transform(V(*loc), unreal.Rotator(*rot), V(*scale))
 
 
@@ -46,13 +46,13 @@ class Model:
         self._add(part, color, finish, slot, smooth)
         return self
 
-    def box(self, size, loc, color=(.5, .5, .5), finish=PAINTED, slot=0, bevel=0.0, rot=(0, 0, 0)):
+    def box(self, size, loc, color=(.5, .5, .5), finish=PAINTED, slot=0, bevel=0.0, rot=(0, 0, 0), fine=2):
         def build(p, o):
             PRIM.append_box(p, o, xf(loc, rot), *size, origin=CENTER)
             if bevel:
                 b = G.GeometryScriptMeshBevelOptions()
                 b.set_editor_property('bevel_distance', bevel)
-                b.set_editor_property('subdivisions', 2)
+                b.set_editor_property('subdivisions', fine)
                 G.GeometryScript_MeshModeling.apply_mesh_polygroup_bevel(p, b)
         return self.add(build, color, finish, slot, 50)
 
@@ -61,6 +61,20 @@ class Model:
 
     def ball(self, r, loc, color=(.5, .5, .5), finish=PAINTED, slot=0, scale=(1, 1, 1), steps=8):
         return self.add(lambda p, o: PRIM.append_sphere_box(p, o, xf(loc, (0, 0, 0), scale), r, steps, steps, steps, CENTER), color, finish, slot, 80)
+
+    def lathe(self, profile, loc, color=(.5, .5, .5), finish=PAINTED, slot=0, wide=(1, 1), steps=28, smooth=40):
+        """A profile of (radius, place on the way to the front, +Y) turned around that way; the left side of its way is the outside. wide: how far the ring reaches to the side and up."""
+        verts, tris, last = [], [], len(profile) - 1
+        for r, t in profile:
+            for k in range(steps):
+                a = 2 * math.pi * k / steps
+                verts.append((loc[0] - r * math.cos(a) * wide[0], loc[1] + t, loc[2] + r * math.sin(a) * wide[1]))
+        for i in range(last):
+            for k in range(steps):
+                a, b = i * steps + k, i * steps + (k + 1) % steps
+                if profile[i][0] > .01: tris.append((a, a + steps, b))
+                if profile[i + 1][0] > .01: tris.append((b, a + steps, b + steps))
+        return self.add(lambda p, o: add_buffers(p, verts, tris), color, finish, slot, smooth)
 
     def loft(self, stations, color=(.5, .5, .5), finish=PAINTED, slot=0, n=28, power=4.0, cut=None, smooth=38):
         """Skins a car-body-like shape through stations (x, z_bottom, z_top, half_width[, half_width_at_top])."""
@@ -480,6 +494,17 @@ def horizon():
         x, y = math.cos(a) * r, math.sin(a) * r
         return r, math.sin(t * math.pi / 2) ** 1.6 * (.86 + .22 * value(x * 1.7, y * 1.7, 3) + .10 * value(x * 4.1, y * 4.1, 8))
     make('SM_Hill', 60, 18, hill, lambda z, n, q: (.27, .27, .27), smooth=True)
+    def bowl(x, y, w):
+        d = math.hypot(x, y) / w
+        return 0 if d > 1.5 else (1.5 - d) * .16 if d > 1 else d * d * .34 - .26
+
+    def crater(t, a):
+        """A hill on the Moon: old, round, with craters in it."""
+        r = 1 - t
+        x, y = math.cos(a) * r, math.sin(a) * r
+        return r, max(0, math.sin(t * math.pi / 2) ** 1.4 * .86 + .12 * value(x * 2.6, y * 2.6, 5) * min(1, 4 * r + .2) + .03 * value(x * 7.1, y * 7.1, 9) * min(1, 6 * r)
+                      + bowl(x - .35, y - .2, .26) + bowl(x + .3, y - .42, .18) + bowl(x + .1, y + .45, .30) + .5 * bowl(x + .55, y + .1, .12) + .5 * bowl(x - .5, y + .4, .10)) * min(1, t * 9)
+    make('SM_Crater', 84, 26, crater, lambda z, n, q: (.27, .27, .27), smooth=True)
     make('SM_Mesa', 34, 12, lambda t, a: (1.25 - t * .9 + .08 * wave(a, 0, 3), t * .8) if t < .45 else (.80 - t * .1 + .08 * wave(a, 0, 3), .36 + (t - .45) * 1.42) if t < .9 else ((1 - t) * 7, 1),
          lambda z, n, q: tone((.44, .20, .10) if int(z * 9) % 2 else (.52, .29, .15), q))
     make('SM_Volcano', 48, 18, lambda t, a: (.10 * (1 - t) / .08, .93) if t > .92 else (.12 + .88 * (1 - t / .92) ** 1.7 * (1 + .07 * wave(a, t, 6)), t / .92 * (1 + .03 * wave(a, t, 1))),
@@ -495,6 +520,14 @@ def landmarks():
     corners = [(-50, -50, 0), (50, -50, 0), (50, 50, 0), (-50, 50, 0)]
     m.add(lambda p, o: add_buffers(p, corners + [(0, 0, 100)], [(1, 0, 4), (2, 1, 4), (3, 2, 4), (0, 3, 4), (0, 1, 2), (0, 2, 3)]), white, smooth=10)
     m.save('SM_Pyramid', ('M_Part',), collision=True, hull=True)
+    rings, steps = 12, 40                                    # the upper half of a ball
+    verts = [(math.cos(k / steps * 2 * math.pi) * 50 * math.cos(i / rings * math.pi / 2), math.sin(k / steps * 2 * math.pi) * 50 * math.cos(i / rings * math.pi / 2), 100 * math.sin(i / rings * math.pi / 2)) for i in range(rings) for k in range(steps)] + [(0, 0, 100), (0, 0, 0)]
+    tris = [t for i in range(rings - 1) for k in range(steps) for a, b in ((i * steps + k, i * steps + (k + 1) % steps),) for t in ((a, a + steps, b), (b, a + steps, b + steps))]
+    top = (rings - 1) * steps
+    tris += [(top + k, rings * steps, top + (k + 1) % steps) for k in range(steps)] + [((k + 1) % steps, rings * steps + 1, k) for k in range(steps)]
+    m = Model()
+    m.add(lambda p, o: add_buffers(p, verts, tris), white, smooth=30)
+    m.save('SM_Dome', ('M_Part',), collision=True, hull=True)
     m = Model()                                             # 606 x 244 x 259, the middle at 0
     m.box((598, 232, 250), (0, 0, 0), (.62, .62, .62))
     for s in (-1, 1):
@@ -509,6 +542,128 @@ def landmarks():
     m = Model()
     m.cyl(11, 92, (0, 0, 0), (.035, .038, .042), METAL, steps=20).cyl(11.6, 7, (0, 0, 76), (.75, .56, .2), steps=20).ball(11, (0, 0, 92), (.035, .038, .042), METAL, scale=(1, 1, .5), steps=6)
     m.save('SM_StreetPost')
+
+    # Along a canal: posts with a ball, a handrail and three bars; 4.2 m long, the water is on the side of +Y. A lifebuoy hangs at the middle post.
+    m = Model().cyl(3, 420, (-210, 0, 96), DARK, METAL, rot=(0, -90, 0), steps=12)
+    for z in (24, 48, 72): m.cyl(1.4, 412, (-206, 0, z), DARK, METAL, rot=(0, -90, 0), steps=8)
+    for x in (-206, 0, 206): m.box((8, 8, 98), (x, 0, 49), DARK, METAL, bevel=1).box((15, 15, 4), (x, 0, 2), DARK, METAL, bevel=1).ball(5.5, (x, 0, 103), (.62, .44, .16), METAL, steps=5)
+    for k in range(14):
+        a = k / 14 * 2 * math.pi
+        m.box((15.5, 6, 8), (math.sin(a) * 27, -8, 56 + math.cos(a) * 27), (.85, .85, .82) if k % 7 < 2 else (.72, .09, .03), rot=(0, -math.degrees(a), 0), bevel=2)
+    m.save('SM_QuayRail')
+
+
+def stone(m, r, at, seed, sides, rings):
+    """A boulder: a ball that has lost pieces along flat cracks, with hard edges between its sides; the same as in site/play/shapes.mjs, with more sides close by."""
+    cuts = []
+    for k in range(9):
+        a, z = seed * 1.9 + k * 2.4, math.sin(seed * 3.1 + k * 1.7) * .75 + .15
+        q = math.sqrt(max(0, 1 - min(1, z * z)))
+        cuts.append((math.cos(a) * q, math.sin(a) * q, z, .70 + .16 * abs(math.sin(seed + k * 5.3))))
+    P = []
+    for i in range(rings + 1):
+        for k in range(sides):
+            t, a = i / rings * math.pi, (k + (i % 2) * .5) / sides * 2 * math.pi
+            u = (math.sin(t) * math.cos(a), math.sin(t) * math.sin(a), -math.cos(t))
+            f = 1
+            for x, y, z, d in cuts:
+                q = u[0] * x + u[1] * y + u[2] * z
+                if q > 0: f = min(f, d / q)
+            f *= 1 + .05 * math.sin(u[0] * 9 + seed) * math.sin(u[1] * 8 - seed * 2 + u[2] * 7) + (.02 * math.sin(u[0] * 31 + seed) * math.sin(u[1] * 29 + u[2] * 23) if sides > 13 else 0)
+            P.append(tuple(u[j] * r[j] * f * 1.12 + at[j] for j in range(3)))
+    verts, tris, normals, colors = [], [], [], []
+    for i in range(rings):
+        for k in range(sides):
+            a, b, c, d = i * sides + k, i * sides + (k + 1) % sides, (i + 1) * sides + k, (i + 1) * sides + (k + 1) % sides
+            for t in ((a, c, b), (b, c, d)):
+                p, q, s = (P[x] for x in t)
+                u, v = [q[j] - p[j] for j in range(3)], [s[j] - p[j] for j in range(3)]
+                n = (v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0])
+                if math.sqrt(sum(x * x for x in n)) < 1e-3: continue
+                n = unit(n)
+                if sum(n[j] * (p[j] - at[j]) for j in range(3)) < 0: n = tuple(-x for x in n)
+                tone, k0 = .42 * (.90 + .16 * abs(math.sin(i * 7.1 + k * 3.3 + seed))), len(verts)
+                verts += [p, q, s]; normals += [n] * 3; colors += [(tone, tone, tone, 1)] * 3
+                tris.append((k0, k0 + 1, k0 + 2))
+    add_buffers(m.mesh, verts, tris, normals, colors)
+    return m
+
+
+def pod_shape(kind, detail):
+    """A plant under its own glass on a foot of metal. detail: 2 close by, 0 far away."""
+    white, soil, R, foot, steps = (.62, .63, .65), (.10, .07, .05), 44, 74, (8, 16, 28)[detail]
+    m = Model().cyl(40, 14, (0, 0, 0), (.10, .10, .11), top=36, steps=steps).cyl(22, foot - 26, (0, 0, 14), white, METAL, steps=steps).cyl(24, 20, (0, 0, foot - 20), white, METAL, top=46, steps=steps)
+    m.cyl(47, 9, (0, 0, foot), white, METAL, steps=steps).cyl(40, 5, (0, 0, foot + 7), soil, steps=steps)
+    if detail:
+        for i in range(6):
+            a = i * 60
+            for q in range(5):
+                t0, t1 = math.radians(q * 18), math.radians(q * 18 + 18)
+                p, u = (math.cos(t0) * R, math.sin(t0) * R * 1.55), (math.cos(t1) * R, math.sin(t1) * R * 1.55)
+                tilt, at = math.degrees(math.atan2(u[1] - p[1], u[0] - p[0])), (p[0] + u[0]) / 2
+                m.box((math.hypot(u[0] - p[0], u[1] - p[1]) + 1, 2.2, 2.2), (at * math.cos(math.radians(a)), at * math.sin(math.radians(a)), (p[1] + u[1]) / 2 + foot + 9), white, METAL, rot=(0, tilt, a))
+        for i in range(12):
+            a = math.radians(i * 30 + 15)
+            m.box((R * .5, 1.8, 1.8), (R * .773 * math.cos(a), R * .773 * math.sin(a), foot + 9 + R * .93), white, METAL, rot=(0, 0, i * 30 + 105))
+    m.cyl(9, 7, (0, 0, foot + 9 + R * 1.55 - 4), white, METAL, steps=steps).cyl(7, 1.5, (0, 0, foot + 9 + R * 1.55 - 6), (1, .86, .60), LAMP, steps=8)
+    leaves = lambda r, at, shade: m.ball(1, at, (1, shade, 1), slot=1, scale=r, steps=(2, 4, 6)[detail])
+    if kind:   # a small tree with fruit
+        m.cyl(3.4, 26, (0, 0, foot + 10), (.16, .10, .06), top=2.4, steps=6)
+        for i in range((1, 5, 9)[detail]):
+            a = i * 2.4
+            leaves((15, 15, 12) if i else (21, 21, 17), (math.cos(a) * (13 if i else 0), math.sin(a) * (13 if i else 0), foot + 44 + (i * 5 % 9 - 4 if i else 0)), .35 + .1 * (i % 5))
+        if detail:
+            for i in range((0, 5, 9)[detail]): m.ball(3.2, (math.cos(i * 2.4) * 24, math.sin(i * 2.4) * 24, foot + 34 + i * 3 % 14), (.72, .20, .04), steps=4)
+    else:      # salad and herbs
+        n = (4, 13, 19)[detail]
+        for i in range(n):
+            a, r = i * 2.4, 5 + 24 * math.sqrt(i / n)
+            leaves((8.5, 8.5, 13 - r * .16), (math.cos(a) * r, math.sin(a) * r, foot + 18), .2 + .15 * (i % 5))
+    if detail:   # the glass
+        verts, tris, rings = [], [], (0, 4, 8)[detail]
+        for i in range(rings + 1):
+            t = i / rings * math.pi / 2
+            for k in range(steps): verts.append((math.cos(k / steps * 2 * math.pi) * 43 * math.cos(t), math.sin(k / steps * 2 * math.pi) * 43 * math.cos(t), foot + 9 + 66 * math.sin(t)))
+        for i in range(rings):
+            for k in range(steps):
+                a, b = i * steps + k, i * steps + (k + 1) % steps
+                tris.append((a, a + steps, b))
+                if i < rings - 1: tris.append((b, a + steps, b + steps))
+        m.add(lambda p, o: add_buffers(p, verts, tris), (1, 1, 1), slot=2, smooth=80)
+    return m
+
+
+def beyond():
+    """What stands in the streets and parks of the Moon and of Mars instead of trees, hedges and planters."""
+    for k in (0, 1):
+        far_shapes(pod_shape(k, 2).save(f'SM_Pod{k + 1}', ('M_Prop', 'M_Leaf', 'M_Visor')), [pod_shape(k, 1), pod_shape(k, 0)], (.16, .05))
+    rocks = {'SM_Rock1': [((82, 68, 62), (0, 0, 34), 2), ((30, 26, 24), (86, 40, 12), 5), ((16, 18, 13), (-60, 74, 6), 9)],
+             'SM_Rock2': [((62, 74, 78), (6, 0, 42), 7), ((44, 38, 34), (-62, -46, 20), 11), ((20, 17, 15), (58, -66, 8), 3), ((13, 12, 9), (-20, 84, 4), 1)]}
+    for name, parts in rocks.items():
+        def make(sides, rings):
+            m = Model()
+            for part in parts[:9 if sides > 9 else 2]: stone(m, *part, sides, rings)
+            return m
+        far_shapes(make(26, 16).save(name, ('M_Stone',)), [make(13, 8), make(7, 4)], (.2, .06))
+    def row(sides, rings):
+        m = Model()
+        for i in range(7):
+            h = 17 + (i * 7) % 5 * 5
+            stone(m, (17 + i * 3 % 4 * 2, 15 + i % 3 * 3, h), (-84 + i * 28, math.sin(i * 2.1) * 6, h * .55), i * 3 + 1, sides, rings)
+        return m
+    far_shapes(row(13, 8).save('SM_Stones', ('M_Stone',)), [row(7, 4)], (.08,))
+    white = (.62, .63, .65)
+    m = Model().box((190, 190, 46), (0, 0, 23), white, METAL, bevel=5).box((170, 170, 6), (0, 0, 46), (.10, .07, .05))
+    for i in range(25):
+        m.ball(1, ((i % 5 - 2) * 32, (i // 5 - 2) * 32, 58), (1, .2 + .12 * (i * 5 % 7), 1), slot=1, scale=(15, 15, 15 + i * 7 % 5 * 4), steps=5)
+        if i % 6 == 2: m.ball(4, ((i % 5 - 2) * 32 + 4, (i // 5 - 2) * 32 - 5, 74 + i * 7 % 5 * 4), (.62, .10, .32), steps=4).ball(3.4, ((i % 5 - 2) * 32 - 7, (i // 5 - 2) * 32 + 4, 71 + i * 7 % 5 * 4), (.72, .20, .34), steps=4)
+    for s in (-1, 1):
+        for q in (-1, 0, 1): m.box((3, 116, 3), (q * 92, s * 47, 82), white, METAL, rot=(s * 38, 0, 0))
+        m.box((188, 3, 3), (0, s * 93, 47), white, METAL)
+        verts = [(-92, s * 93, 47), (92, s * 93, 47), (92, s * 1, 118), (-92, s * 1, 118)]
+        m.add(lambda p, o, v=verts, s=s: add_buffers(p, v, [(0, 2, 1), (0, 3, 2)] if s < 0 else [(0, 1, 2), (0, 2, 3)]), (1, 1, 1), slot=2)
+    m.box((190, 4, 4), (0, 0, 118), white, METAL)
+    m.save('SM_GlassBed', ('M_Prop', 'M_Leaf', 'M_Visor'))
 
 
 def weather():
@@ -552,7 +707,7 @@ def street():
 
     red = (.55, .035, .025)
     m = Model().cyl(15, 6, (0, 0, 0), red).cyl(11, 52, (0, 0, 5), red).cyl(14, 4, (0, 0, 56), red).ball(11, (0, 0, 60), red)
-    m.cyl(6, 40, (0, -20, 40), red, rot=(-90, 0, 0)).cyl(7.5, 19, (0, 0, 38), STEEL, METAL, rot=(0, -90, 0)).cyl(4, 6, (0, 0, 70), STEEL, METAL, steps=6)
+    m.cyl(6, 40, (0, -20, 40), red, rot=(90, 0, 0)).cyl(7.5, 19, (0, 0, 38), STEEL, METAL, rot=(0, -90, 0)).cyl(4, 6, (0, 0, 70), STEEL, METAL, steps=6)
     m.save('SM_Hydrant')
 
     m = Model().box((150, 150, 46), (0, 0, 23), (.33, .32, .30), bevel=5).box((128, 128, 4), (0, 0, 45), (.05, .035, .025))
@@ -560,7 +715,7 @@ def street():
 
     m = Model().box((200, 120, 110), (0, 0, 62), (.40, .41, .42), METAL, bevel=3)                 # roof unit
     for x in (-48, 48): m.cyl(42, 8, (x, 0, 116), DARK, METAL).cyl(36, 3, (x, 0, 123), (.12, .12, .13), METAL)
-    for i in range(7): m.box((190, 3, 5), (0, -61, 25 + i * 12), (.18, .18, .19), METAL, rot=(25, 0, 0))
+    for i in range(7): m.box((190, 3, 5), (0, -61, 25 + i * 12), (.18, .18, .19), METAL, rot=(-25, 0, 0))
     m.save('SM_RoofUnit')
 
     m = Model().cyl(130, 250, (0, 0, 150), (.20, .115, .06)).cyl(140, 80, (0, 0, 400), (.10, .10, .10), METAL, top=8)
@@ -695,7 +850,7 @@ def trims():
     m = Model()                                                                                         # cloth over a shop, open at the sides, on two thin arms
     for k in range(8):
         y, c, f = -43.75 + k * 12.5, pale if k % 2 else tint, PAINTED if k % 2 else own
-        m.box((146.5, 12.5, 1.6), (56, y, 19), c, f, rot=(0, 40, 0)).box((1.6, 12.5, 15), (112, y, -35), c, f).box((1.6, 6.5, 5), (112, y, -44.5), c, f)
+        m.box((146.5, 12.5, 1.6), (56, y, 19), c, f, rot=(0, -40, 0)).box((1.6, 12.5, 15), (112, y, -35), c, f).box((1.6, 6.5, 5), (112, y, -44.5), c, f)
     for y in (-49, 49): m.box((112, .8, 2.6), (56, y, -26), DARK, METAL).box((3, .8, 92), (1.5, y, 20), DARK, METAL)
     m.save('SM_TrimAwning', detail)
 
@@ -703,23 +858,23 @@ def trims():
     for k in range(6):                                                                                  # a quarter of a round
         a, b = math.radians(k * 15), math.radians(k * 15 + 15)
         x, z = (100 * math.sin(a), 100 * math.sin(b)), (-30 + 96 * math.cos(a), -30 + 96 * math.cos(b))
-        m.box((math.hypot(x[1] - x[0], z[1] - z[0]) + 1.6, 100, 1.6), ((x[0] + x[1]) / 2, 0, (z[0] + z[1]) / 2), tint, own, rot=(0, -math.degrees(math.atan2(z[1] - z[0], x[1] - x[0])), 0))
+        m.box((math.hypot(x[1] - x[0], z[1] - z[0]) + 1.6, 100, 1.6), ((x[0] + x[1]) / 2, 0, (z[0] + z[1]) / 2), tint, own, rot=(0, math.degrees(math.atan2(z[1] - z[0], x[1] - x[0])), 0))
     m.box((1.6, 100, 13), (100, 0, -36.5), tint, own).box((2, 100, 2.6), (100.4, 0, -41), pale)
     for y in (-49.5, 49.5): m.box((98, .8, 2.6), (50, y, -30), DARK, METAL)
     m.save('SM_TrimBlind', detail)
 
     m = Model().box((108, 230, 9), (54, 0, 4.5), tint, own, bevel=1.5).box((3, 234, 15), (109, 0, 4), steel, METAL).box((104, 216, 1.2), (54, 0, 9.6), (.16, .17, .17)).box((12, 170, 2), (58, 0, -1), warm, LAMP)
-    for y in (-96, 96): m.box((106, 2.4, 2.4), (50, y, 32), steel, METAL, rot=(0, 27, 0)).box((3, 12, 12), (1.5, y, 57), steel, METAL).box((7, 7, 4), (97, y, 10), steel, METAL)
+    for y in (-96, 96): m.box((106, 2.4, 2.4), (50, y, 32), steel, METAL, rot=(0, -27, 0)).box((3, 12, 12), (1.5, y, 57), steel, METAL).box((7, 7, 4), (97, y, 10), steel, METAL)
     m.save('SM_TrimPorch', detail)
 
     m = Model().cyl(5.5, 340, (10, 0, 0), tint, own, steps=10)
     for z in (30, 200): m.cyl(7, 7, (10, 0, z), tint, own, steps=10).box((10, 3, 5), (4, 0, z + 3.5), tint, own)
     m.save('SM_TrimPipe', detail)
 
-    m = Model().box((33, 80, 54), (20, 0, 31), tint, own, bevel=2).box((1, 74, 1.4), (37, 0, 12), DARK).cyl(21, 1.6, (36.2, -13, 32), (.03, .03, .032), rot=(0, 90, 0), steps=20).cyl(4, 2.4, (36.4, -13, 32), tint, own, rot=(0, 90, 0), steps=8)
+    m = Model().box((33, 80, 54), (20, 0, 31), tint, own, bevel=2).box((1, 74, 1.4), (37, 0, 12), DARK).cyl(21, 1.6, (36.2, -13, 32), (.03, .03, .032), rot=(0, -90, 0), steps=20).cyl(4, 2.4, (36.4, -13, 32), tint, own, rot=(0, -90, 0), steps=8)
     for k in range(3): m.box((1.2, 42, 1.2), (38.2, -13, 32), tint, own, rot=(-k * 60, 0, 0))
     for k in range(6): m.box((1.4, 20, 2), (36.6, 24, 17 + k * 6), (.1, .1, .1))
-    for y in (-28, 28): m.box((36, 4, 4), (18, y, 2), DARK, METAL).box((4, 4, 22), (2, y, -9), DARK, METAL).box((36, 3, 3), (17, y, -9), DARK, METAL, rot=(0, -32, 0))
+    for y in (-28, 28): m.box((36, 4, 4), (18, y, 2), DARK, METAL).box((4, 4, 22), (2, y, -9), DARK, METAL).box((36, 3, 3), (17, y, -9), DARK, METAL, rot=(0, 32, 0))
     m.save('SM_TrimCooler', detail)
 
     m = Model().box((3, 11, 24), (1.5, 0, 17), tint, own, bevel=1).box((14, 3, 3), (9, 0, 27), tint, own).cyl(6, 15, (17, 0, 8), warm, LAMP, top=7, steps=8).cyl(9.5, 6, (17, 0, 23), tint, own, top=2.5, steps=8).cyl(6.6, 2, (17, 0, 6), tint, own, steps=8)
@@ -736,8 +891,8 @@ def trims():
     for k in range(9): rail((2, 2, 98), (83, -56 + k * 14, 49))
     for y in (-57, 57):
         for x in (4, 28, 56): rail((2, 2, 98), (x, y, 49))
-    for y in (-50, 50): rail((92, 3.4, 3.4), (40, y, -25), (0, -31, 0))
-    for y in (8, 46): rail((4, 2.4, 341), (48, y, 170), (0, -7, 0))
+    for y in (-50, 50): rail((92, 3.4, 3.4), (40, y, -25), (0, 31, 0))
+    for y in (8, 46): rail((4, 2.4, 341), (48, y, 170), (0, 7, 0))
     for k in range(11): rail((3, 38, 2.4), (67 - k * 3.75, 27, 18 + k * 30.5))
     m.save('SM_TrimEscape', detail)
 
@@ -745,15 +900,15 @@ def trims():
     Model().box((10, 100, 12), (4, 0, 6), tint, own).box((17, 100, 6), (6.5, 0, 15), tint, own).save('SM_TrimBelt', detail)
     Model().box((9, 34, 100), (3, 0, 50), tint, own).save('SM_TrimPier', detail)
 
-    m = Model().box((26, 4, 4), (13, 0, 18), DARK, METAL).box((4, 14, 18), (2, 0, 18), DARK, METAL).ball(30, (27, 0, 33), tint, own, scale=(7 / 30, 1, 1), steps=5).box((30, 1.6, 1.6), (44, 0, 20), DARK, METAL, rot=(0, -26, 0)).box((6, 7, 6), (57, 0, 28), (.3, .3, .3))
+    m = Model().box((26, 4, 4), (13, 0, 18), DARK, METAL).box((4, 14, 18), (2, 0, 18), DARK, METAL).ball(30, (27, 0, 33), tint, own, scale=(7 / 30, 1, 1), steps=5).box((30, 1.6, 1.6), (44, 0, 20), DARK, METAL, rot=(0, 26, 0)).box((6, 7, 6), (57, 0, 28), (.3, .3, .3))
     m.save('SM_TrimDish', detail)
 
     m = Model().box((6, 90, 40), (2, 0, 20), tint, own).box((1, 82, 32), (5, 0, 20), (.012, .012, .012))
-    for k in range(5): m.box((6, 82, 1.4), (6, 0, 8 + k * 6.2), (.30, .31, .32), METAL, rot=(0, 35, 0))
+    for k in range(5): m.box((6, 82, 1.4), (6, 0, 8 + k * 6.2), (.30, .31, .32), METAL, rot=(0, -35, 0))
     m.save('SM_TrimVent', detail)
 
     m = Model()
-    for y in (-130, 0, 130): m.box((3, 9, 9), (1.5, y, 22), tint, own).box((42, 2.6, 2.6), (20, y, 30), tint, own, rot=(0, -22, 0)).box((22, 2.6, 2.6), (49, y, 34), tint, own, rot=(0, 26, 0)).cyl(12, 13, (60, y, 14), tint, own, top=3.5, steps=12).cyl(9, 1.4, (60, y, 13), warm, LAMP, steps=12)
+    for y in (-130, 0, 130): m.box((3, 9, 9), (1.5, y, 22), tint, own).box((42, 2.6, 2.6), (20, y, 30), tint, own, rot=(0, 22, 0)).box((22, 2.6, 2.6), (49, y, 34), tint, own, rot=(0, -26, 0)).cyl(12, 13, (60, y, 14), tint, own, top=3.5, steps=12).cyl(9, 1.4, (60, y, 13), warm, LAMP, steps=12)
     m.save('SM_TrimSpots', detail)
 
 
@@ -779,7 +934,7 @@ def interior():
         if k < 4: goods(m, 4, 194, z + 1.5, 36, k * 11 + 3)
     m.save('SM_InShelf', own)
 
-    m = Model().box((5, 200, 138), (0, 0, 76), pale).box((90, 200, 10), (0, 0, 5), DARK, METAL)
+    m = Model().box((5, 193, 137), (0, 0, 76), pale).box((90, 200, 10), (0, 0, 5), DARK, METAL)
     for y in (-98, 98): m.box((90, 4, 140), (0, y, 75), DARK, METAL)
     for k, z in enumerate((10, 56, 102)):
         for s in (-1, 1):
@@ -788,7 +943,7 @@ def interior():
     m.save('SM_InIsland', own)
 
     m = Model().box((58, 210, 96), (-3, 0, 48), wood, bevel=1).box((70, 220, 6), (0, 0, 101), (.16, .15, .14), bevel=1.5).box((3, 200, 60), (27, 0, 50), (.45, .45, .45), TINT)
-    m.box((34, 30, 5), (-6, -62, 106), DARK, METAL).box((4, 34, 26), (2, -62, 122), DARK, rot=(0, 14, 0), bevel=1).box((1, 30, 21), (-1, -62, 122), (.25, .5, .55), LAMP, rot=(0, 14, 0))
+    m.box((34, 30, 5), (-6, -62, 106), DARK, METAL).box((4, 34, 26), (2, -62, 122), DARK, rot=(0, -14, 0), bevel=1).box((1, 30, 21), (-1, -62, 122), (.25, .5, .55), LAMP, rot=(0, -14, 0))
     m.cyl(7, 14, (0, 48, 104), (.6, .55, .4), steps=10).box((24, 34, 8), (2, 78, 108), goods_colors[0])
     m.save('SM_InCounter', own)
 
@@ -809,7 +964,7 @@ def interior():
         for q in (-1, 1): m.box((s + 3, 7, s + 1), (x, y + q * (s / 2 - 3), z + s / 2), wood).box((s + 2, s + 2, 7), (x, y, z + s / 2 + q * (s / 2 - 4)), wood)
     m.save('SM_InCrates', own)
 
-    m = Model().cyl(20, 44, (0, 0, 0), (.55, .52, .48), top=27).cyl(24, 2, (0, 0, 42), (.05, .035, .025)).cyl(2.5, 50, (0, 0, 44), (.12, .08, .04), steps=6)
+    m = Model().cyl(20, 44, (0, 0, 0), (.55, .52, .48), top=27).cyl(26, 2, (0, 0, 42.8), (.05, .035, .025)).cyl(2.5, 50, (0, 0, 44), (.12, .08, .04), steps=6)
     rnd = random.Random(12)
     for i in range(34):   # long leaves that bend outwards
         a, up, ln = i * 2.4, rnd.uniform(15, 75), rnd.uniform(34, 60)
@@ -830,20 +985,23 @@ def interior():
         for z in (168, 173, 178): m.box((1, 20, 2), (26, y, z), DARK)
     m.save('SM_InLocker', own)
 
-    # 20 steps up towards -X, a rail on both sides and another one round the opening in the floor above.
-    m = Model()
-    for i in range(20): m.box((28, 148, 17 * i + 13), (266 - 28 * i, 0, (17 * i + 13) / 2), (.36, .35, .33)).box((31, 148, 4), (267 - 28 * i, 0, 17 * i + 15), wood)
+    # 20 steps up towards -X with an edge of brass, a handrail with two bars on every step, and a railing round the opening in the floor above.
+    m, brass = Model(), (.62, .44, .16)
+    for i in range(20): m.box((28, 148, 17 * i + 13), (266 - 28 * i, 0, (17 * i + 13) / 2), (.36, .35, .33)).box((31, 148, 4), (267 - 28 * i, 0, 17 * i + 15), wood).box((3, 146, 1), (280.5 - 28 * i, 0, 17 * i + 17.2), brass, METAL)
     for s in (-1, 1):
-        m.box((655, 5, 7), (0, s * 77, 264), wood, rot=(0, 31.26, 0)).box((655, 5, 30), (0, s * 77, 166), DARK, METAL, rot=(0, 31.26, 0))
-        for i in range(0, 20, 2): m.box((3, 3, 92), (266 - 28 * i, s * 77, 17 * i + 60), DARK, METAL)
-        m.box((560, 5, 7), (0, s * 77, 437), wood).box((560, 5, 4), (0, s * 77, 350), DARK, METAL)
-        for i in range(21): m.box((3, 3, 94), (-277 + 27.7 * i, s * 77, 388), DARK, METAL)
-    m.box((5, 158, 7), (277, 0, 437), wood).box((5, 158, 4), (277, 0, 350), DARK, METAL)
-    for i in range(1, 6): m.box((3, 3, 94), (277, -77 + i * 25.7, 388), DARK, METAL)
+        m.box((655, 5, 30), (0, s * 77, 166), DARK, METAL, rot=(0, -31.26, 0)).box((642, 7, 6), (0, s * 76, 268), wood, rot=(0, -31.26, 0), bevel=2.4).box((640, 2.4, 2.4), (0, s * 76, 192), DARK, METAL, rot=(0, -31.26, 0))
+        for i in range(20):
+            for x, h in ((273, 82), (259, 90)): m.box((2, 2, h), (x - 28 * i, s * 76, 17 * i + 17 + h / 2), DARK, METAL)
+        for x, z, h in ((277, 0, 112), (-277, 322, 118), (277, 340, 100)):   # posts with a ball
+            m.box((9, 9, h), (x, s * 76, z + h / 2), wood, bevel=1).box((11.5, 11.5, 2.5), (x, s * 76, z + h + 1), wood, bevel=.8).ball(5, (x, s * 76, z + h + 6), wood, steps=5)
+        m.box((548, 7, 6), (0, s * 76, 434), wood, bevel=2.4).box((554, 6, 4), (0, s * 76, 342), wood).box((550, 2.4, 2.4), (0, s * 76, 420), DARK, METAL)
+        for i in range(1, 39): m.box((2, 2, 88), (-277 + 14.2 * i, s * 76, 388), DARK, METAL)
+    m.box((7, 146, 6), (277, 0, 434), wood, bevel=2.4).box((6, 150, 4), (277, 0, 342), wood).box((2.4, 148, 2.4), (277, 0, 420), DARK, METAL)
+    for i in range(1, 11): m.box((2, 2, 88), (277, -76 + i * 13.8, 388), DARK, METAL)
     m.save('SM_InStairs', own)
 
     # Rugs, pictures and clocks (Decor in TTTrimLogic.h): a rug lies with its middle at 0, the others hang on a wall at x = 0 with their middle at 0.
-    cream, east = (.78, .74, .66), (0, 90, 0)
+    cream, east = (.78, .74, .66), (0, -90, 0)
     m = Model().box((120, 200, 1), (0, 0, .5), (.42, .40, .40), TINT).box((108, 188, 1), (0, 0, .8), cream).box((102, 182, 1), (0, 0, 1.1), (.34, .32, .32), TINT)
     for y in (-60, 0, 60): m.box((44, 44, 1), (0, y, 1.4), cream, rot=(0, 0, 45)).box((32, 32, 1), (0, y, 1.7), (.55, .52, .52), TINT, rot=(0, 0, 45))
     for y in (-103, 103):
@@ -863,6 +1021,65 @@ def interior():
     for k in range(12): m.box((.6, 2 if k % 3 == 0 else 1, 4), (5.9, math.sin(math.radians(k * 30)) * 17, math.cos(math.radians(k * 30)) * 17), DARK, rot=(k * 30, 0, 0))
     m.box((.6, 1.8, 13), (6.3, -4.4, 4), DARK, rot=(-48, 0, 0)).box((.6, 1.2, 18), (6.6, 4, 7), DARK, rot=(30, 0, 0)).cyl(1.8, 1.2, (6, 0, 0), (.75, .3, .06), rot=east, steps=12)
     m.save('SM_InClock', own)
+
+    # What every building has at its walls, windows and ceilings. The way out can be read from inside, so its letters run towards -Y.
+    white, red, gilt = (.8, .8, .77), (.62, .035, .025), (.4, .29, .13)
+    m = Model().box((3, 88, 44), (7, 0, 0), white, bevel=1).cyl(1.6, 16, (8, -47, -38), white, METAL, steps=8).cyl(1.6, 16, (8, 47, -38), white, METAL, steps=8).cyl(2.8, 6, (8, 47, 18), white, steps=10)
+    for i in range(11): m.box((6, 5.4, 48), (8, -40 + 8 * i, 0), white, bevel=1.6)
+    for y in (-34, 34): m.box((6, 3, 5), (3, y, 12), DARK, METAL)
+    m.save('SM_InRadiator', own)
+
+    m = Model().cyl(1.7, 250, (10, -125, 108), gilt, METAL, rot=(90, 0, 0), steps=10)
+    for s in (-1, 1):
+        m.ball(3.4, (10, s * 126, 108), gilt, METAL, steps=5).box((10, 2, 3), (5, s * 119, 108), gilt, METAL)
+        for k in range(6): m.box((5, 5.2, 210), (9 + (2.6 if k % 2 else -1.4), s * (91 + 4.6 * k), 2), (.44, .42, .40), TINT, bevel=1.8)
+        m.box((11, 27, 5), (9.6, s * 102.5, -22), (.7, .66, .55), TINT, bevel=1.5)
+    m.save('SM_InCurtain', own)
+
+    m = Model().box((9, 206, 9), (6, 0, -3), white, METAL, bevel=1).box((4, 200, 3), (6, 0, -99), white, METAL, bevel=1).cyl(.4, 96, (11, 92, -100), white, steps=6).cyl(1.3, 5, (11, 92, -104), white, steps=8)
+    for k in range(15): m.box((5, 199, .8), (6, 0, -11 - 6 * k), (.74, .72, .66), rot=(0, 38, 0))
+    m.save('SM_InBlind', own)
+
+    m = Model().box((7, 70, 26), (3.5, 0, 0), (.12, .13, .13), METAL, bevel=1).box((1, 65, 21.5), (7.2, 0, 0), (.02, .42, .16), LAMP)
+    letters = {'E': ((2, 13, -4, 0, 0), (8, 2.2, 0, 5.4, 0), (7, 2.2, -.5, 0, 0), (8, 2.2, 0, -5.4, 0)), 'X': ((2, 14.6, 0, 0, 33), (2, 14.6, 0, 0, -33)), 'I': ((2.2, 13, 0, 0, 0),), 'T': ((2.2, 13, 0, 0, 0), (9.5, 2.2, 0, 5.4, 0))}
+    for c, at in zip('EXIT', (22, 7.5, -5.5, -18)):
+        for w, h, y, z, turn in letters[c]: m.box((.8, w, h), (7.7, at - y, z), (.95, 1, .95), LAMP, rot=(turn, 0, 0))
+    m.save('SM_InExit', own)
+
+    m = Model().box((1.6, 9, 13), (.8, 0, 0), white, bevel=.6).box((1.4, 5.2, 8.4), (1.9, 0, 0), (.86, .86, .83), rot=(0, 6, 0), bevel=.4).box((.6, 1.2, 1.2), (2.4, 0, -2.6), (1, .3, .1), LAMP)
+    m.save('SM_InSwitch', own)
+
+    m = Model().box((1.6, 17, 9), (.8, 0, 0), white, bevel=.6)
+    for y in (-4, 4):
+        m.cyl(3.1, .5, (1.6, y, 0), (.62, .62, .6), rot=east, steps=14)
+        for q in (-1.2, 1.2): m.box((.4, .9, .9), (2.1, y + q, 0), (.012, .012, .014))
+    m.save('SM_InSocket', own)
+
+    m = Model().cyl(7.5, 40, (11, 0, -30), red, steps=20).cyl(7.5, 7, (11, 0, 10), red, top=3, steps=20).cyl(2.4, 5, (11, 0, 17), DARK, METAL, steps=10).box((12, 3, 2), (15, 0, 23), DARK, METAL, rot=(0, 14, 0)).box((11, 3, 2), (15, 0, 19), DARK, METAL)
+    m.cyl(1.1, 34, (14, 7.4, -16), (.012, .012, .014), steps=8).box((4, 17, 3), (3, 0, 4), DARK, METAL).box((.6, 9, 13), (18.4, 0, -10), (.85, .83, .75))
+    m.box((1, 19, 19), (.8, 0, 52), red).box((.6, 15.5, 1.4), (1.5, 0, 45.5), white).cyl(3, 9, (1.5, 3, 47.5), white, top=2, steps=8).box((.6, 2.4, 9), (1.6, -3.6, 53), white, rot=(-24, 0, 0)).box((.6, 2, 6), (1.6, -5.4, 51), white, rot=(20, 0, 0))
+    m.save('SM_InExtinguisher', own)
+
+    m = Model().box((62, 62, 2), (0, 0, -1), (.72, .72, .7), METAL, bevel=.8).box((52, 52, 1), (0, 0, -2.2), (.012, .012, .014))
+    for k in range(7): m.box((5.5, 52, 1), (-23 + 7.7 * k, 0, -3.2), (.72, .72, .7), METAL, rot=(0, -26, 0))
+    m.save('SM_InVent', own)
+
+    m = Model().cyl(7, 2, (0, 0, -2), white, steps=20).cyl(4, 3.4, (0, 0, -5.4), white, top=6, steps=20).ball(.8, (4.4, 0, -4.6), (1, .12, .05), LAMP, steps=4)
+    m.save('SM_InDetector', own)
+
+    m = Model().box((92, 154, 1.2), (0, 0, .6), (.012, .012, .014), bevel=.5).box((82, 144, .8), (0, 0, 1.3), (.12, .1, .085))
+    for k in range(9): m.box((3, 142, .6), (-36 + 9 * k, 0, 1.8), (.2, .17, .14))
+    m.save('SM_InMat', own)
+
+    m = Model().box((3, 112, 78), (1.5, 0, 0), (.4, .4, .42), METAL, bevel=.8).box((1, 105, 71), (3, 0, 0), (.42, .26, .13))
+    for y, z, w, h, turn, c in ((-38, 14, 21, 29, 2, white), (-36, -20, 24, 17, -3, (.75, .62, .15)), (-10, 8, 23, 32, -2, white), (-8, -24, 18, 13, 5, (.2, .45, .6)), (16, 18, 21, 15, 3, (.7, .3, .2)), (17, -10, 21, 29, -1, white), (40, 6, 20, 28, 2, (.72, .8, .7)), (40, -22, 14, 14, -6, (.8, .7, .2))):
+        m.box((.4, w, h), (3.8, y, z), c, rot=(-turn, 0, 0)).ball(1.1, (4.4, y, z + h * .42), red, steps=4)
+        if h > 25:
+            for k in range(5): m.box((.2, w * (.72 if k else .5), 1 if k else 2.4), (4.1, y, z + h * .26 - k * 4), DARK, rot=(-turn, 0, 0))
+    m.save('SM_InNotice', own)
+
+    m = Model().cyl(5, 2.5, (0, 0, -2.5), DARK, METAL, steps=16).cyl(.6, 90, (0, 0, -92), (.012, .012, .014), steps=6).cyl(3, 7, (0, 0, -98), brass, METAL, steps=12).cyl(21, 19, (0, 0, -116), (.42, .40, .40), TINT, top=4, steps=24).cyl(19.5, .8, (0, 0, -115.4), (1, .82, .55), LAMP, steps=24)
+    m.save('SM_InPendant', own)
 
     m = Model().box((34, 150, 7), (0, 0, -4), (.6, .6, .6), METAL, bevel=1).box((27, 144, 2), (0, 0, -8), (1, .93, .8), LAMP)
     m.save('SM_InLamp', own)
@@ -933,7 +1150,7 @@ def car(name, body, cabin, pillars, roof, length, width, wheels=(138, -138), lam
         for i in range(4): m.box((2, width * .46, 1.2), (front + 1.4, 0, lamp_z - 21 + i * 3.4), (.5, .5, .52), METAL, 2)
     m.box((12, width * .80, 13), (front - 6, 0, 40), black, slot=2, bevel=3).box((12, width * .80, 13), (rear + 6, 0, 43), black, slot=2, bevel=3)
     m.box((1.5, 46, 12), (rear + .2, 0, 62), (.78, .78, .74), slot=2).box((1.5, 46, 12), (front + .8, 0, 41), (.78, .78, .74), slot=2)
-    for y in (-46, -57): m.cyl(3.6, 9, (rear + 4, y, 30), (.42, .42, .44), METAL, rot=(90, 90, 0), steps=16)   # exhaust
+    for y in (-46, -57): m.cyl(3.6, 9, (rear + 4, y, 30), (.42, .42, .44), METAL, rot=(0, 90, 0), steps=16)   # exhaust
     if sign: m.box((24, 62, 16), (-20, 0, 157), (1, .72, .2), LAMP, 2, bevel=4).box((28, 66, 3), (-20, 0, 148), black, slot=2)
     m.save(name, ('M_Paint', 'M_Glass', 'M_Prop'))
 
@@ -974,6 +1191,111 @@ def cars():
     van = [(-232, 46, 196, 84), (-228, 34, 210, 92), (-200, 30, 216, 96), (40, 28, 216, 96), (70, 28, 206, 96), (84, 28, 124, 96), (150, 30, 112, 94), (196, 34, 100, 88), (212, 44, 84, 74)]
     cab = [(44, 110, 204, 93, 88), (70, 108, 200, 93, 87), (104, 106, 158, 91, 87), (136, 104, 112, 88, 86)]
     car('SM_Van', van, cab, [pillar(44, 58, cab, 4), pillar(88, 94, cab, 1.4)], None, 440, 192, lamp_z=84, tail=-232)
+
+
+def shared(file, name):
+    """Shapes that both editions read: everything after the = is JSON. sync_workdir.ps1 puts copies next to this file."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = next(p for p in (os.path.join(here, file), os.path.join(here, '..', '..', 'site', 'play', file)) if os.path.exists(p))
+    with open(path, encoding='utf-8') as f:
+        return json.loads(f.read().split(f'export const {name} =', 1)[1].rstrip().rstrip(';'))
+
+
+def lean(r):
+    """The angles of the browser edition as in xf()."""
+    return -r[0], r[1], r[2]
+
+
+def trucks():
+    """Motorcycles, trucks, trailers, rovers and their wheels. The shapes are shared with the browser edition (site/play/cars.mjs). Slots as in car(); a wheel has only the trim."""
+    shapes = shared('cars.mjs', 'SHAPES')
+    finish = {'metal': METAL, 'lamp': LAMP, 'head': LAMP, 'tail': LAMP}
+
+    def shape(parts, only, detail):
+        """detail: 2 near, 1 without rounded edges, 0 only what can be seen from far away."""
+        m = Model()
+        for kind, *a in parts:
+            what = a[{'box': 3, 'cyl': 4, 'ball': 3, 'ring': 4, 'loft': 2}[kind]]
+            slot = 0 if only else {'paint': 0, 'tint': 0, 'glass': 1}.get(what, 2)
+            look = {'finish': finish.get(what, PAINTED), 'slot': slot}
+            if kind == 'box':
+                size, at, color, _, edge, *turn = a
+                if not detail and max(size) < 34: continue
+                edge = min(edge, min(size) * .45) if detail == 2 or (detail and edge >= 5) else 0
+                m.box(size, at, color, bevel=edge, rot=lean(turn[0]) if turn else (0, 0, 0), fine=2 if edge >= 4 and detail == 2 else 1, **look)
+            elif kind == 'cyl':
+                r, h, at, color, _, top, rot, steps = a
+                if not detail and max(2 * r, h) < 34: continue
+                m.cyl(r, h, at, color, rot=lean(rot), top=top, steps=(5, max(6, steps // 2), steps)[detail], **look)
+            elif kind == 'ball':
+                r, at, color, _, steps = a
+                if not detail and max(r) < 12: continue
+                m.ball(1, at, color, scale=r, steps=(2, max(2, steps // 4), max(3, steps // 2))[detail], **look)
+            elif kind == 'ring':
+                R, r, at, color, _, rot, steps = a
+                if not detail and R < 20: continue
+                m.add(lambda p, o: PRIM.append_torus(p, o, xf(at, lean(rot)), G.GeometryScriptRevolveOptions(), R, r, (10, steps // 2, steps)[detail], (3, 4, 7)[detail], CENTER), color, look['finish'], slot, 60)
+            else:
+                stations, color, _, power, n = a[:5]
+                m.loft(stations, color, power=power, n=(10, 16, n)[detail], **look)
+        return m
+
+    for name, parts in shapes.items():
+        only = name.startswith('Wheel')
+        near = shape(parts, only, 2)
+        asset, last, far = near.save('SM_' + name, ('M_Prop',) if only else ('M_Paint', 'M_Glass', 'M_Prop')), near.mesh.get_triangle_count(), []
+        for m in (shape(parts, only, 1), shape(parts, only, 0)):
+            if m.mesh.get_triangle_count() * 2 < last: far.append(m); last = m.mesh.get_triangle_count()
+        if far: far_shapes(asset, far, (.22, .06) if len(far) > 1 else (.12,))
+
+
+# What stands in, on and at the houses in space (site/play/base.mjs) and the shape of the other maps whose place it takes: SM_InShelf and SM_Base_InShelf (TTArt::HouseMesh).
+IN_SPACE = {
+    'M_Interior': {'shelf': 'InShelf', 'island': 'InIsland', 'counter': 'InCounter', 'table': 'InTable', 'sofa': 'InSofa', 'crates': 'InCrates', 'plant': 'InPlant', 'bed': 'InBed', 'locker': 'InLocker', 'stairs': 'InStairs',
+                   'rug': 'InRug', 'picture': 'InPicture', 'print': 'InPrint', 'clock': 'InClock', 'radiator': 'InRadiator', 'curtain': 'InCurtain', 'blind': 'InBlind', 'switch': 'InSwitch', 'extinguisher': 'InExtinguisher',
+                   'vent': 'InVent', 'mat': 'InMat', 'notice': 'InNotice', 'pendant': 'InPendant'},
+    'M_Detail': {'unit': 'RoofUnit', 'tank': 'WaterTank', 'solar': 'RoofSolar', 'seat': 'Bench', 'garden': 'RoofGarden', 'duct': 'RoofDuct', 'skylight': 'RoofSkylight', 'mast': 'RoofMast', 'rooftable': 'RoofTable', 'hutframe': 'HutFrame',
+                 'hood': 'TrimHood', 'flowers': 'TrimFlowers', 'awning': 'TrimAwning', 'visor': 'TrimBlind', 'porch': 'TrimPorch', 'pipe': 'TrimPipe', 'cooler': 'TrimCooler', 'walllamp': 'TrimLamp', 'escape': 'TrimEscape', 'fin': 'TrimFin',
+                 'belt': 'TrimBelt', 'pier': 'TrimPier', 'dish': 'TrimDish', 'grille': 'TrimVent', 'spots': 'TrimSpots', 'strut': 'TrimStrut'},
+    'M_Prop': {'doorframe': 'DoorFrame', 'doorleaf': 'DoorLeaf', 'ceilinglamp': 'InLamp'}}
+
+
+def bases():
+    """Houses on the Moon and on Mars. Finish 0.75 = in the colour of the instance, see TINT."""
+    shapes = shared('base.mjs', 'BASE')
+    if set(shapes) != {name for names in IN_SPACE.values() for name in names}:
+        raise RuntimeError('base.mjs and IN_SPACE do not have the same shapes')
+
+    def shape(parts, material, detail, small=0):
+        """detail: 2 near, 1 without rounded edges, 0 without what is smaller than small."""
+        m = Model()
+        for kind, *a in parts:
+            size, at, color, what = (a[0], a[1], a[2], a[3]) if kind in ('box', 'ball') else ((a[0], a[0], a[1]) if kind == 'cyl' else (a[0], a[0], a[1]), *a[2:5])
+            if not detail and max(size) * (1 if kind == 'box' or (kind == 'cyl' and a[1] > a[0]) else 2) < small: continue
+            window = what == 'glass' and material == 'M_Prop'
+            if what == 'glass' and not window: color = [v * .5 for v in color]      # only dark and smooth
+            look = {'finish': {'metal': METAL, 'glass': METAL, 'lamp': LAMP, 'tint': PAINTED if material == 'M_Prop' else TINT}.get(what, PAINTED), 'slot': 1 if window else 0}
+            if kind == 'box':
+                edge, turn = a[4], a[5] if len(a) > 5 else (0, 0, 0)
+                m.box(size, at, color, bevel=min(edge, min(size) * .45) if detail == 2 else 0, rot=lean(turn), fine=1, **look)
+            elif kind == 'cyl':
+                r, h, _, _, _, top, turn, steps = a
+                m.cyl(r, h, at, color, rot=lean(turn), top=top, steps=(6, max(6, steps // 2), steps)[detail], **look)
+            elif kind == 'ball':
+                m.ball(1, at, color, scale=size, steps=(2, max(2, a[4] // 4), max(3, a[4] // 2))[detail], **look)
+            else:
+                R, r, _, _, _, turn, steps = a
+                m.add(lambda p, o: PRIM.append_torus(p, o, xf(at, lean(turn)), G.GeometryScriptRevolveOptions(), R, r, (8, max(8, steps // 2), steps)[detail], (3, 4, 7)[detail], CENTER), color, look['finish'], look['slot'], 60)
+        return m
+
+    for material, names in IN_SPACE.items():
+        for name, old in names.items():
+            near = shape(shapes[name], material, 2)
+            asset, last, far = near.save('SM_Base_' + old, ('M_Prop', 'M_Glass') if name == 'doorleaf' else (material,)), near.mesh.get_triangle_count(), []
+            if material != 'M_Detail' or last < 400: continue      # rooms are only drawn from close by
+            for m in (shape(shapes[name], material, 1), shape(shapes[name], material, 0, 40)):
+                if 0 < m.mesh.get_triangle_count() * 2 < last: far.append(m); last = m.mesh.get_triangle_count()
+            if far: far_shapes(asset, far, (.2, .06) if len(far) > 1 else (.12,))
 
 
 def wheel():
@@ -1070,11 +1392,28 @@ def people_props():
     m = Model().box((24, 36, 26), (0, 0, 14), (.06, .07, .08), METAL, bevel=1.5)                  # a hidden transmitter with an aerial; it stands on the floor
     m.cyl(1, 80, (0, 12, 22), (.30, .30, .32), METAL, steps=10).ball(4.5, (0, 12, 104), (1, .06, .03), LAMP).box((1, 16, 8), (12.4, -6, 17), (.1, 1, .35), LAMP)
     m.save('SM_Beacon')
+    m = Model().box((20, 34, 10), (0, 0, 5), (.42, .06, .05), bevel=1.2).box((17, 31, 1.2), (0, 0, 10.5), (.50, .48, .44), METAL, bevel=.4).box((10, 17, 1), (-2, 0, 11.3), (.03, .03, .035), bevel=.3)
+    for y in (-4.2, 4.2): m.cyl(2.5, .7, (-2, y, 11.8), (.85, .82, .74), steps=14).cyl(1, 1, (-2, y, 11.9), DARK, steps=6)     # a small recorder with a cassette: Rosa's tapes
+    for k in range(5): m.box((2.8, 3.6, 1.8), (7, -10 + 5 * k, 11.8), (.75, .10, .06) if k == 3 else (.12, .12, .13), bevel=.3)
+    m.box((1.4, 30, 2), (-11.5, 0, 13), (.12, .12, .13), bevel=.5).ball(1.2, (3, 12, 11.6), (1, .08, .05), LAMP)
+    for y in (-15, 15): m.box((2, 2, 7), (-10.5, y, 10), (.12, .12, .13), bevel=.4)
+    m.save('SM_Tape')
     m = Model()                                             # a clock bomb: an alarm clock between two cartridges of light
     for y in (-17, 17): m.cyl(11, 42, (0, y, 3), (.62, .28, .05), METAL, steps=24).cyl(11.4, 4, (0, y, 14), (1, .5, .08), LAMP, steps=24).cyl(11.4, 4, (0, y, 30), (1, .5, .08), LAMP, steps=24)
     m.box((12, 50, 5), (0, 0, 24), DARK, bevel=1).ball(15, (2, 0, 32), gold, METAL, scale=(.7, 1, 1)).ball(11, (9, 0, 32), (.85, .82, .70), scale=(.4, 1, 1))
     m.box((1.2, 2, 9), (14.2, 0, 35), DARK).box((1.2, 7, 2), (14.2, 2.5, 32), DARK).ball(3.5, (0, 0, 50), (1, .08, .04), LAMP)
     m.save('SM_Bomb')
+    glass = (1.0, .56, .16)                                 # an old lantern that somebody has lit; it stands on the floor
+    m = Model().box((20, 20, 5), (0, 0, 2.5), DARK, METAL, bevel=1).box((13, 13, 24), (0, 0, 19), glass, LAMP, bevel=1).box((21, 21, 4), (0, 0, 34), DARK, METAL, bevel=1)
+    m.cyl(7, 5, (0, 0, 36), DARK, METAL, top=2.5, steps=12)
+    for x in (-8, 8):
+        for y in (-8, 8): m.cyl(1, 28, (x, y, 5), DARK, METAL, steps=8)
+    for y in (-6, 6): m.box((1.2, 1.2, 9), (0, y, 44), DARK, METAL)
+    m.box((1.2, 13, 1.2), (0, 0, 48.5), DARK, METAL)
+    m.save('SM_Lantern')
+    m = Model().box((2, 6, 58), (0, 0, 10), gold, METAL, bevel=.6).box((2.1, 15, 8), (0, 0, 34), gold, METAL, bevel=.6)   # the hour hand of the city clock
+    m.ball(9, (0, 0, -18), gold, METAL, scale=(.3, 1, 1)).cyl(2.4, 5, (-2.5, 0, -18), DARK, METAL, rot=(0, -90, 0), steps=12)
+    m.save('SM_Hand')
 
     m = Model().cyl(2.0, 40, (0, 0, -20), (.10, .06, .035), top=2.9, steps=10).cyl(4.4, 9, (0, 0, 18), gold, METAL, top=5.6, steps=14).ball(4.8, (0, 0, 30), (1, .62, .18), LAMP, scale=(1, 1, 1.5))
     m.save('SM_Torch')                                      # the Time Torch
@@ -1113,9 +1452,9 @@ def smg():
     m.box((4.6, 13, 5.4), (0, 25.5, 6.2), dark, METAL, bevel=1.1)                                 # shroud
     for k in range(4):
         m.box((4.9, 1.5, 2.0), (0, 21 + k * 3, 6.8), black, bevel=.4)
-    m.cyl(1.15, 8, (0, 31, 6.4), mid, METAL, rot=(-90, 0, 0), steps=18)                           # barrel and brake
-    m.cyl(1.7, 3.6, (0, 36.4, 6.4), dark, METAL, rot=(-90, 0, 0), steps=18)
-    m.box((3.0, 5.0, 11.5), (0, -1.6, -3.0), black, bevel=1.1, rot=(-14, 0, 0))                   # grip
+    m.cyl(1.15, 8, (0, 31, 6.4), mid, METAL, rot=(90, 0, 0), steps=18)                           # barrel and brake
+    m.cyl(1.7, 3.6, (0, 36.4, 6.4), dark, METAL, rot=(90, 0, 0), steps=18)
+    m.box((3.0, 5.0, 11.5), (0, -1.6, -3.0), black, bevel=1.1, rot=(14, 0, 0))                   # grip
     m.box((.8, 7.5, .7), (0, 4.6, -1.0), dark, METAL, bevel=.2)                                   # guard and trigger
     m.box((.8, .8, 3.6), (0, 8.1, .8), dark, METAL, bevel=.2)
     m.box((.7, .9, 2.6), (0, 3.6, 1.0), dark, METAL, bevel=.2, rot=(12, 0, 0))
@@ -1170,7 +1509,7 @@ def sniper():
     def bar(h, r, y, z, color, finish=METAL, top=None): m.cyl(r, h, (0, y, z), color, finish, rot=(90, 0, 0), top=top, steps=24)
     bar(62, 1.35, 30, 6.4, dark); bar(7, 2.1, 90, 6.4, mid); bar(1, 1.0, 96.6, 6.4, black, PAINTED)  # barrel, brake
     for y in (91.6, 94.0): m.box((4.4, .9, 1.6), (0, y, 6.4), black, METAL, bevel=.2)
-    m.box((4.4, 34, 6), (0, 10, 6), mid, METAL, bevel=1.1).box((5, 36, 4.6), (0, 26, 2.9), sand, bevel=1.4).box((4.8, 12, 5.4), (0, -9, 3.6), sand, bevel=1.2).box((4.4, 24, 9.4), (0, -25, 1.6), sand, bevel=1.6, rot=(5, 0, 0))
+    m.box((4.4, 34, 6), (0, 10, 6), mid, METAL, bevel=1.1).box((5, 36, 4.6), (0, 26, 2.9), sand, bevel=1.4).box((4.8, 12, 5.4), (0, -9, 3.6), sand, bevel=1.2).box((4.4, 24, 9.4), (0, -25, 1.6), sand, bevel=1.6, rot=(-5, 0, 0))
     m.box((4.6, 1.6, 12), (0, -37.4, 1.0), black, bevel=.6).box((3.6, 15, 2.4), (0, -24, 7.6), sand, bevel=.8).box((3.4, 5, 12), (0, -1.6, -3.4), sand, bevel=1.0, rot=(14, 0, 0))
     m.box((1, 7, .8), (0, 5, -1.4), dark, METAL, bevel=.2).box((1, .8, 3), (0, 8.4, .2), dark, METAL, bevel=.2).box((.7, .9, 2.6), (0, 3.8, .6), dark, METAL, bevel=.2, rot=(-12, 0, 0))
     m.box((3, 8, 7), (0, 14, -2.4), dark, METAL, bevel=.5, rot=(-4, 0, 0))                           # magazine
@@ -1254,7 +1593,7 @@ def wear():
     path = next(p for p in (os.path.join(here, 'wear.mjs'), os.path.join(here, '..', '..', 'site', 'play', 'wear.mjs')) if os.path.exists(p))
     with open(path, encoding='utf-8') as f:
         shapes = json.loads(f.read().split('export const WEAR =', 1)[1])
-    on_head = ('Beanie', 'HardHat', 'TopHat', 'Headphones', 'Shades', 'RoundGlasses', 'Goggles', 'Gloves', 'Shoes')
+    on_head = ('Beanie', 'HardHat', 'TopHat', 'Headphones', 'Shades', 'RoundGlasses', 'Goggles', 'Gloves', 'Shoes', 'SpaceHelmet', 'SpaceVisor', 'RideHelmet')
 
     def fit(x, half):
         """The chest of the mannequin stands 4 cm further out than that of the browser edition: front parts move, parts around the body grow."""
@@ -1266,7 +1605,7 @@ def wear():
     for name, parts in shapes.items():
         m = Model()
         for kind, *a in parts:
-            if name not in on_head and kind != 'cyl':
+            if name not in on_head and kind not in ('cyl', 'lathe'):
                 size, at = list(a[0]), list(a[1])
                 k = 1 if kind == 'ball' else .5
                 at[0], half = fit(at[0], size[0] * k)
@@ -1278,26 +1617,47 @@ def wear():
             elif kind == 'ball':
                 (rx, ry, rz), (x, y, z), color = a
                 m.ball(1, (-y, x, z), color or (1, 1, 1), slot=1 if color else 0, scale=(ry, rx, rz), steps=6 if max(rx, ry, rz) < 2 else 12)
+            elif kind == 'lathe':
+                _, profile, (x, y, z), color, wide = a
+                m.lathe(profile, (-y, x, z), color or (1, 1, 1), slot=1 if color else 0, wide=wide, steps=40)
             else:
-                (sx, sy, sz), (x, y, z), color, edge = a
-                m.box((sy, sx, sz), (-y, x, z), color or (1, 1, 1), slot=1 if color else 0, bevel=min(edge, min(sx, sy, sz) * .45))
-        m.save('SM_Wear_' + name, ('M_Solid', 'M_Prop'))
+                (sx, sy, sz), (x, y, z), color, edge, *turn = a
+                rx, ry, rz = turn[0] if turn else (0, 0, 0)   # about its own axes; every box turns about one of them
+                m.box((sy, sx, sz), (-y, x, z), color or (1, 1, 1), slot=1 if color else 0, bevel=min(edge, min(sx, sy, sz) * .45), rot=(-ry, rx, rz))
+        m.save('SM_Wear_' + name, ('M_Visor',) if name == 'SpaceVisor' else ('M_Solid', 'M_Prop'))
 
 
 def machines():
     """Parts of the guard machines, modelled on the mannequin's reference pose: X to the side, +Y to the front, Z up."""
     dark, steel, shell = (.03, .033, .04), (.22, .23, .25), (.60, .62, .65)
-    for name, plate, trim, boss in (('SM_Android_Head', shell, steel, False), ('SM_Android_Boss', (.05, .05, .055), gold_trim(), True)):
+    for name, plate, trim, boss, screen in (('SM_Android_Head', shell, steel, False, 0), ('SM_Android_Boss', (.05, .05, .055), gold_trim(), True, 4), *((f'SM_Android_Head{k}', shell, steel, False, k) for k in range(1, 5))):
         m = Model()                                         # pivot 165 cm up, as the human heads; slot 1 = light
         for k in range(5): m.cyl(4.6 - .1 * k, 1.5, (0, -2.4, -18 + 2.3 * k), dark if k % 2 else steel, METAL)
         m.cyl(1.0, 13, (2.9, 2.0, -17), steel, METAL).cyl(1.0, 13, (-2.9, 2.0, -17), steel, METAL)
         m.ball(1, (0, -1.4, 2.6), dark, METAL, scale=(7.2, 8.9, 8.8), steps=12)                               # skull
         m.ball(1, (0, -1.7, 4.0), plate, scale=(7.35, 9.0, 8.3), steps=12)                                    # dome
         m.ball(1, (0, 0.2, -3.2), plate, scale=(5.9, 7.6, 6.2), steps=12)                                     # jaw
-        m.ball(1, (0, .35, 1.3), (.004, .004, .005), METAL, scale=(7.55, 9.1, 2.5), steps=12)                 # black band with the eye slit
-        m.ball(1, (0, .5, 1.45), slot=1, scale=(7.4, 9.35, .62), steps=12)
-        m.box((4.4, 2.0, 3.6), (0, 6.9, -6.0), dark, METAL, bevel=.5)                                         # speaker
-        for k in range(3): m.box((3.6, 2.4, .35), (0, 7.0, -4.9 - 1.1 * k), steel, METAL)
+        black = (.004, .004, .005)                                                                            # what M_Screen lights lies in slot 1; screen as in TTFace::Screen
+        if screen == 0:                                                                                       # a slot from side to side
+            m.ball(1, (0, .35, 1.0), black, METAL, scale=(7.55, 9.1, 2.6), steps=12).ball(1, (0, .5, 1.0), slot=1, scale=(7.5, 9.25, 2.1), steps=14)
+        elif screen == 1:                                                                                     # two lamps
+            for s in (-1, 1):
+                m.cyl(3.0, 3.6, (s * 3.7, 5.2, 1.2), dark, METAL, rot=(90, 0, 0), steps=28).ball(1, (s * 3.7, 8.0, 1.2), slot=1, scale=(2.45, 1.7, 2.45), steps=12)
+        elif screen == 2:                                                                                     # one big lens
+            m.cyl(5.3, 3.4, (0, 5.6, 1.0), dark, METAL, rot=(90, 0, 0), top=4.8, steps=36).ball(1, (0, 8.6, 1.0), slot=1, scale=(4.4, 1.6, 4.4), steps=14)
+        elif screen == 3:                                                                                     # a bent slot
+            for s in (-1, 1):
+                for k in range(8):
+                    x = .5 + 1.0 * k
+                    y = 9.1 * math.sqrt(max(.05, 1 - (x / 8.1) ** 2)) - .4
+                    m.box((1.35, 3.0, 5.2), (s * x, y - 1.6, .4 * x - .4), black, METAL, rot=(0, s * -21.8, s * -8.0 * k)).box((1.3, 1.0, 4.6), (s * x, y - .35, .4 * x - .4), slot=1, rot=(0, s * -21.8, s * -8.0 * k))
+        else:                                                                                                 # a screen with a whole face
+            m.box((14.6, 5.0, 14.4), (0, 5.4, -1.3), dark, METAL, bevel=1.6).box((13.2, 1.0, 13.0), (0, 7.75, -1.3), slot=1, bevel=.4)
+        if screen in (0, 2, 3):
+            m.box((4.4, 2.0, 3.6), (0, 6.9, -6.0), dark, METAL, bevel=.5)                                     # speaker
+            for k in range(3): m.box((3.6, 2.4, .35), (0, 7.0, -4.9 - 1.1 * k), steel, METAL)
+        elif screen == 1:
+            m.box((9.0, 2.4, 5.6), (0, 6.6, -5.9), dark, METAL, bevel=.6).box((8.0, .8, 4.6), (0, 7.6, -5.9), slot=1)
         for s in (-1, 1):
             m.cyl(3.1, 1.7, (s * 6.5, -1.6, .4), steel, METAL, rot=(0, s * -90, 0)).cyl(2.2, .5, (s * 8.1, -1.6, .4), slot=1, rot=(0, s * -90, 0)).cyl(1.5, .8, (s * 8.1, -1.6, .4), dark, METAL, rot=(0, s * -90, 0))
             m.box((.5, 9, .5), (s * 4.0, -2, 10.4), dark, METAL)
@@ -1306,17 +1666,20 @@ def machines():
         if boss:
             for s in (-1, 0, 1): m.box((.8, 11, 5.5), (s * 3.2, -3.4, 13.6 - abs(s) * 1.0), trim, METAL, bevel=.3, rot=(0, 0, 0))
             m.box((6.5, 1.0, 1.0), (0, 8.6, 4.9), trim, METAL, bevel=.3)
-        m.save(name, ('M_Prop', 'M_Solid'))
+        if screen == 3:
+            for s in (-1, 1): m.box((.7, 10, 3.4), (s * 6.2, -4.5, 8.6), trim, METAL, bevel=.2, rot=(24, s * 30, 0))     # fins
+        m.save(name, ('M_Prop', 'M_Screen'))
+        if screen and not boss: continue
 
         tail = '_Boss' if boss else ''
         grow = 1.18 if boss else 1
         m = Model()                                         # shoulder: pivot = the joint, +X outwards
         m.ball(1, (2.2, 0, 1.2), plate, scale=(8.3 * grow, 8.2 * grow, 7.2 * grow), steps=12).ball(1, (2.4, 0, .2), dark, METAL, scale=(8.7 * grow, 7.4 * grow, 5.4 * grow), steps=12)
-        m.box((9 * grow, 3, 1.2), (4.2, 0, 7.4 * grow), trim, METAL, bevel=.4).cyl(1.5, .9, (5.4, 7.4 * grow, .6), slot=1, rot=(-90, 0, 0))
+        m.box((9 * grow, 3, 1.2), (4.2, 0, 7.4 * grow), trim, METAL, bevel=.4).cyl(1.5, .9, (5.4, 7.4 * grow, .6), slot=1, rot=(90, 0, 0))
         m.save('SM_Android_Shoulder' + tail, ('M_Prop', 'M_Solid'))
 
         m = Model()                                         # chest and back: pivot = 130 cm up
-        m.cyl(5.6, 2.2, (0, 10.6, 3.5), steel, METAL, rot=(-90, 0, 0), top=4.6, steps=28).cyl(3.6, .5, (0, 12.7, 3.5), slot=1, rot=(-90, 0, 0), steps=28).cyl(1.5, .8, (0, 12.7, 3.5), dark, METAL, rot=(-90, 0, 0))
+        m.cyl(5.6, 2.2, (0, 10.6, 3.5), steel, METAL, rot=(90, 0, 0), top=4.6, steps=28).cyl(3.6, .5, (0, 12.7, 3.5), slot=1, rot=(90, 0, 0), steps=28).cyl(1.5, .8, (0, 12.7, 3.5), dark, METAL, rot=(90, 0, 0))
         m.box((24, 8, 24), (0, -14.0, 4), plate, bevel=2.5).box((14, 3, 20), (0, -18.0, 4), dark, METAL, bevel=1)
         for k in range(4): m.box((10, 1, 1.0), (0, -19.7, -2 + 4 * k), slot=1)
         for s in (-1, 1): m.cyl(2.6, 22, (s * 9.2, -18.0, -7), steel, METAL).cyl(2.9, 2, (s * 9.2, -18.0, 12), trim, METAL)
@@ -1342,8 +1705,8 @@ def build_all():
     tree('SM_Tree1', 3, 720, 260, 7, 5200)
     tree('SM_Tree2', 11, 600, 215, 6, 4200)
     tree('SM_Tree3', 29, 840, 235, 8, 5600)
-    more_trees(); horizon(); landmarks(); weather()
-    grass_tuft(); hedge(); street(); roofs(); trims(); interior(); cars(); wheel(); people_props(); people_heads(); smg(); blasts(); sniper(); ruins(); wear(); machines()
+    more_trees(); beyond(); horizon(); landmarks(); weather()
+    grass_tuft(); hedge(); street(); roofs(); trims(); interior(); bases(); cars(); trucks(); wheel(); people_props(); people_heads(); smg(); blasts(); sniper(); ruins(); wear(); machines()
     house('SM_House1', (.62, .57, .48), (.24, .07, .045), (1000, 800), 1, True)
     house('SM_House2', (.50, .20, .13), (.09, .09, .10), (900, 760), 2, False)
     house('SM_House3', (.68, .68, .66), (.13, .15, .19), (1150, 820), 2, True)

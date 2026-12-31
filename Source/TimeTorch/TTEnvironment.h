@@ -49,9 +49,12 @@ protected:
 		float Sky = 2.3f;
 		FLinearColor SkyColor = FLinearColor::White;
 		float Fog = 0.011f, Falloff = 0.11f;
-		FLinearColor Mist = FLinearColor(0.09f, 0.11f, 0.15f), Glare = FLinearColor(0.5f, 0.3f, 0.14f);
+		FLinearColor Mist = FLinearColor(0.09f, 0.11f, 0.15f), Glare = FLinearColor(0.40f, 0.31f, 0.21f);
+		float Glow = 0.0008f; // how much of the mist shines by itself: light from all sides
 	};
 	FLook Day;
+	/** The colours of the shade and of the light on this map, for the last touch on the picture. */
+	FVector4 Cool = FVector4(0.96, 0.99, 1.07, 1.0), Warm = FVector4(1.05, 1.0, 0.94, 1.0);
 	void Show(const FLook& Look);
 	/** Nothing falls inside the houses around the camera. */
 	void KeepRoomsDry(const FVector& Eye);
@@ -59,6 +62,14 @@ protected:
 	void LightLamps(const FVector& Eye);
 	/** The street lamps give light: at night on a map of the night, and dimmer in the mode ZOMBIES. */
 	void SwitchLamps();
+	/** The Moon and Mars have a sky of their own: without the air of the Earth. */
+	void MakeSpaceSky();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> SpaceSky;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> SpaceLook;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> Weather;

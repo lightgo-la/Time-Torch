@@ -14,6 +14,7 @@
 #include "TTRoyale.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include "TTTale.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerController.h"
 #include <algorithm>
@@ -51,7 +52,7 @@ ATTHouses* ATTHouses::Get(const UObject* WorldContext)
 void ATTHouses::Begin(ATTCityGenerator* InCity)
 {
 	City = InCity;
-	Leaves = TTArt::Layer(this, TEXT("DoorLeaves"), TTArt::Mesh(TEXT("SM_DoorLeaf")), nullptr, false);
+	Leaves = TTArt::Layer(this, TEXT("DoorLeaves"), TTArt::HouseMesh(TEXT("SM_DoorLeaf")), nullptr, false);
 	Leaves->SetCullDistances(0, 9000);
 	Leaves->SetCastShadow(false);
 	Leaves->SetAffectDistanceFieldLighting(false);
@@ -357,7 +358,7 @@ void ATTHouses::Shatter(const TArray<TTGlass::FPane>& Panes)
 		bBrokenShown = false;
 		if (ATTEffects* FX = ATTEffects::Get(this))
 		{
-			const TTHouse::Glass G = TTHouse::GlassOf(States[P.House].H, P.Level, P.Side);
+			const TTHouse::Glass G = TTHouse::PaneOf(States[P.House].H, TTHouse::GlassOf(States[P.House].H, P.Level, P.Side), P.Pane);
 			FX->Glass(P.At, P.Out(), static_cast<float>(FMath::Min(G.Half, 120.0)), static_cast<float>((G.Z1 - G.Z0) * 0.5));
 		}
 	}
@@ -367,11 +368,12 @@ void ATTHouses::BreakPanes(int32 House, int32 Level, int32 Side, int32 Sign, dou
 {
 	TArray<TTGlass::FPane> Panes;
 	const TTHouse::House Part = TTHouse::PartOf(States[House].H, Level);
-	const TTHouse::Glass G = TTHouse::GlassOf(States[House].H, Level, Side);
+	const TTHouse::Glass Front = TTHouse::GlassOf(States[House].H, Level, Side);
 	const double Out = Sign * (Side ? Part.SizeY : Part.SizeX) * 0.5, Up = Level * TTHouse::Storey;
-	for (int32 Pane = 0; Pane < G.Bays; ++Pane)
+	for (int32 Pane = 0; Pane < Front.Bays; ++Pane)
 	{
-		const double Along = (Pane + 0.5) * G.Bay - G.Width * 0.5;
+		const TTHouse::Glass G = TTHouse::PaneOf(States[House].H, Front, Pane);
+		const double Along = G.Mid;
 		if (Along + G.Half > A0 && Along - G.Half < A1 && Up + G.Z1 > Z0 && Up + G.Z0 < Z1 && TTHouse::PaneAt(States[House].H, Level, Side, Along + G.Half * 0.5, (G.Z0 + G.Z1) * 0.5) == Pane)
 		{
 			Panes.Add({House, Level, Side, Sign, Pane, FVector(Part.At.X + (Side ? Along : Out), Part.At.Y + (Side ? Out : Along), TTLogic::SidewalkHeight + Up + (G.Z0 + G.Z1) * 0.5)});
@@ -409,11 +411,12 @@ void ATTHouses::ShatterAround(const FVector& Where, double Reach)
 		for (int32 Level = 0; Level < GetFloorsBuilt(K); ++Level) for (int32 Side = 0; Side < 2; ++Side) for (const int32 Sign : {-1, 1})
 		{
 			const TTHouse::House Part = TTHouse::PartOf(H, Level);
-			const TTHouse::Glass G = TTHouse::GlassOf(H, Level, Side);
-			const double Out = Sign * (Side ? Part.SizeY : Part.SizeX) * 0.5, Z = TTLogic::SidewalkHeight + Level * TTHouse::Storey + (G.Z0 + G.Z1) * 0.5;
-			for (int32 Pane = 0; Pane < G.Bays; ++Pane)
+			const TTHouse::Glass Front = TTHouse::GlassOf(H, Level, Side);
+			const double Out = Sign * (Side ? Part.SizeY : Part.SizeX) * 0.5, Z = TTLogic::SidewalkHeight + Level * TTHouse::Storey + (Front.Z0 + Front.Z1) * 0.5;
+			for (int32 Pane = 0; Pane < Front.Bays; ++Pane)
 			{
-				const double Along = (Pane + 0.5) * G.Bay - G.Width * 0.5;
+				const TTHouse::Glass G = TTHouse::PaneOf(H, Front, Pane);
+				const double Along = G.Mid;
 				const FVector At(H.At.X + (Side ? Along : Out), H.At.Y + (Side ? Out : Along), Z);
 				if (FVector::DistSquared(At, Where) < Reach * Reach && TTHouse::PaneAt(H, Level, Side, Along + G.Half * 0.5, (G.Z0 + G.Z1) * 0.5) == Pane)
 				{
@@ -615,6 +618,10 @@ void ATTHouses::FillFloor(FState& S, int32 Level)
 		}
 		const TTHouse::Loot Found = TTHouse::LootAt(S.H, K, S.Round, bArmed, bRoyale, GM->Story->GetProfile()->Level);
 		const FVector Where = TT::ToVector(Lie[Place], ATTCityGenerator::RoomFloor + 50.0 + Level * TTHouse::Storey);
+		if (GM->Tale && GM->Tale->IsOn() && GM->Tale->Holds(Where))
+		{
+			continue;
+		}
 		ATTPickup* Thing = nullptr;
 		switch (Found.What)
 		{

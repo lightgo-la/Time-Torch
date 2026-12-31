@@ -5,9 +5,11 @@
 #include "TTFolkLogic.h"
 #include "TTPedestrian.h"
 #include "TTPhotoLogic.h"
+#include "TTScriptLogic.h"
 #include "TTStoryDirector.h"
 #include "TTFolk.generated.h"
 
+class ATTRobber;
 class UAudioComponent;
 
 enum class ETTTask : uint8
@@ -152,12 +154,34 @@ public:
 	/** Where the musicians play. */
 	const std::vector<TTHouse::Post>& GetStands() const { return Stands; }
 
-	/** Who: null = over the radio. bFirst: about a side job; then the radio waits and says its line again afterwards. */
-	void Speak(ATTPedestrian* Who, const FString& Recording, const FString& Title, const FString& Text, bool bFirst = false);
+	/** Who: null = over the radio, or, with Where, somebody who is no passer-by. bFirst: about a side job; then the radio waits and says its line again afterwards. */
+	void Speak(ATTPedestrian* Who, const FString& Recording, const FString& Title, const FString& Text, bool bFirst = false, const FVector* Where = nullptr);
 	/** Something about a side job is being said. */
 	bool ComesFirst() const { return Clock < FirstUntil; }
 
+	// ---- stories (TTScriptLogic.h) ----
+	/** This person still has something to tell about themselves. Everybody with the same voice has the same story: only the first one tells it. */
+	bool HasStory(const ATTPedestrian* Who, int32 N) const;
+	/** The first part of a story was told, or all of it. The first time it is worth something. */
+	void Tells(ATTPedestrian* Who, int32 N, bool bWhole);
+	/** At the counter: what the player may say to the keeper besides buying, and what comes back. */
+	FString GetWord() const;
+	void HaveWord();
+	/** What the keeper does, or their name as soon as one knows it. */
+	FString GetSellerName() const;
+
 private:
+	/** Two machines with nobody to fight talk to each other while the player is near enough to hear it. */
+	void Banter(float RealSeconds);
+	/** The story of the keeper at the counter, and which part of it comes next. */
+	int32 WordOf(int32& Story) const;
+	TMap<int32, TWeakObjectPtr<ATTPedestrian>> Tellers;
+	int32 Told = 0; // a bit for each story heard since the game began
+	float ChatIn = static_cast<float>(TTScript::BanterLeast);
+	int32 Chat = INDEX_NONE;
+	double AnswerAt = 0.0; // 0 = nobody owes one
+	TWeakObjectPtr<ATTRobber> Answers;
+
 	void Fill();
 	void Greet(float RealSeconds);
 	/** Somebody has a word for the player who passes by; an officer on patrol talks into the radio. */

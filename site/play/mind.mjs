@@ -4,7 +4,7 @@ import {Rng} from './rules.mjs';
 import {fallShare} from './houses.mjs';
 
 export {HAND, MIND};
-/** {memory, search, foresee, cover, weave, flank, homes, floors, rage, windows}: seconds, shares and m/s. */
+/** {memory, search, foresee, cover, weave, flank, homes, floors, rage, windows, trace, astray, reach, storm, many, pin}: seconds, shares and m/s. */
 export const mindFor = (level, zombie) => MINDS[zombie ? 1 : 0][Math.max(0, Math.min(MINDS[0].length - 1, level))];
 /** What somebody can do with eyes and hands on a level: {again, turn, first, settle, delay, lead, read, kick, burst, guess, raise, early, swerve}; seconds, degrees, metres and shares (TTMindLogic.h). */
 export const handFor = (level, zombie) => HANDS[zombie ? 1 : 0][Math.max(0, Math.min(HANDS[0].length - 1, level))];
@@ -22,6 +22,15 @@ export function nextRound(w, cadence, burst, left, dice) { const quick = 1.15 * 
 export const normal = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
 /** Is this one of the share? Always the same ones, spread over the crew. */
 export const isOneOf = (number, share) => (number * 7 + 3) % 20 < share * 20 - 1e-9;
+/** Who goes into a house after somebody who shoots out of it. */
+export const goesIn = (mind, number, blade) => blade || isOneOf(number + 11, mind.storm);
+/** On which floor they look for them: on the right one, or on the one next to it. highest: the roof counts. dice, way: 0 to 1. */
+/** Nobody on the floor where they thought somebody was: the next one beside it, the one above first. done: how many they have seen already. -1 = no more. */
+export function nextFloor(mind, guess, highest, done) {
+  const beside = [guess < highest ? guess + 1 : -1, guess > 0 ? guess - 1 : -1].filter(k => k >= 0);
+  return done >= (mind.search >= 3 ? 2 : 1) ? -1 : beside[done] ?? -1;
+}
+export const floorFor = (mind, level, highest, dice, way) => dice >= mind.astray || highest < 1 ? level : level <= 0 ? 1 : level >= highest ? highest - 1 : level + (way < 0.5 ? -1 : 1);
 export const afterFall = (health, most, drop) => Math.max(Math.min(health, 0.08 * most), health - MIND.fall * fallShare(drop) * most);
 /** What one of them does in a house: from floor to floor, three places on each: [{level, at, window}]. from: the floor where it begins; highest: the last one that is there (the roof counts). */
 export function roundsIn(home, seed, from, floors, highest) {

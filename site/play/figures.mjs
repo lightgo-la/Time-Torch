@@ -5,6 +5,7 @@ import {pose, skin} from './bodies.mjs';
 import {WARDROBE} from './data.mjs';
 import {placeOf} from './clothes.mjs';
 import {wearSize} from './shapes.mjs';
+import {greyed, row} from './faces.mjs';
 
 // ---- meshes ------------------------------------------------------------------------------------
 
@@ -129,6 +130,7 @@ const NONE = [0, 0, 0];
 
 /** Cars, trees, weapons: 12 numbers for the frame, a colour and a state for each. */
 export class Props {
+  clear_ = null; // another list like this one, for what one looks through
   constructor(names) { this.lists = Object.fromEntries(names.map(k => [k, {data: new Float32Array(16 * 16), n: 0}])); }
   clear() { for (const k in this.lists) this.lists[k].n = 0; }
   room(l) { if ((l.n + 1) * 16 > l.data.length) { const d = new Float32Array(l.data.length * 2); d.set(l.data); l.data = d; } return l.n++ * 16; }
@@ -141,24 +143,30 @@ export const made = (f, tint = WHITE, state = 0) => [f[0], f[1], f[2], f[9], f[3
 
 // ---- people and machines -----------------------------------------------------------------------
 
-export const ROW = 51, ROWS = 128; // texels for a body, bodies in a picture
+const NOBODY = row(null);
+export const ROW = 58, ROWS = 128; // texels for a body, bodies in a picture
 const KINDS = ['woman', 'man', 'machine'];
 /** Bodies of one picture: their bones go into a texture, a row for each, sorted by mesh. */
 export class Crowd {
   constructor() { this.data = new Float32Array(ROW * 4 * ROWS); this.list = []; this.groups = []; this.n = 0; }
   clear() { this.list.length = 0; }
   get full() { return this.list.length >= ROWS; }
-  /** colors: six times four numbers, see BODY_FS. far: the simple mesh is enough. */
-  add(kind, far, place, bones, colors) { if (this.list.length < ROWS) this.list.push({key: KINDS.indexOf(kind) * 2 + (far ? 1 : 0), place, bones, colors}); }
+  /** colors: six times four numbers, see BODY_FS. far: the simple mesh is enough. face: seven times four from row() in faces.mjs. cut: of the hair, or what a machine has in front. */
+  add(kind, far, place, bones, colors, face, cut = 0) { if (this.list.length < ROWS) this.list.push({key: KINDS.indexOf(kind) * 2 + (far ? 1 : 0), cut, place, bones, colors, face}); }
   finish() {
-    this.list.sort((a, b) => a.key - b.key);
+    this.list.sort((a, b) => a.key - b.key || a.cut - b.cut);
     this.groups = [];
     this.n = this.list.length;
     this.list.forEach((b, k) => {
-      const at = k * ROW * 4, last = this.groups[this.groups.length - 1];
+      const at = k * ROW * 4;
       skin(this.data, at, b.place, b.bones);
       this.data.set(b.colors, at + 180);
-      if (last && last.key === b.key) ++last.n; else this.groups.push({key: b.key, kind: KINDS[b.key >> 1], far: b.key & 1, first: k, n: 1});
+      this.data.set(b.face || NOBODY, at + 204);
+      // Bodies and faces go together by kind, hair and helmets by their cut as well.
+      for (const cut of [undefined, b.cut]) {
+        const last = this.groups.findLast(g => (g.cut === undefined) === (cut === undefined));
+        if (last && last.key === b.key && last.cut === cut) ++last.n; else this.groups.push({key: b.key, cut, kind: KINDS[b.key >> 1], far: b.key & 1, first: k, n: 1});
+      }
     });
   }
 }
@@ -179,13 +187,25 @@ const held = (props, f, j, gun, tint = WHITE, paint = 0, empty = false) => {
 const fallen = (f, down) => down ? move(tilt(f, Math.min(1, down) * 1.5), 0.0, 0, 0.13 * Math.min(1, down)) : f;
 
 /** The player, a woman or a man, in the clothes from dress() in wardrobe.mjs. */
+/** On another world people wear space suits, whatever they have on below: white, with a stripe in the colour of their own shirt. Machines and the dead do without. */
+const SUIT = [0.60, 0.60, 0.625], SHELL = [0.52, 0.52, 0.55], PUFF = 0.024;
+export const suitOf = (own, cop = false) => cop ? [0.03, 0.07, 0.42] : Math.max(...own) > 0.12 ? own : own.map(v => 0.14 + v * 2);
+function drawSuit(crowd, props, f, j, o, woman, stripe, skin, hair) {
+  const h = o.head || {};
+  crowd.add(woman ? 'woman' : 'man', o.far, f, j.bones, [...SUIT, 32, ...SHELL, 0, ...hair, PUFF, ...skin, 0, ...stripe, 0, 0, 0, 0, 0], h.row, woman ? 5 : 1);
+  const head = move(inside(f, j.bones[2]), -0.01, 0, -1.60), chest = move(inside(f, j.bones[1]), 0, 0, -1.12);
+  props.put('wearSpaceHelmet', head, stripe);
+  if (!o.far2) { props.put('wearSpacePack', chest, stripe); props.put('wearSpaceChest', chest, stripe); if (props.clear_) props.clear_.put('wearSpaceVisor', head, [1, 1, 1]); }
+}
 export function drawPlayer(s, crowd, props, f, o) {
-  f = fallen(f, o.down);
-  const j = pose(o), c = o.look;
-  crowd.add(o.man ? 'man' : 'woman', o.far, f, j.bones, [...c.shirt, c.wears, ...c.pants, c.gloves, ...c.hair, 0, ...c.skin, 0, ...c.trim, c.glow, c.piping, c.shoes, 0, 0]);
-  for (const w of c.worn) props.put(w.mesh, w.head ? move(inside(f, j.bones[2]), -0.01, 0, -1.60) : move(inside(f, j.bones[1]), 0, 0, -1.12), w.color);
-  if (c.cap) props.put('cap', move(inside(f, j.bones[2]), 0.0, 0, 0.098), c.cap, 8);
-  if (!o.down) held(props, f, j, o.gun, c.gun || WHITE, c.gun ? c.gunGlow ? 16 : 8 : 0, o.empty);
+  f = o.ride ? f : o.flat ? move(tilt(f, (o.slope || 0) * o.flat), (o.slide || 0) * o.flat, 0, 0) : fallen(f, o.down); // who lies already does not fall
+  const j = pose(o), c = o.look, h = o.head || {};
+  if (o.space) drawSuit(crowd, props, f, j, o, !o.man, suitOf(c.shirt), c.skin, c.hair);
+  else crowd.add(o.man ? 'man' : 'woman', o.far, f, j.bones, [...c.shirt, c.wears, ...c.pants, c.gloves, ...c.hair, 0, ...c.skin, 0, ...c.trim, c.glow, c.piping, c.shoes, 0, 0], h.row, h.cut);
+  if (!o.space) for (const w of c.worn) if (!w.head || !o.helmet) props.put(w.mesh, w.head ? move(inside(f, j.bones[2]), -0.01, 0, -1.60) : move(inside(f, j.bones[1]), 0, 0, -1.12), w.color);
+  if (o.helmet && !o.space) props.put('wearRideHelmet', move(inside(f, j.bones[2]), -0.01, 0, -1.60), o.helmet);
+  if (c.cap && !o.space && !o.helmet) props.put('cap', move(inside(f, j.bones[2]), 0.0, 0, 0.098), c.cap, 8);
+  if (!o.down && !o.ride) held(props, f, j, o.gun, c.gun || WHITE, c.gun ? c.gunGlow ? 16 : 8 : 0, o.empty);
   if (o.torch > 0.02) { // the burning hour glass in the left hand
     const g = o.torch * (o.calm ? 2 : 3), h = move(f, ...j.left);
     s.put('ball', h, 0.05, 0, 0.09, 0.085, 0.085, 0.08, [1, 0.6, 0.2], 0.4, [1.1 * g, 0.6 * g, 0.18 * g]);
@@ -195,12 +215,14 @@ export function drawPlayer(s, crowd, props, f, o) {
 }
 /** A passer-by or an officer (Person in traffic.mjs). */
 export function drawPerson(s, crowd, props, f, o, p) {
-  f = fallen(f, o.down);
-  const j = pose(o), wears = p.cop ? 2 : p.cut ?? (p.open ? 1 : 0);
-  crowd.add(p.woman ? 'woman' : 'man', o.far, f, j.bones, [...p.shirt, wears, ...p.pants, 0, ...p.hair, 0, ...p.skin, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-  if (p.cop && !o.far2) props.put('cap', move(inside(f, j.bones[2]), 0.0, 0, 0.098), [0.02, 0.035, 0.11]);
-  if (p.cap && !o.far2) props.put('cap', move(inside(f, j.bones[2]), 0.0, 0, 0.098), p.cap, 8);
-  if (p.worn && !o.far2) for (const w of p.worn) props.put(w.mesh, w.head ? move(inside(f, j.bones[2]), -0.01, 0, -1.60) : move(inside(f, j.bones[1]), 0, 0, -1.12), w.color);
+  if (!o.ride) f = fallen(f, o.down);
+  const j = pose(o), wears = p.cop ? 2 : p.cut ?? (p.open ? 1 : 0), h = o.head || {}, hair = h.face ? greyed(p.hair, h.face) : p.hair;
+  if (o.space) drawSuit(crowd, props, f, j, o, p.woman, suitOf(p.shirt, p.cop), p.skin, hair);
+  else crowd.add(p.woman ? 'woman' : 'man', o.far, f, j.bones, [...p.shirt, wears, ...p.pants, 0, ...hair, 0, ...p.skin, 0, 0, 0, 0, 0, 0, 0, 0, 0], h.row, h.cut);
+  if (p.cop && !o.far2 && !o.space) props.put('cap', move(inside(f, j.bones[2]), 0.0, 0, 0.098), [0.02, 0.035, 0.11]);
+  if (o.helmet && !o.space) props.put('wearRideHelmet', move(inside(f, j.bones[2]), -0.01, 0, -1.60), o.helmet);
+  if (p.cap && !o.far2 && !o.space && !o.helmet) props.put('cap', move(inside(f, j.bones[2]), 0.0, 0, 0.098), p.cap, 8);
+  if (p.worn && !o.far2) for (const w of p.worn) if ((!o.space || w.mesh === 'wearGuitar') && !(o.helmet && w.head)) props.put(w.mesh, w.head ? move(inside(f, j.bones[2]), -0.01, 0, -1.60) : move(inside(f, j.bones[1]), 0, 0, -1.12), w.color);
   if (o.gun >= 0 && !o.down) held(props, f, j, o.gun);
   if (o.phone && !o.far) s.put('box', inside(f, j.bones[14]), 0.02, -0.02, -0.07, 0.012, 0.07, 0.14, [0.02, 0.02, 0.025], 0.2);
 }
@@ -208,23 +230,35 @@ export function drawPerson(s, crowd, props, f, o, p) {
 const CLOTHES = [[0.20, 0.20, 0.19], [0.10, 0.13, 0.12], [0.24, 0.15, 0.11], [0.09, 0.11, 0.17], [0.26, 0.24, 0.17], [0.13, 0.08, 0.09]];
 /** A zombie: a person without colour whose eyes glow, red when it hunts. o.look (0 to 1) chooses the clothes. */
 export function drawZombie(s, crowd, props, f, o) {
-  const n = Math.floor(o.look * 997), pale = 0.75 + 0.3 * (n % 7) / 6, still = Math.sin((o.time || 0) * 0.9 + n);
+  const kind = o.type || 0, skin = kind === 5 ? [0.42, 0.44, 0.52] : kind === 6 ? [0.20, 0.42, 0.12] : kind === 7 ? [0.38, 0.40, 0.16] : [0.27, 0.32, 0.23];
+  const h = o.head || {}, n = Math.floor(o.look * 997), pale = 0.75 + 0.3 * (n % 7) / 6, still = Math.sin((o.time || 0) * 0.9 + n);
   f = fallen(f, (o.off || 0) * 2.4);
   const j = pose({...o, gun: -1, nod: 0.16 + 0.05 * still, turn: 0.18 * Math.sin((o.time || 0) * 0.6 + n * 2)});
-  crowd.add(n % 2 ? 'woman' : 'man', o.far, f, j.bones, [...CLOTHES[n % 6], n % 5 === 0 ? 1 : 0, ...CLOTHES[(n + 2) % 6].map(v => v * 0.5), 0, 0.07, 0.065, 0.055, 0, 0.27 * pale, 0.32 * pale, 0.23 * pale, o.off ? 0 : o.hunting ? 2 : 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  crowd.add(n % 2 ? 'woman' : 'man', o.far, f, j.bones, [...CLOTHES[n % 6], n % 5 === 0 ? 1 : 0, ...CLOTHES[(n + 2) % 6].map(v => v * 0.5), 0, 0.07, 0.065, 0.055, 0, ...skin.map(v => v * pale), o.off ? 0.6 : o.hunting ? 2 : 1, 0, 0, 0, 0, 0, 0, 0, 0], h.row, h.cut);
 }
 
-export const GLOWS = [[0.06, 0.62, 1], [1, 0.36, 0.02], [0.1, 1, 0.28], [0.62, 0.1, 1], [1, 0.68, 0.14]]; // the light tells the weapon
-const PLATES = [[0.60, 0.62, 0.65], [0.63, 0.59, 0.54], [0.55, 0.61, 0.56], [0.58, 0.55, 0.64], [0.030, 0.029, 0.031]], TRIMS = [[0.045, 0.07, 0.11], [0.11, 0.05, 0.02], [0.03, 0.09, 0.05], [0.07, 0.03, 0.11], [0.75, 0.47, 0.10]], GOLD = [0.95, 0.60, 0.14];
+export const GLOWS = [[0.06, 0.62, 1], [1, 0.36, 0.02], [0.1, 1, 0.28], [0.62, 0.1, 1], [1, 0.68, 0.14], [1, 0.14, 0.62], [0.78, 0.92, 0.04], [0.05, 0.95, 0.85], [0.9, 1, 0.95]]; // the light tells the weapon
+const PLATES = [[0.60, 0.62, 0.65], [0.63, 0.59, 0.54], [0.55, 0.61, 0.56], [0.58, 0.55, 0.64], [0.030, 0.029, 0.031], [0.17, 0.19, 0.17], [0.44, 0.37, 0.19], [0.27, 0.31, 0.37], [0.90, 0.90, 0.88]], TRIMS = [[0.045, 0.07, 0.11], [0.11, 0.05, 0.02], [0.03, 0.09, 0.05], [0.07, 0.03, 0.11], [0.75, 0.47, 0.10], [0.09, 0.02, 0.05], [0.07, 0.08, 0.02], [0.03, 0.09, 0.09], [0.10, 0.42, 0.24]], GOLD = [0.95, 0.60, 0.14];
 /** A guard machine. o.type as in ROBBERS; off is 0 to 1 after it went down. */
 export function drawMachine(s, crowd, props, f, o) {
-  const boss = o.type === 4, off = o.off || 0, power = off ? Math.max(0, 0.5 - off * 2) : 1, eye = off ? [0.02, 0.02, 0.02] : o.hunting ? [7, 0.25, 0.1] : GLOWS[o.type].map(v => v * 4);
+  const boss = o.type === 4, off = o.off || 0, power = off ? Math.max(0, 0.5 - off * 2) : 1, eye = off ? GLOWS[o.type].map(v => 0.02 + v * 2.5 * power) : o.hunting ? [7, 0.25, 0.1] : GLOWS[o.type].map(v => v * 4);
   f = fallen(f, off * 2.4);
   const j = pose(o);
-  crowd.add('machine', o.far, f, j.bones, [...PLATES[o.type], 0, ...TRIMS[o.type], o.flash ? 1 : 0, 0, 0, 0, 0, 0, 0, 0, 0, ...GLOWS[o.type].map(v => v * 3.4 * power), 0, ...eye, boss ? 1 : 0]);
+  crowd.add('machine', o.far, f, j.bones, [...PLATES[o.type], 0, ...TRIMS[o.type], o.flash ? 1 : 0, 0, 0, 0, 0, 0, 0, 0, 0, ...GLOWS[o.type].map(v => v * 3.4 * power), 0, ...eye, boss ? 1 : 0], o.head?.row, o.head?.cut);
   if (boss) { // the crown
     const h = inside(f, j.bones[2]);
     for (let k = 0; k < 7; ++k) { const a = (k - 3) * 0.62, r = roll(tilt(twist(move(h, -0.004, 0, 0.145), a), -0.16), 0); s.put('box', r, 0.094, 0, 0.03, 0.014, 0.036, k % 2 ? 0.05 : 0.08, GOLD, 0.25, [0.16, 0.085, 0.01], 0.9); }
+  }
+  const chest = move(inside(f, j.bones[1]), 0, 0, -1.12), glow = GLOWS[o.type].map(v => v * 5 * power);
+  if (o.type === 8) for (const x of [0.175, -0.2]) { s.put('box', chest, x, 0, 1.3, 0.02, 0.15, 0.05, [0.05, 0.5, 0.2], 0.4, [0.1, 1.6 * power, 0.5]); s.put('box', chest, x, 0, 1.3, 0.02, 0.05, 0.15, [0.05, 0.5, 0.2], 0.4, [0.1, 1.6 * power, 0.5]); }
+  if (o.type === 6) for (let k = 0; k < 4; ++k) s.put('ball', chest, 0.165, -0.13 + 0.087 * k, 1.12 + 0.075 * k, 0.034, 0.034, 0.042, [0.10, 0.13, 0.05], 0.5); // what it throws
+  if (o.type === 5) s.put('box', move(inside(f, j.bones[2]), 0, 0, 0), 0.10, -0.07, 0.10, 0.14, 0.05, 0.05, [0.05, 0.05, 0.05], 0.5, glow.map(v => v * 0.25));
+  if (o.shield > 0 && !off) { // it is held out in front, and glows less the weaker it is
+    const g = move(f, 0.5, 0.06, (o.low ? 0.72 : 1.02)), weak = [0.05 + 6 * (1 - o.shield), 5 * o.shield, 4.4 * o.shield], hit = o.struck || 0;
+    s.put('box', g, 0, 0, 0, 0.035, 0.74, 1.22, [0.10 + hit * 0.5, 0.12 + hit * 0.5, 0.15 + hit * 0.5], 0.35);
+    s.put('box', g, 0.022, 0, 0.30, 0.012, 0.5, 0.09, [0.02, 0.05, 0.06], 0.1);
+    for (const y of [-0.345, 0.345]) s.put('box', g, 0.02, y, 0, 0.014, 0.03, 1.12, [0.05, 0.05, 0.05], 0.4, weak);
+    s.put('box', g, 0.02, 0, -0.18, 0.014, 0.3, 0.03, [0.05, 0.05, 0.05], 0.4, weak);
   }
   if (!off) held(props, f, j, o.gun);
 }
@@ -262,6 +296,33 @@ export function drawThing(s, props, t, time) {
   } else if (t.kind === 'page') { // a sheet of music
     s.put('box', f, 0, 0, 0.2, 0.012, 0.3, 0.42, [0.86, 0.82, 0.7], 0.8, [0.3, 0.28, 0.22]);
     for (const side of [-1, 1]) for (let k = 0; k < 4; ++k) { s.put('box', f, side * 0.007, 0, 0.32 - k * 0.09, 0.003, 0.24, 0.012, [0.04, 0.04, 0.05], 0.8); s.put('box', f, side * 0.008, -0.08 + 0.05 * ((k * 3) % 4), 0.335 - k * 0.09, 0.004, 0.03, 0.03, [0.04, 0.04, 0.05], 0.8); }
+  } else if (t.kind === 'torch') { // the Time Torch
+    const u = tilt(move(f, 0, 0, 0.12), 0.35), glow = 2.4 + 0.5 * Math.sin(time * 9);
+    s.put('rod', u, 0, 0, -0.05, 0.028, 0.028, 0.5, [0.2, 0.11, 0.05], 0.7);
+    s.put('rod', u, 0, 0, 0.22, 0.05, 0.05, 0.1, GOLD, 0.3, [0.5, 0.3, 0.05], 0.8);
+    s.put('ball', u, 0, 0, 0.34, 0.075, 0.075, 0.13, [1, 0.5, 0.08], 0.4, [glow, glow * 0.45, glow * 0.06]);
+  } else if (t.kind === 'lantern') { // an old lantern that somebody has lit
+    const g = frame(t.x, t.y, t.z || 0, 0.4), glow = 2 + 0.3 * Math.sin(time * 7);
+    s.put('box', g, 0, 0, 0.03, 0.2, 0.2, 0.05, [0.08, 0.08, 0.09], 0.4, NONE, 0.6);
+    s.put('box', g, 0, 0, 0.19, 0.13, 0.13, 0.24, [1, 0.62, 0.2], 0.4, [glow, glow * 0.55, glow * 0.12]);
+    for (const [x, y] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) s.put('rod', g, x * 0.08, y * 0.08, 0.19, 0.01, 0.01, 0.28, [0.08, 0.08, 0.09], 0.4, NONE, 0.6);
+    s.put('box', g, 0, 0, 0.35, 0.21, 0.21, 0.04, [0.08, 0.08, 0.09], 0.4, NONE, 0.6);
+    s.put('rod', g, 0, 0, 0.42, 0.012, 0.012, 0.1, [0.08, 0.08, 0.09], 0.4, NONE, 0.6);
+  } else if (t.kind === 'tape') { // a small recorder with a cassette that still turns
+    const g = frame(t.x, t.y, t.z || 0, t.n * 1.3), red = [0.42, 0.06, 0.05];
+    s.put('box', g, 0, 0, 0.05, 0.2, 0.34, 0.1, red, 0.35);
+    s.put('box', g, 0, 0, 0.105, 0.17, 0.31, 0.012, [0.5, 0.48, 0.44], 0.3, NONE, 0.8);
+    s.put('box', g, -0.02, 0, 0.113, 0.1, 0.17, 0.01, [0.03, 0.03, 0.035], 0.15, [0.05, 0.03, 0.02]);
+    for (const side of [-1, 1]) for (let k = 0; k < 3; ++k) { const a = time * 2.4 + k * 2.094; s.put('box', g, -0.02 + Math.cos(a) * 0.014, side * 0.042 + Math.sin(a) * 0.014, 0.12, 0.012, 0.012, 0.006, [0.85, 0.82, 0.74], 0.5, [0.3, 0.28, 0.22]); }
+    for (let k = 0; k < 5; ++k) s.put('box', g, 0.07, -0.1 + k * 0.05, 0.118, 0.028, 0.036, 0.018, k === 3 ? [0.75, 0.1, 0.06] : [0.12, 0.12, 0.13], 0.4);
+    s.put('box', g, -0.115, 0, 0.13, 0.014, 0.3, 0.02, [0.12, 0.12, 0.13], 0.4);
+    for (const side of [-1, 1]) s.put('box', g, -0.105, side * 0.15, 0.1, 0.02, 0.02, 0.07, [0.12, 0.12, 0.13], 0.4);
+    const lit = time % 1.2 < 0.6 ? 5 : 0.8;
+    s.put('ball', g, 0.03, 0.12, 0.116, 0.012, 0.012, 0.012, [0.3, 0.02, 0.02], 0.4, [lit, lit * 0.1, lit * 0.06]);
+  } else if (t.kind === 'hand') { // the hand of a large clock
+    s.put('box', f, 0, 0, 0.12, 0.02, 0.06, 0.62, GOLD, 0.25, [0.9, 0.5, 0.08], 0.9);
+    s.put('box', f, 0, 0, 0.36, 0.021, 0.15, 0.08, GOLD, 0.25, [0.9, 0.5, 0.08], 0.9);
+    s.put('ball', f, 0, 0, -0.16, 0.03, 0.09, 0.09, GOLD, 0.25, [0.9, 0.5, 0.08], 0.9);
   } else if (t.kind === 'beacon') { // a transmitter with an aerial
     const g = frame(t.x, t.y, t.z || 0), lit = time % 0.8 < 0.15 ? 9 : 0.6;
     s.put('box', g, 0, 0, 0.14, 0.24, 0.36, 0.26, [0.06, 0.07, 0.08], 0.5, NONE, 0.5);
@@ -316,4 +377,6 @@ export function drawClothes(props, c, time) {
   props.put('wear' + w.shape, move(frame(c.x, c.y, c.z + 0.62 + Math.sin(time * 2.2 + c.x) * 0.08, time * 1.4 + c.y, size), -middle[0], -middle[1], -middle[2]), w.color);
 }
 const SIZES = {};
-export const put = {move, tilt, twist, roll};
+/** The same frame with everything in it larger or smaller. */
+const grow = (f, k) => f.map((v, i) => i < 9 ? v * k : v);
+export const put = {move, tilt, twist, roll, grow};

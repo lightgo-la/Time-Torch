@@ -1,11 +1,15 @@
 #include "TTProwl.h"
 
+#include "Components/CapsuleComponent.h"
+
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "TTBreach.h"
 #include "TTCallLogic.h"
 #include "TTCityGenerator.h"
+#include "TTCoverLogic.h"
 #include "TTEffects.h"
 #include "TTGameMode.h"
 #include "TTGlass.h"
@@ -22,9 +26,9 @@
 namespace
 {
 	/** Through the rooms, cm/s: faster than a stroll, so that something happens. */
-	constexpr float Pace = 210.f;
+	constexpr float ProwlPace = 210.f;
 	/** Where the middle of somebody is who stands on a floor. */
-	double StandAt(int32 Level) { return ATTCityGenerator::RoomFloor + 96.0 + Level * TTHouse::Storey; }
+	double ProwlStandAt(int32 Level) { return ATTCityGenerator::RoomFloor + 96.0 + Level * TTHouse::Storey; }
 }
 
 int32 FTTProwlers::LevelNow(const UObject* WorldContext)
@@ -56,7 +60,7 @@ float FTTProwl::Go(const FVector& Where, float DeltaSeconds)
 	if (bWindow)
 	{
 		const bool bInside = Houses->At(Here) == WindowHouse;
-		const FVector At = TT::ToVector(bInside ? Window.In : Window.Out, bInside ? Here.Z : StandAt(0));
+		const FVector At = TT::ToVector(bInside ? Window.In : Window.Out, bInside ? Here.Z : ProwlStandAt(0));
 		if (FVector::Dist2D(Here, At) > 35.0)
 		{
 			Me.MoveTowards(At, DeltaSeconds);
@@ -205,7 +209,7 @@ bool FTTProwl::Step(float DeltaSeconds)
 	}
 	const TTMind::Mind& Mind = Me.GetMind();
 	const float Run = static_cast<float>(FMath::Min(Me.IsZombie() ? 320.0 : 450.0, Me.GetSpec().RunSpeed * Me.Skill.Speed));
-	Me.GetCharacterMovement()->MaxWalkSpeed = bSeeks ? Run : FMath::Min(Pace, Run);
+	Me.GetCharacterMovement()->MaxWalkSpeed = bSeeks ? Run : FMath::Min(ProwlPace, Run);
 	const FVector Here = Me.GetActorLocation();
 	if (K >= static_cast<int32>(Stops.size()))
 	{
@@ -215,7 +219,7 @@ bool FTTProwl::Step(float DeltaSeconds)
 			End();
 			return false;
 		}
-		Go(FVector(Back.X, Back.Y, StandAt(0)), DeltaSeconds);
+		Go(FVector(Back.X, Back.Y, ProwlStandAt(0)), DeltaSeconds);
 		if (IsHeld(DeltaSeconds))
 		{
 			Back = Houses->DoorOf(House, Here);
@@ -228,7 +232,7 @@ bool FTTProwl::Step(float DeltaSeconds)
 		Next(); // that floor is not there any more
 		return true;
 	}
-	const FVector At = TT::ToVector(S.At, StandAt(S.Level));
+	const FVector At = TT::ToVector(S.At, ProwlStandAt(S.Level));
 	if (FVector::Dist2D(Here, At) > 45.0 || FMath::Abs(Here.Z - At.Z) > 90.0)
 	{
 		Go(At, DeltaSeconds);
@@ -273,6 +277,427 @@ bool FTTProwl::Step(float DeltaSeconds)
 	}
 	Strike(S);
 	return true;
+}
+
+// ---- somebody up there shoots at it ---------------------------------------------------------------
+
+bool FTTProwl::Struck(const FVector& From)
+{
+	const ATTHouses* Houses = ATTHouses::Get(&Me);
+	const int32 It = Houses ? Houses->At(From) : INDEX_NONE;
+	if (It == INDEX_NONE)
+	{
+		return false;
+	}
+	const TTMind::Mind& Mind = Me.GetMind();
+	const float Now = Me.Now();
+	if (!Mark.bOn || Mark.House != It)
+	{
+		Mark = FMark();
+		Mark.bOn = true;
+		Mark.House = It;
+		Mark.Knows = Now + static_cast<float>(Mind.Trace) * FMath::FRandRange(0.7f, 1.3f);
+	}
+	// The flash at the window: every other shot shows the place again.
+	Mark.At = From;
+	Mark.Level = Houses->LevelAt(It, From);
+	Mark.More = 0;
+	Mark.Until = FMath::Max(Now, Mark.Knows) + static_cast<float>(Mind.Memory) + (Mark.bStorms ? 12.f + 6.f * Mark.Level : 0.f);
+	Mark.Pin = static_cast<float>(Mind.Pin);
+	return true;
+}
+
+bool FTTProwl::Hear(const FVector& From)
+{
+	const bool bNews = !Mark.bOn;
+	if (!Struck(From))
+	{
+		return false;
+	}
+	if (bNews)
+	{
+		Mark.Knows = Me.Now() + static_cast<float>(Me.GetMind().Trace) * FMath::FRandRange(1.f, 2.f);
+	}
+	return true;
+}
+
+void FTTProwl::Sees(const FVector& Where)
+{
+	if (Mark.bOn)
+	{
+		Mark.bOn = Struck(Where);
+		Mark.bSure = true;
+		Mark.Knows = FMath::Min(Mark.Knows, Me.Now());
+	}
+	if (bVisits && bSeeks)
+	{
+		End();
+	}
+}
+
+void FTTProwl::Forget()
+{
+	Mark.bOn = bCovers = false;
+	Me.SetLow(false);
+	if (bVisits && bSeeks)
+	{
+		End();
+	}
+}
+
+float FTTProwl::GetReach() const
+{
+	return Mark.bOn && Me.Now() >= Mark.Knows ? static_cast<float>(Me.GetMind().Reach) : 1.f;
+}
+
+void FTTProwl::LookOn(int32 Level)
+{
+	ATTHouses* Houses = ATTHouses::Get(&Me);
+	double Least = 1.0e18;
+	TTLogic::Vec2 Best = Houses->GetHouse(Mark.House).At;
+	for (const TTLogic::Vec2& P : Houses->HomeOf(Mark.House).On(Level).Lie)
+	{
+		if (const double Far = (P - TT::ToVec2(Mark.At)).Length(); Far < Least)
+		{
+			Least = Far;
+			Best = P;
+		}
+	}
+	Mark.Level = Level;
+	Mark.At = TT::ToVector(Best, ProwlStandAt(Level));
+}
+
+void FTTProwl::Decide()
+{
+	ATTHouses* Houses = ATTHouses::Get(&Me);
+	const TTMind::Mind& Mind = Me.GetMind();
+	Mark.bDecided = true;
+	const int32 Level = Mark.bSure ? Mark.Level : TTMind::FloorFor(Mind, Mark.Level, Houses->GetHighest(Mark.House), FMath::FRand(), FMath::FRand());
+	if (Level != Mark.Level)
+	{
+		LookOn(Level);
+	}
+	int32 Many = 0;
+	for (TActorIterator<ATTRobber> It(Me.GetWorld()); It; ++It)
+	{
+		Many += *It != &Me && !It->IsDead() && It->Prowl.IsStorming(Mark.House);
+	}
+	Mark.bStorms = Many < Mind.Many && Me.MayLeave() && FVector::Dist2D(Me.GetActorLocation(), Mark.At) < TTMind::StormFar
+		&& TTMind::GoesIn(Mind, Me.Number, Me.GetSpec().Gun == TTWeapons::Weapon::Knife);
+	if (Mark.bStorms)
+	{
+		Mark.Until += 12.f + 6.f * Level; // the stairs take their time
+	}
+	Me.CallOut(Mark.At);
+}
+
+FString FTTProwl::Describe() const
+{
+	const float Now = Me.Now();
+	return bVisits ? FString::Printf(TEXT("%s house %d, stop %d of %d (floor %d), %.0f s left, stuck %.1f, window %d"), bSeeks ? TEXT("seeks in") : TEXT("visits"), House, K, static_cast<int32>(Stops.size()), K >= 0 && K < static_cast<int32>(Stops.size()) ? Stops[K].Level : -1, Until - Now, Stuck, bWindow)
+		 : Mark.bOn ? FString::Printf(TEXT("%s house %d floor %d, decided %d, knows in %.1f, %.0f s left, tries %d, stuck %.1f, window %d, covers %d"), Mark.bStorms ? TEXT("storms") : TEXT("answers"), Mark.House, Mark.Level, Mark.bDecided, Mark.Knows - Now, Mark.Until - Now, Mark.Tries, Stuck, bWindow, bCovers)
+		 : FString(TEXT("nothing"));
+}
+
+bool FTTProwl::Chase(float DeltaSeconds)
+{
+	if (bVisits && !bSeeks)
+	{
+		End();
+	}
+	if (Me.IsInAir())
+	{
+		return IsBusy();
+	}
+	if (bVisits)
+	{
+		Me.bWantsAimPose = Me.IsZombie() || Me.GetSpec().Gun != TTWeapons::Weapon::Knife; // round every corner with the weapon up
+		if (Step(DeltaSeconds))
+		{
+			return true;
+		}
+		Forget();
+		return false;
+	}
+	const float Now = Me.Now();
+	if (!Mark.bOn || Now > Mark.Until || !ATTHouses::Get(&Me))
+	{
+		Forget();
+		return false;
+	}
+	const FVector Here = Me.GetActorLocation(), Eye = Mark.At + FVector(0.0, 0.0, 60.0);
+	if (Now < Mark.Knows)
+	{
+		if (Me.IsZombie())
+		{
+			return false; // more or less there
+		}
+		// The better ones get out of the line of fire at once. All look around.
+		if (Cover(Eye, static_cast<float>(TTMind::DuckAgain), DeltaSeconds))
+		{
+			return true;
+		}
+		const FVector Way = (Mark.At - Here).GetSafeNormal2D().RotateAngleAxis(40.0 * FMath::Sin(2.2 * Now + Me.Number), FVector::UpVector);
+		Me.bWantsAimPose = Me.GetSpec().Gun != TTWeapons::Weapon::Knife;
+		Me.FaceTowards(Here + Way * 300.0, DeltaSeconds);
+		return true;
+	}
+	if (!Mark.bDecided)
+	{
+		Decide();
+	}
+	return Mark.bStorms ? Storm(DeltaSeconds) : Answer(DeltaSeconds);
+}
+
+bool FTTProwl::Storm(float DeltaSeconds)
+{
+	ATTHouses* Houses = ATTHouses::Get(&Me);
+	const FVector Here = Me.GetActorLocation();
+	const bool bInside = Houses->At(Here) == Mark.House;
+	Me.bWantsAimPose = bInside && !Me.IsZombie() && Me.GetSpec().Gun != TTWeapons::Weapon::Knife;
+	Me.AimPitch = 0.f;
+	if (!bInside && Waits(DeltaSeconds))
+	{
+		return true;
+	}
+	bool bHeld = IsHeld(DeltaSeconds);
+	if (bHeld && ++Mark.Tries < 4)
+	{
+		// Somebody or something is in the way: to the side, now left, now right, and once more.
+		bHeld = false;
+		Mark.Aside = Me.Now() + 0.7f;
+	}
+	if (Me.Now() < Mark.Aside)
+	{
+		Me.GetCharacterMovement()->MaxWalkSpeed = 260.f;
+		Me.MoveTowards(Here + (Mark.At - Here).GetSafeNormal2D().RotateAngleAxis(Mark.Tries % 2 ? 110.0 : -110.0, FVector::UpVector) * 200.0, DeltaSeconds);
+		return true;
+	}
+	if (bInside && (bHeld || (FVector::Dist2D(Here, Mark.At) < 130.0 && FMath::Abs(Here.Z - Mark.At.Z) < 170.0)))
+	{
+		// Nobody there. Perhaps it was the floor above, or the one below?
+		Mark.Guess = Mark.More ? Mark.Guess : Mark.Level;
+		if (const int32 Other = bHeld || Mark.bSure ? -1 : TTMind::NextFloor(Me.GetMind(), Mark.Guess, Houses->GetHighest(Mark.House), Mark.More); Other >= 0)
+		{
+			++Mark.More;
+			LookOn(Other);
+			Mark.Until = FMath::Max(Mark.Until, static_cast<float>(Me.Now()) + 12.f);
+			return true;
+		}
+		// Then through the rooms around it.
+		const FVector Was = Mark.At;
+		const int32 In = Mark.House;
+		Mark.bOn = false;
+		return Start(In, &Was);
+	}
+	if (bHeld)
+	{
+		Mark.bStorms = false; // no way through
+		return true;
+	}
+	Me.GetCharacterMovement()->MaxWalkSpeed = static_cast<float>(FMath::Min(760.0, Me.GetSpec().RunSpeed * Me.Skill.Speed));
+	Go(Mark.At, DeltaSeconds);
+	return true;
+}
+
+bool FTTProwl::Waits(float DeltaSeconds)
+{
+	const FVector Here = Me.GetActorLocation(), Door = ATTHouses::Get(&Me)->DoorOf(Mark.House, Here);
+	const double Far = FVector::Dist2D(Here, Door);
+	const int32 Team = Me.GetMind().Team;
+	if (Team < 2 || Mark.Waited > TTMind::GatherSeconds || Far > TTMind::DoorNear || Far < TTMind::DoorHere)
+	{
+		return false;
+	}
+	int32 Near = 1, Coming = 0;
+	for (TActorIterator<ATTRobber> It(Me.GetWorld()); It; ++It)
+	{
+		if (*It != &Me && !It->IsDead() && It->Prowl.IsStorming(Mark.House) && FMath::Abs(It->GetActorLocation().Z - Here.Z) < 170.0)
+		{
+			const double Way = FVector::Dist2D(It->GetActorLocation(), Door);
+			(Way < TTMind::DoorNear + 100.0 ? Near : Coming) += Way < TTMind::GatherComing;
+		}
+	}
+	if (Near >= Team || Coming == 0)
+	{
+		return false;
+	}
+	Mark.Waited += DeltaSeconds;
+	Stuck = 0.f;
+	Me.bWantsAimPose = Me.GetSpec().Gun != TTWeapons::Weapon::Knife;
+	Me.FaceTowards(Door, DeltaSeconds);
+	return true;
+}
+
+bool FTTProwl::Answer(float DeltaSeconds)
+{
+	const FVector Here = Me.GetActorLocation(), Eye = Mark.At + FVector(0.0, 0.0, 60.0);
+	const TTWeapons::RobberSpec& Spec = Me.GetSpec();
+	const bool bGun = Spec.Gun != TTWeapons::Weapon::Knife;
+	const float Far = static_cast<float>(FVector::Dist(Here, Mark.At));
+	Me.GetCharacterMovement()->bOrientRotationToMovement = true;
+	if (bCovers)
+	{
+		if (Cover(Eye, 0.f, DeltaSeconds))
+		{
+			return true;
+		}
+		Mark.Pin = static_cast<float>(Me.GetMind().Pin); // and once more
+	}
+	if ((LineIn -= DeltaSeconds) <= 0.f)
+	{
+		LineIn = 0.3f;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPin), false, &Me);
+		Params.AddIgnoredActor(ATTGameMode::Get(&Me)->GetPlayerPawn());
+		bLine = bGun && Far <= Me.GetFireRange() && TTGlass::Sees(&Me, Here + FVector(0.0, 0.0, 50.0 * Me.GetActorScale3D().Z), Eye - FVector(0.0, 0.0, 20.0), Params);
+	}
+	Me.bWantsAimPose = bGun;
+	Me.AimPitch = static_cast<float>((Eye - Here).Rotation().Pitch);
+	const bool bFaces = Me.FaceTowards(Mark.At, DeltaSeconds);
+	if (bLine && Mark.Pin > 0.f)
+	{
+		// Nobody to be seen, but whoever looks out of there now will be sorry.
+		Mark.Pin -= DeltaSeconds;
+		const ATTGameMode* GM = ATTGameMode::Get(&Me);
+		if (bFaces && Me.Now() >= Me.NextShotTime && (!GM->Mission || GM->Mission->ClaimShot(&Me, Me.Skill.Shooters)))
+		{
+			const FVector At = Eye - FVector(0.0, 0.0, 20.0);
+			Me.Attack(nullptr, Far, &At);
+		}
+		return true;
+	}
+	if (Cover(Eye, static_cast<float>(TTMind::DuckAgain), DeltaSeconds))
+	{
+		return true;
+	}
+	return true; // it keeps an eye on the window
+}
+
+bool FTTProwl::Withdraw(const APawn* Target, float DeltaSeconds)
+{
+	const TTMind::Mind& Mind = Me.GetMind();
+	const FVector Eye = Target->GetActorLocation() + FVector(0.0, 0.0, 60.0);
+	if (bCovers && FVector::Dist2D(Me.GetActorLocation(), CoverAt) < 70.0)
+	{
+		bCovers = false; // found: it fights
+		Me.SetLow(false);
+	}
+	return (bCovers || (Me.GetSpec().Gun != TTWeapons::Weapon::Knife && (Me.Health < Mind.Cover * Me.MaxHealth || Me.RoundsInMag <= 0))) && Cover(Eye, static_cast<float>(TTMind::CoverAgain), DeltaSeconds);
+}
+
+bool FTTProwl::Cover(const FVector& Eye, float Again, float DeltaSeconds)
+{
+	const float Now = Me.Now();
+	const FVector Here = Me.GetActorLocation();
+	if (!bCovers)
+	{
+		if (Me.GetMind().Cover <= 0.0 || Me.IsZombie() || Me.GetType() == TTWeapons::RobberType::Boss || Now < BraveUntil)
+		{
+			return false;
+		}
+		BraveUntil = Now + Again;
+		if (!FindCover(Eye, CoverAt, bLow))
+		{
+			return false;
+		}
+		bCovers = true;
+		CoverUntil = Now + static_cast<float>(TTMind::CoverSeconds + FVector::Dist2D(Here, CoverAt) / 300.0);
+	}
+	if (Now > CoverUntil)
+	{
+		bCovers = false;
+		Me.SetLow(false);
+		Me.RoundsInMag = FMath::Max(Me.RoundsInMag, TTWeapons::Spec(Me.GetSpec().Gun).MagSize);
+		return false;
+	}
+	Me.GetCharacterMovement()->bOrientRotationToMovement = true;
+	if (FVector::Dist2D(Here, CoverAt) > (bLow ? 28.0 : 60.0))
+	{
+		Me.SetLow(false);
+		Me.bWantsAimPose = false;
+		Me.GetCharacterMovement()->MaxWalkSpeed = static_cast<float>(FMath::Min(760.0, Me.GetSpec().RunSpeed * Me.Skill.Speed));
+		Me.MoveTowards(CoverAt, DeltaSeconds);
+		return true;
+	}
+	Me.bWantsAimPose = Me.GetSpec().Gun != TTWeapons::Weapon::Knife;
+	Me.SetLow(bLow);
+	Me.FaceTowards(Eye, DeltaSeconds);
+	CoverUntil = FMath::Min(CoverUntil, Now + static_cast<float>(TTMind::CoverSeconds));
+	return true;
+}
+
+bool FTTProwl::FindCover(const FVector& Eye, FVector& Out, bool& bOutLow) const
+{
+	ATTHouses* Houses = ATTHouses::Get(&Me);
+	const ATTGameMode* GM = ATTGameMode::Get(&Me);
+	const FVector Here = Me.GetActorLocation();
+	// The chest when it crouches, above or below the middle it has now.
+	const double LowTop = TTCover::LowMarks[0] * Me.GetActorScale3D().Z - Me.GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTDuck), false, &Me);
+	Params.AddIgnoredActor(GM ? GM->GetPlayerPawn() : nullptr);
+	TArray<FVector> Places;
+	bool bStraight = false;
+	const ATTMazeMission* M = Me.Mission.Get();
+	TTMaze::Cell At;
+	if (M && M->CellAt(Here, At))
+	{
+		for (const TTMaze::Cell& C : TTMaze::CellsWithin(M->GetMaze(), At, 2))
+		{
+			const FVector P = M->CellWorld(C);
+			Places.Add(FVector(P.X, P.Y, Here.Z));
+		}
+	}
+	else if (const int32 In = Houses ? Houses->At(Here) : INDEX_NONE; In != INDEX_NONE)
+	{
+		TTHouse::Home& Home = Houses->HomeOf(In);
+		const int32 Level = Houses->LevelAt(In, Here);
+		for (const TTLogic::Vec2& P : Home.On(Level).Lie)
+		{
+			Places.Add(TT::ToVector(P, Here.Z));
+		}
+		// Or a few steps to the stairs.
+		if (Level < Home.Floors())
+		{
+			Places.Add(TT::ToVector(Home.Flights[Level].Foot(), Here.Z));
+		}
+		if (Level > 0)
+		{
+			Places.Add(TT::ToVector(Home.Flights[Level - 1].Top(), Here.Z));
+		}
+	}
+	else
+	{
+		bStraight = true;
+		for (const double Far : {350.0, 700.0, 1200.0})
+		{
+			for (int32 Side = 0; Side < 8; ++Side)
+			{
+				const FVector P = Here + FRotator(0.0, 45.0 * Side + 20.0, 0.0).Vector() * Far;
+				if (!Houses || Houses->At(P, 60.0) == INDEX_NONE)
+				{
+					Places.Add(P);
+				}
+			}
+		}
+	}
+	Places.Sort([&Here](const FVector& A, const FVector& B) { return FVector::DistSquared2D(A, Here) < FVector::DistSquared2D(B, Here); });
+	for (const FVector& P : Places)
+	{
+		// On their feet where they are out of sight altogether, crouched behind something low.
+		const bool bUp = TTGlass::Sees(&Me, Eye, P + FVector(0.0, 0.0, 40.0), Params);
+		if ((bUp && TTGlass::Sees(&Me, Eye, P + FVector(0.0, 0.0, LowTop), Params)) || (bStraight && !TTGlass::Sees(&Me, Here, P, Params)))
+		{
+			continue;
+		}
+		if (bUp && !bStraight && !TTGlass::Sees(&Me, Here + FVector(0.0, 0.0, 40.0), P + FVector(0.0, 0.0, 40.0), Params))
+		{
+			continue; // straight there, not round corners
+		}
+		Out = P;
+		bOutLow = bUp;
+		return true;
+	}
+	return false;
 }
 
 // ---- who goes in ---------------------------------------------------------------------------------
@@ -399,7 +824,7 @@ bool FTTProwlers::Hideout(const UObject* WorldContext, FVector& Where, int32& Ho
 		{
 			continue;
 		}
-		const FVector At = TT::ToVector(Lie[FMath::RandRange(0, static_cast<int32>(Lie.size()) - 1)], StandAt(Level));
+		const FVector At = TT::ToVector(Lie[FMath::RandRange(0, static_cast<int32>(Lie.size()) - 1)], ProwlStandAt(Level));
 		if ((FVector::Dist2D(At, P) < 700.0 && FMath::Abs(At.Z - P.Z) < 170.0) || TTGlass::Sees(WorldContext, Eye, At + FVector(0.0, 0.0, 50.0), Params) || TTGlass::Sees(WorldContext, P + FVector(0.0, 0.0, 60.0), At, Params))
 		{
 			continue;

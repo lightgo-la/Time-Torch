@@ -31,6 +31,13 @@ enum class ETTScreen : uint8
 	Shop,      // at the counter of a house (TTFolk.h)
 	Tutorial,  // the parts of the tutorial (TTLessonLogic.h)
 	Maps,      // the cities to choose from (TTMapLogic.h)
+	Records,   // what was counted, and the achievements (TTFeatLogic.h)
+	Keys,      // another key for each action (TTKeyLogic.h)
+	Tale,      // the acts of the story campaign (TTTaleLogic.h)
+	Act,       // an act of it is over
+	Scenes,    // the scenes of one act, with their stars
+	File,      // the case file: what is known, what was said, whom one has met, and the tapes
+	People,    // everybody in the city who has told their story (TTScriptLogic.h)
 };
 
 /** How the next photo looks. View, pose and stamp stay for the one after it. */
@@ -60,7 +67,11 @@ struct FTTMenuItem
 	FString Price;
 	FString About;
 	bool bOfUse = true;
+	/** On the maps page: what is different there. */
+	FString Rule;
 	int32 Thing = -1;
+	/** A scene of the campaign: 1 = its star is earned, 0 = not yet, -1 = no scene. */
+	int32 Star = -1;
 	/** Written by the HUD, used for the mouse. */
 	FBox2D Rect = FBox2D(ForceInit);
 };
@@ -90,9 +101,18 @@ public:
 	bool HasTwoHalves() const;
 	static const TCHAR* MapLabel() { return TEXT("MAP"); }
 	/** The rows of the page with the maps, as Slot of its tiles, and so many maps in each. */
-	static constexpr int32 MapRow = 200, MapsPerRow = 6;
+	static constexpr int32 MapRow = 200, MapsPerRow = 7;
 	static const TCHAR* TutorialLabel() { return TEXT("TUTORIAL"); }
+	static const TCHAR* TaleLabel() { return TEXT("STORY CAMPAIGN"); }
+	static const TCHAR* RecordsLabel() { return TEXT("RECORDS"); }
+	static const TCHAR* PeopleLabel() { return TEXT("PEOPLE OF THE CITY"); }
+	static const TCHAR* KeysLabel() { return TEXT("CHANGE THE KEYS"); }
+	/** The action that waits for its new key; INDEX_NONE = none. */
+	int32 WaitFor = INDEX_NONE;
 	static const TCHAR* WardrobeLabel() { return TEXT("WARDROBE"); }
+	static const TCHAR* ColorLabel() { return TEXT("COLOR VISION"); }
+	/** What is different on a map, for the way that is played now. */
+	FString RuleOf(int32 Map) const;
 	/** How to earn the choice shown in a line of the wardrobe; empty when it is free. */
 	FString HowToEarn(const FString& Label, bool& bOpen) const;
 	void Open(ETTScreen New);
@@ -100,6 +120,16 @@ public:
 	void Back();
 	/** Begins a part of the tutorial, in the mode it needs and in the first city. */
 	void Learn(TTLesson::Chapter Which);
+	/** Begins with a scene (0 to 24) of the campaign, in the city of its act. */
+	void PlayTale(int32 Number);
+	/** 1.4  THE PORTER'S BOOK */
+	static FString SceneName(int32 Number);
+	static const TCHAR* FileLabel() { return TEXT("CASE FILE"); }
+	static const TCHAR* AgainLabel() { return TEXT("PLAY A SCENE OF THIS ACT AGAIN"); }
+	/** The act whose scenes are listed. */
+	int32 ActShown = 0;
+	/** What the star of a scene asks for. */
+	FString StarOf(int32 Number) const;
 	bool IsOpen() const { return Screen != ETTScreen::None; }
 	ETTScreen GetScreen() const { return Screen; }
 
@@ -129,6 +159,14 @@ public:
 	bool bKorean = false;
 
 private:
+	/** One of Rosa's tapes, heard again in the case file. */
+	TWeakObjectPtr<class UAudioComponent> TapeVoice;
+	void HearTape(int32 Number);
+	/** A recording, while the game waits. */
+	void Hear(const FString& Recording);
+	/** On the page about the people: whom one has just heard, and which part. */
+	int32 Heard = INDEX_NONE;
+	void HushTape();
 	void Build();
 	void ShowMode();
 	/** The city is built anew, and the game begins with the title. */

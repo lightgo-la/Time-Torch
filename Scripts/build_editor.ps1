@@ -13,7 +13,7 @@ $Root = Get-BuildRoot $WorkDir
 $Project = Join-Path $Root 'TimeTorch.uproject'
 Write-Host "Engine: $EngineDir`nProject: $Project"
 
-& (Join-Path $EngineDir 'Engine\Build\BatchFiles\Build.bat') TimeTorchEditor Win64 Development "-Project=$Project" -WaitMutex -NoHotReloadFromIDE
+& (Join-Path $EngineDir 'Engine\Build\BatchFiles\Build.bat') TimeTorchEditor Win64 Development "-Project=$Project" -WaitMutex -NoHotReloadFromIDE -DisableAdaptiveUnity   # the files in bundles, as in a fresh clone: much less to compile, and names that clash show up
 if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
 & (Join-Path $PSScriptRoot 'make_assets.ps1') -EngineDir $EngineDir -Root $Root
 Write-Host "Editor build OK. Open $Project and press Play (Alt+P)."

@@ -3,7 +3,7 @@
 import {BREACH, LEVELS, SHOUTS, STEPS, WALLS, WEAPONS} from './data.mjs';
 import {ALWAYS, floorAt} from './indoors.mjs';
 import {KERB, cityPlan, groundAt} from './city.mjs';
-import {CEILING, STOREY, WALL as THICK, glassOf, lowFloors, partOf} from './houses.mjs';
+import {CEILING, STOREY, WALL as THICK, glassOf, paneOf, lowFloors, partOf} from './houses.mjs';
 import {CELL, WALL, WALL_HEIGHT} from './rules.mjs';
 
 // ---- the rules ------------------------------------------------------------------------------------
@@ -108,7 +108,7 @@ export class Breaches {
     const [n0, n1] = f.maze ? [-f.thick / 2, f.thick / 2] : f.sign > 0 ? [f.out - f.thick, f.out] : [-f.out, f.thick - f.out], z = [f.foot + r.z0 / 100, f.foot + r.z1 / 100];
     return f.side ? {x0: f.x + r.a0 / 100, x1: f.x + r.a1 / 100, y0: f.y + n0, y1: f.y + n1, z0: z[0], z1: z[1]} : {x0: f.x + n0, x1: f.x + n1, y0: f.y + r.a0 / 100, y1: f.y + r.a1 / 100, z0: z[0], z1: z[1]};
   }
-  material(b) { return b && (b.maze ? TIERS[this.tier] : b.glass ? FRONTS[b.glass.plan.style || 0] : undefined); }
+  material(b) { return b && (b.maze ? TIERS[this.tier] : b.glass ? b.glass.plan.base ? 'steel' : FRONTS[b.glass.plan.style || 0] : undefined); }
 
   // ---- damage ----------------------------------------------------------------------------------
 
@@ -170,7 +170,7 @@ export class Breaches {
   /** A grenade or a rocket has burst: every panel close by that the blast can reach. People were hurt before, behind walls that still stood. */
   blast(weapon, x, y, z, share = 1) {
     const g = this.game, reach = BREACH.reach[weapon], up = z + 0.25, met = [], own = new Map();
-    if (!reach) return;
+    if (!reach) return 0;
     /** One front has several boxes and floors: all of them mean the same face, also when it is hit for the first time. */
     const face = b => { const f = this.faceOf(b); if (!own.has(f.key)) own.set(f.key, f); return own.get(f.key); };
     const look = (f, p) => {
@@ -202,7 +202,7 @@ export class Breaches {
         for (let column = 0; column < columnsOf(f.wide); ++column) for (let row = 0; row < ROWS; ++row) look(f, {level, column, row});
       }
     }
-    for (const [f, p, damage, q, n] of met) this.harm(f, p, damage, q, n);
+    return met.reduce((sum, [f, p, damage, q, n]) => sum + this.harm(f, p, damage, q, n), 0);
   }
   /** Where a bullet leaves a wall it has entered at a place, or null when something else is behind it. */
   behind(b, [x, y, z], [dx, dy, dz]) {
@@ -231,9 +231,9 @@ export class Breaches {
   }
   /** The windows of a front that had their glass in a hole. */
   panes(f, hole) {
-    const g = this.game, {level} = hole, q = glassOf(f.plan, level, f.side), up = level * STOREY, n = f.sign * f.out;
-    for (let pane = 0; pane < q.bays; ++pane) {
-      const mid = (pane + 0.5) * q.bay - q.wide / 2;
+    const g = this.game, {level} = hole, front = glassOf(f.plan, level, f.side), up = level * STOREY, n = f.sign * f.out;
+    for (let pane = 0; pane < front.bays; ++pane) {
+      const q = paneOf(f.plan, front, pane), {mid} = q;
       if (mid + q.half <= hole.a0 || mid - q.half >= hole.a1 || up + q.z1 <= hole.z0 || up + q.z0 >= hole.z1) continue;
       const key = `${f.house.n}:${f.side}:${f.sign}:${level}:${pane}`, z = floorAt(level) + (q.z0 + q.z1) / 200;
       if (!g.broken.has(key)) g.broken.set(key, {n: f.house.n, side: f.side, sign: f.sign, level, pane, x: f.x + (f.side ? mid / 100 : n), y: f.y + (f.side ? n : mid / 100), z});

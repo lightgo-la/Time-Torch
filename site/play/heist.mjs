@@ -4,6 +4,7 @@ import * as C from './city.mjs';
 import {FOLK, HEIST, WEAPONS} from './data.mjs';
 import {cone} from './walls.mjs';
 import {nextSeed} from './rules.mjs';
+import {floorAt} from './indoors.mjs';
 
 const roll = (dice, sides) => (dice >>> 12) % sides;
 export const waitFor = (least, more, dice) => least + more * roll(dice, 1001) / 1000;
@@ -85,7 +86,7 @@ export class Heist {
   /** Not the single machine of a side job. */
   get active() { return this.quest.now === 'active' && !this.solo; }
   /** Who helps may shoot around the shop, and a moment longer: nobody stops firing at once. */
-  excuses(crime, x, y) { return (this.quest.now !== 'quiet' || this.game.time < this.excusedUntil) && ['shots', 'assault', 'copAssault'].includes(crime) && Math.hypot(x - this.spot.x, y - this.spot.y) < HEIST.excuse; }
+  excuses(crime, x, y) { return this.game.tale ? ['shots', 'assault', 'copAssault'].includes(crime) && this.game.tale.excuses(x, y) : (this.quest.now !== 'quiet' || this.game.time < this.excusedUntil) && ['shots', 'assault', 'copAssault'].includes(crime) && Math.hypot(x - this.spot.x, y - this.spot.y) < HEIST.excuse; }
 
   /** In the city; between two vaults also right in front of the gate, where the player comes out. */
   get near() { return this.quest.between ? !this.game.inMaze() : this.game.player.x < -40; }
@@ -101,6 +102,7 @@ export class Heist {
   }
   update(dt) {
     const g = this.game, p = g.player;
+    if (g.tale) { this.host(dt); return; }
     if (this.solo) { this.duel(dt); return; }
     if (g.explorer || g.empty || p.dead || g.respawn > 0 || (this.quest.between ? g.inMaze() : p.x > -14)) this.finish(this.quest.leave());
     if (!['goToMaze', 'complete'].includes(g.state)) this.quest.between = false; // the next vault has begun
@@ -138,6 +140,12 @@ export class Heist {
     this.crew = this.crew.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); return false; });
     if (!this.standing) { this.finish('won'); return; }
     if (p.dead || g.respawn > 0) return; // the job ends, and with it the fight
+    for (const m of this.crew) if (!m.dead) this.think(m, dt);
+  }
+  /** The machines of a scene of the campaign (tale.mjs). */
+  host(dt) {
+    const g = this.game;
+    this.crew = this.crew.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); return false; });
     for (const m of this.crew) if (!m.dead) this.think(m, dt);
   }
   begin() {
@@ -179,6 +187,7 @@ export class Heist {
       g.folk.earn(FOLK.robbery, true);
       g.say(`ROBBERY STOPPED: +$${FOLK.robbery}, HEALTH, TORCH AND AMMO`, 3.5, 'good');
       g.radio('heistWon');
+      g.count('robberies');
       g.tell('heistWon', {stopped: this.quest.stopped});
     } else if (event === 'lost') {
       if (!p.dead && g.respawn <= 0) g.say('THE ROBBERS ESCAPED', 3, 'bad');
@@ -200,7 +209,7 @@ export class Heist {
         const away = Math.hypot(o.x - m.x, o.y - m.y), d = away * (o === p ? HEIST.weight : 1);
         const known = o === p && this.fire && g.time < (m.provoked || 0);
         if (known) { m.prey = p; break; }
-        if (o.dead || o.down > 0 || d >= least || away > m.spec.sight * m.skill.sight || (o === p && !this.fire) || !g.sighted(m.x, m.y, 1.5 * m.size + m.z, o)) continue;
+        if (o.dead || o.down > 0 || d >= least || away > m.spec.sight * m.skill.sight * g.prowl.reach(m) || (o === p && !this.fire) || !g.sighted(m.x, m.y, 1.5 * m.size + m.z, o)) continue;
         least = d;
         m.prey = o;
       }
@@ -209,21 +218,30 @@ export class Heist {
     g.watch(m, o, !!o, dt);
     m.aiming = !!o && m.type !== 3;
     if (!o) {
+      // Shots from a roof or out of a window: it finds out from where, and answers them.
+      if (this.fire && g.prowl.busy(m) && g.prowl.chase(m, dt)) { m.lost = null; return; }
       // Whoever has run into a house is looked for there. Later it goes back to the others.
       if (m.lost && !m.visit) g.prowl.seek(m, ...m.lost);
       m.lost = null;
       if (m.visit) { g.prowl.step(m, dt); return; }
+      if (m.tale) { g.tale.hunt(m, dt); return; }
       if (Math.hypot(m.stand[0] - m.x, m.stand[1] - m.y) > 0.8) g.prowl.go(m, ...m.stand, C.groundAt(...m.stand), dt, 2.5, true);
       return;
     }
     m.visit = null;
+    if (o === p) g.prowl.sees(m, p);
     m.lost = this.fire ? [o.x, o.y, o.z] : null;
     const d = Math.hypot(o.x - m.x, o.y - m.y), run = Math.min(7.6, m.spec.speed * m.skill.speed), home = Math.hypot(o.x - m.stand[0], o.y - m.stand[1]);
     m.pitch = Math.atan2(1.2 + o.z - 1.4 * m.size - m.z, d);
     const faces = g.face(m, o.x, o.y, dt);
     if (!this.fire) return;
-    if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6) || d > Math.max(m.spec.range, 2)) { if (home < 26 + 4 * g.prowl.mind(m).search) g.prowl.go(m, ...(m.type === 3 && Math.abs(o.z - m.z) < 1 ? g.swerve(m, o, d) : [o.x, o.y]), o.z, dt, run, false); }
-    if (faces && g.time >= m.nextShot && g.respawn <= 0 && d <= Math.max(m.spec.range, 2) && (m.type === 3 || g.mayShoot(m))) g.attack(m, d, o); // as in the maze, only some shoot at a time
+    const range = Math.max(g.prowl.range(m), 2), mind = g.prowl.mind(m);
+    if (g.prowl.withdraw(m, o, dt, run)) return;
+    // Nobody of the campaign stops on the stairs, because the others want to come up, too, nor on the floor below, where one can shoot up the stairwell.
+    const inside = m.tale && g.indoors.at(m.x, m.y), level = inside ? g.indoors.level(inside, m.z) : 0;
+    const stairs = !!inside && Math.hypot(d, o.z - m.z) > 1.2 && (Math.abs(m.z - floorAt(level)) > 0.25 || (g.indoors.at(o.x, o.y) === inside && g.indoors.level(inside, o.z) !== level));
+    if ((m.type === 3 && d > 1) || (m.type === 1 && d > 6) || d > range || stairs) { if (m.tale || g.prowl.storming(m) || home < 26 + 4 * mind.search) g.prowl.go(m, ...(m.type === 3 && Math.abs(o.z - m.z) < 1 ? g.swerve(m, o, d) : [o.x, o.y]), o.z, dt, run, false); }
+    if (faces && g.time >= m.nextShot && g.respawn <= 0 && d <= range && (m.type === 3 || g.mayShoot(m))) g.attack(m, d, o); // as in the maze, only some shoot at a time
   }
   /** An officer at the shop. */
   guard(o, dt) {

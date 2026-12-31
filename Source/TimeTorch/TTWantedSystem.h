@@ -46,6 +46,7 @@ public:
 
 	/** Police positions for the minimap: officers then cars. */
 	void GetPoliceLocations(TArray<FVector>& OutOfficers, TArray<FVector>& OutCars) const;
+	const TArray<TWeakObjectPtr<ATTPoliceOfficer>>& GetOfficers() const { return Officers; }
 
 	UPROPERTY(EditAnywhere, Category = "Police")
 	int32 PatrolOfficers = TTLogic::Patrol;

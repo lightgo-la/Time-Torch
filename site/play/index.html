@@ -34,22 +34,26 @@
   <section id="wanted" hidden><p><span></span><i></i><i></i><i></i></p><b></b></section>
   <section id="self">
     <p id="floor" hidden></p>
+    <p id="stance" hidden></p>
     <p id="purse"></p>
     <div class="bar" id="health" role="img" aria-label="Health"><i></i><b id="kits" hidden><i class="icon"></i><span></span></b></div>
     <div class="bar" id="torch" role="img" aria-label="Time Torch"><i></i><b></b></div>
     <canvas id="map" width="440" height="440" aria-label="Map"></canvas>
   </section>
   <section id="gun"><div id="slots"><i class="icon" style="--x:0;--y:3"></i><i class="icon" style="--x:2;--y:3"></i><i class="icon" style="--x:4;--y:3"></i><i class="icon" style="--x:6;--y:3"></i><i class="icon" style="--x:0;--y:5"></i><i class="icon" style="--x:2;--y:5"></i><i class="icon" style="--x:4;--y:5"></i></div><span id="gunName"></span><p><b id="mag"></b> <span id="reserve"></span></p></section>
-  <section id="car" hidden><p><b id="speed"></b> km/h</p><span id="out">[F]&nbsp; Get out</span></section>
+  <section id="car" hidden><i id="ride"></i><p><b id="speed"></b> km/h</p><span id="out">[F]&nbsp; Get out</span></section>
   <div id="prompt" class="plate" hidden></div>
   <div id="offer" class="plate" role="status" hidden><i></i><h2></h2><p>Help the police?</p><div><button id="offerYes"></button><button id="offerNo"></button></div></div>
   <div id="message" role="status"></div>
+  <section id="talk" class="plate" hidden><h2></h2><p></p><div></div></section>
+  <div id="sceneCard" role="status" hidden><h2></h2><b></b><p></p></div>
+  <section id="feat" class="plate" role="status" hidden><h2>ACHIEVEMENT</h2><b></b><p></p></section>
   <div id="lesson" class="plate"><i></i><h2></h2><p></p></div>
   <div id="radio" role="status"><b></b><p></p></div>
   <div id="result" class="plate"></div>
   <div id="touch" hidden>
     <div id="stick"><i></i></div>
-    <button id="tTorch">TORCH</button><button id="tFire">FIRE</button><button id="tCar">CAR</button><button id="tGun">WEAPON</button><button id="tHeal" hidden>HEAL</button><button id="tMenu" aria-label="Menu">II</button>
+    <button id="tTorch">TORCH</button><button id="tFire">FIRE</button><button id="tCar">CAR</button><button id="tGun">WEAPON</button><button id="tLow">CROUCH</button><button id="tHeal" hidden>HEAL</button><button id="tMenu" aria-label="Menu">II</button>
   </div>
 </div>
 <div id="menu"><div id="page"><h1>TIME TORCH</h1><p>Building the city and its people...</p><noscript><p>The game needs JavaScript.</p></noscript></div></div>

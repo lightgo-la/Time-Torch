@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "TTQuestLogic.h"
+#include "TTStoryLogic.h"
+#include "TTMazeLogic.h"
 #include "TTHeistQuest.generated.h"
 
 class ATTPoliceOfficer;
@@ -35,12 +37,18 @@ public:
 	bool IsOffered() const { return Quest.Now == TTQuest::Phase::Offered; }
 	bool IsActive() const { return Quest.Now == TTQuest::Phase::Active && !SingleDone; }
 	/** Nothing goes on, and nothing is about to come on the way to the next vault. */
-	bool IsQuiet() const { return Quest.Now == TTQuest::Phase::Quiet && !Quest.bBetween; }
+	bool IsQuiet() const { return Quest.Now == TTQuest::Phase::Quiet && !Quest.bBetween && !bHosted; }
 
 	/** One machine alone in the street, for a side job that has a clock of its own. OnDone: it is switched off. */
 	void Single(const FVector& Where, TFunction<void()> OnDone);
 	/** The job is over: the machine goes, too. */
 	void EndSingle();
+	/** The campaign sends its own machines (TTTale.h): then there are no robberies, and they always shoot. */
+	void Host(bool bOn);
+	bool IsHosted() const { return bHosted; }
+	ATTRobber* Send(TTWeapons::RobberType Type, const FVector& Where, const TTStory::Difficulty& Skill, int32 Number);
+	/** The machines go through time, the officers back on patrol. */
+	void SendAway();
 	/** The fight has begun: machines and officers shoot. */
 	bool IsFiring() const { return bFiring; }
 	float GetSecondsLeft() const { return static_cast<float>(Quest.Left); }
@@ -60,13 +68,10 @@ private:
 	bool IsFree() const;
 	void Begin();
 	void Finish(TTQuest::Event Event);
-	/** The machines go through time, the officers back on patrol. */
-	void SendAway();
-
 	TTQuest::Heist Quest;
 	FVector Spot = FVector::ZeroVector;
 	FVector Along = FVector::ForwardVector; // the street
-	bool bFiring = false;
+	bool bFiring = false, bHosted = false;
 	double ExcusedUntil = -1.0;
 	TFunction<void()> SingleDone;
 	TArray<TWeakObjectPtr<ATTRobber>> Machines;

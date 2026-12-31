@@ -13,7 +13,9 @@
 #include "TTHouses.h"
 #include "TTHumanBase.h"
 #include "TTPlayerCharacter.h"
+#include "TTRobber.h"
 #include "TTShared.h"
+#include "TTStoryDirector.h"
 #include "TTVehicle.h"
 
 namespace
@@ -35,17 +37,39 @@ ATTBlast::ATTBlast()
 	SetRootComponent(Body);
 }
 
-ATTBlast* ATTBlast::Launch(ATTPlayerCharacter* By, TTWeapons::Weapon Weapon, const FVector& From, const FVector& Aim)
+ATTBlast* ATTBlast::Spawn(UWorld* World, TTWeapons::Weapon Weapon, const FVector& From, const FVector& Aim)
 {
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	ATTBlast* B = By->GetWorld()->SpawnActor<ATTBlast>(ATTBlast::StaticClass(), From, Aim.Rotation(), Params);
+	ATTBlast* B = World->SpawnActor<ATTBlast>(ATTBlast::StaticClass(), From, Aim.Rotation(), Params);
 	if (B)
 	{
-		B->Owner_ = By;
 		B->Weapon = Weapon;
 		B->Flying = TTBlast::Launch(Weapon, ToVec3(From), ToVec3(Aim));
 		B->Body->SetStaticMesh(TTArt::Mesh(Weapon == TTWeapons::Weapon::Bazooka ? TEXT("SM_Rocket") : TEXT("SM_Grenade")));
+	}
+	return B;
+}
+
+ATTBlast* ATTBlast::Launch(ATTPlayerCharacter* By, TTWeapons::Weapon Weapon, const FVector& From, const FVector& Aim)
+{
+	ATTBlast* B = Spawn(By->GetWorld(), Weapon, From, Aim);
+	if (B)
+	{
+		B->Owner_ = By;
+	}
+	return B;
+}
+
+ATTBlast* ATTBlast::LaunchFor(ATTHumanBase* By, TTWeapons::Weapon Weapon, const FVector& From, const FVector& Aim, double Share, double Strength)
+{
+	ATTBlast* B = Spawn(By->GetWorld(), Weapon, From, Aim);
+	if (B)
+	{
+		B->Foe = By;
+		B->bOfFoe = true;
+		B->FoeShare = Share;
+		B->Flying.Speed = {B->Flying.Speed.X * Strength, B->Flying.Speed.Y * Strength, B->Flying.Speed.Z * Strength};
 	}
 	return B;
 }
@@ -141,6 +165,10 @@ void ATTBlast::Tick(float DeltaSeconds)
 	{
 		Params.AddIgnoredActor(By);
 	}
+	if (const ATTHumanBase* By = Foe.Get())
+	{
+		Params.AddIgnoredActor(By);
+	}
 	const int32 Parts = FMath::Max(1, FMath::CeilToInt32(DeltaSeconds / LongestStep));
 	for (int32 Part = 0; Part < Parts; ++Part)
 	{
@@ -169,7 +197,7 @@ void ATTBlast::Burst()
 {
 	const FVector Middle = GetActorLocation(), Eye = Middle + FVector(0.0, 0.0, 25.0); // a little above the floor it lies on
 	ATTPlayerCharacter* By = Owner_.Get();
-	AController* Mind = By ? By->GetOwningPlayerController() : nullptr;
+	AController* Mind = By ? By->GetOwningPlayerController() : Foe.IsValid() ? Foe->GetController() : nullptr;
 	const TTBlast::Kind& K = TTBlast::Of(Weapon);
 	if (ATTEffects* FX = ATTEffects::Get(this))
 	{
@@ -186,12 +214,13 @@ void ATTBlast::Burst()
 		const FVector Dir = (Who->GetActorLocation() - Middle).GetSafeNormal();
 		Hit.ImpactNormal = -Dir;
 		// The cause is the player, as for a bullet, but it comes from here.
-		UGameplayStatics::ApplyPointDamage(Who, static_cast<float>(Damage), Dir, Hit, Mind, By ? static_cast<AActor*>(By) : this, UDamageType::StaticClass());
+		UGameplayStatics::ApplyPointDamage(Who, static_cast<float>(Damage), Dir, Hit, Mind, By ? static_cast<AActor*>(By) : Foe.IsValid() ? static_cast<AActor*>(Foe.Get()) : this, UDamageType::StaticClass());
 	};
 	TArray<TPair<TWeakObjectPtr<AActor>, double>> Reached;
 	for (TActorIterator<ATTHumanBase> It(GetWorld()); It; ++It)
 	{
-		if (It->IsDead() || It->IsDown() || (*It == By && By->IsInVehicle()))
+		const bool bPlayer = It->IsA<ATTPlayerCharacter>();
+		if (It->IsDead() || It->IsDown() || (bPlayer && CastChecked<ATTPlayerCharacter>(*It)->IsInVehicle()) || (bOfFoe && It->IsA<ATTRobber>()))
 		{
 			continue;
 		}
@@ -209,7 +238,7 @@ void ATTBlast::Burst()
 		{
 			if (TTGlass::Sees(this, Eye, FVector(At.X, At.Y, Low + 2.0 * Half * Share), Params))
 			{
-				Reached.Emplace(*It, Damage * (*It == By ? TTBlast::Own : 1.0));
+				Reached.Emplace(*It, Damage * (!bPlayer ? 1.0 : bOfFoe ? FoeShare : TTBlast::Own));
 				break;
 			}
 		}
@@ -217,14 +246,14 @@ void ATTBlast::Burst()
 	for (TActorIterator<ATTVehicle> It(GetWorld()); It; ++It)
 	{
 		const FVector At = It->GetActorLocation();
-		const double Damage = TTBlast::DamageAt(Weapon, FMath::Max(0.0, FVector::Dist(At, Middle) - 160.0));
+		const double Damage = TTBlast::DamageAt(Weapon, FMath::Max(0.0, FVector(It->DistanceTo(Middle), 0.0, FMath::Abs(At.Z - Middle.Z)).Size() - 35.0));
 		if (Damage > 0.0 && TTGlass::Sees(this, Eye, At + FVector(0.0, 0.0, 60.0), FCollisionQueryParams(SCENE_QUERY_STAT(TTBlastSight), false, *It)))
 		{
-			Reached.Emplace(*It, Damage * (It->HasPlayerDriver() ? TTBlast::Own : 1.6));
+			Reached.Emplace(*It, Damage * (!It->HasPlayerDriver() ? 1.6 : bOfFoe ? FoeShare : TTBlast::Own));
 			if (UPrimitiveComponent* Iron = Cast<UPrimitiveComponent>(It->GetRootComponent()); Iron && Iron->IsSimulatingPhysics())
 			{
 				const double Share = Damage / TTWeapons::Spec(Weapon).Damage;
-				Iron->AddImpulse(((At - Middle).GetSafeNormal2D() * 380.0 + FVector(0.0, 0.0, 260.0)) * Share, NAME_None, true);
+				Iron->AddImpulse(((At - Middle).GetSafeNormal2D() * 380.0 + FVector(0.0, 0.0, 260.0)) * Share / FMath::Max(1.0, It->GetKind().Weight), NAME_None, true);
 			}
 		}
 	}
@@ -239,7 +268,11 @@ void ATTBlast::Burst()
 	// Last, so that walls have protected who was behind them.
 	if (ATTBreach* Breach = ATTBreach::Get(this))
 	{
-		Breach->Blast(Weapon, Middle);
+		const int32 Fell = Breach->Blast(Weapon, Middle);
+		if (const ATTGameMode* GM = By ? ATTGameMode::Get(this) : nullptr; GM && GM->Story)
+		{
+			GM->Story->Count(TTFeat::Count::Walls, Fell);
+		}
 	}
 	if (By)
 	{

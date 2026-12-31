@@ -5,10 +5,11 @@
 #include "TTBlastLogic.h"
 #include "TTBlast.generated.h"
 
+class ATTHumanBase;
 class ATTPlayerCharacter;
 
 /**
- * A grenade or a rocket of the player on its way. How it flies and whom it hurts is in TTBlastLogic.h, what it meets on the way
+ * A grenade or a rocket on its way. How it flies and whom it hurts is in TTBlastLogic.h, what it meets on the way
  * comes from the world: walls, floors, cars and people. Windows let it through and break.
  */
 UCLASS()
@@ -21,6 +22,8 @@ public:
 
 	/** Aim: a unit vector. */
 	static ATTBlast* Launch(ATTPlayerCharacter* By, TTWeapons::Weapon Weapon, const FVector& From, const FVector& Aim);
+	/** One that a machine has thrown: it hurts the others, not its own crew. Share: so much of it reaches the player; Strength: of the throw. */
+	static ATTBlast* LaunchFor(ATTHumanBase* By, TTWeapons::Weapon Weapon, const FVector& From, const FVector& Aim, double Share, double Strength = 1.0);
 	/** Points on the way of a grenade that is thrown now. */
 	static void FindWay(const ATTPlayerCharacter* By, const FVector& From, const FVector& Aim, TArray<FVector>& Out);
 
@@ -38,7 +41,13 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Blast")
 	TObjectPtr<UStaticMeshComponent> Body;
 
+	static ATTBlast* Spawn(UWorld* World, TTWeapons::Weapon Weapon, const FVector& From, const FVector& Aim);
+
 	TWeakObjectPtr<ATTPlayerCharacter> Owner_;
+	/** Or a machine. */
+	TWeakObjectPtr<ATTHumanBase> Foe;
+	bool bOfFoe = false;
+	double FoeShare = 1.0;
 	TTWeapons::Weapon Weapon = TTWeapons::Weapon::Grenade;
 	TTBlast::Flight Flying;
 	float Turned = 0.f;

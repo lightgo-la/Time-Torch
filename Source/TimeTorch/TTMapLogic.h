@@ -19,10 +19,11 @@ namespace TTMap
 
 	/** What lies between two crossings. Only a street is for cars; paving and lawn are as high as the pavement, a canal has a small bridge at both ends. */
 	enum class Way : uint8_t { Street, Paved, Lawn, Canal };
-	enum class Trees : uint8_t { Broad, Pine, Palm, Cactus, Bare };
+	/** Rock: where nothing grows. Boulders lie in the parks, and in the streets stand plants under glass. */
+	enum class Trees : uint8_t { Broad, Pine, Palm, Cactus, Bare, Rock };
 	enum class Air : uint8_t { Clear, Snow, Rain, Petals, Leaves, Dust, Ash };
-	/** What one sees beyond the edge of the city. Sea: water on every side; Bay: the same, with towers on the other shore. */
-	enum class Outside : uint8_t { Villages, Sea, Peaks, Desert, Towers, Hills, Volcano, Forest, Bay };
+	/** What one sees beyond the edge of the city. Sea: water on every side; Bay: the same, with towers on the other shore. Moon and Mars: another world, where people wear space suits. */
+	enum class Outside : uint8_t { Villages, Sea, Peaks, Desert, Towers, Hills, Volcano, Forest, Bay, Moon, Mars };
 
 	/** Colours are linear. Style letters of houses: S plaster, G glass, B brick, C concrete. */
 	struct Look
@@ -61,7 +62,7 @@ namespace TTMap
 		Look View;
 	};
 
-	constexpr int Count = 11;
+	constexpr int Count = 13;
 
 	inline const Map& At(int K)
 	{
@@ -296,9 +297,54 @@ namespace TTMap
 			  "+-+-+-+-+-+-+-+-+"},
 			 {"CBS", "CG", {{0.30, 0.28, 0.26}, {0.24, 0.15, 0.12}, {0.36, 0.32, 0.28}, {0.18, 0.17, 0.17}, {0.32, 0.20, 0.15}}, 0.05, 0.18, {0.085, 0.080, 0.078}, {0.150, 0.142, 0.136}, {0.055, 0.045, 0.042},
 			  {0.060, 0.050, 0.042}, Trees::Bare, {0.23, 0.22, 0.215}, {0.25, 0.225, 0.21}, 0.0, 0.0, {1.0, 0.58, 0.36}, 0.55, 15.0, 165.0, 0.85, {0.44, 0.27, 0.20}, {0.13, 0.11, 0.12}, 2.6, false, Air::Ash, 0.9, Outside::Volcano}},
+
+			{"MOON BASE", "Domes, landers and a rocket under a black sky. The Earth hangs over the roofs.",
+			 {"+-+-+-+-+-+-+-+-+",
+			  "|W.W|1|2|2|1|W.W|",
+			  "+.+-+-+-+-+-+-+.+",
+			  "|W|2|S=2|2=S|2|W|",
+			  "+-+-+=+-+-+=+-+-+",
+			  "|1|2|2|Y|B|2|C|1|",
+			  "+-+-+-+-+-+-+-+-+",
+			  "|2|Y|3|S|S|3|2|2|",
+			  "+-+-+-+-+-+-+-+-+",
+			  "|2|B|3|S|S|3|Y|2|",
+			  "+-+-+-+-+-+-+-+-+",
+			  "|1|H|2|B|2|2|2|1|",
+			  "+-+-+=+-+-+=+-+-+",
+			  "|W|2|S=2|2=S|2|W|",
+			  "+.+-+-+-+-+-+-+.+",
+			  "|W.W|1|2|1|1|W.W|",
+			  "+-+-+-+-+-+-+-+-+"},
+			 {"SCS", "CG", {{0.80, 0.80, 0.79}, {0.62, 0.65, 0.70}, {0.74, 0.70, 0.62}, {0.48, 0.50, 0.54}, {0.76, 0.47, 0.20}}, 0.50, 0.80, {0.150, 0.150, 0.156}, {0.235, 0.235, 0.242}, {0.095, 0.095, 0.100},
+			  {0.200, 0.200, 0.206}, Trees::Rock, {0.40, 0.41, 0.43}, {0.30, 0.30, 0.32}, 0.0, 0.0, {1.0, 0.97, 0.93}, 1.25, 26.0, 62.0, 1.0, {0.34, 0.36, 0.41}, {0.10, 0.11, 0.14}, 0.25, false, Air::Clear, 0.0, Outside::Moon}},
+
+			{"MARS COLONY", "Red dust, a small sun and the first gardens under glass.",
+			 {"+-+-+-+-+-+-+-+-+",
+			  "|W|2|1|2|2|1|2|W|",
+			  "+-+-+-+-+-+-+-+-+",
+			  "|2|S|2|3|3|2|S|2|",
+			  "+-+=+-+-+-+-+=+-+",
+			  "|1|2|W.W|2|Y|2|C|",
+			  "+-+-+.+.+-+-+-+-+",
+			  "|2|3|W.S|3|B|3|2|",
+			  "+-+-+-+-+-+-+-+-+",
+			  "|2|3|B|3|S.W|3|2|",
+			  "+-+-+-+-+.+.+-+-+",
+			  "|H|2|Y|2|W.W|2|1|",
+			  "+-+=+-+-+-+-+=+-+",
+			  "|2|S|2|3|3|2|S|2|",
+			  "+-+-+-+-+-+-+-+-+",
+			  "|W|2|1|2|2|1|2|W|",
+			  "+-+-+-+-+-+-+-+-+"},
+			 {"SCB", "CG", {{0.74, 0.70, 0.65}, {0.60, 0.33, 0.20}, {0.80, 0.78, 0.74}, {0.46, 0.23, 0.14}, {0.64, 0.53, 0.43}}, 0.35, 0.60, {0.300, 0.128, 0.062}, {0.400, 0.190, 0.098}, {0.190, 0.078, 0.042},
+			  {0.330, 0.150, 0.080}, Trees::Rock, {0.42, 0.33, 0.27}, {0.38, 0.22, 0.14}, 0.0, 0.0, {1.0, 0.86, 0.70}, 0.85, 30.0, -34.0, 0.95, {0.80, 0.55, 0.36}, {0.42, 0.27, 0.18}, 2.4, false, Air::Dust, 0.55, Outside::Mars}},
 		};
 		return All[std::max(0, std::min(Count - 1, K))];
 	}
+
+	/** On another world there is no air to breathe: people wear space suits there. Machines and the dead do not need any. */
+	inline bool InSpace(int K) { return At(K).View.Beyond == Outside::Moon || At(K).View.Beyond == Outside::Mars; }
 
 	/** Something Wick says on the radio, with the name of the recording (Scripts/voices.py). */
 	struct Said { const char* Id; const char* Speaker; const char* Text; };
@@ -317,7 +363,9 @@ namespace TTMap
 			{{"Map7", "WICK", "Autumn Park. Everything here is the colour of fire. I feel right at home."}, {"Map7Later", "WICK", "Leaves fall, clocks tick, vaults open. A fine season for our work."}, "I could walk here for hours.", "Watch the squirrels. They steal everything."},
 			{{"Map8", "WICK", "Iron Docks. Rust, rain and a lot of dark corners. Hold me a little higher."}, {"Map8Later", "WICK", "Containers from all over the world, and not one of them has an address. Interesting."}, "You're not from the harbour, are you?", "The night ship is late again."},
 			{{"Map9", "WICK", "Deepwood. Wooden houses, dry leaves, and me, a torch. Do walk carefully."}, {"Map9Later", "WICK", "The forest was here first. The houses are only visiting."}, "Don't leave the path after dark.", "The trees grow faster than we can count them."},
-			{{"Map10", "WICK", "Ashfall. That mountain and I are related. I am the well-behaved one."}, {"Map10Later", "WICK", "The ground is warm. Do not tell anybody, but I like it here."}, "It's only ash. We sweep it up and go on.", "The mountain grumbles every evening. So do I."}
+			{{"Map10", "WICK", "Ashfall. That mountain and I are related. I am the well-behaved one."}, {"Map10Later", "WICK", "The ground is warm. Do not tell anybody, but I like it here."}, "It's only ash. We sweep it up and go on.", "The mountain grumbles every evening. So do I."},
+			{{"Map11", "WICK", "The Moon. No wind, no rain, no air. And I still burn. Please do not ask me how."}, {"Map11Later", "WICK", "Look up, my friend. Every minute we ever stole back is on that little blue ball."}, "Check your seal before you go out. Then check it again.", "You get used to the hopping. The soup takes longer."},
+			{{"Map12", "WICK", "Mars. Red dust, thin air and a very long way home. I packed a second flame."}, {"Map12Later", "WICK", "A day here has forty minutes more. Forty minutes, and nobody stole them. I checked."}, "We planted the first tree last year. It has its own guard.", "Dust in my suit again. Mars always wins."}
 		};
 		return All[K < 1 ? 0 : K >= Count ? Count - 2 : K - 1];
 	}
@@ -424,7 +472,8 @@ namespace TTMap
 
 	// ---- landmarks and containers ----------------------------------------------------------------------------------------------
 
-	enum class Shape : uint8_t { Box, Round, Cone, Pyramid, Container };
+	enum class Shape : uint8_t { Box, Round, Cone, Pyramid, Container, Dome };
+	constexpr int Shapes = 6;
 	/** One simple body: place of the middle of its foot (cm, from the middle of the city, height above the pavement), size, turn in degrees. */
 	struct Part
 	{
@@ -595,6 +644,105 @@ namespace TTMap
 						Add(Shape::Box, std::cos(T) * R, std::sin(T) * R, H * 0.45, W + 6, W + 6, 16, {1.0, 0.28, 0.04}, 5, false, 23.0 * S);
 					}
 				}
+			break;
+		case 11: // a rocket beside the crossing where everybody starts, landers and domes on the other squares
+			{
+				const Rgb White{0.80, 0.80, 0.79}, Black{0.045, 0.045, 0.05}, Steel{0.40, 0.41, 0.43}, Gold{0.62, 0.40, 0.11}, Red{0.62, 0.07, 0.03}, Warm{1.0, 0.72, 0.36};
+				Go(3, 3);
+				Add(Shape::Round, 0, 0, 0, 2300, 2300, 5, {0.20, 0.20, 0.21}); Add(Shape::Round, 0, 0, 5, 1900, 1900, 2, {0.62, 0.46, 0.06}); Add(Shape::Round, 0, 0, 7, 1820, 1820, 2, {0.17, 0.17, 0.18});
+				Add(Shape::Round, 0, 0, 0, 380, 380, 300, Black, 0, true);
+				Add(Shape::Round, 0, 0, 300, 560, 560, 2500, White); Add(Shape::Round, 0, 0, 760, 570, 570, 130, Black); Add(Shape::Round, 0, 0, 1700, 570, 570, 60, Red); Add(Shape::Round, 0, 0, 2240, 570, 570, 160, Black);
+				Add(Shape::Round, 0, 0, 2800, 470, 470, 420, White); Add(Shape::Cone, 0, 0, 3220, 470, 470, 760, Red);
+				for (int A = 0; A < 4; ++A)
+				{
+					const double T = 0.78539816340 + 1.57079632679 * A, C = std::cos(T), D = std::sin(T);
+					Add(Shape::Box, C * 360, D * 360, 60, 380, 44, 640, Red, 0, true, 45.0 + 90.0 * A);
+					Add(Shape::Round, C * 480, D * 480, 0, 130, 130, 66, Steel, 0, true);
+					Add(Shape::Box, C * 236, D * 236, 1350, 12, 90, 50, Warm, 5, false, 45.0 + 90.0 * A);
+				}
+				// The tower beside it, with a bridge to the cabin.
+				for (const double A : {-1.0, 1.0}) for (const double B : {-1.0, 1.0}) Add(Shape::Box, A * 150, -860 + B * 150, 0, 40, 40, 3300, Red, 0, true);
+				for (int S = 0; S < 7; ++S) for (const double A : {-1.0, 1.0}) { Add(Shape::Box, A * 150, -860, 400 + S * 460.0, 26, 300, 26, Red); Add(Shape::Box, 0, -860 + A * 150, 400 + S * 460.0, 300, 26, 26, Red); }
+				Add(Shape::Box, 0, -500, 2560, 130, 460, 24, Steel); for (const double A : {-1.0, 1.0}) Add(Shape::Box, A * 65, -500, 2584, 8, 460, 90, Steel);
+				Add(Shape::Box, 0, -860, 3300, 60, 60, 60, {1.0, 0.10, 0.04}, 7);
+				for (I = 0; I < Side; ++I)
+					for (J = 0; J < Side; ++J)
+					{
+						if (BlockAt(I, J) != 'S' || (I == 3 && J == 3)) continue;
+						Go(I, J);
+						if ((I < 4) == (J < 4)) // a lander, and the flag of those who came with it
+						{
+							Add(Shape::Box, 0, 0, 130, 400, 400, 190, Gold, 0, true); Add(Shape::Box, 0, 0, 132, 400, 400, 186, Gold, 0, false, 45);
+							Add(Shape::Box, 0, 0, 320, 300, 280, 190, Steel); Add(Shape::Round, 0, 0, 510, 180, 180, 70, White); Add(Shape::Box, 152, 0, 350, 10, 84, 110, Black);
+							for (const double B : {-1.0, 1.0}) Add(Shape::Box, 151, B * 96, 420, 8, 44, 44, Warm, 4);
+							for (int A = 0; A < 4; ++A)
+							{
+								const double T = 0.78539816340 + 1.57079632679 * A, C = std::cos(T), D = std::sin(T);
+								Add(Shape::Round, C * 420, D * 420, 0, 120, 120, 16, Gold, 0, true); Add(Shape::Round, C * 420, D * 420, 16, 18, 18, 250, Steel); Add(Shape::Box, C * 330, D * 330, 236, 200, 16, 16, Steel, 0, false, 45.0 + 90.0 * A);
+							}
+							for (int S = 0; S < 4; ++S) Add(Shape::Box, 260 + S * 34, 0, 150 - S * 44.0, 34, 70, 6, Steel);
+							Add(Shape::Round, -60, 70, 580, 8, 8, 170, Steel); Add(Shape::Dome, -60, 70, 740, 90, 90, 26, White);
+							Add(Shape::Round, 760, 420, 0, 9, 9, 430, Steel); Add(Shape::Box, 760, 516, 318, 4, 184, 108, {0.82, 0.30, 0.03}); Add(Shape::Box, 760, 516, 346, 5, 60, 52, {0.95, 0.74, 0.20}, 1.2);
+						}
+						else // where the crew lives: three domes, their airlock and the panels that feed them
+						{
+							auto Home = [&](double DX, double DY, double Wide, double High)
+							{
+								Add(Shape::Round, DX, DY, 0, Wide + 24, Wide + 24, 70, Steel, 0, true); Add(Shape::Dome, DX, DY, 70, Wide, Wide, High, White, 0, true);
+								const double Up = High * 0.34, R = Wide * 0.5 * std::sqrt(1.0 - 0.34 * 0.34);
+								const int N = static_cast<int>(Wide / 95.0);
+								for (int A = 0; A < N; ++A) { const double T = 6.28318530718 * A / N; Add(Shape::Box, DX + std::cos(T) * (R - 6), DY + std::sin(T) * (R - 6), 70 + Up - 30, 26, 60, 60, Warm, 3, false, 360.0 * A / N); }
+								Add(Shape::Round, DX, DY, 70 + High - 8, 120, 120, 26, Red);
+							};
+							Home(0, 0, 1100, 560); Home(-60, 880, 560, 300); Home(-60, -880, 560, 300);
+							for (const double B : {-1.0, 1.0}) Add(Shape::Box, -40, B * 580, 60, 190, 190, 190, Steel, 0, true);
+							Add(Shape::Box, 600, 0, 0, 260, 250, 270, White, 0, true); Add(Shape::Box, 731, 0, 20, 6, 150, 210, Black); Add(Shape::Box, 733, 0, 236, 8, 60, 12, Warm, 5);
+							for (int A = -1; A <= 1; ++A) { Add(Shape::Round, 960, A * 560, 0, 16, 16, 150, Steel, 0, true); Add(Shape::Box, 960, A * 560, 150, 230, 480, 9, {0.03, 0.06, 0.17}); Add(Shape::Box, 960, A * 560, 159, 6, 480, 2, Steel); }
+						}
+					}
+			}
+			break;
+		case 12: // gardens under glass, a ship of steel, tanks and a mast
+			{
+				const Rgb White{0.74, 0.71, 0.66}, Black{0.05, 0.045, 0.045}, Steel{0.46, 0.45, 0.45}, Rust{0.46, 0.16, 0.06}, Leaf{0.10, 0.30, 0.10}, Warm{1.0, 0.72, 0.36};
+				int N = 0;
+				for (I = 0; I < Side; ++I)
+					for (J = 0; J < Side; ++J)
+					{
+						if (BlockAt(I, J) != 'S') continue;
+						Go(I, J);
+						if (I == 3 || I == 4) // the garden
+						{
+							Add(Shape::Round, 0, 0, 0, 1960, 1960, 95, White, 0, true); Add(Shape::Dome, 0, 0, 95, 1860, 1860, 820, Leaf, 0.45, true);
+							for (int S = 0; S < 5; ++S) { const double Up = 130.0 + 150.0 * S, D = 1860.0 * std::sqrt(1.0 - Up * Up / (820.0 * 820.0)) + 20.0; Add(Shape::Round, 0, 0, 95 + Up, D, D, 12, White); }
+							for (int A = 0; A < 12; ++A) { const double T = 0.52359877560 * A; Add(Shape::Box, std::cos(T) * 934, std::sin(T) * 934, 95, 20, 20, 150, White, 0, false, 30.0 * A); }
+							Add(Shape::Round, 0, 0, 905, 260, 260, 40, White); Add(Shape::Box, 0, 0, 945, 40, 40, 40, {0.3, 1.0, 0.4}, 5);
+							Add(Shape::Box, 1010, 0, 0, 260, 270, 280, White, 0, true); Add(Shape::Box, 1141, 0, 20, 6, 160, 220, Black); Add(Shape::Box, 1143, 0, 246, 8, 60, 12, Warm, 5);
+						}
+						else if ((N++ & 1) == 0) // a ship that stands on its tail
+						{
+							Add(Shape::Round, 0, 0, 0, 1500, 1500, 5, {0.16, 0.13, 0.12}); Add(Shape::Round, 0, 0, 0, 420, 420, 240, Black, 0, true);
+							Add(Shape::Round, 0, 0, 240, 620, 620, 2700, Steel); Add(Shape::Cone, 0, 0, 2940, 620, 620, 900, Steel);
+							for (const double Z : {700.0, 1300.0, 1900.0, 2500.0}) Add(Shape::Round, 0, 0, Z, 626, 626, 10, Black);
+							for (const double B : {-1.0, 1.0}) { Add(Shape::Box, 0, B * 400, 120, 50, 260, 760, Black, 0, true); Add(Shape::Box, 0, B * 350, 2350, 44, 160, 480, Black); }
+							for (int A = 0; A < 4; ++A) { const double T = 0.78539816340 + 1.57079632679 * A; Add(Shape::Box, std::cos(T) * 300, std::sin(T) * 300, 0, 60, 60, 250, Steel, 0, true, 45.0 + 90.0 * A); }
+							for (const double B : {-1.0, 0.0, 1.0}) Add(Shape::Box, 308, B * 80, 2050, 14, 40, 60, Warm, 5);
+							Add(Shape::Box, 313, 0, 240, 10, 130, 220, Black);
+						}
+						else // water, air and the voice of the colony
+						{
+							for (const double B : {-1.0, 0.0, 1.0})
+							{
+								Add(Shape::Round, 0, B * 520, 0, 420, 420, 60, Steel, 0, true); Add(Shape::Round, 0, B * 520, 60, 380, 380, 560, White, 0, true); Add(Shape::Dome, 0, B * 520, 620, 380, 380, 110, White);
+								for (const double Z : {180.0, 480.0}) Add(Shape::Round, 0, B * 520, Z, 388, 388, 26, Rust);
+							}
+							Add(Shape::Box, 230, 0, 90, 30, 1300, 30, Steel); Add(Shape::Box, 230, 0, 160, 24, 1300, 24, Rust);
+							Add(Shape::Round, -620, 0, 0, 150, 150, 40, Steel, 0, true); Add(Shape::Round, -620, 0, 40, 36, 36, 1900, Steel, 0, true);
+							for (const double Z : {900.0, 1350.0, 1750.0}) { Add(Shape::Box, -620, 0, Z, 14, 420 - Z * 0.12, 14, Steel); Add(Shape::Dome, -590, 130 - Z * 0.03, Z + 14, 110, 110, 36, White); }
+							Add(Shape::Box, -620, 0, 1940, 44, 44, 44, {1.0, 0.10, 0.04}, 7);
+						}
+					}
+			}
 			break;
 		default: break;
 		}

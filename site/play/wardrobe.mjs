@@ -11,8 +11,8 @@ export const THINGS = [CAP, GLASSES, NECK, BACK, VEST, GLOVES, SHOES];
 export const tiles = () => THINGS.flatMap(slot => WARDROBE[slot].choices.flatMap((c, choice) => c.need[0] === FOUND ? [{slot, choice, id: c.need[1]}] : []));
 /** Choosing a thing puts it on, choosing it again takes it off. */
 export const toggled = (at, choice) => at === choice ? 0 : choice;
-/** This edition has one face for each body. Without weapons there is nothing to paint. */
-export const slots = explorer => WARDROBE.map((_, s) => s).filter(s => s !== FACE && !(explorer && s === GUNS));
+/** Without weapons there is nothing to paint. */
+export const slots = explorer => WARDROBE.map((_, s) => s).filter(s => !(explorer && s === GUNS));
 
 /** progress: {vaults, ranks: {level: best rank}, place: best place in a battle royale, 0 = none yet, found: numbers of the items the player owns} */
 export function isOpen(choice, progress) {
@@ -46,7 +46,7 @@ const packed = c => c ? 1 + c.reduce((n, v) => n * 256 + Math.round(Math.sqrt(v)
 /** The colours and cuts for figures.mjs. */
 export function dress(look) {
   const of = s => WARDROBE[s].choices[look[s]], color = s => look[s] === 0 && EMBER[s] || of(s).color, [suit, open, short, piping] = CUTS[look[OUTFIT]];
-  return {hair: color(HAIR), skin: color(SKIN), shirt: color(TOP), pants: color(TROUSERS), wears: 4 + (open ? 1 : 0) + (short ? 8 : 0) + (suit ? 16 : 0), piping, trim: of(OUTFIT).color, glow: of(OUTFIT).glow,
+  return {face: look[FACE] || 0, hair: color(HAIR), skin: color(SKIN), shirt: color(TOP), pants: color(TROUSERS), wears: 4 + (open ? 1 : 0) + (short ? 8 : 0) + (suit ? 16 : 0), piping, trim: of(OUTFIT).color, glow: of(OUTFIT).glow,
     cap: look[CAP] && !of(CAP).shape ? of(CAP).color : null,
     worn: [CAP, GLASSES, NECK, BACK, VEST].filter(s => of(s).shape).map(s => ({mesh: 'wear' + of(s).shape, color: of(s).color, head: s === CAP || s === GLASSES})), gloves: packed(look[GLOVES] && of(GLOVES).color), shoes: packed(look[SHOES] && of(SHOES).color), gun: look[GUNS] ? of(GUNS).color : null, gunGlow: of(GUNS).glow > 0};
 }

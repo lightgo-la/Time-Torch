@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "TTFaceLogic.h"
 #include "TTPhotoLogic.h"
 #include "Templates/SharedPointer.h"
 #include "TTHumanBase.generated.h"
@@ -44,6 +45,22 @@ public:
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
 	bool IsDead() const { return bDead; }
+	/** A blow or a bullet from there, not more often than the eye can follow. */
+	void Flinch(const FVector& From);
+	/** A face of its own (TTFaceLogic.h): the number it is made from, and the age if that is known (below 0: any). */
+	void SetFace(uint32 Seed, double Age = -1.0);
+	/** The face of somebody else, at another age. */
+	void TakeAfter(const ATTHumanBase& Other, double Age);
+	const TTFace::Face& GetFace() const { return Face; }
+	/** What the face shows now, and what it should show whatever happens (Count: as it comes). bAtOnce: without the way there. */
+	TTFace::Mood GetMoodShown() const { return Mood; }
+	void ShowMood(TTFace::Mood Wanted, bool bAtOnce = false);
+	/** The model of the head: the cut of the hair, or what a machine has in front. */
+	const FString& GetHeadName() const { return HeadName; }
+	/** The eyes of those whose time has stopped. */
+	void SetEyeGlow(const FLinearColor& Glow);
+	/** One of them has gone out: -1 or 1, or 0. */
+	int32 GetEyeOut() const;
 	float GetHealth() const { return Health; }
 	float GetMaxHealth() const { return MaxHealth; }
 
@@ -63,6 +80,23 @@ public:
 	void PlayAction(ETTAction Action, float Seconds = 0.f);
 	/** The ground under the feet of a standing person in cm (left, right). */
 	FVector2f GetFeet() const { return Feet; }
+	/** Crouches, or stands up again (TTCoverLogic.h). */
+	void SetLow(bool bOn);
+	bool IsLow() const { return bIsCrouched; }
+	/** From the knees flat to the ground, or up on the knees again where there is room for it. */
+	void SetFlat(bool bOn);
+	bool IsFlat() const { return bFlat; }
+	/** On the way there: 0 to 1. */
+	float GetLaid() const { return Laid; }
+	/** So far above (+) or below (-) the middle of the capsule is now what is at this height (cm) when somebody stands. */
+	double RaisedTo(double Standing) const;
+	/** On the way down or up: 0 to 1. */
+	float GetSunk() const { return Sunk; }
+
+	/** On the saddle or the open seat of a vehicle, seen by everybody; null = off it again. */
+	void Ride(class ATTVehicle* On);
+	class ATTVehicle* GetRide() const { return Rides.Get(); }
+	bool IsRiding() const { return Rides.IsValid(); }
 
 	/** Out of a house through a window, or into it. Then the body falls. */
 	void BeginLeap(const TTHouse::Leap& Through, int32 House);
@@ -81,6 +115,8 @@ public:
 
 	/** Tip of the barrel (where tracers start), or the chest without a gun. */
 	FVector GetMuzzleLocation() const;
+	bool IsInSpaceSuit() const { return bSpaceSuit; }
+	int32 GetSuitParts() const { return SuitParts.Num(); }
 
 	/** Kills the character. Killer may be null. */
 	virtual void Die(AController* Killer);
@@ -119,8 +155,10 @@ protected:
 	void Dress(const TTFolk::Dress& Look);
 	/** Cap in the given colour; a negative alpha hides it. */
 	void SetCap(const FLinearColor& Color);
-	/** A blow or a bullet from there, not more often than the eye can follow. */
-	void Flinch(const FVector& From);
+	/** On the Moon and on Mars people need air: machines do not, and neither do those whose time has stopped. */
+	virtual bool NeedsSpaceSuit() const;
+	/** Puts the space suit on or takes it off, as the map wants it. */
+	void UpdateSpaceSuit();
 	bool IsLongGun() const { return GunLook == ETTGunLook::Rifle || GunLook == ETTGunLook::Shotgun || GunLook == ETTGunLook::SMG || GunLook == ETTGunLook::Bazooka || GunLook == ETTGunLook::Sniper; }
 	/** Muzzle flash, recoil of the arms. */
 	void ShowShot();
@@ -172,8 +210,22 @@ protected:
 	float ShortSleeves = -1.f;
 	/** 0 = Manny, 1 = Quinn, -1 = random. */
 	int32 BodyType = -1;
-	/** Name after SM_Head_; empty = a random one that fits the body. */
-	FString HeadName;
+	/** 0 = one is thrown when the body is dressed. */
+	uint32 FaceSeed = 0;
+	double FaceAge = -1.0;
+	/** One of the faces the player can choose from; negative: made from FaceSeed. */
+	int32 OwnFace = INDEX_NONE;
+	/** What happens to it is seen in its face. */
+	virtual TTFace::Mood GetMood() const;
+	virtual bool IsFleeing() const { return false; }
+	virtual bool IsAngry() const { return bWantsAimPose; }
+	/** For the front of a machine and for those who sleep: which of the nine kinds it is. */
+	virtual int32 GetKindNumber() const { return 0; }
+	/** Again after the kind, the age or the number changed. */
+	void UpdateFace();
+	/** Seconds since the last blow. */
+	float SinceHurt() const;
+	float ScaredAt = -100.f;
 	/** A machine: plates instead of clothes, a visor instead of a face. */
 	bool bAndroid = false;
 	bool bBossBody = false;
@@ -194,6 +246,16 @@ protected:
 	FLinearColor ShoeColor = FLinearColor(0.f, 0.f, 0.f, -1.f);
 	UPROPERTY(Transient)
 	TMap<int32, TObjectPtr<UStaticMeshComponent>> Worn;
+	/** Its stripes; negative alpha = in the colour of the clothes below it. */
+	FLinearColor StripeColor = FLinearColor(0.f, 0.f, 0.f, -1.f);
+	bool bSpaceSuit = false;
+	FLinearColor GetStripe() const;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> SuitParts;
+	TWeakObjectPtr<class ATTVehicle> Rides;
+	/** Who sits on a saddle wears one, in the colour of the machine. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> Helmet;
 
 	bool bDead = false;
 	float DownTimer = 0.f;
@@ -247,6 +309,23 @@ private:
 
 	float Talking = 0.f;
 	float NextFlinch = 0.f;
+
+	/** Hair that fits below what is worn on the head. */
+	void UpdateHead();
+	void ShowFace(float DeltaSeconds);
+	FString HeadName;
+	TTFace::Face Face = TTFace::Make(0, true, 0.2);
+	TTFace::Mood Mood = TTFace::Mood::Calm, MoodWanted = TTFace::Mood::Count;
+	/** The eight numbers of TTFace::Look on their way to the next look, and those the material has. */
+	double Feels[8] = {0, 0, 1, 0, 0.1, 0, 1, 0};
+	float Painted[8] = {};
+	bool bFaceNew = true, bWasAngry = false;
+	float HurtAt = -100.f, AngryAt = -100.f, FiredAt = -100.f;
+	float Sunk = 0.f, Laid = 0.f;
+	bool bFlat = false;
+	/** How the body lies: moved away from a wall (cm), along a slope (rad), and how far it has crawled (rad). */
+	float Slid = 0.f, Slope = 0.f, Crawled = 0.f;
+	void Settle(float DeltaSeconds);
 	FVector2f Feet = FVector2f::ZeroVector;
 	/** Looks for the kerb, the step or the slope under each foot; only near the camera. */
 	void FeelGround(float DeltaSeconds);

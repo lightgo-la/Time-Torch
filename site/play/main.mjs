@@ -1,15 +1,20 @@
 // The browser edition of Time Torch: menus, input, display and the loop. The rules are in game.mjs, the picture in render.mjs.
-import {BAG, ERRAND, FOLK, HEIST, HERO, LEARN, PHOTO, REGIONS, ROYALE, SHARE, TEACH, TEACH_AFTER, WARDROBE, ZOMBIES, ZOOM} from './data.mjs';
+import {BAG, COVER, ERRAND, FEATS, FOLK, HEIST, HERO, LEARN, MAP_RULES, PHOTO, REGIONS, ROYALE, SCRIPTS, SHARE, TALE, TALKS, TEACH, TEACH_AFTER, WARDROBE, ZOMBIES, ZOOM} from './data.mjs';
 import {shareCard, shareLink, shareText} from './share.mjs';
 import {BODY, PLACE, SELFIE, nextPose, photoCard, photoWords, stance} from './photo.mjs';
 import {LEVELS, WEAPONS, RANKS, CELL, CHAPTERS, DX, DY, Music, audienceFor, cleanName, clock as time, jobFor, linesFor, nextSeed, personal, regionFor} from './rules.mjs';
 import {Game, LESSONS, lowest} from './game.mjs';
 import {GOOD_OF, checkedUpgrades} from './folk.mjs';
 import * as Lessons from './lessons.mjs';
+import * as Feats from './feats.mjs';
+import * as Keys from './keys.mjs';
+import {rule} from './laws.mjs';
+import {SIGHTS, checkedSight, useSight} from './sight.mjs';
 import {placeOf} from './clothes.mjs';
 import {goodIcon, thingIcon, weaponIcon} from './street.mjs';
 import {GOODS, KIT, MEAL, checkedBag, uselessGood} from './bag.mjs';
 import {BACK, CAP, GUNS, THINGS, checkFound, checkLook, isThing, slotToEmpty, dress, isOpen, opened, nextChoice, slots, tiles, toggled} from './wardrobe.mjs';
+import {ACTS, LAST, SCENES, TAPES, checkedTale, isPast, levelOfAct, nextAct, small, spoken as lineOf, textOf} from './tale.mjs';
 import {crowdFor, crowdIndex, nextCrowd, outWord, royaleLines, whoFor} from './royale.mjs';
 import * as C from './city.mjs';
 import {MAPS, MAP_FAR, MAP_LATER} from './maps.mjs';
@@ -25,7 +30,7 @@ const safe = t => String(t).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 // ---- what is remembered, on this device only ---------------------------------------------------
 
 const KEY = 'time-torch';
-const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, game: 'heist', map: 0, rivals: 50, money: FOLK.start, upgrades: 0, bag: 0, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, lessons: 0, best: {}, bestZombies: {}, bestRoyale: {}, look: [], ranks: {}, place: 0, found: [], cleared: 0, run: null};
+const state = {audience: '', region: '', warned: false, chosen: false, man: false, name: HERO.names[0], level: 5, explorer: false, game: 'heist', map: 0, rivals: 50, money: FOLK.start, tale: {scene: 0, done: 0, kept: 0}, upgrades: 0, bag: 0, volume: 0.8, music: 1, speed: 1, text: 1, subtitles: true, invert: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, taught: false, lessons: 0, tally: [], keys: [], sight: 0, best: {}, bestZombies: {}, bestRoyale: {}, look: [], ranks: {}, place: 0, found: [], cleared: 0, run: null};
 try {
   // A damaged entry keeps its default, the others are taken over.
   const kept = JSON.parse(localStorage.getItem(KEY) || '{}') || {};
@@ -39,11 +44,15 @@ state.rivals = crowdFor(Number(state.rivals));
 state.lessons = Lessons.checked(state.lessons);
 state.upgrades = checkedUpgrades(state.upgrades);
 state.bag = checkedBag(state.bag);
+state.tale = checkedTale(state.tale);
 state.money = clamp(Math.trunc(Number(state.money) || 0), 0, FOLK.most);
 // Results from before there was a wardrobe count as well. state.ranks also holds those of explorer mode.
 for (const [k, b] of Object.entries(state.best)) if (b && b.rank > (state.ranks[k] || 0)) state.ranks[k] = b.rank;
 for (const crowd of Object.values(state.bestRoyale)) for (const b of Object.values(crowd || {})) if (b && b.place > 0 && (!state.place || b.place < state.place)) state.place = b.place;
 state.found = checkFound(state.found);
+state.keys = Keys.checked(state.keys);
+useSight(state.sight = checkedSight(state.sight));
+state.tally = state.tally.length ? Feats.checked(state.tally) : Feats.before(state);
 const progress = () => ({vaults: state.cleared, ranks: {...state.ranks}, place: state.place, found: state.found});
 state.look = checkLook(state.look, progress());
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* as above */ } };
@@ -74,7 +83,7 @@ function show(title, html, list, {big = false, wide = false, escape = null, at =
   // The same page with a new value stays where it is, also when it is higher than the screen.
   const stay = page.dataset.title === title ? [menu.scrollTop, page.scrollTop] : [0, 0];
   page.dataset.title = title;
-  page.innerHTML = `<h1>${title}</h1>${html}${grid && `<div class="things">${grid}</div>`}<div class="items">${list.map((i, k) => i.tile ? '' : `<button class="item" data-k="${k}">${i.label}${i.price === undefined ? '' : `<span class="price">$${i.price}</span>`}${i.value === undefined ? '' : `<span><s data-by="-1">&lt;</s>${safe(i.value)}<s data-by="1">&gt;</s></span>`}</button>`).join('')}</div><div id="below"></div><p id="hint" class="dim"></p>`;
+  page.innerHTML = `<h1>${title}</h1>${html}${grid && `<div class="things">${grid}</div>`}<div class="items">${list.map((i, k) => i.tile ? '' : `<button class="item" data-k="${k}">${i.label}${i.price === undefined ? '' : `<span class="price">$${i.price}</span>`}${i.key === undefined ? '' : `<span class="key">${i.key}</span>`}${i.value === undefined ? '' : `<span><s data-by="-1">&lt;</s>${safe(i.value)}<s data-by="1">&gt;</s></span>`}</button>`).join('')}</div><div id="below"></div><p id="hint" class="dim"></p>`;
   menu.hidden = false;
   menu.className = (big ? '' : 'deep') + (wide ? ' wide' : '') + (framed ? ' pose' : '') + (grid ? ' grid' : '') + (pose ? ' body' : '') + (look && ` ${look}`);
   for (const b of page.querySelectorAll('.item')) {
@@ -222,6 +231,7 @@ const moment = () => {
 };
 function takePhoto(from) {
   game.learn.note('photos');
+  game.count('photos');
   sound.shutter();
   if (!state.calm) { const f = $('flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
   drawFramed(0, true); // the picture is only there until the browser shows it: draw and copy at once
@@ -279,7 +289,7 @@ function things(from, at = 0) {
     ...(both ? [{label: 'ITEMS', act: toBag, more: rest}] : []),
     ...(from.wardrobe ? [] : [{label: 'WARDROBE', act: () => { keep(); wardrobe(Object.assign(() => things(from), {things: true})); }, more: rest}]),
     {label: 'DONE', act: done, more: rest}], {big: mode === 'menu', escape: done, at, pose: true});
-  if (!usingPad) $('hint').textContent = `Arrow keys or mouse: choose     Enter: put on, take off     ${mode === 'pause' ? 'G: put on the ground     ' : ''}Esc: back`;
+  if (!usingPad) $('hint').textContent = `Arrow keys or mouse: choose     Enter: put on, take off     ${mode === 'pause' ? `${Keys.keyOf(state.keys, 'putdown')}: put on the ground     ` : ''}Esc: back`;
   else $('hint').textContent = 'D-pad: choose     A: put on, take off     X: put on the ground     B: back';
   layDown = down;
   windowKey = 'KeyC';
@@ -318,7 +328,7 @@ function bagPage(from, at = 0, note = '') {
     ...(touch.used ? [{label: 'PUT IT ON THE GROUND', act: down}] : []),
     {label: 'CLOTHES', act: toClothes, more: rest}, {label: 'DONE', act: done, more: rest}], {escape: done, at, pose: true, look: 'bag'});
   if (note) $('below').innerHTML = `<p class="gold" role="status">${note}</p>`;
-  $('hint').textContent = usingPad ? 'D-pad: choose     A: use     X: put on the ground     B: back' : 'Arrow keys or mouse: choose     Enter: use     G: put on the ground     Esc: back';
+  $('hint').textContent = usingPad ? 'D-pad: choose     A: use     X: put on the ground     B: back' : `Arrow keys or mouse: choose     Enter: use     ${Keys.keyOf(state.keys, 'putdown')}: put on the ground     Esc: back`;
   layDown = down;
   windowKey = 'KeyI';
   otherWindow = toClothes;
@@ -360,7 +370,7 @@ const MODES = {heist: ['HEIST', 'Armed guard machines in the maze, a living city
   royale: ['BATTLE ROYALE', 'You against 50 to 1500 rivals, spread over the whole city: machines, from a thousand on 500 zombies as well, and in the largest match 500 people. They also fight each other, and nobody has a Time Torch. Find weapons, stay inside the closing ring, and be the last one standing. The level decides how well they aim, how much they take and how much they care about you.']};
 /** During a game only the two modes with vaults can be changed; a match is started from the title. */
 const openModes = () => mode === 'pause' ? ['heist', 'zombies'] : Object.keys(MODES);
-const modeItem = again => isExplorer() || (mode === 'pause' && game.royale) ? [] : [{...value('GAME MODE', MODES[state.game][0], by => {
+const modeItem = again => isExplorer() || (mode === 'pause' && (game.royale || game.tale)) ? [] : [{...value('GAME MODE', MODES[state.game][0], by => {
   state.game = openModes()[(openModes().indexOf(state.game) + by + openModes().length) % openModes().length];
   if (mode === 'pause') { game.setMode(isExplorer(), isZombies()); remember(); } else setStage();
 }, again), more: () => `<figure class="mode"><img src="pic/${state.game}.jpg" width="960" height="540" alt=""><figcaption>${MODES[state.game][0]}<span>${openModes().map(k => `<i${k === state.game ? ' class="on"' : ''}></i>`).join('')}</span></figcaption></figure><p>${MODES[state.game][1]}</p>${mode === 'pause' ? '<p class="gold">A change starts the vault again. BATTLE ROYALE starts from the title.</p>' : ''}`},
@@ -370,7 +380,7 @@ const levelItem = again => ({...value('DIFFICULTY', LEVELS[state.level].name, by
   return `<p>${isExplorer() ? `Level ${state.level + 1} of 25: a maze of ${LEVELS[state.level].cells} x ${LEVELS[state.level].cells}, against the clock.` : isRoyale() ? `Level ${state.level + 1} of 25: you against ${whoFor(state.rivals)}. ${safe(ROYALE.about[Math.floor(state.level / 5)])} You have ${LEVELS[state.level].own} health; theirs is at ${Math.round(LEVELS[state.level].health * 100)}%.` : safe(LEVELS[state.level].text)}</p>${b ? `<p class="dim">Best result: ${b.place ? `place ${b.place} of ${state.rivals + 1}, ` : ''}rank ${RANKS[b.rank]}, ${b.score} points</p>` : ''}${mode === 'pause' && game.level !== state.level ? `<p class="gold">${game.royale ? 'It counts from the next match.' : 'It counts from the next vault. To use it now, choose RESTART THE VAULT in the pause menu.'}</p>` : ''}`;
 }});
 /** The colours of a plan: blocks by their letters, and what is between them. */
-const PLAN = {P: '#39602f', L: '#39602f', W: '#24452a', S: '#a08c66', Y: '#67594a', B: '#57432f', H: '#e8e4da', C: '#3a78e0', '=': '#a89878', '.': '#39602f', '~': '#2f6f92', street: '#4b4d52', water: '#2f6f92', ground: ['#1d3320', '#1d3a48', '#59616b', '#4f3d24', '#1d3320', '#1d3320', '#2a2120', '#14281a', '#1d3340']};
+const PLAN = {P: '#39602f', L: '#39602f', W: '#24452a', S: '#a08c66', Y: '#67594a', B: '#57432f', H: '#e8e4da', C: '#3a78e0', '=': '#a89878', '.': '#39602f', '~': '#2f6f92', street: '#4b4d52', water: '#2f6f92', ground: ['#1d3320', '#1d3a48', '#59616b', '#4f3d24', '#1d3320', '#1d3320', '#2a2120', '#14281a', '#1d3340', '#3b3b3e', '#5a2f1c']};
 /** A map from above, drawn from its plan. North is up. */
 function planOf(k) {
   const m = MAPS[k], out = [], box = (x, y, w, h, fill, more = '') => out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"${more}/>`);
@@ -390,7 +400,10 @@ function planOf(k) {
   return `<svg viewBox="0 0 100 100" aria-hidden="true">${out.join('')}</svg>`;
 }
 const WEATHER = ['Clear sky', 'Snow', 'Rain', 'Falling blossom', 'Falling leaves', 'Dust in the wind', 'Falling ash'];
-const aboutMap = k => `<div class="plan">${planOf(k)}<p><b>${MAPS[k].name}</b><br>${safe(MAPS[k].note)}<br><span class="dim">${WEATHER[MAPS[k].air]}${MAPS[k].night ? ', night' : ''}</span></p></div>`;
+/** What is different on a map, for the way that is played now. */
+const ruleOf = k => { const r = MAP_RULES[k], words = isExplorer() ? r.plain : r.text; return k && words ? `<b>${r.name}:</b> ${safe(words)}` : ''; };
+const ruleLine = k => ruleOf(k) && `<br><span class="rule">${ruleOf(k)}</span>`;
+const aboutMap = k => `<div class="plan">${planOf(k)}<p><b>${MAPS[k].name}</b><br>${safe(MAPS[k].note)}${ruleLine(k)}<br><span class="dim">${WEATHER[MAPS[k].air]}${MAPS[k].night ? ', night' : ''}</span></p></div>`;
 let building = 0;
 /** The city behind the title follows at once, but not every step of somebody who leafs through the maps. */
 const chooseMap = k => { state.map = (k + MAPS.length) % MAPS.length; clearTimeout(building); building = setTimeout(() => { if (mode === 'menu' && !dead) setStage(); }, 220); };
@@ -399,7 +412,7 @@ const mapItem = again => { const i = {...value('MAP', MAPS[state.map].name, by =
 function maps(from) {
   show('MAP', `<div class="maps" role="group" aria-label="Maps">${MAPS.map((m, k) => `<button data-map="${k}"${k === state.map ? ' data-first' : ''} aria-pressed="${k === state.map}">${planOf(k)}<small>${m.name}</small></button>`).join('')}</div>
     <div id="mapText"></div>`, [{label: 'DONE', act: from}], {escape: from, wide: true});
-  const text = k => { $('mapText').innerHTML = `<p><b>${MAPS[k].name}</b><br>${safe(MAPS[k].note)} <span class="dim">${WEATHER[MAPS[k].air]}${MAPS[k].night ? ', night' : ''}.</span></p>`; };
+  const text = k => { $('mapText').innerHTML = `<p><b>${MAPS[k].name}</b><br>${safe(MAPS[k].note)} <span class="dim">${WEATHER[MAPS[k].air]}${MAPS[k].night ? ', night' : ''}.</span>${ruleLine(k)}</p>`; };
   for (const b of page.querySelectorAll('[data-map]')) {
     b.onfocus = b.onpointerenter = () => text(Number(b.dataset.map));
     b.onclick = () => {
@@ -428,13 +441,67 @@ function title(at = 0) {
     <p id="turn" class="gold">Turn the phone sideways to play.</p>
     <p class="${isExplorer() ? 'gold' : 'dim'}">${isExplorer() ? `EXPLORER MODE: no weapons, no guard machines, no chases.${state.audience === 'oldEnough' ? '' : ' It follows from the year of birth. SETTINGS, DELETE SAVED DATA asks for it again.'}` : `${isRoyale() ? `BATTLE ROYALE: you against ${whoFor(state.rivals)}. The last one standing wins.${best ? `<br>Best on this level: place ${best.place}, ${best.score} points` : ''}` : isZombies() ? 'ZOMBIES: the city has fallen asleep on its feet. Weapons, cars, nobody to help.' : 'FULL GAME: armed guard machines, weapons, cars and police.'}${state.cleared && !isRoyale() ? `<br>Vaults ${state.cleared}${best ? `, best rank on this level ${RANKS[best.rank]}, best score ${best.score}` : ''}` : ''}`}</p>`,
   [...(isRoyale() ? [{label: 'START THE MATCH', act: () => start(null), more: () => `<p>One life. ${state.rivals} rivals, ${LEVELS[state.level].name}. You begin somewhere in the city with a pistol; better weapons lie on the pavements.</p>`}] : [...(run ? [{label: `CONTINUE: VAULT ${run.vault}`, act: () => start(run, city)}] : []),
+    {label: 'STORY CAMPAIGN', act: () => talePage(again), more: () => `<p><b>${TALE.name}</b><br>Five acts in five cities, from Beginner to Master. You wake up on a seventh floor, and an hour of your life is gone.</p>${state.tale.scene ? `<p class="gold">You are at ${sceneName(state.tale.scene)}.</p>` : ''}`},
     {label: 'START AT THE VAULT GATE', act: () => start(null, 'gate'), more: () => `<p>Straight to the maze.${isExplorer() ? '' : isZombies() ? ' They stand in front of the gate.' : ' Guard machines stand in front of you.'} The city lies behind you.</p>`},
     {label: 'START IN THE CITY', act: () => start(null, 'city'), more: () => isZombies() ? '<p>Find a car, drive north and find the vault maze. Whoever walks in the streets is not awake.</p>' : `<p>Take a car, drive north and find the vault maze. The streets have traffic, people and police.${isExplorer() ? '' : ' The guard machines wait at the maze, 270 m away.'}</p>`}]),
     ...(isExplorer() && state.audience === 'oldEnough' ? [{label: 'SWITCH TO THE FULL GAME', act: () => { state.explorer = false; save(); setStage(); title(); }, more: () => '<p>With weapons, guard machines and police.</p>'}] : []),
     ...modeItem(again), mapItem(again), levelLink(again), {label: 'YOUR CHARACTER', act: () => hero(again)},
-    {label: 'TUTORIAL', act: () => tutorial(again)}, {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)}], {big: true, at});
+    {label: 'TUTORIAL', act: () => tutorial(again)}, {label: 'RECORDS', act: () => records(again)}, {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)}], {big: true, at});
 }
 
+const ROMAN = ['I', 'II', 'III', 'IV', 'V'], tierOf = act => LEVELS[levelOfAct(act)].name.replace(/ \d$/, '');
+const sceneName = n => { const act = Math.floor(n / SCENES), s = TALE.acts[act].scenes[n % SCENES]; return `${act + 1}.${n % SCENES + 1}  ${s.title}`; };
+/** The story campaign: go on, or any act from its first scene. */
+function talePage(from, at = 0) {
+  const t = state.tale, all = t.done === (1 << ACTS) - 1;
+  show(TALE.name, `<p class="sub">A story in five acts, one for each difficulty. ${isExplorer() ? 'In explorer mode nobody shoots: you search and you talk.' : 'What you say to people is remembered.'}</p>${all ? '<p class="gold">You have seen how it ends. There is another ending.</p>' : ''}`, [
+    ...(t.scene ? [{label: `CONTINUE: ${sceneName(t.scene)}`, act: () => startTale(t.scene)}] : []),
+    ...TALE.acts.map((a, k) => ({label: `ACT ${ROMAN[k]}: ${a.name}`, act: () => sceneMenu(k, () => talePage(from, k + (t.scene ? 1 : 0))), more: () => `<p><b>${tierOf(k)}, ${MAPS[a.map].name}</b>${t.done >> k & 1 ? ' <span class="gold">done</span>' : ''}<br>${a.about}</p>${starRow(k)}`})),
+    ...(t.seen ? [{label: 'CASE FILE', act: () => caseFile(() => talePage(from, ACTS + (t.scene ? 1 : 0))), more: () => '<p>Whom you have met, what you said, and what was found.</p>'}] : []),
+    {label: 'BACK', act: () => from()}], {escape: () => from(), at: at || (t.scene ? 0 : nextAct(t.done))});
+}
+const stars = () => state.tally[FEATS.counts.indexOf('stars')] || 0, tapes = () => state.tally[FEATS.counts.indexOf('tapes')] || 0;
+const bitsOf = (bits, from, count) => Array.from({length: count}, (_, k) => bits >> from + k & 1), sum = list => list.reduce((a, b) => a + b, 0);
+const starSign = has => `<span class="star${has ? ' has' : ''}" role="img" aria-label="${has ? 'star earned' : 'no star yet'}">${has ? '\u2605' : '\u2606'}</span>`;
+const starRow = act => `<p>${bitsOf(stars(), act * SCENES, SCENES).map(starSign).join(' ')} &nbsp; <span class="dim">Rosa's tapes: ${sum(bitsOf(tapes(), act * TAPES, TAPES))} of ${TAPES}</span></p>`;
+/** What the star of a scene asks for. The time depends on the city: it is told when the scene begins. */
+const starFor = s => { const extra = isExplorer() ? s.plainExtra : s.extra; return extra === 'quick' ? 'BE QUICK' : textOf(extra, 0); };
+/** Every scene that has been seen can be played again. */
+function sceneMenu(act, from) {
+  const t = state.tale, a = TALE.acts[act];
+  show(`ACT ${ROMAN[act]}: ${a.name}`, `<p class="sub">${tierOf(act)}, ${MAPS[a.map].name}. ${a.about}</p>`, [
+    ...a.scenes.map((s, k) => {
+      const n = act * SCENES + k, open = !k || t.seen >> n & 1;
+      return {label: `<span class="scene">${starSign(stars() >> n & 1)} &nbsp;${act + 1}.${k + 1} &nbsp;${open ? s.title : '. . .'}</span>`, act: () => { if (open) startTale(n); }, more: () => open ? `<p>${isExplorer() && s.plain ? s.plain : s.task}</p><p class="${stars() >> n & 1 ? 'gold' : 'dim'}">For the star: ${starFor(s)}</p>` : '<p class="dim">You have not come as far as this.</p>'};
+    }),
+    {label: 'BACK', act: from}], {escape: from});
+}
+/** CASE FILE: everything that is known, in the order of the story. */
+function caseFile(from) {
+  const t = state.tale, met = [...new Set(TALE.acts.flatMap((a, act) => a.scenes.map((s, k) => s.who >= 0 && isPast(t, act * SCENES + k) ? TALKS.cast[s.who].who : '')).filter(Boolean))];
+  const known = TALE.acts.flatMap((a, k) => k && t.seen >> k * SCENES & 1 ? a.recap.map(id => lineOf(id)[1]) : []), said = TALE.choices.filter(c => isPast(t, c.scene)).map(c => t.kept & c.bit ? c.yes : c.no);
+  const found = TALE.tapes.map(([title, [id]], n) => ({n, title, id})).filter(o => tapes() >> o.n & 1), list = l => l.length ? `<ul>${l.map(s => `<li>${safe(s)}</li>`).join('')}</ul>` : '<p class="dim">Nothing yet.</p>';
+  show('CASE FILE', `<div id="records"><div><h2>WHAT YOU KNOW</h2>${list(known)}<h2>WHAT YOU SAID</h2>${list(said)}</div>
+    <div><h2>WHOM YOU HAVE MET &nbsp; ${met.length}</h2>${list(met)}<h2>STARS &nbsp; ${sum(bitsOf(stars(), 0, LAST))} / ${LAST}</h2>${TALE.acts.map((a, k) => `<p>${bitsOf(stars(), k * SCENES, SCENES).map(starSign).join(' ')} &nbsp; ${a.name}</p>`).join('')}<h2>ROSA'S TAPES &nbsp; ${found.length} / ${TALE.tapes.length}</h2>${found.length ? '' : '<p class="dim">Two are hidden in the house of every act. Listen on the stairs, and look on the roof.</p>'}</div></div>`, [
+    ...found.map(o => ({label: `TAPE ${o.n + 1}: ${o.title}`, act: () => sound.speak(o.id), more: () => `<p><i>${safe(lineOf(o.id)[1])}</i></p>`})),
+    {label: 'BACK', act: () => { sound.hush(); from(); }}], {escape: () => { sound.hush(); from(); }, look: 'records', at: found.length});
+}
+/** An act is over: the next one is in another city. */
+function actPage(act) {
+  mode = 'pause';
+  release();
+  sound.pause();
+  hud.hidden = true;
+  const last = act === ACTS - 1, next = TALE.acts[act + 1], again = () => actPage(act);
+  const report = `<p class="sub">THIS ACT</p>${starRow(act)}${TALE.choices.filter(c => Math.floor(c.scene / SCENES) === act).map(c => `<p>${state.tale.kept & c.bit ? c.yes : c.no}</p>`).join('')}`;
+  show(last ? 'THE END' : `ACT ${ROMAN[act]} IS OVER`, (last ? `<p class="gold">${state.tale.kept & TALKS.kept.hour ? 'The city clock is one hour late. Nobody will ever know why.' : 'It is eight past seven, and all the clocks are running.'}</p><p>${TALE.name}: 25 scenes in five cities. Thank you for playing.</p><p class="dim">Other answers lead to another ending.</p>`
+    : `${next.recap.map(id => `<p>${lineOf(id)[1]}</p>`).join('')}<p class="gold">ACT ${ROMAN[act + 1]}: <b>${next.name}</b></p><p>${next.about}</p><p class="dim">${tierOf(act + 1)}, ${MAPS[next.map].name}</p>`) + report, [
+    ...(last ? [] : [{label: `GO ON WITH ACT ${ROMAN[act + 1]}`, act: () => startTale((act + 1) * SCENES)}]),
+    {label: 'PLAY A SCENE OF THIS ACT AGAIN', act: () => sceneMenu(act, again)}, {label: 'CASE FILE', act: () => caseFile(again)},
+    ...(won ? [{label: 'SHARE YOUR RESULT', act: () => sharePage(again)}] : []),
+    ...(last ? [{label: 'CREDITS', act: () => credits(again)}] : []),
+    {label: 'BACK TO THE TITLE', act: () => { release(); setStage(); title(); }}]);
+}
 function levels(from) {
   const tiers = ['BEGINNER', 'NORMAL', 'HARD', 'VERY HARD', 'MASTER'];
   show('DIFFICULTY', `<div class="levels" role="group" aria-label="Levels">${tiers.map((t, i) => `<span>${t}</span>` + [0, 1, 2, 3, 4].map(k => { const n = i * 5 + k, b = bests()[n]; return `<button data-level="${n}"${n === state.level ? ' data-first' : ''} aria-label="${LEVELS[n].name}" aria-pressed="${n === state.level}">${k + 1}<small>${b ? RANKS[b.rank] : ''}</small></button>`; }).join('')).join('')}</div>
@@ -459,12 +526,14 @@ function settings(from, at = 0) {
     set('MUSIC', percent(state.music), by => { state.music = stepped(state.music, by, 0.1, 0, 1); }),
     set('LOOK SPEED', percent(state.speed), by => { state.speed = stepped(state.speed, by, 0.1, 0.2, 3); }),
     set('INVERT UP / DOWN', onOff(state.invert), () => { state.invert = !state.invert; }),
+    ...(touch.used ? [] : [{label: 'CHANGE THE KEYS', act: () => keyPage(again)}]),
     set('TEXT SIZE', percent(state.text), by => { state.text = stepped(state.text, by, 0.25, 1, 1.5); }),
     set('RADIO SUBTITLES', onOff(state.subtitles), () => { state.subtitles = !state.subtitles; }),
+    {...set('COLOR VISION', SIGHTS[state.sight], by => { useSight(state.sight = (state.sight + (by < 0 ? SIGHTS.length - 1 : 1)) % SIGHTS.length); }), more: () => '<p class="dim">Shifts colors which you tell apart badly to others. On the maps, every mark also has a shape of its own.</p>'},
     {...set('CALM EFFECTS', onOff(state.calm), () => { state.calm = !state.calm; }), more: () => '<p class="dim">No muzzle flashes, no blinking police lights, a softer torch.</p>'},
     ...modeItem(again), levelItem(again),
     // Younger players always play in explorer mode, so there is nothing to choose.
-    ...(state.audience === 'oldEnough' && !(mode === 'pause' && game.royale) ? [{...set('EXPLORER MODE (NO WEAPONS)', onOff(state.explorer), () => {
+    ...(state.audience === 'oldEnough' && !(mode === 'pause' && (game.royale || game.tale)) ? [{...set('EXPLORER MODE (NO WEAPONS)', onOff(state.explorer), () => {
       state.explorer = !state.explorer;
       // A match is started from the title: here a vault goes on.
       if (mode === 'pause' && state.game === 'royale') state.game = 'heist';
@@ -500,11 +569,12 @@ function tutorial(from, at = 0) {
     {label: 'BACK', act: () => from()}], {escape: () => from(), at: at || Math.max(0, parts.findIndex(k => !isDone(k)))});
 }
 function controls(from) {
-  const rows = [['Walk, look', 'W A S D, mouse or arrow keys', 'Left stick, right stick'], ['Run, jump', 'Shift, Space', 'Click left stick, A'], ...(isRoyale() ? [] : [['Time Torch', 'hold Q', 'hold B', 1]]), ['Get in / out, talk, buy', 'F', 'Y'], ['Drive', 'W S A D, Space handbrake', 'RT, LT, left stick, A'],
-    ...(isZombies() || isRoyale() ? [] : [['Side quest: yes, no', 'Y, N', 'D-pad up, down']]),
-    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', 'R, 1-7 or mouse wheel', 'X, LB / RB']]), ['Character: clothes and bags', 'C', 'View'], ['Your items', 'I', 'View, then RB'], ...(isExplorer() ? [] : [['Use a first-aid kit', 'H', 'D-pad up']]), ['Put down a clothing item', 'G', 'D-pad left'], ['Take a photo', 'V', 'Click right stick'], ['Menu', 'Esc or P', 'Start']];
+  const K = keyFor, walk = ['forward', 'left', 'back', 'right'].map(K).join(' ');
+  const rows = [['Walk, look', `${walk}, mouse or arrow keys`, 'Left stick, right stick'], ['Run, jump', `${K('run')}, ${K('jump')}`, 'Click left stick, A'], ['Crouch, take cover', K('crouch'), 'D-pad down'], ['Lie down, crawl', K('lie'), 'hold D-pad down'], ...(isRoyale() ? [] : [['Time Torch', `hold ${K('torch')}`, 'hold B', 1]]), ['Get in / out, talk, buy', K('use'), 'Y'], ['Drive', `${walk}, ${K('jump')} handbrake`, 'RT, LT, left stick, A'],
+    ...(isZombies() || isRoyale() ? [] : [['Side quest: yes, no', `${K('yes')}, ${K('no')}`, 'D-pad up, down']]),
+    ...(isExplorer() ? [] : [['Aim, fire', 'Right, left mouse button', 'LT, RT'], ['Reload, weapon', `${K('reload')}, 1-7 or mouse wheel`, 'X, LB / RB']]), ['Character: clothes and bags', K('things'), 'View'], ['Your items', K('items'), 'View, then RB'], ...(isExplorer() ? [] : [['Use a first-aid kit', K('heal'), 'D-pad up']]), ['Put down a clothing item', K('putdown'), 'D-pad left'], ['Take a photo', K('photo'), 'Click right stick'], ['Menu', 'Esc or P', 'Start']];
   show('HOW TO PLAY', `<table><tr><th></th><th>KEYBOARD AND MOUSE</th><th>GAMEPAD</th></tr>${rows.map(r => `<tr${r[3] ? ' class="mark"' : ''}><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>
-    <p>Touch screen: drag on the left to walk or drive, on the right to look. CAR gets in and out${isExplorer() ? '' : ', FIRE aims by itself'}.</p>
+    <p>Touch screen: drag on the left to walk or drive, on the right to look. CAR gets in and out${isExplorer() ? '' : ', FIRE aims by itself'}. Hold CROUCH to lie down.</p>
     <p>${isRoyale() ? 'The Time Torch does not burn in this mode: everybody has the same time.' : 'The torch burns for 5 seconds and refills by itself. The vault clock slows down with the world, so a well used torch saves time and gives a better rank.'}</p>
     <p class="dim">${isRoyale() ? 'Battle royale: one life, no rewind. Outside the ring of light your health runs out. Whoever has red lights or red eyes is after you; the others fight each other.' : 'If you go down in a vault, time rewinds to its gate. It is the same maze again, but a rewind costs rank. From the third try on, the damage you do stays.'}</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
@@ -515,12 +585,74 @@ function ratings(from) {
     <p>Why: realistic-looking weapons used against human-shaped machines and zombies, a battle royale among machines and zombies, car theft, police chases. No blood, no harm to passers-by, no bad language, no gambling, no purchases with real money, no contact with strangers.</p>
     <p class="dim">Now active: ${isExplorer() ? 'explorer mode, without weapons, machines and chases' : isZombies() ? 'full game, mode ZOMBIES' : isRoyale() ? 'full game, mode BATTLE ROYALE' : 'full game'}.</p><p class="dim">${FLASH}</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
+/** CHANGE THE KEYS: an action is chosen, then the next key belongs to it. */
+let waitFor = null;
+function keyPage(from, at = 0, note = 'Choose an action, then press its new key. If another action had that key, the two change places. The gamepad stays as it is.') {
+  const list = Keys.ACTIONS.map((a, k) => ({...a, k})).filter(a => !a.weapons || !isExplorer()), again = (n, text) => keyPage(from, n, text), leave = () => { waitFor = null; from(); };
+  show('CHANGE THE KEYS', `<p>${note}</p>`, [
+    ...list.map((a, n) => ({label: a.title, key: waitFor && waitFor.k === a.k ? '...' : safe(state.keys[a.k]), act: () => {
+      waitFor = {k: a.k, done: text => { waitFor = null; again(n, text); }};
+      again(n, 'Press the new key. Esc: leave it as it is.');
+    }})),
+    {label: 'ALL KEYS AS IN THE BEGINNING', act: () => { waitFor = null; state.keys = Keys.first(); save(); again(list.length, 'Every key is as in the beginning.'); }},
+    {label: 'BACK', act: leave}], {escape: leave, at, look: 'keys'});
+}
+/** The key that was waited for. */
+function takeKey(code) {
+  const name = Keys.nameOf(code), {k, done} = waitFor;
+  if (code === 'Escape') { done(); return; }
+  if (!name) { done('The game needs this key for something else.'); return; }
+  state.keys = Keys.assign(state.keys, k, name);
+  save();
+  done(`${Keys.ACTIONS[k].title}: ${safe(name)}`);
+}
+/** A text with the [keys] as they are now; the words for gamepad and touch screen stay. */
+const keyed = text => usingPad || touch.used ? text : Keys.written(text, state.keys);
+const keyFor = id => safe(Keys.keyOf(state.keys, id));
+/** RECORDS: what was counted on this device, and the achievements. */
+function records(from) {
+  const t = state.tally, feats = Feats.offered(isExplorer()), best = Object.values(state.best).reduce((most, b) => Math.max(most, b && b.score || 0), 0);
+  show('RECORDS', `<div id="records"><div><h2>WHAT YOU HAVE DONE</h2><table>${Feats.lines(isExplorer()).map(l => `<tr><td>${l.title}</td><td>${Feats.value(l.what, t)}</td></tr>`).join('')}${best ? `<tr><td>Best score</td><td>${best}</td></tr>` : ''}</table></div>
+    <div><h2>ACHIEVEMENTS &nbsp; ${feats.filter(f => Feats.has(f, t)).length} / ${feats.length}</h2><table class="feats">${feats.map(f => `<tr${Feats.has(f, t) ? ' class="has"' : ''}><td>${f.title}</td><td>${f.text}</td><td>${Feats.progress(f, t)}</td></tr>`).join('')}</table></div></div>`,
+  [{label: `PEOPLE OF THE CITY   ${storiesHeard().length} / ${SCRIPTS.stories.length}`, act: () => people(() => records(from))}, {label: 'BACK', act: () => from()}], {escape: () => from(), look: 'records', at: 1});
+}
+const storiesHeard = () => SCRIPTS.stories.map((s, k) => k).filter(k => state.tally[FEATS.counts.indexOf('stories')] >> k & 1);
+/** Everybody has a story. Those one has heard can be heard again; for the others it says where to look. */
+function people(from) {
+  const has = new Set(storiesHeard()), leave = () => { sound.quiet(); from(); };
+  let part = 0, last = -1;
+  show('PEOPLE OF THE CITY', `<p class="sub">Everybody lives in the same minute, and each of them knows a small piece of why. Stop next to somebody, talk, and ask who they are.</p>`, [
+    ...SCRIPTS.stories.map((s, k) => ({label: has.has(k) ? s.name : '. . .', act: () => { if (!has.has(k)) return; part = last === k ? 1 - part : 0; last = k; sound.start(); sound.tell(`${s.voice}Who${part + 1}`); },
+      more: () => has.has(k) ? `<p><i>${safe(s.first)}</i></p><p><b>${safe(s.asked)}</b></p><p><i>${safe(s.second)}</i></p>` : `<p class="dim">Not heard yet. ${safe(s.where)}</p>`})),
+    {label: 'BACK', act: leave}], {escape: leave, look: 'people', at: SCRIPTS.stories.length});
+}
+/** One after the other, while the game goes on. */
+let newFeats = [], featAt = -9, featFor = 5; // -1: the rule of the map
+function showFeats() {
+  const e = $('feat'), age = game.real - featAt;
+  if (newFeats.length && (age > featFor || age < 0)) {
+    const k = newFeats.shift(), f = k.head ? k : k < 0 ? {title: rule().name, text: game.explorer ? rule().plain : rule().text} : FEATS.feats[k];
+    featAt = game.real;
+    featFor = k < 0 ? 9 : 5;
+    e.querySelector('h2').textContent = k.head || (k < 0 ? 'THE RULE OF THIS MAP' : 'ACHIEVEMENT');
+    e.querySelector('b').textContent = f.title;
+    e.querySelector('p').textContent = f.text;
+    if (k >= 0) sound.event({type: 'unlocked'}, {x: 0, y: 0, yaw: 0});
+    e.classList.add('out');
+    e.hidden = false;
+    void e.offsetWidth;
+  }
+  const now = game.real - featAt;
+  e.classList.toggle('out', !(now >= 0 && now < featFor - 0.3));
+  e.hidden = !(now >= 0 && now < featFor);
+}
 function credits(from) {
-  show('CREDITS', `<p>Idea and direction: the author of Time Torch.</p>
+  show('CREDITS', `<p>Idea, direction and development: <b>lightgo-la</b>, <a href="https://github.com/lightgo-la" target="_blank" rel="noopener">github.com/lightgo-la</a>. Source code: <a href="https://github.com/lightgo-la/Time-Torch" target="_blank" rel="noopener">github.com/lightgo-la/Time-Torch</a></p>
+    <p>Made for the <a href="https://starfieldlabs.ai/ai-hackathons/ultimate-ai-game-hackathon" target="_blank" rel="noopener">Ultimate AI Game Hackathon</a>, held online by Starfield Labs (before: lablab.ai) with ElevenLabs as a partner, from 30 November 2026 to 31 January 2027. One developer directed one AI agent.</p>
     <p>Code, shaders, figures, story and tests: written with Claude Code (Claude Opus 5.5 and 5.6, Anthropic). Voices, sound effects and music: made with ElevenLabs. No image or 3D generator was used.</p>
     <p>This browser edition is a separate program in JavaScript and WebGL, without Unreal Engine and without any content of Epic Games. It uses the same levels, jobs, city plan and scores as the <a href="../">Windows version</a>; both are tested to build exactly the same mazes and streets. Only text, sound recordings and pictures of maze walls, signs, posters and icons are loaded, and those were calculated or drawn by code as well: nothing comes from an image generator.</p>
     <p>No account, no cookies, no tracking. Settings and results stay in this browser.</p>
-    <p class="dim">Copyright 2026 The Time Torch authors. <a href="https://github.com/lightgo-la/Time-Torch">Source code</a> under the Apache License 2.0. All people, shops and places are invented. The Bitcoin in the story is only a prop.</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
+    <p class="dim">Copyright 2026 The Time Torch authors. Own code and art under the Apache License 2.0. All people, shops and places are invented. The Bitcoin in the story is only a prop.</p>`, [{label: 'BACK', act: () => from()}], {wide: true, escape: () => from()});
 }
 /** At a counter: the game waits, the shop goes on. What is chosen can be seen on the player. */
 let keeperSays = '';
@@ -533,8 +665,9 @@ function shopPage(keeper, at = 0, note = '') {
     save();
     shopPage(keeper, Math.min(n, folk.offers(keeper).length), r.ok && !r.kept ? `${name(o)}: yours.` : r.text);
   };
-  show(k.place, `<p class="gold">You have $${folk.money}.</p><p id="said" role="status"><b>${k.title}</b> &nbsp;${safe(keeperSays || k.hi[0])}</p>${note ? `<p class="gold" role="status">${safe(note)}</p>` : ''}`, [
+  show(k.place, `<p class="gold">You have $${folk.money}.</p><p id="said" role="status"><b>${folk.word(keeper).who}</b> &nbsp;${safe(keeperSays || k.hi[0])}</p>${note ? `<p class="gold" role="status">${safe(note)}</p>` : ''}`, [
     ...offers.map((o, n) => ({label: name(o), price: o.price, act: () => buy(o, n), more: () => { wear(o); const no = folk.reason(o), good = GOOD_OF[o.what]; return `<p class="${no ? 'gold' : 'dim'}">${no || `${o.about}${good === undefined ? '' : folk.way(o) === 'keep' ? ` It goes into your bag: you carry ${game.bag.count(good)} of ${game.bag.room}.` : ' You use it at once.'}`}</p>`; }})),
+    ...(word => [{label: word.label, act: () => { word.say(); for (const e of game.events.splice(0)) handle(e); save(); shopPage(keeper, offers.length); }, more: () => { wear(null); return ''; }}])(folk.word(keeper)),
     {label: 'LEAVE', act: resume, more: () => { wear(null); return offers.length ? '' : '<p class="dim">You have everything that is sold here.</p>'; }}], {escape: resume, at, pose: true});
 }
 function openShop(keeper) {
@@ -552,14 +685,14 @@ function voice(e) {
       if (radio.now && game.real < radio.until) radio.queue.unshift(radio.now);
       radio.now = null;
       sound.hush();
-    } else if (radio.queue.length || game.real < radio.until) { handle({type: 'message', text: `${e.who}: ${e.text}`, seconds: 2.6, tone: 'pale'}); return; }
-    $('radio').classList.remove('WICK', 'HERO', 'ELDER');
+    } else if (radio.queue.length || (game.real < radio.until && (radio.now || !e.asked))) { handle({type: 'message', text: `${e.who}: ${e.text}`, seconds: 2.6, tone: 'pale'}); return; }
+    $('radio').classList.remove('WICK', 'HERO', 'ELDER', 'ROSA');
     write($('radio').firstElementChild, e.who);
     write($('radio').lastElementChild, e.text);
-    $('radio').classList.toggle('show', state.subtitles);
+    $('radio').classList.toggle('show', state.subtitles && !e.chat);
     radio.until = game.real + 1.2 + e.text.length * 0.055;
   }
-  sound.says(sound.man && e.name === 'B_Found' ? 'BM_Found' : e.name, e, {x: game.cam.x, y: game.cam.y, yaw: look.yaw});
+  sound.says(state.man && e.name.startsWith('B_') ? 'BM' + e.name.slice(1) : state.man && /^T_(Elder|Coat)/.test(e.name) ? e.name + 'M' : e.name, e, {x: game.cam.x, y: game.cam.y, yaw: look.yaw});
 }
 /** The character window in the middle of the game. */
 function openThings() {
@@ -625,15 +758,15 @@ function matchPage(at = 0) {
     ...(r.place === 1 && canChange() ? [{label: 'TAKE A PHOTO', act: () => photoPage(again)}] : []), levelItem(matchPage), {label: 'SETTINGS', act: () => settings(again)}, {label: 'BACK TO THE TITLE', act: () => { setStage(); title(); }}], {at});
 }
 function pausePage(at = 0) {
-  const again = () => pausePage(), teaching = game.lesson < LESSONS.length || game.learn.on;
-  show('PAUSED', `<p>${game.royale ? `Battle royale - ${game.royale.alive} of ${game.rivals} rivals left` : `Vault ${game.vault} - ${game.job.name}`}<br><span class="dim">${LEVELS[game.level].name}${game.explorer ? ', explorer mode' : game.zombies ? ', zombies' : ''}</span></p>`, [
+  const again = () => pausePage(), teaching = game.lesson < LESSONS.length || game.learn.on, story = game.tale;
+  show('PAUSED', `<p>${game.tale ? `${game.tale.title}<br>Act ${ROMAN[game.tale.act]}: ${game.tale.now.name}` : game.royale ? `Battle royale - ${game.royale.alive} of ${game.rivals} rivals left` : `Vault ${game.vault} - ${game.job.name}`}<br><span class="dim">${LEVELS[game.level].name}${game.explorer ? ', explorer mode' : game.zombies ? ', zombies' : ''}, ${MAPS[C.mapNumber()].name}</span>${ruleLine(C.mapNumber())}</p>`, [
     {label: 'RESUME', act: resume},
     ...(canChange() ? [{label: 'TAKE A PHOTO', act: () => photoPage(again)}] : []),
     ...(won ? [{label: 'SHARE THE LAST RESULT', act: () => sharePage(again)}] : []),
-    ...(game.royale ? [{label: 'START A NEW MATCH', act: () => start(null)}] : game.state === 'complete' ? [] : [{label: 'RESTART THE VAULT', act: () => { game.restart(state.level); remember(); resume(); }}]),
-    teaching ? {label: 'SKIP THE TUTORIAL', act: () => { if (!game.royale) { game.lesson = LESSONS.length; state.taught = true; } game.deeds = {}; game.learn.stop(); state.lessons = game.learn.memory; save(); resume(); }} : {label: 'TUTORIAL', act: () => tutorial(again)},
+    ...(game.royale ? [{label: 'START A NEW MATCH', act: () => start(null)}] : story && !story.vault ? [{label: 'BEGIN THIS SCENE AGAIN', act: () => { resume(); story.again(); }}] : game.state === 'complete' ? [] : [{label: 'RESTART THE VAULT', act: () => { game.restart(story ? game.level : state.level); remember(); resume(); }}]),
+    ...(story ? [] : [teaching ? {label: 'SKIP THE TUTORIAL', act: () => { if (!game.royale) { game.lesson = LESSONS.length; state.taught = true; } game.deeds = {}; game.learn.stop(); state.lessons = game.learn.memory; save(); resume(); }} : {label: 'TUTORIAL', act: () => tutorial(again)}]),
     {label: 'YOUR CHARACTER', act: () => hero(again)}, ...(canChange() ? [{label: 'ITEMS', act: () => bagPage(again)}, {label: 'HATS, BAGS AND MORE', act: () => things(again)}] : []),
-    {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)},
+    {label: 'RECORDS', act: () => records(again)}, {label: 'HOW TO PLAY', act: () => controls(again)}, {label: 'SETTINGS', act: () => settings(again)}, {label: 'AGE AND CONTENT', act: () => ratings(again)}, {label: 'CREDITS', act: () => credits(again)},
     {label: 'BACK TO THE TITLE', act: () => { release(); setStage(); title(); }}], {escape: resume, at});
 }
 function resume() {
@@ -641,7 +774,7 @@ function resume() {
   page.dataset.title = ''; // the next menu begins at its top
   armed = behind = false;
   game.outfit = dress(state.look);
-  if (game.state === 'complete' && !game.royale && game.level !== state.level) { game.level = state.level; remember(); } // the next vault is the first of the new level
+  if (game.state === 'complete' && !game.royale && !game.tale && game.level !== state.level) { game.level = state.level; remember(); } // the next vault is the first of the new level
   mode = 'play';
   sound.stays = false;
   sound.title(false);
@@ -663,14 +796,15 @@ function trouble(text) {
 
 // ---- a run -------------------------------------------------------------------------------------
 
-function start(run, place = 'city', part = -1) {
+const startTale = scene => { state.tale.scene = scene; save(); start(null, 'city', -1, {act: Math.floor(scene / SCENES), scene: scene % SCENES, kept: state.tale.kept}); };
+function start(run, place = 'city', part = -1, tale = null) {
   // Asked for at once: a browser gives the mouse only within some seconds of the click, and a slow computer builds the city for longer.
   if (!touch.used) lock();
-  const explorer = isExplorer(), royale = isRoyale(), seed = run ? run.seed : (crypto.getRandomValues(new Uint32Array(1))[0] || 1);
+  const explorer = isExplorer(), royale = isRoyale() && !tale, seed = run ? run.seed : (crypto.getRandomValues(new Uint32Array(1))[0] || 1);
   clearTimeout(building);
-  C.useMap(part >= 0 ? 0 : run ? run.map || 0 : state.map); // the tutorial is at home in the first city
+  C.useMap(tale ? TALE.acts[tale.act].map : part >= 0 ? 0 : run ? run.map || 0 : state.map); // the tutorial is at home in the first city
   spoken = {since: 0, far: 12};
-  game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, zombies: isZombies(), lesson: part === Lessons.HEIST ? 0 : part > 0 || state.taught || royale ? LESSONS.length : 0, place, rivals: royale ? state.rivals : 0, found: state.found, money: state.money, lessons: state.lessons, upgrades: state.upgrades, bag: state.bag});
+  game = new Game({level: state.level, vault: run ? run.vault : 1, seed, explorer, zombies: isZombies() && !tale, tale, man: state.man, lesson: part === Lessons.HEIST ? 0 : part > 0 || state.taught || royale ? LESSONS.length : 0, place, rivals: royale ? state.rivals : 0, found: state.found, money: state.money, lessons: state.lessons, upgrades: state.upgrades, bag: state.bag, tally: state.tally});
   if (part > 0) game.learn.begin(part);
   game.place = place;
   game.man = state.man;
@@ -686,6 +820,8 @@ function start(run, place = 'city', part = -1) {
   hunt = {piece: '', until: 0};
   // The clock of a new game begins at 0: nothing of the last one may wait for its time.
   messageUntil = resultUntil = hitUntil = hurtUntil = matchEnds = 0;
+  newFeats = !tale && C.mapNumber() && (explorer ? rule().plain : rule().text) ? [-1] : [];
+  featAt = -9;
   $('result').classList.remove('show');
   resume();
   if (royale) {
@@ -693,6 +829,7 @@ function start(run, place = 'city', part = -1) {
     game.say(`${game.royale.match.zombies ? whoFor(game.rivals).toUpperCase() : `${game.rivals} RIVALS`} - FIND A BETTER WEAPON BEFORE THEY FIND YOU`, 5);
     return;
   }
+  if (tale) return; // it has its own words
   if (part > 0) { game.say(`TUTORIAL: ${Lessons.PARTS[part].title}`, 3); return; }
   say(game.vault === 1 ? linesFor('intro', 1, explorer, 0, game.zombies) : linesFor('vaultOpen', game.vault, explorer, 0, game.zombies), true);
   if (game.vault === 1) say(linesFor('vaultOpen', 1, explorer, 0, game.zombies));
@@ -713,7 +850,7 @@ function hearMap(dt, outside, busy) {
   say([C.mapNow().say[1]]);
 }
 /** What CONTINUE goes on with. A finished vault stays finished, also when the player leaves before the next one opens. */
-const remember = () => { if (game.royale) return; const done = game.state === 'complete'; state.run = {level: game.level, vault: game.vault + done, seed: done ? nextSeed(game.seed) : game.seed, explorer: game.explorer, zombies: game.zombies, total: game.total, place: game.place, map: C.mapNumber()}; save(); };
+const remember = () => { if (game.royale || game.tale) return; const done = game.state === 'complete'; state.run = {level: game.level, vault: game.vault + done, seed: done ? nextSeed(game.seed) : game.seed, explorer: game.explorer, zombies: game.zombies, total: game.total, place: game.place, map: C.mapNumber()}; save(); };
 
 /** The pictures behind the title: the gate with its guards, and the city from above the streets. */
 let stage = null;
@@ -775,8 +912,8 @@ function stageLook(dt) {
 let atWindow = false; // on touch screens the button for cars jumps then
 const look = {yaw: 0, pitch: -0.08}, keys = new Set(), mouse = {fire: false, aim: false, tapped: false, wheel: 0};
 const touch = {used: false, stick: null, view: null, x: 0, y: 0, torch: false, fire: false, gun: false, car: false};
-let wantWeapon = -1, wantReload = false, padBefore = [], usingPad = false, lookedAt = -9;
-const clearInput = () => { keys.clear(); Object.assign(mouse, {fire: false, aim: false, tapped: false, wheel: 0}); Object.assign(touch, {stick: null, view: null, x: 0, y: 0, torch: false, fire: false, car: false}); document.querySelectorAll('#touch .on').forEach(b => b.classList.remove('on')); $('stick').style.opacity = 0; };
+let wantWeapon = -1, wantReload = false, wantCrouch = false, wantLie = false, lowAt = {pad: 0, touch: 0}, holdsLow = false, padBefore = [], usingPad = false, lookedAt = -9;
+const clearInput = () => { keys.clear(); lowAt.pad = lowAt.touch = 0; holdsLow = false; Object.assign(mouse, {fire: false, aim: false, tapped: false, wheel: 0}); Object.assign(touch, {stick: null, view: null, x: 0, y: 0, torch: false, fire: false, car: false}); document.querySelectorAll('#touch .on').forEach(b => b.classList.remove('on')); $('stick').style.opacity = 0; };
 const locked = () => document.pointerLockElement === canvas;
 function lock() {
   if (!canvas.requestPointerLock || locked()) return;
@@ -796,10 +933,12 @@ const turnBy = (dx, dy) => { if (dx || dy) lookedAt = performance.now(); look.ya
 
 addEventListener('keydown', e => {
   if (mode !== 'play') {
+    if (waitFor) { e.preventDefault(); if (!e.repeat) takeKey(e.code); return; }
+    const code = Keys.means(state.keys, e.code); // the keys that close a window which they have opened
     // The same Esc that freed the mouse must not close the menu again.
     if (e.code === 'Escape' && back && !e.repeat && performance.now() - pausedAt > 300) { e.preventDefault(); back(); }
-    if (photo && framed && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyV') { e.preventDefault(); back(); return; }
-    if (layDown && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && ['KeyG', 'KeyC', 'KeyI'].includes(e.code)) { e.preventDefault(); if (e.code === 'KeyG') layDown(); else if (e.code === windowKey || !otherWindow) back(); else otherWindow(); return; }
+    if (photo && framed && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && code === 'KeyV') { e.preventDefault(); back(); return; }
+    if (layDown && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && ['KeyG', 'KeyC', 'KeyI'].includes(code)) { e.preventDefault(); if (code === 'KeyG') layDown(); else if (code === windowKey || !otherWindow) back(); else otherWindow(); return; }
     if ((e.code === 'ArrowDown' || e.code === 'ArrowUp') && !menu.hidden && document.activeElement.tagName !== 'SELECT') { e.preventDefault(); step(e.code === 'ArrowDown' ? 1 : -1); }
     if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && !menu.hidden && change(e.code === 'ArrowRight' ? 1 : -1)) e.preventDefault();
     return;
@@ -808,20 +947,25 @@ addEventListener('keydown', e => {
   usingPad = false;
   if (/^(Space|Arrow|Key[A-Z]$|Digit|Tab|Shift|Quote|Slash)/.test(e.code)) e.preventDefault();
   if (e.repeat) return;
-  keys.add(e.code);
-  if (/^Digit[1-7]$/.test(e.code)) wantWeapon = Number(e.code[5]) - 1;
-  if (e.code === 'KeyR') wantReload = true;
-  if (e.code === 'KeyT') shareNow();
-  if (e.code === 'KeyG') putDown();
-  if (e.code === 'KeyV') { openPhoto(); return; }
-  if (e.code === 'KeyH') game.bag.heal();
-  if (e.code === 'KeyC') { openThings(); return; }
-  if (e.code === 'KeyI') { openBag(); return; }
-  if (e.code === 'KeyY' || e.code === 'KeyN') game.answer(e.code === 'KeyY');
-  if (e.code === 'Escape' || e.code === 'KeyP') pause();
+  // From here on every key is the one that belongs to the same action from the start (keys.mjs).
+  const code = Keys.means(state.keys, e.code);
+  if (!code) return; // another key does its work now
+  keys.add(code);
+  if (/^Digit[1-7]$/.test(code)) { if (game.talks.on) { game.talks.choose(Number(code[5]) - 1); talkAt = 0; } else wantWeapon = Number(code[5]) - 1; }
+  if (code === 'KeyR') wantReload = true;
+  if (code === 'KeyX') wantCrouch = true;
+  if (code === 'KeyZ') wantLie = true;
+  if (code === 'KeyT') shareNow();
+  if (code === 'KeyG') putDown();
+  if (code === 'KeyV') { openPhoto(); return; }
+  if (code === 'KeyH') game.bag.heal();
+  if (code === 'KeyC') { openThings(); return; }
+  if (code === 'KeyI') { openBag(); return; }
+  if (code === 'KeyY' || code === 'KeyN') game.answer(code === 'KeyY');
+  if (code === 'Escape' || code === 'KeyP') pause();
 });
 // On a Mac no key tells that it was released while Cmd is held.
-addEventListener('keyup', e => { if (e.key === 'Meta') keys.clear(); else keys.delete(e.code); });
+addEventListener('keyup', e => { if (e.key === 'Meta') keys.clear(); else keys.delete(Keys.means(state.keys, e.code)); });
 canvas.addEventListener('mousedown', e => {
   if (mode !== 'play' || touch.used) return;
   e.preventDefault();
@@ -891,6 +1035,14 @@ for (const type of ['pointerdown', 'pointermove']) addEventListener(type, e => {
   document.body.classList.remove('touch');
   $('touch').hidden = true;
 }, {capture: true});
+// A tap crouches, holding the button lies down; the same on a pad.
+const lowBy = (by, down) => {
+  if (down && !lowAt[by]) lowAt[by] = performance.now();
+  else if (down && lowAt[by] > 0 && performance.now() - lowAt[by] > COVER.flat.hold * 1000) { wantLie = true; lowAt[by] = -1; }
+  else if (!down && lowAt[by]) { if (lowAt[by] > 0) wantCrouch = true; lowAt[by] = 0; }
+};
+$('tLow').addEventListener('touchstart', e => { e.preventDefault(); if (mode === 'play') { holdsLow = true; lowBy('touch', true); } }, {passive: false});
+for (const type of ['touchend', 'touchcancel']) $('tLow').addEventListener(type, e => { e.preventDefault(); holdsLow = false; if (mode === 'play' && type === 'touchend') lowBy('touch', false); lowAt.touch = 0; }, {passive: false});
 $('tHeal').addEventListener('touchstart', e => { e.preventDefault(); if (mode === 'play') game.bag.heal(); }, {passive: false});
 for (const [id, name] of [['tTorch', 'torch'], ['tFire', 'fire'], ['tGun', 'gun'], ['tCar', 'car'], ['tMenu', 'menu']]) {
   const b = $(id);
@@ -941,10 +1093,11 @@ function readPad(dt) {
     Object.assign(out, {x: dead2(pad.axes[0]), y: -dead2(pad.axes[1]), torch: b[1], aim: b[6], fire: b[7], run: b[10], use: b[3], brake: b[0], gas: pad.buttons[7].value - pad.buttons[6].value});
     const k = 2.9 * state.speed * dt * lookShare(b[6], 0.5), rx = dead2(pad.axes[2]), ry = dead2(pad.axes[3]);
     turnBy(rx * Math.abs(rx) * k, ry * Math.abs(ry) * k * 0.75);
+    if (game.talks.on && !game.talks.chat.over) { talkBy((hit(13) ? 1 : 0) - (hit(12) ? 1 : 0), hit(0)); padBefore = b; return {...out, brake: false, fire: false}; }
     if (hit(2)) wantReload = true;
     if (hit(4)) mouse.wheel = -1;
     if (hit(5)) mouse.wheel = 1;
-    if (game.heist.offered || game.errands.asked) { if (hit(12) || hit(13)) game.answer(!!hit(12)); } else if (hit(12)) game.bag.heal();
+    if (game.heist.offered || game.errands.asked) { if (hit(12) || hit(13)) game.answer(!!hit(12)); } else { if (hit(12)) game.bag.heal(); if (hit(13) || lowAt.pad) lowBy('pad', b[13]); }
     if (hit(15)) shareNow();
     if (hit(14)) putDown();
     if (hit(8)) openThings(); else if (hit(11)) openPhoto(); else if (hit(9)) pause();
@@ -980,10 +1133,58 @@ function assist(dt, strength) {
   look.yaw += best.off * k;
   look.pitch += (best.pitch - look.pitch) * k;
 }
+let talkAt = 0, talked = -9, usedKey = false;
+/** Through the answers of a conversation, and gives the marked one. */
+function talkBy(by, chosen) {
+  const n = game.talks.view.answers.length;
+  if (by) talkAt = (talkAt + Math.sign(by) + n) % n;
+  if (chosen) { game.talks.choose(Math.min(talkAt, n - 1)); talkAt = 0; }
+}
+let shownTalk = '';
+function drawTalk() {
+  const v = game.talks.view, e = $('talk');
+  e.hidden = !v;
+  $('radio').classList.toggle('aside', !!v);
+  if (!v) { shownTalk = ''; return; }
+  const key = v.who + v.text + v.answers.length;
+  if (key !== shownTalk) {
+    shownTalk = key;
+    talkAt = 0;
+    write(e.children[0], v.who);
+    write(e.children[1], v.text);
+    e.children[2].innerHTML = v.answers.map((a, n) => `<button data-n="${n}"><b>${n + 1}</b>${safe(a)}</button>`).join('');
+  }
+  [...e.children[2].children].forEach((b, n) => b.classList.toggle('on', n === talkAt && !touch.used));
+}
+$('talk').addEventListener('touchstart', e => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); game.talks.choose(Number(b.dataset.n)); talkAt = 0; }, {passive: false});
+/** The title of a scene over the picture; an act begins in the dark. */
+let cardUntil = 0;
+function showCard(e) {
+  const c = $('sceneCard'), a = TALE.acts[e.act];
+  write(c.children[0], e.scene ? `${e.act + 1}.${e.scene + 1}` : `ACT ${ROMAN[e.act]}  -  ${a.name}`);
+  write(c.children[1], e.title);
+  write(c.children[2], e.scene ? `FOR THE STAR: ${e.star}` : a.about);
+  c.hidden = false;
+  c.style.transition = 'none';
+  c.className = e.first && !e.scene ? 'show wake' : '';
+  void c.offsetWidth;
+  c.style.transition = '';
+  c.classList.add('show');
+  cardUntil = game.real + (e.first && !e.scene ? 4.2 : 2.6);
+}
 function readInput(dt) {
   const pad = readPad(dt), k = c => keys.has(c) ? 1 : 0;
   turnBy((k('ArrowRight') - k('ArrowLeft')) * 2.2 * state.speed * dt, (k('ArrowDown') - k('ArrowUp')) * (state.invert ? -1 : 1) * 1.3 * state.speed * dt);
   const p = game.player;
+  // While somebody waits for an answer the wheel goes through the answers, and a click or the use key gives the one that is marked.
+  if (game.talks.on && !game.talks.chat.over) {
+    talkBy(mouse.wheel, mouse.tapped || (k('KeyF') && !usedKey));
+    mouse.tapped = mouse.fire = false;
+    mouse.wheel = 0;
+    talked = game.real;
+  }
+  usedKey = !!k('KeyF');
+  if (holdsLow) lowBy('touch', true);
   let weapon = wantWeapon;
   if (mouse.wheel || touch.gun) { const by = mouse.wheel || 1, all = p.owned.length; for (let n = 1; n <= all; ++n) { const w = (p.weapon + (by + all) * n) % all; if (p.owned[w]) { weapon = w; break; } } }
   const zooms = ZOOM[p.weapon] > 1 && !p.car, fire = mouse.fire || mouse.tapped || pad.fire || (zooms ? touch.shot : touch.fire);
@@ -991,10 +1192,10 @@ function readInput(dt) {
     // The view goes back behind the car when nobody looks around.
     if (performance.now() - lookedAt > 1500 && Math.abs(p.car.speed) > 1.5) { const k2 = Math.min(1, 2.5 * dt); look.yaw += angle(p.car.yaw - look.yaw) * k2; look.pitch += (-0.21 - look.pitch) * k2; }
   } else if (touch.fire) assist(dt, 11); else if (pad.aim || pad.fire) assist(dt, 4);
-  const out = {use: k('KeyF') || pad.use || (touch.car && !atWindow), brake: k('Space') || pad.brake || (p.car ? touch.fire : touch.car && atWindow), forward: k('KeyW') - k('KeyS') + (p.car ? pad.gas || 0 : pad.y) + touch.y, right: k('KeyD') - k('KeyA') + pad.x + touch.x, yaw: look.yaw, pitch: look.pitch, weapon, reload: wantReload,
+  const out = {use: (k('KeyF') && game.real - talked > 0.4) || pad.use || (touch.car && !atWindow), brake: k('Space') || pad.brake || (p.car ? touch.fire : touch.car && atWindow), forward: k('KeyW') - k('KeyS') + (p.car ? pad.gas || 0 : pad.y) + touch.y, right: k('KeyD') - k('KeyA') + pad.x + touch.x, yaw: look.yaw, pitch: look.pitch, weapon, reload: wantReload, crouch: wantCrouch, lie: wantLie,
     sprint: k('ShiftLeft') || k('ShiftRight') || pad.run || touch.run, torch: k('KeyQ') || pad.torch || touch.torch, aim: mouse.aim || pad.aim || touch.fire || touch.shot, fire, assist: touch.fire && !zooms};
   touch.shot = false;
-  mouse.tapped = false; mouse.wheel = 0; touch.gun = touch.car = false; wantWeapon = -1; wantReload = false;
+  mouse.tapped = false; mouse.wheel = 0; touch.gun = touch.car = false; wantWeapon = -1; wantReload = wantCrouch = wantLie = false;
   return out;
 }
 
@@ -1037,7 +1238,7 @@ function handle(e) {
   renderer.event(e, game);
   sound.event(e, {x: game.cam.x, y: game.cam.y, yaw: look.yaw});
   switch (e.type) {
-    case 'message': write('message', e.text); $('message').className = e.tone + (e.icon ? ' found' + (e.wide ? ' wide' : '') : ''); $('message').style = e.icon || ''; messageUntil = game.real + e.seconds; break;
+    case 'message': write('message', keyed(e.text)); $('message').className = e.tone + (e.icon ? ' found' + (e.wide ? ' wide' : '') : ''); $('message').style = e.icon || ''; messageUntil = game.real + e.seconds; break;
     case 'radio': say(e.lines, e.interrupt, e.wait); break;
     case 'hit': hitUntil = game.real + (e.killed ? 0.3 : 0.12); $('hitMark').className = e.killed ? 'kill' : ''; break;
     case 'hurt': hurtUntil = game.real + 1; hurtFrom = e.from; if (navigator.vibrate && touch.used) navigator.vibrate(40); break;
@@ -1049,10 +1250,23 @@ function handle(e) {
     case 'used': sound.event({type: ['bandage', 'eat', 'pills', 'drink', 'pills', 'pour'][e.good]}, {x: 0, y: 0, yaw: 0}); break;
     case 'upgrades': state.upgrades = e.upgrades; save(); break;
     case 'voice': voice(e); break;
+    case 'soon': for (const name of e.names) sound.want(state.man && /^T_(Elder|Coat)/.test(name) ? name + 'M' : name); break;
+    case 'scene': state.tale.seen |= 1 << e.act * SCENES + e.scene; showCard(e); if (e.scene === 1 && C.mapNumber() && (game.explorer ? rule().plain : rule().text)) newFeats.push(-1); setTimeout(() => { if (mode === 'play' && game.tale && game.tale.scene === e.scene) game.say(e.task, 4); }, 2600); break;
+    case 'sceneDone': {
+      const n = e.act * SCENES + e.scene + 1, over = e.scene === SCENES - 1;
+      state.tale = checkedTale({scene: n % LAST, done: state.tale.done | (over ? 1 << e.act : 0), kept: e.kept, seen: state.tale.seen});
+      save();
+      break;
+    }
+    case 'act': actPage(e.act); break;
+    case 'tape': newFeats.push({head: `ROSA'S TAPES   ${sum(bitsOf(tapes(), 0, TALE.tapes.length))} / ${TALE.tapes.length}`, title: e.title, text: 'You can hear it again in the case file.'}); save(); break;
+    case 'rewound': sound.event({type: 'rewind'}, {x: 0, y: 0, yaw: 0}); break;
     case 'shop': openShop(e.keeper); break;
-    case 'bell': { const k = game.folk.inside && FOLK.keepers[game.folk.inside.kind]; if (k) for (const n of [1, 2, 3]) sound.want(`${k.voice}Hi${n}`); break; }
+    case 'bell': { const k = game.folk.inside && FOLK.keepers[game.folk.inside.kind]; if (k) for (const n of [1, 2, 3]) { sound.want(`${k.voice}Hi${n}`); sound.want(`${k.voice}Who${n}`); } break; }
     case 'taught': state.taught = true; save(); break;
     case 'learned': state.lessons = game.learn.memory; save(); game.say(`${Lessons.PARTS[e.part].title}: DONE${e.prize ? `   +$${e.prize}` : ''}`, 3, 'good'); break;
+    case 'feat': newFeats.push(e.k); save(); break;
+    case 'story': newFeats.push({head: `STORIES OF THE CITY   ${storiesHeard().length} / ${SCRIPTS.stories.length}`, title: SCRIPTS.stories[e.n].name, text: 'You can hear it again under RECORDS.'}); save(); break;
     case 'maze': remember(); resultUntil = Math.min(resultUntil, game.real + 2); break;
     case 'royale': {
       const best = bests(false, e.crowd), b = best[e.level];
@@ -1072,7 +1286,7 @@ function handle(e) {
         if (!game.zombies) state.ranks[e.level] = Math.max(state.ranks[e.level] || 0, e.rank);
         ++state.cleared;
       });
-      game.level = state.level; // a new choice counts from the next vault
+      if (!game.tale) game.level = state.level; // a new choice counts from the next vault
       remember();
       won = {vault: e.vault, level: e.level, seconds: e.seconds, rank: e.rank, score: e.score};
       $('result').innerHTML = `<span class="rank">${RANKS[e.rank]}</span><h2>Vault ${e.vault} secured</h2><p>${safe(jobFor(e.vault).name)}, ${LEVELS[e.level].name}</p><dl><dt>Time</dt><dd>${time(e.seconds)}</dd><dt>Good time</dt><dd>${time(e.par)}</dd>${e.money ? `<dt>Money</dt><dd>+$${e.money}</dd>` : ''}${e.crew ? `<dt>${game.zombies ? 'Put to rest' : 'Machines down'}</dt><dd>${e.sent} of ${e.crew}</dd>` : ''}<dt>Rewinds</dt><dd>${e.rewinds}</dd>${e.vault > 1 ? `<dt>All vaults</dt><dd>${game.total}</dd>` : ''}</dl><p class="gold">${e.score} POINTS${isBest ? '   NEW BEST' : ''}</p>${fresh.length ? `<p class="gold">NEW IN YOUR WARDROBE: ${fresh.join(', ')}</p>` : ''}${e.vault === CHAPTERS ? '<p style="margin-top:.8em">You finished the story. The vaults keep opening.</p>' : ''}<button data-photo>${touch.used ? 'PHOTO' : usingPad ? '[Right stick]&nbsp; Photo' : '[V]&nbsp; Photo'}</button><button>${touch.used ? 'SHARE' : usingPad ? '[D-pad right]&nbsp; Share' : '[T]&nbsp; Share'}</button>`;
@@ -1124,10 +1338,20 @@ function drawMap(dt) {
     g.fillRect(x - w, y - w, 2 * w, 2 * w);
     for (let d = 0; d < 4; ++d) if (m.isOpen(c, d)) g.fillRect(x - w + DY[d] * s * 0.25, y - w - DX[d] * s * 0.25, 2 * w, 2 * w);
   }
-  const mark = (x, y, color, size, edge = true, rim = '#000') => {
+  // corners: a mark with a shape of its own, so that nobody needs the color to know it. 3 = something to put on, 4 = an enemy, 10 = somebody needs help.
+  const mark = (x, y, color, size, edge = true, rim = '#000', corners = 0) => {
     let a = X(y), b = Y(x);
     const e = size + 4;
     if (edge) { a = clamp(a, e, W - e); b = clamp(b, e, W - e); } else if (a < -e || b < -e || a > W + e || b > W + e) return null;
+    if (corners) {
+      const far = size * (corners > 4 ? 1.12 : 1.4);
+      g.beginPath();
+      for (let c = 0; c < corners; ++c) g.lineTo(a + Math.sin(2 * Math.PI * c / corners) * far, b - Math.cos(2 * Math.PI * c / corners) * far);
+      g.closePath();
+      g.lineWidth = 6; g.strokeStyle = rim; g.stroke();
+      g.fillStyle = color; g.fill();
+      return [a, b];
+    }
     g.fillStyle = rim; g.fillRect(a - size - 3, b - size - 3, 2 * size + 6, 2 * size + 6);
     g.fillStyle = color; g.fillRect(a - size, b - size, 2 * size, 2 * size);
     return [a, b];
@@ -1136,7 +1360,7 @@ function drawMap(dt) {
   if (hospital) { g.fillStyle = '#d8301f'; g.fillRect(hospital[0] - 8, hospital[1] - 2.5, 16, 5); g.fillRect(hospital[0] - 2.5, hospital[1] - 8, 5, 16); }
   if (station) { g.fillStyle = '#fff'; g.font = '700 16px Roboto, sans-serif'; g.textAlign = 'center'; g.fillText('P', station[0], station[1] + 6); }
   if (game.heist.offered || game.heist.active) mark(game.heist.spot.x, game.heist.spot.y, '#ff5a3c', 9, true, '#fff8e0');
-  for (const j of game.errands.marks()) mark(j.x, j.y, '#6fe08a', 9, true, '#0b2a14');
+  for (const j of game.tale ? game.tale.marks() : game.errands.marks()) mark(j.x, j.y, '#6fe08a', 9, true, '#0b2a14', 10);
   if (game.royale) {
     const r = game.royale.ring, circle = (x, y, radius, color, dash) => { g.beginPath(); g.setLineDash(dash); g.lineWidth = 5; g.strokeStyle = color; g.arc(X(y), Y(x), radius * k, 0, 7); g.stroke(); g.setLineDash([]); };
     circle(r.x, r.y, r.radius, r.closes ? '#ff7a3c' : '#6cc4ff', []);
@@ -1150,8 +1374,8 @@ function drawMap(dt) {
     for (const c of T.cars) if (!c.player && c.police) mark(c.x, c.y, T.level && c.siren ? red ? '#ff4030' : '#4b86ff' : '#4b86ff', 6, false); else if (!c.player && c.mode === 'parked') mark(c.x, c.y, '#d8d8dc', 4, false);
     for (const o of T.people) if (o.cop) mark(o.x, o.y, T.level && o.engaged && red ? '#ff4030' : '#4b86ff', 4, false);
   }
-  for (const c of game.clothes.list) mark(c.x, c.y, '#cc6bff', 6, false);
-  for (const r of game.everyMachine) if (!r.dead && Math.hypot(r.x - p.x, r.y - p.y) < half && (r.hunting || r.skill.tactics === 0 || (game.royale ? game.time - r.shotAt < 2 : r.street))) mark(r.x, r.y, r.hunting ? '#ff3a22' : '#b5574a', r.type === 4 ? 8 : 6, false);
+  for (const c of game.clothes.list) mark(c.x, c.y, '#cc6bff', 6, false, '#000', 3);
+  for (const r of game.everyMachine) if (!r.dead && Math.hypot(r.x - p.x, r.y - p.y) < half && (r.hunting || r.skill.tactics === 0 || (game.royale ? game.time - r.shotAt < 2 : r.street))) mark(r.x, r.y, r.hunting ? '#ff3a22' : '#b5574a', r.type === 4 ? 8 : 6, false, '#000', 4);
   // The player from above: what they see, then shoulders, head and hair.
   g.save();
   g.translate(W / 2, W / 2);
@@ -1163,7 +1387,7 @@ function drawMap(dt) {
   g.rotate(p.car ? p.car.yaw : p.face);
   g.strokeStyle = '#000'; g.lineWidth = 3;
   const shape = (color, draw) => { g.beginPath(); draw(); g.closePath(); g.stroke(); g.fillStyle = color; g.fill(); };
-  if (p.car) shape('#e8e9ee', () => g.roundRect ? g.roundRect(-10, -20, 20, 40, 6) : g.rect(-10, -20, 20, 40));
+  if (p.car) { const w = 10 * Math.min(1.2, p.car.kind.wide / 0.95), l = 20 * Math.min(1.6, p.car.kind.long / 2.2); shape('#e8e9ee', () => g.roundRect ? g.roundRect(-w, -l, 2 * w, 2 * l, Math.min(6, w)) : g.rect(-w, -l, 2 * w, 2 * l)); }
   shape('#ffc35c', () => { g.moveTo(0, -30); g.lineTo(8, -17); g.lineTo(-8, -17); });
   shape('#f24e14', () => g.ellipse(0, 0, 18, 10.5, 0, 0, 7));
   shape('#e8b890', () => g.arc(0, -2, 8.5, 0, 7));
@@ -1176,7 +1400,9 @@ function drawMap(dt) {
 const goalMarks = [];
 function drawGoals() {
   const p = game.player, list = [];
-  if (game.state === 'escaping') list.push({x: 0, y: 0, z: 2.6, gate: true});
+  const story = game.tale && !game.tale.vault;
+  if (story) for (const m of game.tale.marks()) list.push({...m, job: true});
+  else if (game.state === 'escaping') list.push({x: 0, y: 0, z: 2.6, gate: true});
   else if (game.state === 'goToMaze') list.push({x: 0, y: 0, z: p.x < -30 ? 6 : 2.6});
   else if (game.state === 'searching') for (const g of game.goals()) list.push({x: g.x, y: g.y, z: 2.3});
   const way = game.royale && game.state !== 'complete' ? game.royale.way() : null;
@@ -1204,9 +1430,9 @@ let numbers = '';
 function drawHud(dt) {
   const p = game.player, learn = game.learn, L = LESSONS[game.lesson] || (learn.shown ? learn.text : null), w = WEAPONS[p.weapon], a = p.ammo[p.weapon], T = game.traffic, far = drawGoals();
   const M = game.royale;
-  write('jobName', M ? `BATTLE ROYALE  -  ${LEVELS[game.level].name}` : `VAULT ${game.vault}${game.vault <= CHAPTERS ? ` OF ${CHAPTERS}` : ''}  -  ${game.job.name}`);
+  write('jobName', game.tale ? game.tale.title : M ? `BATTLE ROYALE  -  ${LEVELS[game.level].name}` : `VAULT ${game.vault}${game.vault <= CHAPTERS ? ` OF ${CHAPTERS}` : ''}  -  ${game.job.name}`);
   write('objective', game.objective());
-  const text = M ? `<span class="now">${M.alive} of ${game.rivals} left</span><span>${M.match.playerOut} ${outWord(game.rivals)}</span><span class="${game.glow > 0.5 ? 'lit' : ''}">time ${time(M.match.time)}</span>` : `<span class="${game.glow > 0.5 ? 'lit' : game.runSeconds > game.par ? 'late' : 'now'}">time ${time(game.runSeconds)}</span><span>good time ${time(game.par)}</span>${game.explorer ? '' : `<span>${game.zombies ? 'zombies' : 'machines'} ${game.alive}${p.x < -40 ? ' at the maze' : ''}</span>`}${far >= 0 ? `<span>signal ${far} m</span>` : ''}`;
+  const text = game.tale && !game.tale.vault ? `<span class="now">Act ${ROMAN[game.tale.act]}: ${game.tale.now.name}</span>${game.tale.wait > 0 ? '' : `<span class="wish${game.tale.hasStar ? '' : ' lost'}">${game.tale.hasStar ? '\u2605' : '\u2606'} ${small(textOf(game.tale.extra, game.tale.par))}</span>`}` : M ? `<span class="now">${M.alive} of ${game.rivals} left</span><span>${M.match.playerOut} ${outWord(game.rivals)}</span><span class="${game.glow > 0.5 ? 'lit' : ''}">time ${time(M.match.time)}</span>` : `<span class="${game.glow > 0.5 ? 'lit' : game.runSeconds > game.par ? 'late' : 'now'}">time ${time(game.runSeconds)}</span><span>good time ${time(game.par)}</span>${game.explorer ? '' : `<span>${game.zombies ? 'zombies' : 'machines'} ${game.alive}${p.x < -40 ? ' at the maze' : ''}</span>`}${far >= 0 ? `<span>signal ${far} m</span>` : ''}`;
   if (text !== numbers) $('numbers').innerHTML = numbers = text;
   $('health').firstElementChild.style.transform = `scaleX(${p.health / p.maxHealth})`;
   const heal = game.bag.count(KIT) + game.bag.count(MEAL), kits = !game.explorer && heal > 0;
@@ -1239,15 +1465,18 @@ function drawHud(dt) {
   cross.setProperty('--gap', p.aiming ? '4px' : '7px'); cross.setProperty('--len', p.aiming ? '9px' : '6px'); cross.setProperty('--a', p.aiming ? 0.95 : 0.6);
 
   $('car').hidden = !p.car;
-  if (p.car) { write('speed', String(Math.round(p.car.fast * 3.6))); write('out', usingPad ? '[Y]  Get out' : '[F]  Get out'); }
+  if (p.car) { write('speed', String(Math.round(p.car.fast * 3.6))); write('out', usingPad ? '[Y]  Get out' : keyed('[F]  Get out')); write('ride', p.car.kind.name); }
   const c = !p.car && !game.inMaze(p, 2) && game.respawn <= 0 ? T.nearest() : null;
   const near = game.folk.near(), talk = near && (near.talk && game.errands.prompt(near.talk) || near.shop ? near.talk ? game.errands.prompt(near.talk) : `${[0, 1, 3].includes(near.shop.house.kind) ? 'Buy something' : 'Ask for help'}: ${FOLK.keepers[near.shop.house.kind].place}` : c ? '' : 'Talk');
   const inside = p.car ? null : game.indoors.at(p.x, p.y), level = inside ? game.indoors.level(inside, p.foot ?? p.z) : 0;
   $('floor').hidden = !level;
+  $('stance').hidden = p.car || !p.crouch;
+  if (p.crouch) { write('stance', p.covers ? 'IN COVER' : p.lies ? 'LYING DOWN' : `CROUCHING${game.hasLain ? '' : touch.used ? '\nhold: lie down' : usingPad ? '\nhold [D-pad down]: lie down' : `\n${keyed('[Z]')}: lie down`}`); $('stance').className = p.covers ? 'safe' : ''; }
+  $('tLow').hidden = !!p.car; $('tLow').classList.toggle('on', p.crouch);
   if (level) write('floor', level < inside.plan.floors ? `FLOOR ${level + 1} OF ${inside.plan.floors}` : 'ROOF');
   const jump = !c && !talk && inside && !game.inMaze(p, 2) ? game.leapHint(look.yaw) : '';
   $('prompt').hidden = !c && !talk && !jump;
-  if (c || talk || jump) { const t = `<b>[${jump ? usingPad ? 'A' : 'SPACE' : usingPad ? 'Y' : 'F'}]</b>  ${jump ? jump : talk ? talk : c.police ? 'Take the police car' : c.driver ? 'Take this car' : 'Get in'}`; if ($('prompt').dataset.t !== t) $('prompt').innerHTML = $('prompt').dataset.t = t; }
+  if (c || talk || jump) { const t = `<b>[${jump ? usingPad ? 'A' : keyFor('jump') : usingPad ? 'Y' : keyFor('use')}]</b>  ${jump ? jump : talk ? talk : c.police ? 'Take the police car' : `${c.driver ? 'Take' : c.kind.seat === 1 ? 'Get on' : 'Get in'}: ${c.kind.name}`}`; if ($('prompt').dataset.t !== t) $('prompt').innerHTML = $('prompt').dataset.t = t; }
   atWindow = touch.used && !p.car && !c && !talk && !game.inMaze(p, 2) && !['', 'deadly'].includes(game.leapAhead(look.yaw));
   $('tCar').hidden = !c && !p.car && !talk && !atWindow;
   write('tCar', p.car ? 'GET OUT' : atWindow ? 'JUMP' : near && near.shop ? 'SHOP' : c ? 'CAR' : 'TALK');
@@ -1272,8 +1501,8 @@ function drawHud(dt) {
     line.style.width = (h.offered ? h.quest.left / HEIST.offer : job.board.left / ERRAND.ask) * 100 + '%';
     write(head, h.offered ? `ROBBERY  ${Math.round(Math.hypot(h.spot.x - p.x, h.spot.y - p.y))} m AWAY` : `${job.job.name}   +$${job.job.pay}`);
     write(question, h.offered ? 'Help the police?' : job.job.question);
-    write('offerYes', touch.used ? 'YES' : usingPad ? '[D-pad up]  Yes' : '[Y]  Yes');
-    write('offerNo', touch.used ? 'NO' : usingPad ? '[D-pad down]  No' : '[N]  No');
+    write('offerYes', touch.used ? 'YES' : usingPad ? '[D-pad up]  Yes' : keyed('[Y]  Yes'));
+    write('offerNo', touch.used ? 'NO' : usingPad ? '[D-pad down]  No' : keyed('[N]  No'));
   }
 
   $('wanted').hidden = !T.level;
@@ -1284,6 +1513,7 @@ function drawHud(dt) {
     write(warn, T.arrest > 0.15 ? 'BEING ARRESTED - RUN!' : '');
   }
 
+  showFeats();
   $('message').classList.toggle('show', game.real < messageUntil && !h.offered && !job.asked);
   $('hitMark').style.opacity = game.real < hitUntil ? 1 : 0;
   $('hurtFrom').style.opacity = clamp(hurtUntil - game.real, 0, 1);
@@ -1295,7 +1525,7 @@ function drawHud(dt) {
     const [n, of] = game.lesson < LESSONS.length ? [game.lesson + 1, LESSONS.length] : [learn.step + 1, Lessons.PARTS[learn.part].size];
     line.style.width = n / of * 100 + '%';
     write(head, `${L.title}   ${n} / ${of}`);
-    write(body, (game.explorer && L.plain) || (touch.used && L.touch) || (usingPad && L.pad) || L.keys);
+    write(body, (game.explorer && L.plain) || (touch.used && L.touch) || (usingPad && L.pad) || keyed(L.keys));
   }
   sound.man = state.man;
   const words = game.lesson < LESSONS.length ? TEACH[game.lesson] : L && L.say, nth = game.lesson < LESSONS.length ? game.lesson : L ? L.title + learn.part : -1;
@@ -1307,8 +1537,10 @@ function drawHud(dt) {
   if (game.real > radio.until && (!radio.queue.length || sound.voiceReady(radio.queue[0][2]) || game.real > radio.until + VOICE_WAIT)) {
     const next = radio.now = radio.queue.shift();
     $('radio').classList.toggle('show', !!next && state.subtitles);
-    if (next) { $('radio').classList.remove('WICK', 'HERO', 'ELDER'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0] === 'HERO' ? state.name.toUpperCase() : next[0]); write($('radio').lastElementChild, next[1]); const spoken = sound.speak(next[2]); radio.until = game.real + (spoken ? spoken + 0.5 : 1.6 + next[1].length * 0.052); }
+    if (next) { $('radio').classList.remove('WICK', 'HERO', 'ELDER', 'ROSA'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0] === 'HERO' ? state.name.toUpperCase() : next[0]); write($('radio').lastElementChild, next[1]); const spoken = sound.speak(next[2]); radio.until = game.real + (spoken ? spoken + 0.5 : 1.6 + next[1].length * 0.052); }
   }
+  drawTalk();
+  if (!$('sceneCard').hidden) { $('sceneCard').classList.toggle('show', game.real < cardUntil - 1); if (game.real > cardUntil + 1.2) $('sceneCard').hidden = true; }
   drawMap(dt);
 }
 
@@ -1322,6 +1554,7 @@ function tick(now) {
   if (!manual) advance(Math.min(0.25, (now - last) / 1000 || 0));
   last = now;
 }
+let playedFor = 0;
 function advance(passed) {
   const dt = Math.min(passed, 0.1);
   try {
@@ -1329,6 +1562,7 @@ function advance(passed) {
     if (mode === 'play') {
       game.talking = game.real < radio.until || radio.queue.length > 0;
       game.update(dt, readInput(dt));
+      if ((playedFor += dt) >= 30) { playedFor -= 30; game.count('seconds', 30); save(); }
       for (const e of game.events.splice(0)) handle(e);
       const T = game.traffic, prey = game.everyMachine.some(m => m.hunting && !m.dead), chased = prey || T.level > 0, few = game.royale && game.royale.alive <= 10, hunted = chased || game.state === 'escaping' || few, ear = {x: game.cam.x, y: game.cam.y, yaw: look.yaw};
       let siren = null, least = 160;

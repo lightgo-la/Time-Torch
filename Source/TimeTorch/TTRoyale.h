@@ -9,6 +9,7 @@ class ATTPickup;
 class ATTRoyale;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
+class ATTPlayerCharacter;
 
 /** The body of one rival near the player. The rules (TTRoyale::Match) say where it goes and at whom it shoots. */
 UCLASS()
@@ -122,6 +123,8 @@ public:
 	TTRoyale::Match& GetMatch() { return Match; }
 	ATTRival* GetBody(int32 Who) const { return Bodies.IsValidIndex(Who) ? Bodies[Who].Get() : nullptr; }
 	int32 CountBodies() const;
+	/** Who of the people has called out their first words (TTScriptLogic.h), a bit for each character. */
+	int32 GetCalled() const { return Called; }
 
 	bool IsPlayerOutside() const;
 	/** cm to the next circle, and the point where it begins. 0 = inside. */
@@ -132,6 +135,8 @@ public:
 
 private:
 	void Begin();
+	void Introduce(const ATTPlayerCharacter* Player);
+	int32 Called = 0;
 	void End();
 	void Clear();
 	void ChooseBodies();

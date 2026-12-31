@@ -38,6 +38,7 @@ void FTTStopped::AddEyes(AActor* Body, UStaticMeshComponent* Head, TArray<TObjec
 		Eye->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TT::SpherePath()));
 		Eye->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Eye->SetCastShadow(false);
+		Eye->MinDrawDistance = 700.f; // closer by the eyes of the face shine themselves
 		Eye->SetupAttachment(Head);
 		Eye->SetRelativeLocation(FVector(3.15f * Side, 7.35f, 0.4f));
 		Eye->SetRelativeScale3D(FVector(0.0215f));
@@ -48,16 +49,18 @@ void FTTStopped::AddEyes(AActor* Body, UStaticMeshComponent* Head, TArray<TObjec
 	}
 }
 
-void FTTStopped::LightEyes(const TArray<TObjectPtr<UStaticMeshComponent>>& Eyes, bool bHunts, bool bOff)
+void FTTStopped::LightEyes(ATTRobber* Body, const TArray<TObjectPtr<UStaticMeshComponent>>& Eyes, bool bHunts, bool bOff)
 {
+	const FLinearColor Glow = bHunts ? FLinearColor(1.f, 0.05f, 0.02f) : FLinearColor(1.f, 0.62f, 0.12f);
+	Body->SetEyeGlow(Glow * (bOff ? 0.02f : bHunts ? 9.f : 4.f));
 	for (UStaticMeshComponent* Eye : Eyes)
 	{
 		if (UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Eye->GetMaterial(0)))
 		{
-			MID->SetVectorParameterValue(TT::ColorParam(), bHunts ? FLinearColor(1.f, 0.05f, 0.02f) : FLinearColor(1.f, 0.62f, 0.12f));
+			MID->SetVectorParameterValue(TT::ColorParam(), Glow);
 			MID->SetScalarParameterValue(TEXT("Emissive"), bHunts ? 14.f : 6.f);
 		}
-		Eye->SetVisibility(!bOff);
+		Eye->SetVisibility(!bOff && Body->GetEyeOut() * Eye->GetRelativeLocation().X <= 0.0);
 	}
 }
 
@@ -88,6 +91,7 @@ void ATTZombie::BeginPlay()
 	Super::BeginPlay();
 	MoanIn = FMath::FRandRange(1.f, 9.f);
 	FTTStopped::AddEyes(this, Head, Eyes);
+	UpdateLights();
 }
 
 const TTWeapons::RobberSpec& ATTZombie::GetSpec() const { return TTZombie::Spec(Type); }
@@ -97,6 +101,12 @@ void ATTZombie::Setup(TTWeapons::RobberType InType, const TTMaze::Cell& InHome, 
 	Super::Setup(InType, InHome, InMission, InSkill, InNumber);
 	SetGun(ETTGunLook::None);
 	GetCharacterMovement()->MaxWalkSpeed = GetPatrolSpeed();
+	// The special ones are known by their skin: grey, green, yellow.
+	const FLinearColor Of = InType == TTKind::Screamer ? FLinearColor(0.42f, 0.44f, 0.52f) : InType == TTKind::Spitter ? FLinearColor(0.20f, 0.42f, 0.12f) : InType == TTKind::Bloater ? FLinearColor(0.38f, 0.40f, 0.16f) : FLinearColor(0.f, 0.f, 0.f, 0.f);
+	if (Of.A > 0.f)
+	{
+		SetBodyColors(ShirtColor, PantsColor, Of * FMath::FRandRange(0.85f, 1.05f));
+	}
 }
 
 void ATTZombie::SetupInStreet(TTWeapons::RobberType InType, const TTStory::Difficulty& InSkill, int32 InNumber)
@@ -117,7 +127,7 @@ void ATTZombie::ComeOutOf(int32 House)
 
 void ATTZombie::UpdateLights()
 {
-	FTTStopped::LightEyes(Eyes, State == ETTRobberState::Hunt, State == ETTRobberState::Dead);
+	FTTStopped::LightEyes(this, Eyes, State == ETTRobberState::Hunt, State == ETTRobberState::Dead);
 }
 
 void ATTZombie::Tick(float DeltaSeconds)
@@ -168,10 +178,27 @@ void ATTZombie::TickStreet(float DeltaSeconds)
 		SightTimer = 0.2f;
 		UpdatePerception();
 	}
+	// Shots out of a house: first more or less there, and when it knows from where, up the stairs.
+	if (!bTargetVisible && Prowl.IsBusy())
+	{
+		if (Prowl.Chase(DeltaSeconds))
+		{
+			return;
+		}
+		if (!Prowl.IsBusy())
+		{
+			StopHunting();
+			StayHere();
+		}
+	}
 	if (State == ETTRobberState::Hunt)
 	{
 		const float Distance = ReachTo(Target);
 		Prowl.End();
+		if (Kind.Act(Target, DeltaSeconds))
+		{
+			return;
+		}
 		const bool bFaces = FaceTowards(LastKnown, DeltaSeconds);
 		if (bTargetVisible && Distance <= GetSpec().FireRange)
 		{

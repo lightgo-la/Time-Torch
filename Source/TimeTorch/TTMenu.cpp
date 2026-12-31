@@ -1,12 +1,16 @@
 #include "TTMenu.h"
 
+#include "Components/AudioComponent.h"
+
 #include "HAL/PlatformApplicationMisc.h"
 #include "HAL/PlatformProcess.h"
+#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/DateTime.h"
 #include "Misc/Paths.h"
 #include "TTEffects.h"
 #include "TTErrands.h"
+#include "TTTale.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHouses.h"
@@ -66,6 +70,7 @@ void FTTMenu::Open(ETTScreen New)
 	{
 		History.Add(Screen);
 	}
+	HushTape();
 	LeaveWardrobe();
 	Profile()->Worn = Profile()->Look;
 	Screen = New;
@@ -160,6 +165,13 @@ bool FTTMenu::ShowsBack() const
 	return Screen == ETTScreen::Things && Items.IsValidIndex(Selected) && Items[Selected].Slot == TTWardrobe::Back;
 }
 
+FString FTTMenu::RuleOf(int32 Map) const
+{
+	const TTRule::Rule& R = TTRule::At(Map);
+	const FString Words = UTF8_TO_TCHAR(Profile()->IsExplorer() ? R.Plain : R.Text);
+	return Words.IsEmpty() || Map == 0 ? FString() : FString(UTF8_TO_TCHAR(R.Name)) + TEXT(": ") + Words;
+}
+
 FString FTTMenu::HowToEarn(const FString& Label, bool& bOpen) const
 {
 	bOpen = true;
@@ -215,6 +227,65 @@ void FTTMenu::Learn(TTLesson::Chapter Which)
 	}
 }
 
+FString FTTMenu::SceneName(int32 Number)
+{
+	const int32 Act = Number / TTTale::Scenes, Scene = Number % TTTale::Scenes;
+	return FString::Printf(TEXT("%d.%d  %s"), Act + 1, Scene + 1, UTF8_TO_TCHAR(TTTale::SceneOf(Act, Scene).Title));
+}
+
+FString FTTMenu::StarOf(int32 Number) const
+{
+	// The time depends on the city: it is told when the scene begins.
+	const TTTale::Extra E = TTTale::ExtraOf(Number / TTTale::Scenes, Number % TTTale::Scenes, Profile()->IsExplorer());
+	return E == TTTale::Extra::Quick ? FString(TEXT("BE QUICK")) : FString(UTF8_TO_TCHAR(TTTale::TextOf(E, 0.0).c_str()));
+}
+
+void FTTMenu::HearTape(int32 Number)
+{
+	Hear(TEXT("VO_") + FString(UTF8_TO_TCHAR(TTTale::TapeOf(Number).Id)));
+}
+
+void FTTMenu::Hear(const FString& Recording)
+{
+	HushTape();
+	Story()->HushRadio();
+	if (USoundBase* Sound = ATTEffects::Sound(*Recording))
+	{
+		if (UAudioComponent* Voice = UGameplayStatics::CreateSound2D(Owner, Sound))
+		{
+			Voice->bIsUISound = true; // is heard while the game waits
+			Voice->Play();
+			TapeVoice = Voice;
+		}
+	}
+}
+
+void FTTMenu::HushTape()
+{
+	if (TapeVoice.IsValid())
+	{
+		TapeVoice->Stop();
+	}
+	TapeVoice.Reset();
+}
+
+void FTTMenu::PlayTale(int32 Number)
+{
+	UTTProfile* P = Profile();
+	P->bZombies = P->bRoyale = false;
+	P->TaleScene = TTTale::CheckedScene(Number);
+	P->Save();
+	if (const int32 Map = TTTale::ActOf(Number / TTTale::Scenes).Map; TTMap::Chosen() != Map)
+	{
+		Note = FString::Printf(TEXT("On the way to %s ..."), UTF8_TO_TCHAR(TTMap::At(Map).Name));
+		P->NextScene = P->TaleScene;
+		P->Travel(Owner, Map);
+		return;
+	}
+	Close();
+	ATTGameMode::Get(Owner)->Tale->Play(P->TaleScene);
+}
+
 void FTTMenu::ChooseMap(int32 Map)
 {
 	UTTProfile* P = Profile();
@@ -231,6 +302,7 @@ void FTTMenu::ChooseMap(int32 Map)
 
 void FTTMenu::Close()
 {
+	HushTape();
 	LeaveWardrobe();
 	if (Profile())
 	{
@@ -250,11 +322,12 @@ void FTTMenu::Close()
 
 void FTTMenu::Back()
 {
-	if (Screen == ETTScreen::Age || Screen == ETTScreen::Title)
+	if (Screen == ETTScreen::Age || Screen == ETTScreen::Title || (Screen == ETTScreen::Act && History.IsEmpty()))
 	{
 		return;
 	}
 	bSure = false;
+	HushTape();
 	LeaveWardrobe();
 	if (Screen == ETTScreen::Hero)
 	{
@@ -376,6 +449,10 @@ void FTTMenu::Build()
 					Note = Answer;
 				};
 			}
+		}
+		if (ATTFolk* Folk = ATTFolk::Get(Owner); Folk && Folk->GetSeller())
+		{
+			Button(*Folk->GetWord(), [this, Folk](int32) { Folk->HaveWord(); Note.Reset(); Build(); });
 		}
 		Button(TEXT("LEAVE"), [this](int32) { Back(); });
 		break;
@@ -595,6 +672,7 @@ void FTTMenu::Build()
 		Button(TEXT("DONE"), [this](int32) { Back(); });
 		break;
 	case ETTScreen::Title:
+		Button(TaleLabel(), Go(ETTScreen::Tale));
 		Button(P->IsRoyale() ? TEXT("START THE MATCH") : P->VaultsCleared > 0 ? TEXT("CONTINUE") : TEXT("START"), [this](int32)
 		{
 			Close();
@@ -613,6 +691,7 @@ void FTTMenu::Build()
 		Maps();
 		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
 		Button(TutorialLabel(), Go(ETTScreen::Tutorial));
+		Button(RecordsLabel(), Go(ETTScreen::Records));
 		Button(TEXT("HOW TO PLAY"), Go(ETTScreen::Controls));
 		Button(TEXT("SETTINGS"), Go(ETTScreen::Settings));
 		Button(TEXT("AGE AND CONTENT"), Go(ETTScreen::Ratings));
@@ -632,7 +711,19 @@ void FTTMenu::Build()
 		{
 			Button(TEXT("SHARE THE LAST RESULT"), Go(ETTScreen::Share));
 		}
-		if (P->IsRoyale())
+		if (ATTTale* Tale = ATTTale::Get(Owner); Tale && Tale->IsOn())
+		{
+			if (Tale->IsVault())
+			{
+				Button(TEXT("RESTART THE VAULT"), [this](int32) { Close(); ATTGameMode::Get(Owner)->RestartVault(); });
+			}
+			else
+			{
+				Button(TEXT("BEGIN THIS SCENE AGAIN"), [this, Tale](int32) { Close(); Tale->Again(); });
+			}
+			Button(TEXT("LEAVE THE STORY"), [this, P](int32) { P->Travel(Owner, P->Map); });
+		}
+		else if (P->IsRoyale())
 		{
 			Button(TEXT("START A NEW MATCH"), [this](int32)
 			{
@@ -658,17 +749,21 @@ void FTTMenu::Build()
 		{
 			Button(TEXT("SKIP THE TUTORIAL"), [this](int32) { Story()->SkipTutorial(); Close(); });
 		}
-		else
+		else if (!Story()->IsTale())
 		{
 			Button(TutorialLabel(), Go(ETTScreen::Tutorial));
 		}
-		Maps();
+		if (!Story()->IsTale())
+		{
+			Maps();
+		}
 		Button(TEXT("YOUR CHARACTER"), Go(ETTScreen::Hero));
 		if (Story()->CanChange())
 		{
 			Button(BagLabel(), Go(ETTScreen::Bag));
 			Button(ThingsLabel(), Go(ETTScreen::Things));
 		}
+		Button(RecordsLabel(), Go(ETTScreen::Records));
 		Button(TEXT("HOW TO PLAY"), Go(ETTScreen::Controls));
 		Button(TEXT("SETTINGS"), Go(ETTScreen::Settings));
 		Button(TEXT("AGE AND CONTENT"), Go(ETTScreen::Ratings));
@@ -710,8 +805,13 @@ void FTTMenu::Build()
 		Value(TEXT("MUSIC"), Percent(P->MusicVolume), [P](int32 D) { P->MusicVolume = StepValue(P->MusicVolume, D, 0.1f, 0.f, 1.f); });
 		Value(TEXT("LOOK SPEED"), Percent(P->LookSpeed), [P](int32 D) { P->LookSpeed = StepValue(P->LookSpeed, D, 0.1f, 0.2f, 3.f); });
 		Value(TEXT("INVERT UP / DOWN"), OnOff(P->bInvertY), [P](int32) { P->bInvertY = !P->bInvertY; });
+		Button(KeysLabel(), Go(ETTScreen::Keys));
 		Value(TEXT("TEXT SIZE"), Percent(P->TextScale), [P](int32 D) { P->TextScale = StepValue(P->TextScale, D, 0.25f, 1.f, 1.5f); });
 		Value(TEXT("RADIO SUBTITLES"), OnOff(P->bSubtitles), [P](int32) { P->bSubtitles = !P->bSubtitles; });
+		{
+			static const TCHAR* Sights[UTTProfile::Sights] = {TEXT("NORMAL"), TEXT("GREEN-WEAK"), TEXT("RED-WEAK"), TEXT("BLUE-WEAK")};
+			Value(ColorLabel(), Sights[P->ColorSight], [P](int32 D) { P->ColorSight = static_cast<uint8>((P->ColorSight + (D < 0 ? UTTProfile::Sights - 1 : 1)) % UTTProfile::Sights); });
+		}
 		Value(TEXT("CALM EFFECTS"), OnOff(P->bCalmEffects), [P](int32) { P->bCalmEffects = !P->bCalmEffects; });
 		Value(TEXT("FRAME LIMIT"), P->MaxFps > 0 ? FString::FromInt(P->MaxFps) : FString(TEXT("NONE")), [P](int32 D)
 		{
@@ -761,6 +861,7 @@ void FTTMenu::Build()
 			FTTMenuItem& I = Items.AddDefaulted_GetRef();
 			I.Label = UTF8_TO_TCHAR(TTMap::At(K).Name);
 			I.About = UTF8_TO_TCHAR(TTMap::At(K).Note);
+			I.Rule = RuleOf(K);
 			I.Slot = MapRow + K / MapsPerRow;
 			I.Choice = K;
 			I.bOwned = true;
@@ -784,9 +885,124 @@ void FTTMenu::Build()
 		}
 		Button(TEXT("BACK"), [this](int32) { Back(); });
 		break;
+	case ETTScreen::Tale:
+		if (P->TaleScene > 0)
+		{
+			Button(*(FString(TEXT("CONTINUE: ")) + SceneName(P->TaleScene)), [this, P](int32) { PlayTale(P->TaleScene); });
+		}
+		for (int32 A = 0; A < TTTale::Acts; ++A)
+		{
+			const TTTale::Act& Is = TTTale::ActOf(A);
+			Button(*FString::Printf(TEXT("ACT %s: %s"), UTF8_TO_TCHAR(TTTale::NumeralOf(A)), UTF8_TO_TCHAR(Is.Name)), [this, A](int32) { ActShown = A; Open(ETTScreen::Scenes); });
+			FString Tier = UTF8_TO_TCHAR(TTStory::LevelFor(TTTale::LevelOfAct(A)).Name);
+			Tier.LeftChopInline(2); // without the number of the level
+			Items.Last().About = FString::Printf(TEXT("%s, %s. %s"), *Tier, UTF8_TO_TCHAR(TTMap::At(Is.Map).Name), UTF8_TO_TCHAR(Is.About));
+			Items.Last().Price = P->TaleDone >> A & 1 ? TEXT("DONE") : TEXT("");
+		}
+		if (P->TaleSeen)
+		{
+			Button(FileLabel(), Go(ETTScreen::File));
+			Items.Last().About = TEXT("Whom you have met, what you said, and what was found.");
+		}
+		Button(TEXT("BACK"), [this](int32) { Back(); });
+		break;
+	case ETTScreen::Scenes:
+		for (int32 K = 0; K < TTTale::Scenes; ++K)
+		{
+			const int32 N = ActShown * TTTale::Scenes + K;
+			const bool bOpen = K == 0 || (P->TaleSeen >> N & 1);
+			const TTTale::Scene& Is = TTTale::SceneOf(ActShown, K);
+			Button(bOpen ? *SceneName(N) : *FString::Printf(TEXT("%d.%d  . . ."), ActShown + 1, K + 1), [this, N, bOpen](int32) { if (bOpen) { PlayTale(N); } });
+			Items.Last().Star = P->GetTally(TTFeat::Count::Stars) >> N & 1;
+			Items.Last().bOfUse = bOpen;
+			Items.Last().About = bOpen ? FString(UTF8_TO_TCHAR(TTTale::TaskFor(Is, P->IsExplorer()))) + TEXT("\nFOR THE STAR: ") + StarOf(N) : FString(TEXT("You have not come as far as this."));
+		}
+		Button(TEXT("BACK"), [this](int32) { Back(); });
+		break;
+	case ETTScreen::File:
+		for (int32 K = 0; K < TTTale::Tapes; ++K)
+		{
+			if (P->GetTally(TTFeat::Count::Tapes) >> K & 1)
+			{
+				Button(*FString::Printf(TEXT("TAPE %d: %s"), K + 1, UTF8_TO_TCHAR(TTTale::TapeOf(K).Title)), [this, K](int32) { HearTape(K); });
+				Items.Last().About = UTF8_TO_TCHAR(TTTale::TapeOf(K).Text);
+			}
+		}
+		Button(TEXT("BACK"), [this](int32) { Back(); });
+		break;
+	case ETTScreen::Act:
+		if (const ATTTale* Tale = ATTTale::Get(Owner))
+		{
+			const int32 A = Tale->GetAct();
+			if (A + 1 < TTTale::Acts)
+			{
+				Button(*FString::Printf(TEXT("GO ON WITH ACT %s"), UTF8_TO_TCHAR(TTTale::NumeralOf(A + 1))), [this, A](int32) { PlayTale((A + 1) * TTTale::Scenes); });
+			}
+			Button(AgainLabel(), [this, A](int32) { ActShown = A; Open(ETTScreen::Scenes); });
+			Button(FileLabel(), Go(ETTScreen::File));
+			if (Story()->GetShareable())
+			{
+				Button(TEXT("SHARE YOUR RESULT"), Go(ETTScreen::Share));
+			}
+			if (A + 1 == TTTale::Acts)
+			{
+				Button(TEXT("CREDITS"), Go(ETTScreen::Credits));
+			}
+			Button(TEXT("BACK TO THE TITLE"), [this, P](int32) { P->Travel(Owner, P->Map); });
+		}
+		break;
+	case ETTScreen::Keys:
+		for (int32 K = 0; K < TTKey::Actions; ++K)
+		{
+			const TTKey::Words& W = TTKey::Of(static_cast<TTKey::Action>(K));
+			if (W.bWeapons && P->IsExplorer())
+			{
+				continue;
+			}
+			Button(UTF8_TO_TCHAR(W.Title), [this, K](int32)
+			{
+				WaitFor = K;
+				Note = TEXT("Press the new key. Esc: leave it as it is.");
+				Build();
+			});
+			Items.Last().Value = WaitFor == K ? FString(TEXT("...")) : FString(UTF8_TO_TCHAR(TTKey::NameOf(P->Keys, static_cast<TTKey::Action>(K))));
+		}
+		Button(TEXT("ALL KEYS AS IN THE BEGINNING"), [this, P](int32) { P->ResetKeys(); P->Save(); Note = TEXT("Every key is as in the beginning."); Build(); });
+		Button(TEXT("BACK"), [this](int32) { Back(); });
+		break;
+	case ETTScreen::People:
+		for (int32 K = 0; K < TTScript::Stories; ++K)
+		{
+			const TTScript::Story& Is = TTScript::StoryOf(K);
+			const bool bHeard = (P->GetTally(TTFeat::Count::Stories) >> K & 1) != 0;
+			Button(bHeard ? *FString(UTF8_TO_TCHAR(Is.Name)) : *FString::Printf(TEXT("%d.  . . ."), K + 1), [this, K, bHeard](int32)
+			{
+				if (bHeard)
+				{
+					Heard = Heard == K * 2 ? K * 2 + 1 : K * 2; // the first part, then the second
+					Hear(FString::Printf(TEXT("%sWho%d"), UTF8_TO_TCHAR(TTScript::StoryOf(K).Voice), Heard % 2 + 1));
+				}
+			});
+			Items.Last().bOfUse = bHeard;
+			Items.Last().About = bHeard ? FString(UTF8_TO_TCHAR(Is.First)) + TEXT("\n") + UTF8_TO_TCHAR(Is.Asked) + TEXT("\n") + UTF8_TO_TCHAR(Is.Second) : FString(TEXT("Not heard yet: ")) + UTF8_TO_TCHAR(TTScript::WhereIs(K));
+		}
+		Button(TEXT("BACK"), [this](int32) { Back(); });
+		break;
+	case ETTScreen::Records:
+		Button(*FString::Printf(TEXT("%s   %d / %d"), PeopleLabel(), TTFeat::Worth(TTFeat::Count::Stories, P->GetTally(TTFeat::Count::Stories)), TTScript::Stories), [this](int32) { Heard = INDEX_NONE; Open(ETTScreen::People); });
+		Button(TEXT("BACK"), [this](int32) { Back(); });
+		break;
+	case ETTScreen::Credits:
+		if (!P->IsExplorer()) // the youngest stay in the game; the addresses are there to read
+		{
+			Button(TEXT("DEVELOPER ON GITHUB"), [this](int32) { OpenLink(UTF8_TO_TCHAR(TTShare::Developer)); });
+			Button(TEXT("SOURCE CODE"), [this](int32) { OpenLink(UTF8_TO_TCHAR(TTShare::Code)); });
+			Button(TEXT("THE HACKATHON"), [this](int32) { OpenLink(UTF8_TO_TCHAR(TTShare::Hackathon)); });
+		}
+		Button(TEXT("BACK"), [this](int32) { Back(); });
+		break;
 	case ETTScreen::Controls:
 	case ETTScreen::Ratings:
-	case ETTScreen::Credits:
 		Button(TEXT("BACK"), [this](int32) { Back(); });
 		break;
 	default:
@@ -966,7 +1182,7 @@ void FTTMenu::OpenLink(const FString& Address)
 		FPlatformProcess::LaunchURL(*Address, nullptr, &Error);
 		if (!Error.IsEmpty())
 		{
-			Note = TEXT("The browser did not open. COPY THE TEXT works as well.");
+			Note = Screen == ETTScreen::Credits ? TEXT("The browser did not open. The addresses stand above.") : TEXT("The browser did not open. COPY THE TEXT works as well.");
 			return;
 		}
 	}
@@ -999,6 +1215,7 @@ void FTTMenu::TakePhoto()
 		HUD->SavePhoto(Shared, Photo.bStamp);
 		Sound(TEXT("S_Shutter"));
 		Story()->Note(&TTLesson::Deeds::Photos);
+		Story()->Count(TTFeat::Count::Photos);
 		// For a side job: what is behind the player, and how high up it is.
 		if (const ATTGameMode* GM = ATTGameMode::Get(Owner); GM && GM->Errands && GM->Houses && GM->GetPlayerPawn() && Owner->PlayerCameraManager)
 		{
@@ -1152,6 +1369,35 @@ void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
 	{
 		return;
 	}
+	if (Screen == ETTScreen::Keys && WaitFor != INDEX_NONE)
+	{
+		if (Event != IE_Pressed)
+		{
+			return;
+		}
+		UTTProfile* P = Profile();
+		const int32 At = ATTPlayerController::PlaceOf(Key);
+		if (Key == EKeys::Escape || Key.IsGamepadKey() || Key.IsMouseButton())
+		{
+			Note.Reset();
+		}
+		else if (At == INDEX_NONE)
+		{
+			Note = TEXT("The game needs this key for something else. Press another one.");
+			return;
+		}
+		else
+		{
+			P->SetKey(static_cast<TTKey::Action>(WaitFor), At);
+			P->Save();
+			Note = FString::Printf(TEXT("%s: %s"), UTF8_TO_TCHAR(TTKey::Of(static_cast<TTKey::Action>(WaitFor)).Title), UTF8_TO_TCHAR(TTKey::Keys()[At].Name));
+			Sound(TEXT("S_Lesson"));
+		}
+		WaitFor = INDEX_NONE;
+		Build();
+		return;
+	}
+	const FKey Means = Owner->GetMeaning(Key); // for the keys that also close a window which they have opened
 	if (Screen == ETTScreen::Hero && TypeName(Key))
 	{
 		return;
@@ -1201,13 +1447,13 @@ void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
 			Act(I->bAdjustable ? (Pointer.X < Middle ? -1 : 1) : 0);
 		}
 	}
-	else if ((Screen == ETTScreen::Things || Screen == ETTScreen::Bag) && (Key == EKeys::G || Key == EKeys::Gamepad_FaceButton_Left))
+	else if ((Screen == ETTScreen::Things || Screen == ETTScreen::Bag) && (Means == EKeys::G || Key == EKeys::Gamepad_FaceButton_Left))
 	{
 		LayDown();
 	}
-	else if ((Screen == ETTScreen::Things || Screen == ETTScreen::Bag) && (Key == EKeys::C || Key == EKeys::I || Key == EKeys::Gamepad_Special_Left))
+	else if ((Screen == ETTScreen::Things || Screen == ETTScreen::Bag) && (Means == EKeys::C || Means == EKeys::I || Key == EKeys::Gamepad_Special_Left))
 	{
-		if (HasTwoHalves() && Key == (Screen == ETTScreen::Bag ? EKeys::C : EKeys::I))
+		if (HasTwoHalves() && Means == (Screen == ETTScreen::Bag ? EKeys::C : EKeys::I))
 		{
 			Switch(); // the key of the other half
 		}
@@ -1216,11 +1462,11 @@ void FTTMenu::HandleKey(const FKey& Key, EInputEvent Event, float Amount)
 			Back(); // the key that opened it
 		}
 	}
-	else if (Screen == ETTScreen::Shop && (Key == EKeys::F || Key == EKeys::Gamepad_FaceButton_Top))
+	else if (Screen == ETTScreen::Shop && (Means == EKeys::F || Key == EKeys::Gamepad_FaceButton_Top))
 	{
 		Back();
 	}
-	else if (Screen == ETTScreen::Photo && (Key == EKeys::V || Key == EKeys::Gamepad_RightThumbstick))
+	else if (Screen == ETTScreen::Photo && (Means == EKeys::V || Key == EKeys::Gamepad_RightThumbstick))
 	{
 		Back();
 	}

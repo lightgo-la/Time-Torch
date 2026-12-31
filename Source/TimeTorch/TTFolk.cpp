@@ -18,8 +18,10 @@
 #include "TTPlayerController.h"
 #include "TTPoliceOfficer.h"
 #include "TTProfile.h"
+#include "TTRobber.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include "TTTale.h"
 #include "TTTrafficManager.h"
 #include "TTWantedSystem.h"
 
@@ -30,11 +32,11 @@ namespace
 	constexpr double PlayWithin = 8000.0, PlayBeyond = 9500.0;
 	constexpr int32 MostPeople = 16;
 	/** The middle of a standing person above the floor. */
-	constexpr double Standing = 92.0;
+	constexpr double FolkStanding = 92.0;
 	/** More than any house has. */
 	constexpr int32 MostFloors = 64;
 
-	double FloorOf(int32 Level) { return ATTCityGenerator::RoomFloor + Standing + Level * TTHouse::Storey; }
+	double FloorOf(int32 Level) { return ATTCityGenerator::RoomFloor + FolkStanding + Level * TTHouse::Storey; }
 	const FLinearColor MoneyColor(0.5f, 1.f, 0.5f);
 }
 
@@ -382,6 +384,10 @@ void ATTFolk::Fill()
 	// Everybody comes once: who was hurt is not replaced before the player has gone away.
 	const auto Invite = [&](int32 House, int32 Level)
 	{
+		if (GM->Tale && GM->Tale->IsEmpty(House, Level))
+		{
+			return;
+		}
 		const TTHouse::Kind Kind = TTHouse::LookOf(Houses->GetHouse(House), Level);
 		int32& Count = Came.FindOrAdd(House * MostFloors + Level);
 		const int32 Keepers = Level ? 0 : 1;
@@ -465,6 +471,7 @@ void ATTFolk::Tick(float DeltaSeconds)
 	}
 	Greet(RealSeconds);
 	Remark(RealSeconds);
+	Banter(RealSeconds);
 	PlayGuitar();
 }
 
@@ -536,7 +543,7 @@ void ATTFolk::Greet(float RealSeconds)
 	}
 	for (const TWeakObjectPtr<ATTGuest>& G : People)
 	{
-		if (G.IsValid() && G->GetTask() == ETTTask::Keeper && G->GetHouse() == Inside && G->IsCalm() && FVector::Dist2D(G->GetActorLocation(), Here) < 900.0)
+		if (G.IsValid() && G->GetTask() == ETTTask::Keeper && G->GetHouse() == Inside && G->IsCalm() && FVector::Dist2D(G->GetActorLocation(), Here) < 900.0 && FMath::Abs(G->GetActorLocation().Z - Here.Z) < 200.0)
 		{
 			Greeted = Inside;
 			KeeperSpeaks(G.Get(), TEXT("Hi"));
@@ -661,7 +668,7 @@ void ATTFolk::KeeperSpeaks(ATTGuest* Keeper, const TCHAR* Part)
 	Speak(Keeper, FString::Printf(TEXT("%s%d"), *Group, N + 1), UTF8_TO_TCHAR(K.Title), KeeperSays);
 }
 
-void ATTFolk::Speak(ATTPedestrian* Who, const FString& Recording, const FString& Title, const FString& Text, bool bFirst)
+void ATTFolk::Speak(ATTPedestrian* Who, const FString& Recording, const FString& Title, const FString& Text, bool bFirst, const FVector* Where)
 {
 	ATTGameMode* GM = ATTGameMode::Get(this);
 	const bool bPaused = GetWorld()->IsPaused();
@@ -683,8 +690,8 @@ void ATTFolk::Speak(ATTPedestrian* Who, const FString& Recording, const FString&
 	if (USoundBase* Sound = ATTEffects::Sound(*Recording))
 	{
 		const float Pitch = FMath::Lerp(1.f, 0.7f, GM->Story->GetTorchGlow());
-		Voice = bPaused || !Who ? UGameplayStatics::SpawnSound2D(this, Sound, 1.f, Pitch)
-			: UGameplayStatics::SpawnSoundAtLocation(this, Sound, Who->GetActorLocation() + FVector(0.f, 0.f, 60.f), FRotator::ZeroRotator, 1.3f, Pitch, 0.f, GM->Effects ? GM->Effects->GetAttenuation() : nullptr);
+		Voice = bPaused || (!Who && !Where) ? UGameplayStatics::SpawnSound2D(this, Sound, 1.f, Pitch)
+			: UGameplayStatics::SpawnSoundAtLocation(this, Sound, (Who ? Who->GetActorLocation() : *Where) + FVector(0.f, 0.f, 60.f), FRotator::ZeroRotator, 1.3f, Pitch, 0.f, GM->Effects ? GM->Effects->GetAttenuation() : nullptr);
 		Seconds = FMath::Max(1.f, Sound->GetDuration() / Pitch + 0.4f);
 	}
 	if (GM->Effects)
@@ -745,7 +752,8 @@ ATTPedestrian* ATTFolk::GetNeighbour() const
 	double Least = 1.0e9;
 	const auto Try = [&](ATTPedestrian* P)
 	{
-		if (!P || P->IsDead() || P->IsDown() || P->GetState() == ETTPedState::Flee || P->IsTalking())
+		const ATTPoliceOfficer* Officer = Cast<ATTPoliceOfficer>(P);
+		if (!P || P->IsDead() || P->IsDown() || P->GetState() == ETTPedState::Flee || P->IsTalking() || (Officer && !Officer->IsOnPatrol()))
 		{
 			return;
 		}
@@ -769,6 +777,14 @@ ATTPedestrian* ATTFolk::GetNeighbour() const
 	if (GM->Traffic)
 	{
 		for (const TWeakObjectPtr<ATTPedestrian>& P : GM->Traffic->GetPeople())
+		{
+			Try(P.Get());
+		}
+	}
+	// The police has its own list. Nobody has time for a talk while they look for the player.
+	if (GM->Wanted && GM->Wanted->GetWantedLevel() == 0)
+	{
+		for (const TWeakObjectPtr<ATTPoliceOfficer>& P : GM->Wanted->GetOfficers())
 		{
 			Try(P.Get());
 		}
@@ -816,30 +832,200 @@ bool ATTFolk::Use(bool bCar)
 	{
 		return false;
 	}
+	FirstUntil = 0.0; // whom the player asks now is heard, even while the last words of the talk before still sound; only the radio stays first
 	if (Errands && Errands->Talk(Who))
 	{
 		ATTGameMode::Get(this)->Story->Note(&TTLesson::Deeds::Talked);
 		return true;
 	}
+	ATTGameMode* GM = ATTGameMode::Get(this);
+	GM->Story->Note(&TTLesson::Deeds::Talked);
+	const auto Again = [&](int32 N, const FString& Title) { const TTTalk::Said S = TTTalk::AgainOf(N); Speak(Who, UTF8_TO_TCHAR(S.Id.c_str()), Title, UTF8_TO_TCHAR(S.Text.c_str())); };
+	if (Who->IsA<ATTPoliceOfficer>())
+	{
+		const int32 Own = TTScript::StoryOnPatrol(Who->IsWoman());
+		if (HasStory(Who, Own))
+		{
+			GM->Talks.Begin(Who, TTTalk::PatrolTalk(Who->IsWoman()));
+		}
+		else
+		{
+			Who->TalkTo(3.f);
+			Again(Own, Tellers.FindRef(Own) == Who ? FString(UTF8_TO_TCHAR(TTScript::StoryOf(Own).Name)) : FString(TEXT("OFFICER")));
+		}
+		return true;
+	}
 	const TTFolk::Character& C = TTFolk::CharacterOf(Who->GetJob());
+	const int32 Story = TTScript::StoryFor(Who->GetJob(), Who->IsWoman());
+	const bool bTells = HasStory(Who, Story), bKnown = Story >= 0 && (Told >> Story & 1) && Tellers.FindRef(Story) == Who;
 	const FString Group = FString(UTF8_TO_TCHAR(C.Voice)) + (Who->IsWoman() ? TEXT("W") : TEXT("M"));
 	const int32 N = NextLine(Group, TTFolk::Lines);
-	if (Who->GetJob() != TTFolk::Role::Jogger && Who->GetJob() != TTFolk::Role::Courier)
+	FString Id = FString::Printf(TEXT("%s%d"), *Group, N + 1), Text = UTF8_TO_TCHAR(Who->IsWoman() ? C.Woman[N] : C.Man[N]);
+	if (bKnown)
 	{
-		Who->TalkTo(4.f);
+		const TTTalk::Said S = TTTalk::AgainOf(Story);
+		Id = UTF8_TO_TCHAR(S.Id.c_str());
+		Text = UTF8_TO_TCHAR(S.Text.c_str());
 	}
-	if (const int32 Map = TTMap::Chosen(); Map != 0 && NextLine(TEXT("Map"), 3) == 0)
+	else if (const int32 Map = TTMap::Chosen(); Map != 0 && NextLine(TEXT("Map"), 3) == 0)
 	{
 		// On another map everybody has something to say about it now and then.
 		const TTMap::Heard& H = TTMap::HeardOn(Map);
-		Speak(Who, FString::Printf(TEXT("N_Map%d%s1"), Map, Who->IsWoman() ? TEXT("W") : TEXT("M")), UTF8_TO_TCHAR(C.Title), UTF8_TO_TCHAR(Who->IsWoman() ? H.Woman : H.Man));
+		Id = FString::Printf(TEXT("N_Map%d%s1"), Map, Who->IsWoman() ? TEXT("W") : TEXT("M"));
+		Text = UTF8_TO_TCHAR(Who->IsWoman() ? H.Woman : H.Man);
+	}
+	const FString Title = bKnown ? FString(UTF8_TO_TCHAR(TTTalk::NameOf(Story, C.Title).c_str())) : FString(UTF8_TO_TCHAR(C.Title));
+	if (bTells || TTTalk::HasTime(Who->GetJob()))
+	{
+		TTTalk::Talk Talk = TTTalk::CityTalk(Who->GetJob(), Who->IsWoman(), TCHAR_TO_UTF8(*Id), TCHAR_TO_UTF8(*Text), GM->Story->IsExplorer(), bTells ? Story : INDEX_NONE);
+		Talk.Who = TCHAR_TO_UTF8(*Title);
+		GM->Talks.Begin(Who, Talk);
 	}
 	else
 	{
-		Speak(Who, FString::Printf(TEXT("%s%d"), *Group, N + 1), UTF8_TO_TCHAR(C.Title), UTF8_TO_TCHAR(Who->IsWoman() ? C.Woman[N] : C.Man[N]));
+		Speak(Who, Id, Title, Text);
 	}
-	ATTGameMode::Get(this)->Story->Note(&TTLesson::Deeds::Talked);
 	return true;
+}
+
+// ---- stories -----------------------------------------------------------------------------------
+
+bool ATTFolk::HasStory(const ATTPedestrian* Who, int32 N) const
+{
+	if (N < 0 || (Told >> N & 1))
+	{
+		return false;
+	}
+	const TWeakObjectPtr<ATTPedestrian> Teller = Tellers.FindRef(N);
+	return !Teller.IsValid() || Teller->IsDead() || Teller == Who;
+}
+
+void ATTFolk::Tells(ATTPedestrian* Who, int32 N, bool bWhole)
+{
+	Tellers.Add(N, Who);
+	if (!bWhole || (Told >> N & 1))
+	{
+		return;
+	}
+	Told |= 1 << N;
+	ATTStoryDirector* Director = ATTGameMode::Get(this)->Story;
+	if (Director->GetProfile()->GetTally(TTFeat::Count::Stories) >> N & 1)
+	{
+		return;
+	}
+	Earn(TTScript::ForListening, true);
+	Director->Count(TTFeat::Count::Stories, 1 << N);
+	Director->TellStory(N);
+}
+
+int32 ATTFolk::WordOf(int32& Story) const
+{
+	Story = Seller.IsValid() ? TTScript::StoryAt(TTHouse::KindOf(ATTHouses::Get(this)->GetHouse(Seller->GetHouse()))) : INDEX_NONE;
+	return Story < 0 ? 0 : (Told >> Story & 1) ? 3 : Tellers.Contains(Story) ? 2 : 1;
+}
+
+FString ATTFolk::GetWord() const
+{
+	int32 N = INDEX_NONE;
+	const int32 Part = WordOf(N);
+	return Part == 0 ? FString() : FString(UTF8_TO_TCHAR((Part == 1 ? TTScript::WhoAreYou : Part == 2 ? TTScript::StoryOf(N).Asked : "Have a word"))).ToUpper();
+}
+
+void ATTFolk::HaveWord()
+{
+	int32 N = INDEX_NONE;
+	const int32 Part = WordOf(N);
+	if (Part == 0)
+	{
+		return;
+	}
+	const TTScript::Story& S = TTScript::StoryOf(N);
+	KeeperSays = UTF8_TO_TCHAR((Part == 1 ? S.First : Part == 2 ? S.Second : S.Again));
+	Speak(Seller.Get(), FString::Printf(TEXT("%sWho%d"), UTF8_TO_TCHAR(S.Voice), Part), UTF8_TO_TCHAR(S.Name), KeeperSays);
+	if (Part < 3)
+	{
+		Tells(Seller.Get(), N, Part == 2);
+	}
+}
+
+FString ATTFolk::GetSellerName() const
+{
+	int32 N = INDEX_NONE;
+	const int32 Part = WordOf(N);
+	return Part == 0 ? FString() : FString(UTF8_TO_TCHAR((Part > 1 ? TTScript::StoryOf(N).Name : GetSellerWords()->Title)));
+}
+
+void ATTFolk::Banter(float RealSeconds)
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const ATTPlayerCharacter* Player = GM->GetPlayerCharacter();
+	const auto Say = [&](const ATTRobber* M, int32 Speaks, const TCHAR* Part, const char* Text)
+	{
+		FString Of = UTF8_TO_TCHAR(TTCalls::BotVoice(Speaks));
+		if (Speaks == 0 && Player && Player->IsMan())
+		{
+			Of = TEXT("BM_"); // the ones with pistols speak like the player
+		}
+		const FVector At = M->GetActorLocation();
+		Speak(nullptr, FString::Printf(TEXT("%s%s%d"), *Of, Part, Chat + 1), TEXT("MACHINE"), UTF8_TO_TCHAR(Text), false, &At);
+	};
+	if (AnswerAt > 0.0)
+	{
+		if (Clock >= AnswerAt)
+		{
+			AnswerAt = 0.0;
+			if (Answers.IsValid() && Answers->IsCalm())
+			{
+				Say(Answers.Get(), TTScript::BanterOf(Chat).To, TEXT("TalkB"), TTScript::BanterOf(Chat).Answer);
+			}
+		}
+		return;
+	}
+	if ((ChatIn -= RealSeconds) > 0.f)
+	{
+		return;
+	}
+	ChatIn = 1.5f;
+	if (!Player || Player->IsDead() || Player->IsInVehicle() || !GM->Story->HasStarted() || GM->Story->IsRoyale() || GetLine() || GM->Story->GetLine() || !GM->Effects || GM->Effects->IsRadioBusy())
+	{
+		return;
+	}
+	TArray<ATTRobber*> Near;
+	for (TActorIterator<ATTRobber> It(GetWorld()); It; ++It)
+	{
+		if (It->IsCalm() && FVector::Dist(It->GetActorLocation(), Player->GetActorLocation()) < TTScript::BanterEars)
+		{
+			Near.Add(*It);
+		}
+	}
+	for (ATTRobber* One : Near)
+	{
+		for (ATTRobber* Other : Near)
+		{
+			if (One == Other || FVector::Dist(One->GetActorLocation(), Other->GetActorLocation()) > TTScript::BanterReach)
+			{
+				continue;
+			}
+			TArray<int32> Fits;
+			for (int32 K = 0; K < TTScript::Banters; ++K)
+			{
+				if (K != Chat && TTScript::BanterOf(K).From == TTCalls::SpeaksLike(static_cast<int>(One->GetType())) && TTScript::BanterOf(K).To == TTCalls::SpeaksLike(static_cast<int>(Other->GetType())))
+				{
+					Fits.Add(K);
+				}
+			}
+			if (Fits.IsEmpty())
+			{
+				continue;
+			}
+			Chat = Fits[FMath::RandRange(0, Fits.Num() - 1)];
+			Say(One, TTScript::BanterOf(Chat).From, TEXT("TalkA"), TTScript::BanterOf(Chat).Says);
+			AnswerAt = FMath::Max(LineUntil, Clock + 1.0) + TTScript::BanterWait;
+			Answers = Other;
+			ChatIn = FMath::FRandRange(static_cast<float>(TTScript::BanterLeast), static_cast<float>(TTScript::BanterMost));
+			return;
+		}
+	}
 }
 
 // ---- the counter -------------------------------------------------------------------------------

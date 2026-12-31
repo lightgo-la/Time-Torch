@@ -88,7 +88,7 @@ namespace TTLesson
 			 {"Learn10", "WICK", "Never walk in with half a magazine. Reload."}},
 			{"CHANGE YOUR WEAPON", "[1]-[7] or the mouse wheel", "[LB] or [RB]", "Touch WEAPON",
 			 {"Learn11", "WICK", "A narrow corridor wants another weapon than a long one. Change it."}},
-			{"SWITCH ONE OFF", "They are awake now. Aim, fire, and keep moving", "They are awake now. Aim, fire, and keep moving", "They are awake now. Fire, and keep moving",
+			{"SWITCH ONE OFF", "They are awake now. Fire, and take cover with [X]", "They are awake now. Fire, and take cover with [D-pad down]", "They are awake now. Fire, and take cover with CROUCH",
 			 {"Learn12", "WICK", "They are waking up. Switch one of them off, and do not stand still."}},
 
 			{"LIGHT CALLS THEM", "Hold [Q] - it slows them, and calls who is close", "Hold [B] - it slows them, and calls who is close", "Hold TORCH - it slows them, and calls who is close",
@@ -106,7 +106,7 @@ namespace TTLesson
 			 {"Learn18", "WICK", "Every house is a hiding place. Get off the street for a moment."}},
 			{"STAY IN THE RING", "Go into the pale circle on the map", "Go into the pale circle on the map", "Go into the pale circle on the map",
 			 {"Learn19", "WICK", "The pale circle on your map is where everybody has to be soon. Be there first."}},
-			{"SWITCH ONE OFF", "Aim, fire, and get behind something", "Aim, fire, and get behind something", "Fire, and get behind something",
+			{"SWITCH ONE OFF", "Aim, fire, and crouch behind something with [X]", "Aim, fire, and crouch behind something: [D-pad down]", "Fire, and touch CROUCH behind something",
 			 {"Learn20", "WICK", "Now it is your turn. Switch one of them off."}}};
 		return T[static_cast<int>(S)];
 	}

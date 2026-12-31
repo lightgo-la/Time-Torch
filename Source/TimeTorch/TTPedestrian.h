@@ -41,6 +41,8 @@ public:
 	/** A jogger, a tourist, a courier...: their clothes and their pace. */
 	void Become(TTFolk::Role InJob, const TTFolk::Dress& Look);
 	TTFolk::Role GetJob() const { return Job; }
+	/** A body and a face of a certain kind; Own: one of the faces of the player. */
+	void BecomeBody(bool bWoman, uint32 Seed, int32 Own = INDEX_NONE);
 	bool IsWoman() const { return BodyType == 1; }
 	/** Stops and turns to the player. */
 	void TalkTo(float Seconds) { TalkLeft = Seconds; }
@@ -56,6 +58,7 @@ protected:
 	virtual void OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled) override;
 
 	virtual bool IsProtected() const override { return true; }
+	virtual bool IsFleeing() const override { return State == ETTPedState::Flee; }
 	virtual void OnGotUp() override;
 
 	/** Crime the player commits by hurting (or killing) this person. */

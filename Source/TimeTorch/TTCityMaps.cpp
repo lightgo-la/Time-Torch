@@ -12,9 +12,9 @@ using namespace TTCity;
 
 namespace
 {
-	constexpr double SH = TTLogic::SidewalkHeight;
+	constexpr double MapSH = TTLogic::SidewalkHeight;
 	constexpr double PondRadius = 1060.0;
-	enum EFar { Peak1, Peak2, Hill, Mesa, Volcano, FarShapes };
+	enum EFar { Peak1, Peak2, Hill, Mesa, Volcano, Crater, FarShapes };
 
 	/** Middle of a park, wood or square: what is planted there keeps its distance from the hedge. */
 	double GreenHalf(double Inner) { return Inner * 0.5 - 45.0; }
@@ -39,11 +39,12 @@ void ATTCityGenerator::DressMap()
 	L.Ice = TTArt::Layer(this, TEXT("Ice"), Cube, TTArt::Material(TEXT("M_Pond")), true);
 	L.Lava = TTArt::Layer(this, TEXT("Lava"), Cube, TTArt::Material(TEXT("M_Lava")), false);
 	L.Bollard = TTArt::Layer(this, TEXT("SM_StreetPost"), TTArt::Mesh(TEXT("SM_StreetPost")), nullptr, false);
+	L.QuayRail = TTArt::Layer(this, TEXT("SM_QuayRail"), TTArt::Mesh(TEXT("SM_QuayRail")), nullptr, false);
 	L.Hull = TTArt::Layer(this, TEXT("Hull"), Cube, nullptr, true);
 	L.Hull->SetVisibility(false);
 
-	static const TCHAR* Shapes[5] = {nullptr, TEXT("SM_Round"), TEXT("SM_Cone"), TEXT("SM_Pyramid"), TEXT("SM_Container")};
-	for (int32 K = 0; K < 5; ++K)
+	static const TCHAR* Shapes[TTMap::Shapes] = {nullptr, TEXT("SM_Round"), TEXT("SM_Cone"), TEXT("SM_Pyramid"), TEXT("SM_Container"), TEXT("SM_Dome")};
+	for (int32 K = 0; K < TTMap::Shapes; ++K)
 	{
 		for (int32 Hard = 0; Hard < 2; ++Hard)
 		{
@@ -52,7 +53,7 @@ void ATTCityGenerator::DressMap()
 			L.Parts[K][Hard] = Layer;
 		}
 	}
-	static const TCHAR* Horizon[FarShapes] = {TEXT("SM_Peak1"), TEXT("SM_Peak2"), TEXT("SM_Hill"), TEXT("SM_Mesa"), TEXT("SM_Volcano")};
+	static const TCHAR* Horizon[FarShapes] = {TEXT("SM_Peak1"), TEXT("SM_Peak2"), TEXT("SM_Hill"), TEXT("SM_Mesa"), TEXT("SM_Volcano"), TEXT("SM_Crater")};
 	for (int32 K = 0; K < FarShapes; ++K)
 	{
 		L.Far[K] = TTArt::Layer(this, Horizon[K], TTArt::Mesh(Horizon[K]), nullptr, false);
@@ -66,15 +67,16 @@ void ATTCityGenerator::DressMap()
 		Flat->SetAffectDistanceFieldLighting(false);
 	}
 	L.Bollard->SetCullDistances(12000, 15000);
+	L.QuayRail->SetCullDistances(12000, 15000);
 
-	Growth = View.Snow > 0.5 ? 0.f : View.Beyond == TTMap::Outside::Desert ? 0.12f : View.Beyond == TTMap::Outside::Volcano ? 0.1f : 1.f;
+	Growth = View.Snow > 0.5 || View.Kind == TTMap::Trees::Rock ? 0.f : View.Beyond == TTMap::Outside::Desert ? 0.12f : View.Beyond == TTMap::Outside::Volcano ? 0.1f : 1.f;
 	SignLight = View.bNight ? 3.f : 1.f;
 }
 
 const TCHAR* ATTCityGenerator::TreeName(int32 Which)
 {
-	static const TCHAR* Kinds[5][3] = {{TEXT("SM_Tree1"), TEXT("SM_Tree2"), TEXT("SM_Tree3")}, {TEXT("SM_Pine1"), TEXT("SM_Pine2"), TEXT("SM_Pine1")}, {TEXT("SM_Palm1"), TEXT("SM_Palm2"), TEXT("SM_Palm1")},
-		{TEXT("SM_Cactus1"), TEXT("SM_Cactus2"), TEXT("SM_Cactus1")}, {TEXT("SM_Bare1"), TEXT("SM_Bare2"), TEXT("SM_Bare1")}};
+	static const TCHAR* Kinds[6][3] = {{TEXT("SM_Tree1"), TEXT("SM_Tree2"), TEXT("SM_Tree3")}, {TEXT("SM_Pine1"), TEXT("SM_Pine2"), TEXT("SM_Pine1")}, {TEXT("SM_Palm1"), TEXT("SM_Palm2"), TEXT("SM_Palm1")},
+		{TEXT("SM_Cactus1"), TEXT("SM_Cactus2"), TEXT("SM_Cactus1")}, {TEXT("SM_Bare1"), TEXT("SM_Bare2"), TEXT("SM_Bare1")}, {TEXT("SM_Rock1"), TEXT("SM_Rock2"), TEXT("SM_Rock1")}};
 	return Kinds[static_cast<int32>(TTMap::View().Kind)][FMath::Clamp(Which, 0, 2)];
 }
 
@@ -92,9 +94,9 @@ void ATTCityGenerator::GetLamps(TArray<FVector>& Out) const
 void ATTCityGenerator::AddPart(const TTMap::Part& P)
 {
 	const int32 Kind = static_cast<int32>(P.Kind);
-	// The middle of boxes, columns and containers is at 0, cones and pyramids stand on it; a container has its real size.
-	const bool bStands = P.Kind == TTMap::Shape::Cone || P.Kind == TTMap::Shape::Pyramid;
-	const FVector Size(P.SX, P.SY, P.SZ), Where(P.X, P.Y, SH + P.Z + (bStands ? 0.0 : P.SZ * 0.5));
+	// The middle of boxes, columns and containers is at 0, cones, pyramids and domes stand on it; a container has its real size.
+	const bool bStands = P.Kind == TTMap::Shape::Cone || P.Kind == TTMap::Shape::Pyramid || P.Kind == TTMap::Shape::Dome;
+	const FVector Size(P.SX, P.SY, P.SZ), Where(P.X, P.Y, MapSH + P.Z + (bStands ? 0.0 : P.SZ * 0.5));
 	const FRotator Turn(0.0, P.Turn, 0.0);
 	UInstancedStaticMeshComponent* Layer = L.Parts[Kind][P.bSolid];
 	const int32 Index = Layer->AddInstance(FTransform(Turn, Where, P.Kind == TTMap::Shape::Container ? FVector(P.SX / 606.0, P.SY / 244.0, P.SZ / 259.0) : Size / 100.0), true);
@@ -180,7 +182,7 @@ void ATTCityGenerator::BuildHorizon(FRandomStream& Rng)
 		{
 			const double Out = From + (To - From) * FMath::Pow(static_cast<double>(Rng.FRand()), 1.4);
 			const FVector At = Around(Rand(0, 1), Out);
-			if (At.X > Shore + 250.0 || View.Beyond == TTMap::Outside::Desert || View.Beyond == TTMap::Outside::Forest) // elsewhere there is water, ice or fire in the south
+			if (At.X > Shore + 250.0 || View.Beyond == TTMap::Outside::Desert || View.Beyond == TTMap::Outside::Forest || View.Beyond >= TTMap::Outside::Moon) // elsewhere there is water, ice or fire in the south
 			{
 				All[Rng.RandRange(0, 2)].Add(FTransform(FRotator(0.0, Rand(0, 360), 0.0), At, FVector(Rand(Small, Large))));
 			}
@@ -250,6 +252,25 @@ void ATTCityGenerator::BuildHorizon(FRandomStream& Rng)
 		Wood(7500, 7, 200, 1.1, 2.2);
 		for (int32 K = 0; K < 30; ++K) { Big(Hill, Around(K / 30.0, Rand(270, 480)), Rand(140, 230), Rand(34, 90), FLinearColor(0.10f, 0.23f, 0.10f), 0.1); }
 		break;
+	case TTMap::Outside::Moon: // old round hills with craters, near and far
+		for (int32 K = 0; K < 44; ++K)
+		{
+			const bool bNear = (K & 1) != 0;
+			const float Grey = Rng.FRandRange(0.62f, 0.86f);
+			Big(Crater, Around(K / 44.0 + Rand(-0.01, 0.01), bNear ? Rand(230, 330) : Rand(470, 700)), bNear ? Rand(90, 150) : Rand(180, 300), bNear ? Rand(16, 38) : Rand(60, 135), FLinearColor(Grey, Grey, Grey * 1.02f), 0.08);
+		}
+		Wood(900, 10, 240, 0.7, 2.6);
+		break;
+	case TTMap::Outside::Mars: // the walls of a wide valley, dunes and stones
+		for (int32 K = 0; K < 22; ++K)
+		{
+			const bool bNear = (K & 1) != 0;
+			Big(Mesa, Around(K / 22.0 + Rand(-0.015, 0.015), bNear ? Rand(300, 400) : Rand(480, 680)), bNear ? Rand(50, 100) : Rand(130, 230), bNear ? Rand(30, 70) : Rand(90, 170), FLinearColor(0.84f, 0.70f, 0.60f), 0.02);
+		}
+		for (int32 K = 0; K < 34; ++K) { Big(Hill, Around(Rand(0, 1), Rand(120, 420)), Rand(50, 120), Rand(4, 14), FLinearColor(1.30f, 0.60f, 0.31f), 0.2); }
+		Big(Volcano, Around(0.93, 640), 430, 210, FLinearColor(0.62f, 0.42f, 0.34f), 0.01); // it has been cold for a long time
+		Wood(1000, 10, 260, 0.6, 2.3);
+		break;
 	default:
 		break;
 	}
@@ -261,8 +282,8 @@ void ATTCityGenerator::BuildPondBlock(const FVector& C, double Block)
 	const double R = PondRadius, Rest = (Block * 0.5 - R), Off = (Block * 0.5 + R) * 0.5;
 	for (const double S : {-1.0, 1.0})
 	{
-		AddBox(L.Pavement, C + FVector(S * Off, 0, SH * 0.5), FVector(Rest, Block, SH));
-		AddBox(L.Pavement, C + FVector(0, S * Off, SH * 0.5), FVector(2 * R, Rest, SH));
+		AddBox(L.Pavement, C + FVector(S * Off, 0, MapSH * 0.5), FVector(Rest, Block, MapSH));
+		AddBox(L.Pavement, C + FVector(0, S * Off, MapSH * 0.5), FVector(2 * R, Rest, MapSH));
 	}
 	constexpr int32 Strips = 20;
 	const double Wide = 2 * R / Strips;
@@ -273,7 +294,7 @@ void ATTCityGenerator::BuildPondBlock(const FVector& C, double Block)
 		{
 			for (const double S : {-1.0, 1.0})
 			{
-				AddBox(L.Pavement, C + FVector(X, S * (R + Half) * 0.5, SH * 0.5), FVector(Wide, Long, SH));
+				AddBox(L.Pavement, C + FVector(X, S * (R + Half) * 0.5, MapSH * 0.5), FVector(Wide, Long, MapSH));
 			}
 		}
 	}
@@ -413,7 +434,7 @@ void ATTCityGenerator::BuildWays(FRandomStream& Rng)
 			AddBox(bIce ? L.Ice : L.Pond, FVector(Mid.X, Mid.Y, 2.5), FVector(Size.X, Size.Y, 5));
 			return;
 		}
-		AddBox(Kind == TTMap::Way::Lawn ? L.Grass : L.Paved, FVector(Mid.X, Mid.Y, SH * 0.5), FVector(Size.X, Size.Y, SH));
+		AddBox(Kind == TTMap::Way::Lawn ? L.Grass : L.Paved, FVector(Mid.X, Mid.Y, MapSH * 0.5), FVector(Size.X, Size.Y, MapSH));
 	};
 	for (int32 I = 0; I < TTLogic::GridLines; ++I)
 	{
@@ -425,8 +446,8 @@ void ATTCityGenerator::BuildWays(FRandomStream& Rng)
 				Cover(Node - FVector(W, W, 0), Node + FVector(W, W, 0), Fill);
 				if (Fill == TTMap::Way::Lawn)
 				{
-					AddBox(L.Path, Node + FVector(0, 0, SH), FVector(2 * W, 230, 3));
-					AddBox(L.Path, Node + FVector(0, 0, SH + 0.1), FVector(230, 2 * W, 3));
+					AddBox(L.Path, Node + FVector(0, 0, MapSH), FVector(2 * W, 230, 3));
+					AddBox(L.Path, Node + FVector(0, 0, MapSH + 0.1), FVector(230, 2 * W, 3));
 				}
 			}
 			for (const bool bNorth : {true, false})
@@ -443,17 +464,26 @@ void ATTCityGenerator::BuildWays(FRandomStream& Rng)
 				// U along the way from this crossing to the next, V across.
 				auto At = [&](double U, double V, double Z = 0.0) { return Node + (bNorth ? FVector(U, V, Z) : FVector(V, U, Z)); };
 				auto Size = [&](double U, double V, double Z) { return bNorth ? FVector(U, V, Z) : FVector(V, U, Z); };
-				auto Post = [&](double U, double V, double Thick, double High) { AddBox(L.Blocker, At(U, V, SH + High * 0.5), FVector(Thick, Thick, High)); };
+				auto Post = [&](double U, double V, double Thick, double High) { AddBox(L.Blocker, At(U, V, MapSH + High * 0.5), FVector(Thick, Thick, High)); };
 				auto LampAt = [&](double U, double V)
 				{
 					// The arm reaches over the way.
-					Place(L.Lamp, At(U, V, SH), static_cast<float>(bNorth ? (V > 0 ? -90.0 : 90.0) : (V > 0 ? 180.0 : 0.0)), 1.f);
+					Place(L.Lamp, At(U, V, MapSH), static_cast<float>(bNorth ? (V > 0 ? -90.0 : 90.0) : (V > 0 ? 180.0 : 0.0)), 1.f);
 					Post(U, V, 24, 300);
 				};
 				const bool Ends[2] = {TTMap::Arms(I, J) > 0, TTMap::Arms(I + (bNorth ? 1 : 0), J + (bNorth ? 0 : 1)) > 0};
 				if (Kind == TTMap::Way::Canal)
 				{
 					Cover(At(Ends[0] ? Bridge : W, -W), At(Pitch - (Ends[1] ? Bridge : W), W), Kind);
+					// Railings on both banks, with openings between them; the water is on the side of +Y of the mesh.
+					for (const double V : {-W - 25.0, W + 25.0})
+					{
+						for (double U = Bridge + 310.0; U < Pitch - Bridge - 200.0; U += 530.0)
+						{
+							Place(L.QuayRail, At(U, V, MapSH), static_cast<float>((bNorth ? 0.0 : 90.0) + ((V > 0.0) == bNorth ? 180.0 : 0.0)), 1.f);
+							AddBox(L.Hull, At(U, V, MapSH + 50.0), Size(420.0, 12.0, 100.0));
+						}
+					}
 					for (int32 E = 0; E < 2; ++E)
 					{
 						if (!Ends[E])
@@ -469,7 +499,7 @@ void ATTCityGenerator::BuildWays(FRandomStream& Rng)
 							const FVector S = Size(Thick, 2 * W, High);
 							AddPart({TTMap::Shape::Box, Wall.X, Wall.Y, Z, S.X, S.Y, High, 0.0, Color, 0.0, bSolid});
 						};
-						Stone(-SH, 40, 75 + SH, {0.46, 0.42, 0.37}, true);
+						Stone(-MapSH, 40, 75 + MapSH, {0.46, 0.42, 0.37}, true);
 						Stone(75, 52, 10, {0.56, 0.53, 0.48}, true);
 						LampAt(U(Bridge - 110), -640);
 						LampAt(U(Bridge - 110), 640);
@@ -483,37 +513,37 @@ void ATTCityGenerator::BuildWays(FRandomStream& Rng)
 					{
 						if (Ends[E])
 						{
-							Place(L.Bollard, At(E ? Pitch - 760 : 760, V, SH), 0.f, 1.f);
+							Place(L.Bollard, At(E ? Pitch - 760 : 760, V, MapSH), 0.f, 1.f);
 							Post(E ? Pitch - 760 : 760, V, 22, 95);
 						}
 					}
 				}
 				if (Kind == TTMap::Way::Lawn)
 				{
-					AddBox(L.Path, At(Pitch * 0.5, 0, SH), Size(Pitch - 2 * W, 230, 3));
+					AddBox(L.Path, At(Pitch * 0.5, 0, MapSH), Size(Pitch - 2 * W, 230, 3));
 					for (int32 K = 0; K < 7; ++K)
 					{
 						const double U = Rand(1300, 4700), V = Rand(160, 560) * (K & 1 ? 1 : -1);
-						AddTree(At(U, V, SH), static_cast<float>(Rand(0.85, 1.35)), Rng, true);
+						AddTree(At(U, V, MapSH), static_cast<float>(Rand(0.85, 1.35)), Rng, true);
 					}
 					for (const double V : {-1.0, 1.0}) // none on the path
 					{
 						const FVector A = At(W, V * 145), B = At(Pitch - W, V * (W - 20));
-						ScatterGrass(FVector2D(A.ComponentMin(B)), FVector2D(A.ComponentMax(B)), static_cast<float>(SH), 190, Rng);
+						ScatterGrass(FVector2D(A.ComponentMin(B)), FVector2D(A.ComponentMax(B)), static_cast<float>(MapSH), 190, Rng);
 					}
 					continue;
 				}
 				for (const double V : {-1.0, 1.0})
 				{
-					AddBox(L.Pavement, At(Pitch * 0.5, V * 630, SH * 0.5 + 0.3), Size(Pitch - 2 * W, 140, SH));
+					AddBox(L.Pavement, At(Pitch * 0.5, V * 630, MapSH * 0.5 + 0.3), Size(Pitch - 2 * W, 140, MapSH));
 					for (const double U : {1400.0, 2200.0, 3800.0, 4600.0})
 					{
-						AddTree(At(U, V * 360, SH), static_cast<float>(Rand(0.68, 0.86)), Rng, true);
-						AddBox(L.Grass, At(U, V * 360, SH * 0.5 + 0.8), FVector(120, 120, SH));
+						AddTree(At(U, V * 360, MapSH), static_cast<float>(Rand(0.68, 0.86)), Rng, true);
+						AddBox(L.Grass, At(U, V * 360, MapSH * 0.5 + 0.8), FVector(120, 120, MapSH));
 					}
 					for (const double U : {1800.0, 4200.0})
 					{
-						Place(L.Bench, At(U, V * 360, SH), static_cast<float>(bNorth ? (V > 0 ? -90.0 : 90.0) : (V > 0 ? 180.0 : 0.0)), 1.f);
+						Place(L.Bench, At(U, V * 360, MapSH), static_cast<float>(bNorth ? (V > 0 ? -90.0 : 90.0) : (V > 0 ? 180.0 : 0.0)), 1.f);
 					}
 				}
 				LampAt(2600, -360);

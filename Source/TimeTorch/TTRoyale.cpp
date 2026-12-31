@@ -11,6 +11,7 @@
 #include "TTCallLogic.h"
 #include "TTCityGenerator.h"
 #include "TTEffects.h"
+#include "TTFolk.h"
 #include "TTGameMode.h"
 #include "TTHouses.h"
 #include "TTPickup.h"
@@ -26,7 +27,7 @@
 namespace
 {
 	constexpr double StandingHeight = TTLogic::SidewalkHeight + 96.0;
-	const FLinearColor Good(0.6f, 1.f, 0.6f), Bad(1.f, 0.35f, 0.2f), Warm(1.f, 0.7f, 0.25f), News(1.f, 0.75f, 0.2f);
+	const FLinearColor GoodNews(0.6f, 1.f, 0.6f), Bad(1.f, 0.35f, 0.2f), Warm(1.f, 0.7f, 0.25f), News(1.f, 0.75f, 0.2f);
 	const FLinearColor RingRests(0.1f, 0.45f, 1.f);
 	const TCHAR* ShotOf(TTWeapons::Weapon W)
 	{
@@ -91,11 +92,35 @@ void ATTRival::Tick(float DeltaSeconds)
 	Watch(Player, bHunt && R.bSeesPlayer, DeltaSeconds);
 
 	const TTRoyale::Match& Rules = M->GetMatch();
+	if (bHunt && R.bSeesPlayer)
+	{
+		Prowl.Sees(Player->GetActorLocation());
+	}
+	R.Keen = Prowl.GetReach();
+	const bool bAlive = Player && !GM->GetPlayerCharacter()->IsDead(), bGun = GetSpec().Gun != TTWeapons::Weapon::Knife;
+	// Shots from a roof or out of a window: it finds out from where, shoots back, takes cover or goes in, as long as the ring does not call.
+	if (bAlive && Prowl.IsBusy() && (R.Target == TTRoyale::Nobody || (bHunt && !R.bSeesPlayer)) && R.FleeUntil < Rules.Time)
+	{
+		if (Rules.HasTime(R.At) && Prowl.Chase(DeltaSeconds))
+		{
+			R.At = TT::ToVec2(GetActorLocation());
+			return;
+		}
+		Prowl.Forget();
+		M->GetMatch().Stuck(Number); // and on from the nearest corner
+	}
+	// In the rooms the rules do not say where to step.
+	const bool bInHouse = bHunt && R.bSeesPlayer && GM->Houses && GM->Houses->At(GetActorLocation()) != INDEX_NONE;
+	if (bInHouse && bGun && Prowl.Withdraw(Player, DeltaSeconds))
+	{
+		R.At = TT::ToVec2(GetActorLocation());
+		return;
+	}
 	if (R.Target != TTRoyale::Nobody)
 	{
 		Prowl.End();
 	}
-	else if (bWas && Player && !GM->GetPlayerCharacter()->IsDead())
+	else if (bWas && bAlive)
 	{
 		Prowl.Seek(Player->GetActorLocation()); // it has lost the player in a house: it looks for them there
 	}
@@ -130,6 +155,10 @@ void ATTRival::Tick(float DeltaSeconds)
 		AimPitch = bReaches ? 0.f : AimPitch;
 	}
 
+	if (bInHouse && bGun && R.Speed <= 0.0)
+	{
+		Weaves(GetMind().Weave);
+	}
 	if (R.Speed > 0.0)
 	{
 		GetCharacterMovement()->MaxWalkSpeed = static_cast<float>(FMath::Min(760.0, R.Speed));
@@ -170,6 +199,10 @@ float ATTRival::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, 
 	Match->Hurt(Number, DamageAmount);
 	if (!bDead)
 	{
+		if (const APawn* Shooter = EventInstigator ? EventInstigator->GetPawn() : nullptr; Shooter && Shooter->IsPlayerControlled())
+		{
+			Prowl.Struck(Shooter->GetActorLocation());
+		}
 		Cry(TEXT("Hurt"), static_cast<float>(TTCalls::HurtShare));
 	}
 	Flinch(DamageCauser ? DamageCauser->GetActorLocation() : GetActorLocation() + GetActorForwardVector());
@@ -235,7 +268,7 @@ void ATTPersonRival::Become(int32 InWho)
 	Who = InWho;
 	const TTFolk::Dress& Look = TTRoyale::CharacterFor(Who).Look;
 	BodyType = Look.Who == 1 ? 1 : 0;
-	HeadName.Reset();
+	FaceSeed = Number * 7919 + 13; // the same one each time it comes near
 	SkinColor = FMath::Lerp(FLinearColor(0.68f, 0.46f, 0.34f), FLinearColor(0.17f, 0.09f, 0.05f), FMath::FRand());
 	DressBody();
 	Dress(Look);
@@ -270,6 +303,7 @@ void ATTStoppedRival::BeginPlay()
 	FTTStopped::Colour(ShirtColor, PantsColor, SkinColor);
 	Super::BeginPlay();
 	FTTStopped::AddEyes(this, Head, Eyes);
+	UpdateLights();
 	MoanIn = FMath::FRandRange(1.f, 9.f);
 }
 
@@ -292,7 +326,7 @@ void ATTStoppedRival::Tick(float DeltaSeconds)
 	}
 }
 
-void ATTStoppedRival::UpdateLights() { FTTStopped::LightEyes(Eyes, State == ETTRobberState::Hunt, State == ETTRobberState::Dead); }
+void ATTStoppedRival::UpdateLights() { FTTStopped::LightEyes(this, Eyes, State == ETTRobberState::Hunt, State == ETTRobberState::Dead); }
 FString ATTStoppedRival::GetVoice() const { return UTF8_TO_TCHAR(TTCalls::ZombieVoice(BodyType == 1)); }
 void ATTStoppedRival::OnSeen() { Cry(TEXT("Seen")); }
 void ATTStoppedRival::OnStrike() { Recoil = 1.f; FTTStopped::Claw(this); }
@@ -304,6 +338,37 @@ ATTRoyale::ATTRoyale()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+}
+
+void ATTRoyale::Introduce(const ATTPlayerCharacter* Player)
+{
+	// In the first seconds the people nearby call out who they are.
+	const int32 N = FMath::CountBits64(static_cast<uint64>(Called));
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	if (N >= TTScript::IntroMost || Match.Time < TTScript::IntroAfter + N * TTScript::IntroEvery || Match.Time > TTScript::IntroAfter + (TTScript::IntroMost + 2) * TTScript::IntroEvery || !GM->Folk || GM->Folk->GetLine())
+	{
+		return;
+	}
+	const FVector Here = Player->GetActorLocation();
+	const ATTPersonRival* Best = nullptr;
+	double Least = TTScript::IntroReach;
+	for (const TWeakObjectPtr<ATTRival>& Body : Bodies)
+	{
+		const ATTPersonRival* One = Cast<ATTPersonRival>(Body.Get());
+		const double Far = One ? FVector::Dist2D(One->GetActorLocation(), Here) : 1e9;
+		if (Far < Least && !One->IsDead() && !(Called >> One->GetWho() & 1))
+		{
+			Least = Far;
+			Best = One;
+		}
+	}
+	if (!Best)
+	{
+		return;
+	}
+	Called |= 1 << Best->GetWho();
+	const FVector Side = Here + (Best->GetActorLocation() - Here).GetSafeNormal2D() * FMath::Min(Least, TTScript::IntroHeard);
+	GM->Folk->Speak(nullptr, FString::Printf(TEXT("R%d_Intro1"), Best->GetWho()), UTF8_TO_TCHAR(TTRoyale::CharacterFor(Best->GetWho()).Title), UTF8_TO_TCHAR(TTScript::IntroOf(Best->GetWho())), false, &Side);
 }
 
 void ATTRoyale::Tick(float DeltaSeconds)
@@ -356,6 +421,7 @@ void ATTRoyale::Tick(float DeltaSeconds)
 		ChooseBodies();
 	}
 	Match.Update(DeltaSeconds);
+	Introduce(Player);
 	// Those with nothing better to do look into the houses, but nobody whom the ring calls.
 	if (!bOver)
 	{
@@ -427,6 +493,7 @@ void ATTRoyale::Begin()
 		Light->SetVectorParameterValue(TT::ColorParam(), RingRests); // the last match ended while it closed
 	}
 	ChooseTimer = Burn = WarnAfter = 0.f;
+	Called = 0;
 
 	const uint32 Seed = static_cast<uint32>(FMath::Rand()) * 32768u + static_cast<uint32>(FMath::Rand());
 	const TTLogic::Vec2 Start = TTRoyale::StartFor(Seed);
@@ -551,6 +618,16 @@ void ATTRoyale::Noise(const FVector& Where)
 	if (IsRunning())
 	{
 		Match.Noise(TT::ToVec2(Where));
+		// Shots out of a house: some of those around want to know who that is.
+		for (const TWeakObjectPtr<ATTRival>& Body : Bodies)
+		{
+			ATTRival* One = Body.Get();
+			if (One && !One->IsDead() && Match.Rivals[One->GetNumber()].Target == TTRoyale::Nobody && !One->Prowl.IsBusy() && TTMind::IsOneOf(One->GetNumber() + 5, One->GetMind().Storm)
+				&& FVector::Dist2D(One->GetActorLocation(), Where) < Match.GetSkill().Hearing)
+			{
+				One->Prowl.Hear(Where);
+			}
+		}
 	}
 }
 
@@ -612,7 +689,7 @@ void ATTRoyale::Happened(const TTRoyale::Happening& E)
 		LeaveBehind(Match.Rivals[E.Who]);
 		if (E.Whom == TTRoyale::Player && !bOver)
 		{
-			GM->ShowMessage(FString::Printf(TEXT("%d %s - %d LEFT"), Match.PlayerOut, *FString(TTRoyale::OutWord(Match.Crowd)).ToUpper(), Match.Alive), 1.6f, Good);
+			GM->ShowMessage(FString::Printf(TEXT("%d %s - %d LEFT"), Match.PlayerOut, *FString(TTRoyale::OutWord(Match.Crowd)).ToUpper(), Match.Alive), 1.6f, GoodNews);
 		}
 		break;
 	case Event::Closes:

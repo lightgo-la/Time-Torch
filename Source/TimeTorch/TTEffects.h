@@ -90,7 +90,7 @@ public:
 	/** Somebody speaks to the player: nobody calls out for so long. */
 	void Hush(float Seconds);
 	/** A driver is annoyed with the player; not all of them at once. */
-	void Honk(const FVector& Where);
+	void Honk(const FVector& Where, const TCHAR* Horn = TEXT("S_Horn"));
 	static USoundBase* Sound(const TCHAR* Name);
 	/** One of the takes <Name>, <Name>2, <Name>3..., never the same twice in a row. */
 	USoundBase* Take(const TCHAR* Name);

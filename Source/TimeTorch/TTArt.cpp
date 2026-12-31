@@ -8,6 +8,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
+#include "TTMapLogic.h"
 #include "TimeTorch.h"
 
 namespace
@@ -41,6 +42,19 @@ UStaticMesh* TTArt::Mesh(const TCHAR* Name, const TCHAR* Fallback)
 		return M;
 	}
 	return LoadObject<UStaticMesh>(nullptr, Fallback);
+}
+
+UStaticMesh* TTArt::HouseMesh(const TCHAR* Name)
+{
+	if (TTMap::InSpace(TTMap::Chosen()))
+	{
+		const FString Own = FString(TEXT("SM_Base_")) + (Name + 3); // without its SM_
+		if (FPackageName::DoesPackageExist(TEXT("/Game/TT/Meshes/") + Own))
+		{
+			return Mesh(*Own);
+		}
+	}
+	return Mesh(Name);
 }
 
 UMaterialInterface* TTArt::Material(const TCHAR* Name)

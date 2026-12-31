@@ -13,6 +13,7 @@
 #include "TTRobber.h"
 #include "TTShared.h"
 #include "TTStoryDirector.h"
+#include "TTTale.h"
 #include "TTTrafficManager.h"
 #include "TTWantedSystem.h"
 
@@ -30,7 +31,7 @@ void ATTHeistQuest::BeginPlay()
 void ATTHeistQuest::OnVaultSecured()
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
-	if (bEnabled && GM && GM->Story && !GM->Story->IsExplorer() && !GM->Story->IsCityEmpty() && GM->Story->GetLesson() >= TTStory::Lesson::LeaveCar)
+	if (bEnabled && !bHosted && GM && GM->Story && !GM->Story->IsExplorer() && !GM->Story->IsCityEmpty() && GM->Story->GetLesson() >= TTStory::Lesson::LeaveCar)
 	{
 		Quest.VaultSecured();
 	}
@@ -48,6 +49,10 @@ int32 ATTHeistQuest::GetMachinesLeft() const
 
 bool ATTHeistQuest::Excuses(TTLogic::Crime Crime, const FVector& Where) const
 {
+	if (const ATTTale* Tale = bHosted ? ATTTale::Get(this) : nullptr)
+	{
+		return Tale->Excuses(Crime, Where);
+	}
 	return (Quest.Now != TTQuest::Phase::Quiet || GetWorld()->GetTimeSeconds() < ExcusedUntil) && FVector::Dist2D(Where, Spot) < TTQuest::ExcuseRange
 		&& (Crime == TTLogic::Crime::ShotsFired || Crime == TTLogic::Crime::Assault || Crime == TTLogic::Crime::CopAssault);
 }
@@ -92,6 +97,10 @@ void ATTHeistQuest::Tick(float DeltaSeconds)
 	if (!Player || !Pawn || !GM->Story)
 	{
 		return;
+	}
+	if (bHosted)
+	{
+		return; // see TTTale.cpp
 	}
 	if (SingleDone)
 	{
@@ -242,6 +251,33 @@ void ATTHeistQuest::EndSingle()
 	}
 }
 
+void ATTHeistQuest::Host(bool bOn)
+{
+	Finish(Quest.Leave());
+	SingleDone = nullptr;
+	SendAway();
+	bHosted = bFiring = bOn;
+}
+
+ATTRobber* ATTHeistQuest::Send(TTWeapons::RobberType Type, const FVector& Where, const TTStory::Difficulty& Skill, int32 Number)
+{
+	const APawn* Pawn = ATTGameMode::Get(this)->GetPlayerPawn();
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	ATTRobber* M = GetWorld()->SpawnActor<ATTRobber>(ATTRobber::StaticClass(), Where, (Pawn->GetActorLocation() - Where).GetSafeNormal2D().Rotation(), Params);
+	if (M)
+	{
+		M->SetupInCity(Type, this, Skill, Number);
+		M->OpenFire();
+		Machines.Add(M);
+	}
+	if (ATTEffects* FX = ATTEffects::Get(this))
+	{
+		FX->TimeBurst(Where - FVector(0.f, 0.f, 90.f));
+	}
+	return M;
+}
+
 void ATTHeistQuest::SendAway()
 {
 	for (const TWeakObjectPtr<ATTRobber>& M : Machines)
@@ -265,7 +301,7 @@ void ATTHeistQuest::SendAway()
 		}
 	}
 	Officers.Reset();
-	bFiring = false;
+	bFiring = bHosted;
 	ExcusedUntil = GetWorld()->GetTimeSeconds() + 5.0;
 }
 

@@ -12,6 +12,10 @@
 namespace TTShare
 {
 	constexpr const char* Page = "https://lightgo-la.github.io/Time-Torch/play/";
+	// On the page CREDITS.
+	constexpr const char* Developer = "https://github.com/lightgo-la";
+	constexpr const char* Code = "https://github.com/lightgo-la/Time-Torch";
+	constexpr const char* Hackathon = "https://starfieldlabs.ai/ai-hackathons/ultimate-ai-game-hackathon";
 
 	struct Site
 	{

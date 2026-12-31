@@ -1,7 +1,7 @@
 // The mode ZOMBIES in the city: nobody else is left there, and they come up around the player (TTZombie.cpp and TTTrafficManager.cpp).
 // Those in the maze move like the machines and are in game.mjs.
 import * as C from './city.mjs';
-import {zombieSkill, ZOMBIES} from './rules.mjs';
+import {zombieKind, zombieSkill, ZOMBIES} from './rules.mjs';
 import {MIND} from './mind.mjs';
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -26,7 +26,7 @@ export class Streets {
       if (this.count % MIND.insideEvery === 1 && k < 6) {
         const at = g.prowl.hideout();
         if (at) {
-          const m = this.makeZombie(at.x, at.y, this.count, this.count % 4 === 3 ? 3 : 0, skill), out = g.indoors.door(at.h, at.x, at.y);
+          const m = this.makeZombie(at.x, at.y, this.count, zombieKind(this.count, g.vault, g.level), skill), out = g.indoors.door(at.h, at.x, at.y);
           Object.assign(m, {street: true, wild: true, z: at.z, base: out, goal: out});
           g.prowl.start(m, at.h);
           this.walkers.push(m);
@@ -38,7 +38,7 @@ export class Streets {
       const loop = C.blockLoop(Math.floor(Math.random() * C.BLOCKS), Math.floor(Math.random() * C.BLOCKS)), c = (any + k) % 4, t = rand(0.1, 0.9), A = loop[c], B = loop[(c + 1) % 4];
       const x = A[0] + (B[0] - A[0]) * t, y = A[1] + (B[1] - A[1]) * t, far = Math.hypot(x - p.x, y - p.y);
       if (far < ZOMBIES.near || far > ZOMBIES.far || (far < 45 && this.game.walls.sees(p.x, p.y, 1.6, x, y, 1.2)) || !g.traffic.free(x, y, 1)) continue;
-      const m = this.makeZombie(x, y, this.count, this.count % 4 === 3 ? 3 : 0, skill);
+      const m = this.makeZombie(x, y, this.count, zombieKind(this.count, g.vault, g.level), skill);
       Object.assign(m, {street: true, wild: true, z: C.groundAt(x, y), base: [x, y], goal: [x, y]});
       this.walkers.push(m);
       ++this.count;
@@ -46,7 +46,9 @@ export class Streets {
     }
   }
   /** Noise: whoever hears it comes. */
-  call(x, y, radius) { for (const m of this.walkers) if (!m.dead && Math.hypot(m.x - x, m.y - y) < radius) this.notice(m, x, y); }
+  call(x, y, radius) { for (const m of this.walkers) if (!m.dead && Math.hypot(m.x - x, m.y - y) < radius) this.hear(m, x, y); }
+  /** Out of a house it comes from more or less there, until it has found out more (prowl.mjs). */
+  hear(m, x, y) { const g = this.game; if (m.visible || !g.prowl.hear(m, x, y, g.player.z)) this.notice(m, x, y); else this.notice(m, ...g.about(m, x, y)); }
   notice(m, x, y) {
     const g = this.game;
     if (!m.hunting) { m.hunting = true; m.nextShot = Math.max(m.nextShot, g.time + m.spec.reaction * m.skill.reaction); g.tell('alert', {x: m.x, y: m.y, zombie: true}); }
@@ -64,7 +66,14 @@ export class Streets {
       m.visible = !p.dead && near && g.sighted(m.x, m.y, 1.5 * m.size + m.z);
       if (m.visible || (!p.dead && g.glow > 0.5 && d < ZOMBIES.light)) this.notice(m, p.x, p.y);
     }
+    if (m.visible) g.prowl.sees(m, p);
+    // Shots out of a house: first more or less there, and when it knows from where, up the stairs.
+    if (!m.visible && g.prowl.busy(m)) {
+      if (g.prowl.chase(m, dt)) { m.reach = m.hunting && d < 10; m.walked += m.speed * dt; return; }
+      if (!g.prowl.busy(m)) { m.hunting = false; m.window = null; m.base = m.goal = [m.x, m.y]; }
+    }
     if (!m.visit) m.reach = m.hunting && d < 10;
+    if (m.hunting && g.kinds.act(m, dt)) { m.visit = null; m.walked += m.speed * dt; return; }
     if (m.hunting) {
       m.visit = null;
       if (m.visible) {

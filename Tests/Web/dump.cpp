@@ -7,6 +7,8 @@
 // Usage: dump <data.mjs> <golden.json> <city.json> <royale.json> <maps.mjs>   (Tests\Web\run_dump.bat does it)
 #define _CRT_SECURE_NO_WARNINGS
 #include "../../Source/TimeTorch/TTCoreLogic.h"
+#include "../../Source/TimeTorch/TTCarLogic.h"
+#include "../../Source/TimeTorch/TTFaceLogic.h"
 #include "../../Source/TimeTorch/TTHeroLogic.h"
 #include "../../Source/TimeTorch/TTWardrobeLogic.h"
 #include "../../Source/TimeTorch/TTQuestLogic.h"
@@ -24,8 +26,13 @@
 #include "../../Source/TimeTorch/TTStepLogic.h"
 #include "../../Source/TimeTorch/TTZombieLogic.h"
 #include "../../Source/TimeTorch/TTMindLogic.h"
+#include "../../Source/TimeTorch/TTCoverLogic.h"
+#include "../../Source/TimeTorch/TTKindLogic.h"
+#include "../../Source/TimeTorch/TTFeatLogic.h"
+#include "../../Source/TimeTorch/TTKeyLogic.h"
 #include "../../Source/TimeTorch/TTLessonLogic.h"
 #include "../../Source/TimeTorch/TTErrandLogic.h"
+#include "../../Source/TimeTorch/TTTaleLogic.h"
 
 #include <atomic>
 #include <thread>
@@ -67,6 +74,101 @@ static std::string Clothes(const TTFolk::Dress& D)
 }
 static std::string List(const char* const* T, int Count) { std::string Out = "["; for (int K = 0; K < Count; ++K) Out += (K ? ", " : "") + Q(T[K]); return Out + "]"; }
 
+/** The scripts of everybody who is not part of the campaign (TTScriptLogic.h). */
+static void WriteScripts(FILE* F)
+{
+	using namespace TTScript;
+	std::fprintf(F, "// Everybody has a story (TTScriptLogic.h): first the people in the streets, a woman and a man for each role, then the keepers of the houses, then two officers. Lengths in metres\n");
+	std::fprintf(F, "export const SCRIPTS = {ask: %s, pays: %d, street: %d, counter: %d, stories: [", Q(WhoAreYou).c_str(), ForListening, Street, Counter);
+	for (int K = 0; K < Stories; ++K)
+	{
+		const Story& S = StoryOf(K);
+		std::fprintf(F, "%s\n  {voice: %s, name: %s, where: %s, first: %s, asked: %s,\n    second: %s, again: %s}", K ? "," : "", Q(S.Voice).c_str(), Q(S.Name).c_str(), Q(WhereIs(K)).c_str(), Q(S.First).c_str(), Q(S.Asked).c_str(), Q(S.Second).c_str(), Q(S.Again).c_str());
+	}
+	std::fprintf(F, "],\n  intro: {after: %g, every: %g, reach: %g, heard: %g, most: %d, all: [", IntroAfter, IntroEvery, IntroReach / 100.0, IntroHeard / 100.0, IntroMost);
+	for (int K = 0; K < TTRoyale::Characters; ++K) std::fprintf(F, "%s%s", K ? ", " : "", Q(IntroOf(K)).c_str());
+	std::fprintf(F, "]},\n  banter: {reach: %g, ears: %g, wait: [%g, %g], answer: %g, all: [", BanterReach / 100.0, BanterEars / 100.0, BanterLeast, BanterMost, BanterWait);
+	for (int K = 0; K < Banters; ++K) { const Banter& B = BanterOf(K); std::fprintf(F, "%s\n    [%s, %s, %s, %s]", K ? "," : "", Q(TTCalls::BotVoice(B.From)).c_str(), Q(TTCalls::BotVoice(B.To)).c_str(), Q(B.Says).c_str(), Q(B.Answer).c_str()); }
+	std::fprintf(F, "]}};\n");
+}
+
+/** The story campaign and all conversations: TALE, TALE_SAID and TALKS. */
+static void WriteTale(FILE* F)
+{
+	using namespace TTTale;
+	static const char* Goals[] = {"take", "beat", "hold", "leave", "talk", "vault"};
+	static const char* Places[] = {"room", "house", "roof", "other", "otherRoof", "town"};
+	std::vector<TTStory::Line> Said;
+	const auto Ids = [&Said](const std::vector<TTStory::Line>& All) {
+		std::string Out = "[";
+		for (const TTStory::Line& L : All)
+		{
+			if (std::none_of(Said.begin(), Said.end(), [&L](const TTStory::Line& O) { return std::string(O.Id) == L.Id; })) Said.push_back(L);
+			Out += (Out.size() > 1 ? ", " : "") + Q(L.Id);
+		}
+		return Out + "]";
+	};
+	std::fprintf(F, "// The story campaign (TTTaleLogic.h). said: what is heard at the beginning, when somebody appears and at the end; keys that end in a number: when the player remembers this (bits of TALKS.kept)\n");
+	std::fprintf(F, "export const TALE = {name: %s, seventh: %d, sixth: %d, pause: %g, acts: [", Q(TTTale::CampaignName).c_str(), Seventh, Sixth, Pause);
+	for (int A = 0; A < Acts; ++A)
+	{
+		const Act& This = ActOf(A);
+		std::fprintf(F, "%s\n  {name: %s, about: %s, map: %d, prize: %d, scenes: [", A ? "," : "", Q(This.Name).c_str(), Q(This.About).c_str(), This.Map, PrizeOf(A));
+		for (int S = 0; S < Scenes; ++S)
+		{
+			const Scene& N2 = This.All[S];
+			std::fprintf(F, "%s\n    {title: %s, task: %s, plain: %s, what: %s, at: %s, count: %d, seconds: %g, crew: %s, who: %d, thing: %d, plainThing: %d, said: {", S ? "," : "", Q(N2.Title).c_str(), Q(N2.Task).c_str(), Q(N2.Plain).c_str(),
+				Q(Goals[(int)N2.What]).c_str(), Q(Places[(int)N2.At]).c_str(), N2.Count, N2.Seconds, Q(N2.Crew).c_str(), (int)N2.Who, (int)ThingOf(A, S, false), (int)ThingOf(A, S, true));
+			static const char* Moments[] = {"start", "meet", "end", "half"};
+			static const char* Extras[] = {"whole", "quick", "quiet", "steady"};
+			std::string Out;
+			for (int W = 0; W < 4; ++W)
+			{
+				const std::string Plain = Ids(LinesFor(A, S, (When)W));
+				if (Plain != "[]") Out += std::string(Out.empty() ? "" : ", ") + Moments[W] + ": " + Plain;
+				for (unsigned Kept = 1; Kept <= TTTalk::Everything; ++Kept) if (const std::string Other = Ids(LinesFor(A, S, (When)W, false, Kept)); Other != Plain) Out += ", " + std::string(Moments[W]) + std::to_string(Kept) + ": " + Other;
+				if (const std::string Other = Ids(LinesFor(A, S, (When)W, true)); Other != Plain) Out += ", " + std::string(Moments[W]) + "Plain: " + Other;
+			}
+			std::fprintf(F, "%s}, extra: %s, plainExtra: %s}", Out.c_str(), Q(Extras[(int)ExtraOf(A, S)]).c_str(), Q(Extras[(int)ExtraOf(A, S, true)]).c_str());
+		}
+		std::fprintf(F, "], recap: %s}", Ids(RecapFor(A)).c_str());
+	}
+	std::fprintf(F, "],\n  mostHurt: %.17g, tapeHeard: %g, rewinds: {scene: %d, at: [%g, %g], gives: %g, back: %g, said: %s}, tapes: [", MostHurt, TapeHeard / 100.0, LastRoof, RewindAt(0), RewindAt(1), RewindGives, RewindBack, Ids({RewindLine(0), RewindLine(1)}).c_str());
+	for (int N2 = 0; N2 < Tapes; ++N2) { const Tape& T = TapeOf(N2); std::fprintf(F, "%s[%s, %s]", N2 ? ", " : "", Q(T.Title).c_str(), Ids({{T.Id, "ROSA", T.Text}}).c_str()); }
+	std::fprintf(F, "],\n  choices: [");
+	for (int N2 = 0; N2 < Choices; ++N2) { const Choice& C = ChoiceOf(N2); std::fprintf(F, "%s{scene: %d, bit: %u, yes: %s, no: %s}", N2 ? ", " : "", C.Scene, C.Bit, Q(C.Yes).c_str(), Q(C.No).c_str()); }
+	std::fprintf(F, "]};\nexport const TALE_SAID = {");
+	for (size_t K = 0; K < Said.size(); ++K) std::fprintf(F, "%s\n  %s: [%s, %s]", K ? "," : "", Said[K].Id, Q(Said[K].Speaker).c_str(), Q(Said[K].Text).c_str());
+	std::fprintf(F, "};\n// Conversations (TTTalkLogic.h). all: [recording, words, answers]; an answer: [words, where it leads (-1 = goodbye), what is remembered]\nexport const TALKS = {away: %g, kept: {twelve: %u, forgave: %u, hour: %u, asked: %u, all: %u},\n  questions: [", TTTalk::Away / 100.0,
+		(unsigned)TTTalk::Twelve, (unsigned)TTTalk::Forgave, (unsigned)TTTalk::Hour, (unsigned)TTTalk::Asked, TTTalk::Everything);
+	for (int T = 0; T < TTTalk::Topics; ++T) std::fprintf(F, "%s%s", T ? ", " : "", Q(TTTalk::QuestionOf(T)).c_str());
+	std::fprintf(F, "],\n  answers: [");
+	for (int R = 0; R < TTFolk::Roles; ++R)
+	{
+		std::fprintf(F, "%s", R ? ", " : "");
+		if (!TTTalk::HasTime((TTFolk::Role)R)) { std::fprintf(F, "null"); continue; }
+		std::fprintf(F, "[");
+		for (int T = 0; T < TTTalk::Topics; ++T) std::fprintf(F, "%s%s", T ? ",\n    " : "", Q(TTTalk::AnswerOf((TTFolk::Role)R, T)).c_str());
+		std::fprintf(F, "]");
+	}
+	std::fprintf(F, "],\n  cast: [");
+	for (int P = 0; P < TTTalk::People; ++P)
+	{
+		const TTTalk::Cast& C = TTTalk::CastOf((TTTalk::Person)P);
+		const TTTalk::Features Has = TTTalk::FaceOf((TTTalk::Person)P);
+		std::fprintf(F, "%s\n    {face: [%u, %.3g], prompt: %s, who: %s, gift: %s, look: %s, all: [", P ? "," : "", Has.Seed, Has.Age, Q(C.Prompt).c_str(), Q(C.With.Who.c_str()).c_str(), C.bGift ? "true" : "false", Clothes(C.Look).c_str());
+		for (size_t K = 0; K < C.With.All.size(); ++K)
+		{
+			const TTTalk::Said& L = C.With.All[K];
+			std::fprintf(F, "%s\n      [%s, %s, [", K ? "," : "", Q(L.Id.c_str()).c_str(), Q(L.Text.c_str()).c_str());
+			for (size_t T = 0; T < L.To.size(); ++T) std::fprintf(F, "%s[%s, %d, %u]", T ? ", " : "", Q(L.To[T].Text).c_str(), L.To[T].Next, L.To[T].Keeps);
+			std::fprintf(F, "]]");
+		}
+		std::fprintf(F, "]}");
+	}
+	std::fprintf(F, "]};\n");
+}
+
 struct Hash
 {
 	uint32_t H = 2166136261u;
@@ -86,8 +188,8 @@ static bool WriteMaps(const char* To)
 	const auto C = [](const TTMap::Rgb& V) { return "[" + N(V.R) + ", " + N(V.G) + ", " + N(V.B) + "]"; };
 	const auto M = [](double V) { char B[32]; std::snprintf(B, sizeof B, "%.3f", V / 100.0); std::string T = B; while (T.back() == '0') T.pop_back(); if (T.back() == '.') T.pop_back(); return T == "-0" ? std::string("0") : T; };
 	std::fprintf(F, "// Generated by Tests/Web/dump.cpp from TTMapLogic.h. Do not edit.\n");
-	std::fprintf(F, "// trees: 0 broad, 1 pine, 2 palm, 3 cactus, 4 bare; air: 0 clear, 1 snow, 2 rain, 3 petals, 4 leaves, 5 dust, 6 ash; beyond: 0 villages, 1 sea, 2 peaks, 3 desert, 4 towers, 5 hills, 6 volcano, 7 forest, 8 bay\n");
-	std::fprintf(F, "// parts: [shape (0 box, 1 round, 2 cone, 3 pyramid, 4 container), x, y, z, size x, y, z, turn, colour, light, solid], from the middle of the city\nexport const MAPS = [\n");
+	std::fprintf(F, "// trees: 0 broad, 1 pine, 2 palm, 3 cactus, 4 bare, 5 rock; air: 0 clear, 1 snow, 2 rain, 3 petals, 4 leaves, 5 dust, 6 ash; beyond: 0 villages, 1 sea, 2 peaks, 3 desert, 4 towers, 5 hills, 6 volcano, 7 forest, 8 bay, 9 moon, 10 mars\n");
+	std::fprintf(F, "// parts: [shape (0 box, 1 round, 2 cone, 3 pyramid, 4 container, 5 dome), x, y, z, size x, y, z, turn, colour, light, solid], from the middle of the city\nexport const MAPS = [\n");
 	for (int K = 0; K < TTMap::Count; ++K)
 	{
 		TTMap::Use(K);
@@ -232,7 +334,7 @@ int main(int Argc, char** Argv)
 		const TTWeapons::Supply& S = TTWeapons::InMaze(K);
 		std::fprintf(F, "%s{kind: %s, weapon: %d, amount: %d}", K ? ", " : "", S.bHealth ? "\"health\"" : "\"ammo\"", (int)S.Gun, S.Amount);
 	}
-	std::fprintf(F, "];\n// 0 thug, 1 shotgunner, 2 rifleman, 3 rusher, 4 vault guard. Metres and metres per second.\nexport const ROBBERS = [\n");
+	std::fprintf(F, "];\n// 0 thug, 1 shotgunner, 2 rifleman, 3 rusher, 4 vault guard, 5 sniper, 6 grenadier, 7 shield, 8 medic. Metres and metres per second.\nexport const ROBBERS = [\n");
 	for (int R = 0; R < (int)TTWeapons::RobberType::Count; ++R)
 	{
 		const TTWeapons::RobberSpec& S = TTWeapons::Robber((TTWeapons::RobberType)R);
@@ -307,6 +409,57 @@ int main(int Argc, char** Argv)
 		std::fprintf(F, "  {name: %s, about: %s, amount: %d, shape: %s},\n", Q(G.Name).c_str(), Q(G.About).c_str(), G.Amount, Q(G.Shape).c_str());
 	}
 	std::fprintf(F, "]};\n");
+	std::fprintf(F, "// Kinds of vehicles (TTCarLogic.h), in metres. tyre: 0 car, 1 truck, 2 motorcycle, 3 scooter, 4 rover. motor: 0 car, 1 motorcycle, 2 truck, 3 electric. seat: 0 behind dark glass, 1 on a saddle, 2 open\nexport const CARS = [\n");
+	for (int I = 0; I < TTCar::Count; ++I)
+	{
+		const TTCar::Kind& K = TTCar::Kinds[I];
+		std::fprintf(F, "  {name: %s, shape: %s, long: %g, wide: %g, high: %g, front: %g, rear: %g, rear2: %g, track: %g, radius: %g, tyre: %d, push: %g, drag: %.8g, brake: %g, steer: %g, weight: %g, tough: %g, cover: %g, cruise: %g, earth: %d, space: %d, camera: %g, eye: %g, motor: %d, pitch: %g, trailer: %d, seat: %d, inertia: %.8g",
+			Q(K.Name).c_str(), Q(K.Mesh + 3).c_str(), K.Long / 100, K.Wide / 100, K.High / 100, K.Front / 100, K.Rear / 100, K.Rear2 / 100, K.Track / 100, K.Radius / 100, (int)K.Wheels, K.Push, TTCar::Drag(K), K.Brake, K.Steer, K.Weight, K.Tough, K.Cover, K.Cruise, K.Earth, K.Space,
+			K.Camera / 100, K.Eye / 100, (int)K.Sound, K.Pitch, K.Trailer, (int)K.Driver, TTCar::Inertia(K));
+		if (K.Driver != TTCar::Seat::Hidden) std::fprintf(F, ",\n    ride: {hip: [%g, %g, %g], back: %g, hand: [%g, %g, %g], foot: [%g, %g, %g]}", K.HipX / 100, K.HipY / 100, K.HipZ / 100, K.Back, K.HandX / 100, K.HandY / 100, K.HandZ / 100, K.FootX / 100, K.FootY / 100, K.FootZ / 100);
+		std::fprintf(F, "},\n");
+	}
+	std::fprintf(F, "];\nexport const TRAILERS = [");
+	for (int I = 0; I < TTCar::Loads; ++I)
+	{
+		const TTCar::Load& L = TTCar::Trailers[I];
+		std::fprintf(F, "%s\n  {shape: %s, hitch: %g, high: %g, nose: %g, tail: %g, wide: %g, low: %g, roof: %g, skirt: %g, axles: [%g, %g]}", I ? "," : "", Q(L.Mesh + 3).c_str(), L.Hitch / 100, L.High / 100, L.Nose / 100, L.Tail / 100, L.Wide / 100, L.Low / 100, L.Roof / 100, L.Skirt / 100, L.Axle1 / 100, L.Axle2 / 100);
+	}
+	std::fprintf(F, "];\nexport const LONG = {most: %d, fold: %g}; // so many with a trailer at once, and how far a trailer can stand across\n// What stands at the kerb near the start: [for an even, for an odd random number], on Earth and in space\nexport const KERB = [", TTCar::MaxLong, TTCar::MaxFold);
+	for (int W = 0; W < 2; ++W)
+	{
+		std::fprintf(F, "%s[", W ? ", " : "");
+		for (int R = 0; R < 2; ++R) std::fprintf(F, "%s[%d, %d, %d, %d]", R ? ", " : "", TTCar::Parked(W == 1, 0, R), TTCar::Parked(W == 1, 1, R), TTCar::Parked(W == 1, 2, R), TTCar::Parked(W == 1, 3, R));
+		std::fprintf(F, "]");
+	}
+	std::fprintf(F, "];\n");
+	std::fprintf(F, "// Faces (TTFaceLogic.h). looks: for each mood how high the brows are, how far their inner ends come down, how open the eyes are, the lower lid, the corners of the mouth, how open and how wide it is, the teeth\nexport const FACES = {turn: %g, quick: %g, greys: %g, looks: [", TTFace::Turn, TTFace::Quick, TTFace::Greys);
+	for (int K = 0; K < static_cast<int>(TTFace::Mood::Count); ++K)
+	{
+		const TTFace::Look& L = TTFace::Looks[K];
+		std::fprintf(F, "%s\n  [%g, %g, %g, %g, %g, %g, %g, %g]", K ? "," : "", L.BrowUp, L.BrowIn, L.Eye, L.Squint, L.Curve, L.Open, L.Wide, L.Teeth);
+	}
+	std::fprintf(F, "],\n  hasty: [");
+	for (int K = 0; K < static_cast<int>(TTFace::Mood::Count); ++K) std::fprintf(F, "%s%d", K ? ", " : "", TTFace::IsQuick(static_cast<TTFace::Mood>(K)) ? 1 : 0);
+	std::fprintf(F, "], irises: [");
+	for (int K = 0; K < 6; ++K) std::fprintf(F, "%s[%g, %g, %g]", K ? ", " : "", TTFace::Irises[K][0], TTFace::Irises[K][1], TTFace::Irises[K][2]);
+	std::fprintf(F, "],\n  owns: ["); // for the player, a man and a woman each: seed, cut, beard, mark, iris
+	for (int K = 0; K < TTFace::OwnCount; ++K) for (int W = 0; W < 2; ++W) { const TTFace::Own& O = TTFace::Owns[K][W]; std::fprintf(F, "%s[%u, %d, %d, %d, %d]%s", W ? ", " : K ? ", [" : "[", O.Seed, O.Cut, O.Beard, O.Mark, O.Iris, W ? "]" : ""); }
+	std::fprintf(F, "],\n  screens: [");
+	for (int K = 0; K < 9; ++K) std::fprintf(F, "%s[%d, %d]", K ? ", " : "", (int)TTFace::Screens[K][0], (int)TTFace::Screens[K][1]);
+	std::fprintf(F, "],\n  sleepers: ["); // hollow cheeks, cracks, how far the jaw hangs, one eye out, veins, a seam
+	for (int K = 0; K < 8; ++K) { const TTFace::Sleeper& Z = TTFace::Sleepers[K]; std::fprintf(F, "%s[%g, %g, %g, %g, %g, %g]", K ? ", " : "", Z.Hollow, Z.Cracks, Z.Hangs, Z.OneEye, Z.Veins, Z.Seam); }
+	std::fprintf(F, "],\n  // some faces as the rules make them, for the test: [seed, woman, age or -1, shape, cut, beard, mark, iris, age, mood at rest, screen of a machine of type seed %% 9, sleeper of type seed %% 8]\n  proof: [");
+	for (int K = 0; K < 24; ++K)
+	{
+		const unsigned Seed = K < 12 ? K : K * 77777777u;
+		const double Age = K % 5 == 4 ? 0.9 : -1;
+		const TTFace::Face A = TTFace::Make(Seed, K % 2 == 1, Age);
+		std::fprintf(F, "%s\n    [%u, %d, %g, [", K ? "," : "", Seed, K % 2, Age);
+		for (int P = 0; P < TTFace::Parts; ++P) std::fprintf(F, "%s%.9g", P ? ", " : "", A.Shape[P]);
+		std::fprintf(F, "], %d, %d, %d, %d, %.9g, %d, %d, %d]", A.Cut, A.Beard, A.Mark, A.Iris, A.Age, (int)A.Rests, (int)TTFace::ScreenOf(Seed % 9, Seed), (int)(&TTFace::SleeperOf(Seed % 8, Seed) - TTFace::Sleepers));
+	}
+	std::fprintf(F, "]};\n");
 	std::fprintf(F, "// The player (TTHeroLogic.h): the first name is the one that was recorded\nexport const HERO = {longest: %d, names: [", TTHero::LongestName);
 	for (int K = 0; K < TTHero::NameCount; ++K) std::fprintf(F, "%s%s", K ? ", " : "", Q(TTHero::Names[K]).c_str());
 	std::fprintf(F, "]};\n");
@@ -332,6 +485,45 @@ int main(int Argc, char** Argv)
 	for (int K = 0; K < (int)Lesson::Done; ++K) { const Line& L = SpokenFor((Lesson)K); std::fprintf(F, "%s[%s, %s, %s]", K ? ", " : "", Q(L.Speaker).c_str(), Q(L.Text).c_str(), Q(L.Id).c_str()); }
 	std::fprintf(F, "], TEACH_AFTER = %s;\n", N(SpokenAfter).c_str());
 	// The other parts of the tutorial
+	std::fprintf(F, "// What can have another key (TTKeyLogic.h). key: the first one; keys: name and code of those that can be chosen in a browser.\nexport const KEYS = {\n  actions: [");
+	for (int K = 0; K < TTKey::Actions; ++K)
+	{
+		const TTKey::Words& W = TTKey::Of((TTKey::Action)K);
+		std::fprintf(F, "%s{id: %s, title: %s, key: %s, weapons: %s}", K ? ",\n    " : "", Q(W.Id).c_str(), Q(W.Title).c_str(), Q(W.First).c_str(), W.bWeapons ? "true" : "false");
+	}
+	std::fprintf(F, "],\n  keys: [");
+	bool bFirstKey = true;
+	for (const TTKey::Key& Key : TTKey::Keys()) if (*Key.Web) { std::fprintf(F, "%s[%s, %s]", bFirstKey ? "" : ", ", Q(Key.Name).c_str(), Q(Key.Web).c_str()); bFirstKey = false; }
+	std::fprintf(F, "]};\n");
+	WriteTale(F);
+	WriteScripts(F);
+	std::fprintf(F, "// The rule of each map (TTRuleLogic.h). text: for those who fight; plain: for explorers. Numbers scale what the level says.\nexport const MAP_RULES = [");
+	for (int K = 0; K < TTMap::Count; ++K)
+	{
+		const TTRule::Rule& R = TTRule::At(K);
+		std::fprintf(F, "%s\n  {name: %s, text: %s,\n    plain: %s, sight: %g, noise: %g, accuracy: %g, reaction: %g, damage: %g, health: %g, speed: %g, pace: %g, burn: %g, refill: %g, price: %g, gravity: %g}", K ? "," : "",
+			Q(R.Name).c_str(), Q(R.Text).c_str(), Q(R.Plain).c_str(), R.Sight, R.Noise, R.Accuracy, R.Reaction, R.Damage, R.Health, R.Speed, R.Pace, R.Burn, R.Refill, R.Price, R.Gravity);
+	}
+	std::fprintf(F, "];\n");
+	static const char* Counted[] = {"machines", "guards", "zombies", "specials", "rivals", "vaults", "unhurt", "masters", "maps", "crowns", "matches", "errands", "robberies", "photos", "leaps", "walls", "far", "shots", "hits", "downs", "seconds", "acts", "stars", "tapes", "stories"};
+	static_assert(sizeof(Counted) / sizeof(*Counted) == TTFeat::Counts, "A name for everything that is counted");
+	std::fprintf(F, "// What is counted and the achievements (TTFeatLogic.h). what: the place in counts, weapons: not without them, far: a long shot in metres.\nexport const FEATS = {far: %s, counts: [", N(TTFeat::FarShot / 100.0).c_str());
+	for (int K = 0; K < TTFeat::Counts; ++K) std::fprintf(F, "%s%s", K ? ", " : "", Q(Counted[K]).c_str());
+	std::fprintf(F, "], bits: [");
+	for (int K = 0, N2 = 0; K < TTFeat::Counts; ++K) if (TTFeat::IsBits((TTFeat::Count)K)) std::fprintf(F, "%s%d", N2++ ? ", " : "", K);
+	std::fprintf(F, "],\n  feats: [");
+	for (size_t K = 0; K < TTFeat::Feats().size(); ++K)
+	{
+		const TTFeat::Feat& E = TTFeat::Feats()[K];
+		std::fprintf(F, "%s{title: %s, text: %s, what: %d, need: %d, weapons: %s}", K ? ",\n    " : "", Q(E.Title).c_str(), Q(E.Text).c_str(), (int)E.What, E.Need, E.bWeapons ? "true" : "false");
+	}
+	std::fprintf(F, "],\n  lines: [");
+	for (size_t K = 0; K < TTFeat::Lines().size(); ++K)
+	{
+		const TTFeat::Line& L = TTFeat::Lines()[K];
+		std::fprintf(F, "%s{title: %s, what: %d, weapons: %s}", K ? ", " : "", Q(L.Title).c_str(), (int)L.What, L.bWeapons ? "true" : "false");
+	}
+	std::fprintf(F, "]};\n");
 	std::fprintf(F, "// The other parts of the tutorial (TTLessonLogic.h): seconds, metres and shots. first: the step a part begins with, keys, pad and touch: how it is done.\nexport const LEARN = {aim: %s, torch: %s, run: %s, least: %s, wake: %s, shots: %d, prize: %d, beat: %d,\n  parts: [",
 		N(TTLesson::AimSeconds).c_str(), N(TTLesson::TorchSeconds).c_str(), N(TTLesson::RunMeters).c_str(), N(TTLesson::Least).c_str(), N(TTLesson::WakeMeters).c_str(), TTLesson::Shots, TTLesson::Prize, (int)TTLesson::Step::Beat);
 	for (int K = 0; K < TTLesson::Chapters; ++K)
@@ -357,13 +549,31 @@ int main(int Argc, char** Argv)
 		for (int L = 0; L < TTStory::LevelCount; ++L)
 		{
 			const TTMind::Mind M = TTMind::MindFor(L, bZombie);
-			std::fprintf(F, "%s\n  {memory: %s, search: %d, foresee: %s, cover: %s, weave: %s, flank: %s, team: %d, homes: %s, floors: %d, rage: %s, windows: %s}", L ? "," : "", N(M.Memory).c_str(), M.Search, N(M.Foresee).c_str(), N(M.Cover).c_str(),
-				N(M.Weave / 100).c_str(), N(M.Flank).c_str(), M.Team, N(M.Homes).c_str(), M.Floors, N(M.Rage).c_str(), M.bWindows ? "true" : "false");
+			std::fprintf(F, "%s\n  {memory: %s, search: %d, foresee: %s, cover: %s, weave: %s, flank: %s, team: %d, homes: %s, floors: %d, rage: %s, windows: %s, trace: %s, astray: %s, reach: %s, storm: %s, many: %d, pin: %s}", L ? "," : "", N(M.Memory).c_str(), M.Search, N(M.Foresee).c_str(), N(M.Cover).c_str(),
+				N(M.Weave / 100).c_str(), N(M.Flank).c_str(), M.Team, N(M.Homes).c_str(), M.Floors, N(M.Rage).c_str(), M.bWindows ? "true" : "false",
+				N(M.Trace).c_str(), N(M.Astray).c_str(), N(M.Reach).c_str(), N(M.Storm).c_str(), M.Many, N(M.Pin).c_str());
 		}
 		std::fprintf(F, "]");
 	}
-	std::fprintf(F, "];\nexport const MIND = {gather: %s, gatherNear: %s, gatherFar: %s, gatherHere: %s, gatherComing: %s, coverSeconds: %s, coverAgain: %s, jumps: %d, zombieJumps: %d, fall: %s, houseNear: %s, visitEvery: %s, visits: %d, insideEvery: %d};\n", N(TTMind::GatherSeconds).c_str(), N(TTMind::GatherNear / 100).c_str(), N(TTMind::GatherFar / 100).c_str(), N(TTMind::GatherHere / 100).c_str(), N(TTMind::GatherComing / 100).c_str(), N(TTMind::CoverSeconds).c_str(), N(TTMind::CoverAgain).c_str(),
-		TTMind::JumpsFrom, TTMind::ZombieJumpsFrom, N(TTMind::FallScale).c_str(), N(TTMind::HouseNear / 100).c_str(), N(TTMind::VisitEvery).c_str(), TTMind::VisitsAtOnce, TTMind::InsideEvery);
+	std::fprintf(F, "];\n/** Crouching and lying down: heights and distances in metres, shares, seconds. */\nexport const COVER = {marks: [%s, %s], lowMarks: [%s, %s], body: %s, lowBody: %s, sinks: %s, speed: %s, steady: %s, seen: %s, near: %s, low: %s, high: %s, seconds: %s, barrier: [%s, %s, %s], every: %d, barrierNear: %s,\n  flat: {marks: [%s, %s], body: %s, sinks: %s, speed: %s, steady: %s, seen: %s, low: %s, seconds: %s, hold: %s, long: %s, pull: %s}};\n",
+		N(TTCover::Marks[0] / 100).c_str(), N(TTCover::Marks[1] / 100).c_str(), N(TTCover::LowMarks[0] / 100).c_str(), N(TTCover::LowMarks[1] / 100).c_str(), N(TTCover::Body / 100).c_str(), N(TTCover::LowBody / 100).c_str(),
+		N(TTCover::Sinks / 100).c_str(), N(TTCover::Speed).c_str(), N(TTCover::Steady).c_str(), N(TTCover::Seen).c_str(), N(TTCover::Near / 100).c_str(), N(TTCover::Low / 100).c_str(), N(TTCover::High / 100).c_str(), N(TTCover::Seconds).c_str(),
+		N(TTCover::BarrierLong / 100).c_str(), N(TTCover::BarrierDeep / 100).c_str(), N(TTCover::BarrierHigh / 100).c_str(), TTCover::BarrierEvery, N(TTCover::BarrierNear / 100).c_str(),
+		N(TTCover::FlatMarks[0] / 100).c_str(), N(TTCover::FlatMarks[1] / 100).c_str(), N(TTCover::FlatBody / 100).c_str(), N(TTCover::FlatSinks / 100).c_str(), N(TTCover::FlatSpeed).c_str(), N(TTCover::FlatSteady).c_str(), N(TTCover::FlatSeen).c_str(),
+		N(TTCover::FlatLow / 100).c_str(), N(TTCover::FlatSeconds).c_str(), N(TTCover::FlatHold).c_str(), N(TTCover::FlatLong / 100).c_str(), N(TTCover::FlatPull / 100).c_str());
+	std::fprintf(F, "/** The special kinds (TTKindLogic.h): metres, seconds; beam and every go by level. */\nexport const KIND = {beam: [");
+	for (int L = 0; L < LevelCount; ++L) std::fprintf(F, "%s%s", L ? ", " : "", N(TTKind::BeamSeconds(L)).c_str());
+	std::fprintf(F, "], still: %s, throwEvery: [", N(TTKind::BeamStill).c_str());
+	for (int L = 0; L < LevelCount; ++L) std::fprintf(F, "%s%s", L ? ", " : "", N(TTKind::ThrowEvery(L)).c_str());
+	std::fprintf(F, "], throwBow: %s, throwNear: %s, throwFar: %s, raise: %s, remembers: %s, foe: %s, shieldHalf: %s, shieldHealth: %s, shieldTurn: %s, healNear: %s, healStands: %s, healRate: %s, healBelow: %s,\n", N(TTKind::ThrowBow).c_str(), N(TTKind::ThrowNear / 100).c_str(), N(TTKind::ThrowFar / 100).c_str(),
+		N(TTKind::ThrowRaise).c_str(), N(TTKind::ThrowRemembers).c_str(), N(TTKind::Foe).c_str(), N(TTKind::ShieldHalf).c_str(), N(TTKind::ShieldHealth).c_str(), N(TTKind::ShieldTurn).c_str(), N(TTKind::HealNear / 100).c_str(), N(TTKind::HealStands / 100).c_str(),
+		N(TTKind::HealRate).c_str(), N(TTKind::HealBelow).c_str());
+	std::fprintf(F, "  screamer: %d, spitter: %d, bloater: %d, screamEvery: %s, screamSeconds: %s, screamHeard: %s, spitEvery: %s, spitNear: %s, spitFar: %s, spitSpeed: %s, spitWide: %s, spitDamage: %s, spitGravity: %s, burst: %s, burstPlayer: %s, burstOthers: %s};\n", (int)TTKind::Screamer,
+		(int)TTKind::Spitter, (int)TTKind::Bloater, N(TTKind::ScreamEvery).c_str(), N(TTKind::ScreamSeconds).c_str(), N(TTKind::ScreamHeard / 100).c_str(), N(TTKind::SpitEvery).c_str(), N(TTKind::SpitNear / 100).c_str(), N(TTKind::SpitFar / 100).c_str(),
+		N(TTKind::SpitSpeed / 100).c_str(), N(TTKind::SpitWide / 100).c_str(), N(TTKind::SpitDamage).c_str(), N(TTKind::SpitGravity / 100).c_str(), N(TTKind::BurstRadius / 100).c_str(), N(TTKind::BurstPlayer).c_str(), N(TTKind::BurstOthers).c_str());
+	std::fprintf(F, "export const MIND = {gather: %s, gatherNear: %s, gatherFar: %s, gatherHere: %s, gatherComing: %s, coverSeconds: %s, coverAgain: %s, jumps: %d, zombieJumps: %d, fall: %s, houseNear: %s, visitEvery: %s, visits: %d, insideEvery: %d, duckAgain: %s, stormFar: %s, doorNear: %s, doorHere: %s};\n", N(TTMind::GatherSeconds).c_str(), N(TTMind::GatherNear / 100).c_str(), N(TTMind::GatherFar / 100).c_str(), N(TTMind::GatherHere / 100).c_str(), N(TTMind::GatherComing / 100).c_str(), N(TTMind::CoverSeconds).c_str(), N(TTMind::CoverAgain).c_str(),
+		TTMind::JumpsFrom, TTMind::ZombieJumpsFrom, N(TTMind::FallScale).c_str(), N(TTMind::HouseNear / 100).c_str(), N(TTMind::VisitEvery).c_str(), TTMind::VisitsAtOnce, TTMind::InsideEvery,
+		N(TTMind::DuckAgain).c_str(), N(TTMind::StormFar / 100).c_str(), N(TTMind::DoorNear / 100).c_str(), N(TTMind::DoorHere / 100).c_str());
 	// How they play
 	std::fprintf(F, "// How they see, aim and strike on every level: like people (TTMindLogic.h). Seconds, degrees, metres and shares; machines and people first, then zombies.\nexport const HANDS = [");
 	for (const bool bZombie : {false, true})
@@ -421,7 +631,7 @@ int main(int Argc, char** Argv)
 	std::fprintf(F, "// Calls in the world (TTCallLogic.h). group: [recordings, seconds until the next one, who may speak at the same time]\nexport const CALLS = {");
 	for (const TTCalls::Group& G : TTCalls::All()) std::fprintf(F, "%s%s: [%d, %g, %d]", &G == &TTCalls::All()[0] ? "" : ", ", G.Name.c_str(), G.Count, G.Gap, TTCalls::ChannelOf(G.Name));
 	std::fprintf(F, "};\nexport const VOICES = {bots: [");
-	for (int T = 0; T < TTCalls::BotVoices; ++T) std::fprintf(F, "%s%s", T ? ", " : "", Q(TTCalls::BotVoice(T)).c_str());
+	for (int T = 0; T < (int)TTWeapons::RobberType::Count; ++T) std::fprintf(F, "%s%s", T ? ", " : "", Q(TTCalls::BotVoice(T)).c_str());
 	std::fprintf(F, "], fire: %g, hurt: %g, say: %g, kin: %g, idle: [%g, %g], moan: [%g, %g], kinRange: %g, ears: %g};\n", TTCalls::FireShare, TTCalls::HurtShare, TTCalls::SayShare, TTCalls::KinShare, TTCalls::IdleLeast, TTCalls::IdleMost, TTCalls::MoanLeast, TTCalls::MoanMost, TTCalls::KinRange / 100.0, TTCalls::Ears / 100.0);
 	// The people in the streets
 	std::fprintf(F, "// Seconds, metres and shares: who shouts what in the streets (TTCallLogic.h).\nexport const SHOUTS = {own: %s, boomFor: %s, boomReach: %s, pass: [%s, %s], passReach: %s, chatReach: %s, again: %s, broke: %s, thrown: %s, reload: %s, wallRange: %s, breakRange: %s, glance: %s};\n",
@@ -716,6 +926,7 @@ int main(int Argc, char** Argv)
 			H.bHospital = I == 3 && J == 5;
 			H.bStation = I == 5 && J == 3;
 			H.Style = (I + J) % 4;
+			H.bBase = (I * 5 + J * 3) % 7 < 2;
 			for (int Level : {0, 1, TTHouse::LowFloors(H.Floors), H.Floors - 1}) for (int Side = 0; Side < 2; ++Side) for (int K = 0; K < 40; ++K)
 				Houses.Add((uint32_t)(TTHouse::PaneAt(H, Level, Side, (K - 20) * 47.0, K * 97 % 340) + 1));
 			for (const TTTrim::Ornament& O : TTTrim::TrimsOf(H))
@@ -724,6 +935,7 @@ int main(int Argc, char** Argv)
 				Trims.Add(City::Vec2(O.Along, O.Up));
 				Trims.Add(City::Vec2(O.Wide, O.High));
 			}
+			for (const bool bMars : {false, true}) { const TTTrim::Paint P = TTTrim::HullOf(H, bMars); Trims.Add(City::Vec2(P.R * 1000.0, P.G * 1000.0)); Trims.Add(City::Vec2(P.B * 1000.0, TTTrim::AccentOf(H))); }
 			for (int Level = 0; Level < std::min(9, H.Floors); ++Level)
 				for (const TTTrim::Accent& A : TTTrim::AccentsOf(H, Level, TTHouse::Furniture(H, Level)))
 				{
@@ -731,6 +943,7 @@ int main(int Argc, char** Argv)
 					Trims.Add((uint32_t)A.Turn);
 					Trims.Add(A.At);
 					Trims.Add(City::Vec2(A.Wide * 100.0, A.Deep * 100.0));
+					Trims.Add(City::Vec2(A.Up, A.High * 100.0));
 				}
 			TTHouse::Room R(H);
 			for (const TTHouse::Piece& P : R.Inside) { Houses.Add((uint32_t)P.What); Houses.Add((uint32_t)P.Turn); Houses.Add(P.At); }
@@ -982,6 +1195,43 @@ int main(int Argc, char** Argv)
 		Errands.Add((uint32_t)Board.Now);
 		Errands.Add((uint32_t)Board.Which);
 	}
+	// The campaign: where every scene is, how much time there is, and how it goes.
+	Hash Tale;
+	for (int Turn = 0; Turn < 6; ++Turn)
+	{
+		std::vector<TTHouse::House> Some(Town.begin() + Turn * 9, Town.end());
+		const City::Vec2 Gate(26300.0 - Turn * 900.0, Turn * 700.0);
+		const int Home = TTTale::HomeIn(Some, Gate);
+		const auto Put = [&Tale](const TTErrand::Place& P) { Tale.Add((uint32_t)P.House); Tale.Add((uint32_t)P.Level); Tale.Add(P.At); };
+		Tale.Add((uint32_t)Home);
+		if (Home < 0) continue;
+		Put(TTTale::RoomIn(Some, Home));
+		for (int Scene = 0; Scene < TTTale::Last; ++Scene) for (int Plain = 0; Plain < 2; ++Plain)
+		{
+			const int A = Scene / TTTale::Scenes, S = Scene % TTTale::Scenes;
+			const std::vector<TTErrand::Place> To = TTTale::PlacesFor(Some, Home, A, S, Plain != 0);
+			for (const TTErrand::Place& P : To) Put(P);
+			Put(TTTale::PersonIn(Some, Home, A, S));
+			const double Seconds = TTTale::SecondsFor(A, S, TTTale::RoomIn(Some, Home), To, Plain != 0);
+			Tale.Add((uint32_t)(int64_t)std::floor(Seconds * 1000.0 + 0.5 + 1e-6));
+			Tale.Add((uint32_t)(int64_t)std::floor(TTTale::ParFor(A, S, TTTale::RoomIn(Some, Home), To, Plain != 0) + 0.5));
+			if (S < TTTale::TapesInAct) Put(TTTale::TapeIn(Some, Home, A, S));
+			TTTale::Run Run;
+			Run.Begin(A, S, Plain != 0, Seconds, (unsigned)Turn);
+			int Alive = 0;
+			for (int K = 0; K < 1200 && !Run.bOver; ++K)
+			{
+				if (K % 9 == 8 && Alive > 0) --Alive;
+				if (K % 40 == 39) ++Run.Got;
+				if (Run.What() == TTTale::Goal::Talk && K % 60 == 50) { Run.Hear(); Tale.Add((uint32_t)Run.Heard()); }
+				const TTTale::Event E = Run.Update(0.25, Alive, K % 100 < 90 && !(Turn > 2 && K > 200));
+				if (E == TTTale::Event::Send) { ++Alive; Tale.Add((uint32_t)Run.NextType()); }
+				Tale.Add((uint32_t)E);
+			}
+			Tale.Add((uint32_t)Run.Sent);
+			Tale.Add((uint32_t)(int64_t)std::floor(Run.Took * 4.0 + 0.5));
+		}
+	}
 	Hash Breaches;
 	for (int K = 0; K < 3000; ++K)
 	{
@@ -997,7 +1247,7 @@ int main(int Argc, char** Argv)
 	}
 	F = std::fopen(Argv[3], "wb");
 	if (!F) return 1;
-	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u, \"trims\": %u, \"folk\": %u, \"errands\": %u, \"bag\": %u, \"breaches\": %u, \"maps\": [%s]}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H, Trims.H, Folk.H, Errands.H, Bag.H, Breaches.H, MapNumbers.c_str());
+	std::fprintf(F, "{\"lanes\": %u, \"ways\": %u, \"signals\": %u, \"blocks\": %u, \"roads\": %u, \"numbers\": %u, \"crimes\": %u, \"spread\": %u, \"heists\": %u, \"heroes\": %u, \"shares\": %u, \"photos\": %u, \"hangs\": %u, \"houses\": %u, \"trims\": %u, \"folk\": %u, \"errands\": %u, \"bag\": %u, \"tale\": %u, \"breaches\": %u, \"maps\": [%s]}\n", Lanes.H, Ways.H, Signals.H, Blocks.H, Roads.H, Numbers.H, Crimes.H, Spread.H, Heists.H, Heroes.H, Shares.H, Photos.H, Hangs.H, Houses.H, Trims.H, Folk.H, Errands.H, Bag.H, Tale.H, Breaches.H, MapNumbers.c_str());
 	std::fclose(F);
 	// Whole matches: the player stands at the start or runs into the ring, and hits whoever is nearest now and then.
 	F = std::fopen(Argv[4], "wb");

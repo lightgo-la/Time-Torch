@@ -1,11 +1,14 @@
 #include "TTTrafficManager.h"
 #include "TTGlass.h"
 
+#include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "TimeTorch.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
+#include "TTMapLogic.h"
 #include "TTPedestrian.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "TTPoliceOfficer.h"
 #include "TTShared.h"
 #include "TTMazeMission.h"
@@ -101,21 +104,49 @@ void ATTTrafficManager::RandomizeLook(ATTPedestrian* Ped)
 	Ped->Become(Job, TTFolk::CharacterOf(Job).Look);
 }
 
-ATTVehicle* ATTTrafficManager::SpawnCarAt(const FVector& Location, float Yaw, bool bPolice)
+ATTVehicle* ATTTrafficManager::SpawnCarAt(const FVector& Location, float Yaw, bool bPolice, int32 Model)
 {
+	if (const TTCar::Kind& K = TTCar::Of(Model); !bPolice && TTCar::IsLong(Model))
+	{
+		// The engine only looks whether an ordinary car fits there.
+		const double Back = K.Trailer >= 0 ? TTCar::Trailers[K.Trailer].Tail - TTCar::Trailers[K.Trailer].Hitch : K.Long, Half = (Back + K.Long) * 0.5 + 60.0;
+		const FQuat Turn = FRotator(0.f, Yaw, 0.f).Quaternion();
+		FCollisionObjectQueryParams Things = TT::TrafficObstacleObjects();
+		if (GetWorld()->OverlapAnyTestByObjectType(Location + Turn.RotateVector(FVector((K.Long - Back) * 0.5, 0.0, 10.0)), Turn, Things, FCollisionShape::MakeBox(FVector(Half, K.Wide, 30.0))))
+		{
+			return nullptr;
+		}
+	}
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
 	ATTVehicle* V = GetWorld()->SpawnActor<ATTVehicle>(ATTVehicle::StaticClass(), Location, FRotator(0.f, Yaw, 0.f), Params);
 	if (V)
 	{
-		V->SetupLook(bPolice, RandomPaint());
+		V->SetupLook(bPolice, RandomPaint(), Model, RandomPaint());
 		Cars.Add(V);
 	}
 	return V;
 }
 
+void ATTTrafficManager::PutRider(ATTVehicle* Vehicle)
+{
+	if (!Vehicle || Vehicle->GetKind().Driver == TTCar::Seat::Hidden || Vehicle->GetRider())
+	{
+		return;
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	if (ATTPedestrian* Ped = GetWorld()->SpawnActor<ATTPedestrian>(ATTPedestrian::StaticClass(), Vehicle->GetActorLocation() + FVector(0.0, 0.0, 200.0), Vehicle->GetActorRotation(), Params))
+	{
+		RandomizeLook(Ped);
+		Vehicle->SetRider(Ped);
+	}
+}
+
 void ATTTrafficManager::SpawnParkedCarsNearStart()
 {
+	const bool bSpace = TTMap::InSpace(TTMap::Chosen());
+	int32 Place = 0;
 	// Kerbside cars next to the player's start corner so there is always something to drive: in its street to the south, then in that to the west.
 	const TTLogic::Node Centre = TTLogic::NearestNode(TTLogic::NodePos(TTLogic::Node(4, 4)));
 	const float Ts[] = {0.3f, 0.52f, 0.74f};
@@ -131,12 +162,12 @@ void ATTTrafficManager::SpawnParkedCarsNearStart()
 		{
 			for (const float T : Ts)
 			{
-				SpawnCarAt(TT::ToVector(TTLogic::LanePoint(Centre, Next, T, TTLogic::ParkOffset), 75.0), static_cast<float>(TTLogic::DirYaw(D)), false);
+				SpawnCarAt(TT::ToVector(TTLogic::LanePoint(Centre, Next, T, TTLogic::ParkOffset), 75.0), static_cast<float>(TTLogic::DirYaw(D)), false, TTCar::Parked(bSpace, Place++, Rng.GetUnsignedInt()));
 			}
 		}
 		else
 		{
-			SpawnCarAt(TT::ToVector(TTLogic::LanePoint(Centre, Next, 0.4, TTLogic::ParkOffset), 75.0), static_cast<float>(TTLogic::DirYaw(D)), false);
+			SpawnCarAt(TT::ToVector(TTLogic::LanePoint(Centre, Next, 0.4, TTLogic::ParkOffset), 75.0), static_cast<float>(TTLogic::DirYaw(D)), false, TTCar::Parked(bSpace, Place++, Rng.GetUnsignedInt()));
 		}
 	}
 }
@@ -144,6 +175,14 @@ void ATTTrafficManager::SpawnParkedCarsNearStart()
 ATTVehicle* ATTTrafficManager::SpawnCarOnLane(bool bPolice, ETTDriveMode Mode, float MinDist, float MaxDist, int32 Quarter)
 {
 	const FVector P = PlayerLocation();
+	int32 Trailers = 0;
+	for (const TWeakObjectPtr<ATTVehicle>& W : Cars)
+	{
+		Trailers += W.IsValid() && W->GetKind().Trailer >= 0 ? 1 : 0;
+	}
+	const bool bSpace = TTMap::InSpace(TTMap::Chosen());
+	const int32 Model = bPolice ? TTCar::Police(bSpace) : TTCar::Pick(bSpace, Rng.GetUnsignedInt(), Trailers < TTCar::MaxLong);
+	const TTCar::Kind& Kind = TTCar::Of(Model);
 	for (int32 Attempt = 0; Attempt < 40; ++Attempt)
 	{
 		const TTLogic::Node A(Rng.RandRange(0, TTLogic::GridLines - 1), Rng.RandRange(0, TTLogic::GridLines - 1));
@@ -153,7 +192,7 @@ ATTVehicle* ATTTrafficManager::SpawnCarOnLane(bool bPolice, ETTDriveMode Mode, f
 		{
 			continue;
 		}
-		const FVector Loc = TT::ToVector(TTLogic::LanePoint(A, B, Rng.FRandRange(0.25f, 0.75f)), 75.0);
+		const FVector Loc = TT::ToVector(TTLogic::LanePoint(A, B, Kind.Trailer >= 0 ? Rng.FRandRange(0.45f, 0.72f) : Rng.FRandRange(0.25f, 0.75f), Kind.Wide > 100.0 ? TTLogic::LaneOffset - 30.0 : TTLogic::LaneOffset), 75.0);
 		const float Dist = FVector::Dist2D(Loc, P);
 		int32 BI = 0, BJ = 0;
 		TTLogic::BlockOf(TT::ToVec2(Loc), BI, BJ);
@@ -166,9 +205,10 @@ ATTVehicle* ATTTrafficManager::SpawnCarOnLane(bool bPolice, ETTDriveMode Mode, f
 		{
 			continue;
 		}
-		if (ATTVehicle* V = SpawnCarAt(Loc, static_cast<float>(TTLogic::DirYaw(D)), bPolice))
+		if (ATTVehicle* V = SpawnCarAt(Loc, static_cast<float>(TTLogic::DirYaw(D)), bPolice, Model))
 		{
 			V->StartLaneDriving(Mode, A, B);
+			PutRider(V);
 			return V;
 		}
 	}
@@ -251,7 +291,19 @@ ATTPedestrian* ATTTrafficManager::SpawnEjectedDriver(ATTVehicle* Vehicle, const 
 	UClass* Class = bPolice ? ATTPoliceOfficer::StaticClass() : ATTPedestrian::StaticClass();
 	// Driver side is the left; the player usually stands there, so use the passenger side.
 	const FVector Loc = Vehicle->GetExitLocation(false) + FVector(0.f, 0.f, 60.f);
-	ATTPedestrian* Ped = GetWorld()->SpawnActor<ATTPedestrian>(Class, Loc, Vehicle->GetActorRotation(), Params);
+	ATTPedestrian* Ped = Vehicle->TakeRider();
+	const bool bKnown = Ped != nullptr; // who was seen on it
+	if (bKnown)
+	{
+		Ped->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		Ped->SetActorLocationAndRotation(Loc, FRotator(0.f, Vehicle->GetActorRotation().Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+		Ped->SetActorEnableCollision(true);
+		Ped->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	}
+	else
+	{
+		Ped = GetWorld()->SpawnActor<ATTPedestrian>(Class, Loc, Vehicle->GetActorRotation(), Params);
+	}
 	if (!Ped)
 	{
 		return nullptr;
@@ -271,7 +323,10 @@ ATTPedestrian* ATTTrafficManager::SpawnEjectedDriver(ATTVehicle* Vehicle, const 
 	}
 	else
 	{
-		RandomizeLook(Ped);
+		if (!bKnown)
+		{
+			RandomizeLook(Ped);
+		}
 		Peds.Add(Ped);
 		Ped->Panic(ThreatLocation, 10.f);
 	}
@@ -285,7 +340,7 @@ void ATTTrafficManager::PanicAround(const FVector& Location, float Radius)
 	{
 		if (Z.IsValid() && FVector::DistSquared2D(Z->GetActorLocation(), Location) < R2)
 		{
-			Z->Alert(Location, false); // these come to the noise
+			Z->Hear(Location); // these come to the noise
 		}
 	}
 	for (const TWeakObjectPtr<ATTPedestrian>& Weak : Peds)
@@ -408,7 +463,7 @@ void ATTTrafficManager::SetEmpty(bool bOn)
 		if (TTLogic::HasStreet(A, D))
 		{
 			const FVector At = TT::ToVector(TTLogic::LanePoint(A, B, Rng.FRandRange(0.25f, 0.75f), TTLogic::ParkOffset), 75.0);
-			Left += !IsNearPlayerView(At, 1200.f) && SpawnCarAt(At, static_cast<float>(TTLogic::DirYaw(D)), false) ? 1 : 0;
+			Left += !IsNearPlayerView(At, 1200.f) && SpawnCarAt(At, static_cast<float>(TTLogic::DirYaw(D)), false, TTCar::Pick(TTMap::InSpace(TTMap::Chosen()), Rng.GetUnsignedInt(), false)) ? 1 : 0;
 		}
 	}
 }
@@ -447,7 +502,7 @@ void ATTTrafficManager::MaintainZombies()
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
 			if (ATTZombie* Z = GetWorld()->SpawnActor<ATTZombie>(ATTZombie::StaticClass(), Room, FRotator(0.f, Rng.FRandRange(0.f, 360.f), 0.f), Params))
 			{
-				Z->SetupInStreet(Walked % 4 == 3 ? TTWeapons::RobberType::Rusher : TTWeapons::RobberType::Thug, Skill, Walked);
+				Z->SetupInStreet(TTZombie::KindFor(Walked, GM->Story->GetVault(), FTTProwlers::LevelNow(this)), Skill, Walked);
 				Z->ComeOutOf(House);
 				++Walked;
 				++New;
@@ -467,7 +522,7 @@ void ATTTrafficManager::MaintainZombies()
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
 		if (ATTZombie* Z = GetWorld()->SpawnActor<ATTZombie>(ATTZombie::StaticClass(), Loc, FRotator(0.f, Rng.FRandRange(0.f, 360.f), 0.f), Params))
 		{
-			Z->SetupInStreet(Walked % 4 == 3 ? TTWeapons::RobberType::Rusher : TTWeapons::RobberType::Thug, Skill, Walked);
+			Z->SetupInStreet(TTZombie::KindFor(Walked, GM->Story->GetVault(), FTTProwlers::LevelNow(this)), Skill, Walked);
 			++Walked;
 			++New;
 			Walkers.Add(Z);

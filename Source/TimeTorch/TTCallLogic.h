@@ -14,11 +14,13 @@ namespace TTCalls
 
 	// ---- machines: every kind has a voice of its own, in the order of TTWeapons::RobberType ------------------------------------
 	constexpr int BotVoices = 5;
+	/** The special kinds speak like the one whose weapon they carry or whose work they do. */
+	constexpr int SpeaksLike(int Type) { return Type == 5 ? 2 : Type == 6 ? 1 : Type >= 0 && Type < BotVoices ? Type : 0; }
 	/** The ones with pistols speak like the player: B_ like Ember, BM_ like a man. */
 	inline const char* BotVoice(int Type)
 	{
 		static const char* All[BotVoices] = {"B_", "BS_", "BR_", "BK_", "BG_"};
-		return All[Type >= 0 && Type < BotVoices ? Type : 0];
+		return All[SpeaksLike(Type)];
 	}
 	inline const std::vector<Moment>& BotMoments()
 	{

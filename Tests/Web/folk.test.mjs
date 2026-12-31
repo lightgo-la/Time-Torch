@@ -199,6 +199,7 @@ test('passers-by have roles, talk, and joggers run on', () => {
     g.update(1 / 30, {...STILL, use: true});
     const said = g.events.find(e => e.type === 'voice');
     assert.ok(said && said.text && said.who === FOLK.roles[role].title, JSON.stringify(said));
+    if (!stops) { assert.equal(g.talks.view.answers.length, 2, 'only the story, or goodbye'); g.talks.close(); o.talk = 0; }
     const x = o.x, y = o.y;
     run(g, 1);
     assert.equal(Math.hypot(o.x - x, o.y - y) < 0.3, stops, FOLK.roles[role].title);

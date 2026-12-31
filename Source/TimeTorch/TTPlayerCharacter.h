@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "InputActionValue.h"
+#include "TTCoverLogic.h"
 #include "TTHumanBase.h"
 #include "TTMazeLogic.h"
 #include "TTPlayerCharacter.generated.h"
@@ -64,7 +65,10 @@ public:
 	/** The player as a woman or a man. */
 	/** Body, face, clothes and the colour of the weapons, as chosen in the wardrobe. */
 	void SetHero(const class UTTProfile& Who);
-	const FString& GetHeadName() const { return HeadName; }
+	/** Who chooses clothes on the Moon sees them without the space suit. */
+	void ShowClothes(bool bOn);
+	virtual bool NeedsSpaceSuit() const override { return !bShowsClothes && Super::NeedsSpaceSuit(); }
+	bool bShowsClothes = false;
 	int32 GetPiping() const { return Piping; }
 	/** How many clothing items hang on the body (without gloves and shoes). */
 	int32 GetWornCount() const { return Worn.Num(); }
@@ -81,7 +85,7 @@ public:
 	void ResetWeapons(bool bOnlyPistol);
 
 	/** Everybody hears a shot or a blast at a place; Far: how far it is heard in the streets. */
-	void Loud(const FVector& Where, float Far) const;
+	void Loud(const FVector& Where, float HowFar) const;
 	/** The picture trembles after a blast. Strength: 0 to 1. */
 	void Shake(float Strength);
 	virtual void CalcCamera(float DeltaTime, struct FMinimalViewInfo& OutResult) override;
@@ -99,6 +103,18 @@ public:
 	bool TryLeap(const FVector& Dir);
 	/** What the screen says to somebody who stands at a window upstairs and looks out: the first times that one can jump, and always when the fall would be too much. Empty otherwise. */
 	FString GetLeapHint() const;
+	/** Down on the knees or up again (TTCoverLogic.h). Running, jumping and cars end it. */
+	void ToggleCrouch();
+	/** Flat on the ground, where one crawls, and at once up on the feet again. */
+	void ToggleLie();
+	bool IsLying() const { return bLies; }
+	/** The button of a pad: a short press crouches, holding it lies down. */
+	void HoldLow(bool bDown);
+	/** Has lain down once: the screen does not explain it any more. */
+	bool HasLain() const { return bHasLain; }
+	bool IsCrouching() const { return bCrouches; }
+	/** Crouched behind something low: hidden, and taking aim is enough to stand up and shoot over it. */
+	bool IsInCover() const { return bCovers; }
 	/** Player controller currently driving this character, also while sitting in a vehicle. */
 	APlayerController* GetOwningPlayerController() const;
 
@@ -119,6 +135,8 @@ protected:
 	void OnFire(const FInputActionValue& Value);
 	void OnFireStarted(const FInputActionValue& Value);
 	void OnFireCompleted(const FInputActionValue& Value);
+	void OnCrouch(const FInputActionValue& Value);
+	void OnLie(const FInputActionValue& Value);
 	void OnReload(const FInputActionValue& Value);
 	void OnWeapon1(const FInputActionValue& Value);
 	void OnWeapon2(const FInputActionValue& Value);
@@ -192,11 +210,18 @@ protected:
 	/** Stone, grass or wood. */
 	/** What the player walks on (TTStepLogic.h). */
 	const char* Ground() const;
-	FVector Feet() const { return GetActorLocation() - FVector(0.0, 0.0, 88.0); }
+	FVector Feet() const;
+	void MoveLow(float DeltaSeconds);
+	/** Is there something right in front that is higher than a crouched body and lower than the eyes? */
+	bool FindsCover() const;
+	bool bCrouches = false, bCovers = false, bLies = false, bHasLain = false;
+	/** For how long the button of the pad is held; -1 = it is not. */
+	float LowHeld = -1.f;
 	virtual void OnJumped_Implementation() override;
 	virtual void Landed(const FHitResult& Hit) override;
 	bool bAiming = false;
 	bool bSprinting = false;
+	virtual TTFace::Mood GetMood() const override;
 	float Lean = 0.f; // 0 to 1
 	float Scope = 0.f; // 0 to 1
 	float ScopeTimer = 0.f;
@@ -205,7 +230,7 @@ protected:
 	void CloseScope();
 	/** Slower while the player takes aim, and as slow as the picture is large in the telescope. */
 	float LookShare(float Aiming) const;
-	FVector EyeAt() const { return GetActorLocation() + FVector(0.0, 0.0, 65.0); }
+	FVector EyeAt() const { return GetActorLocation() + FVector(0.0, 0.0, RaisedTo(155.0)); }
 	int32 Leaps = 0;  // so often they have jumped through a window
 	/** The wind in the ears of somebody who falls. */
 	UPROPERTY() TObjectPtr<class UAudioComponent> Wind;

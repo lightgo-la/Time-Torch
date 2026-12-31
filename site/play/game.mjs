@@ -5,20 +5,25 @@ import * as R from './rules.mjs';
 import {Walls, rayBody, cone} from './walls.mjs';
 import {Traffic} from './traffic.mjs';
 import {Heist} from './heist.mjs';
+import {Talks} from './talk.mjs';
+import {Tale, levelOfAct} from './tale.mjs';
 import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
 import {Bag, KIT} from './bag.mjs';
 import {BAZOOKA, Blasts, GRENADE, isBlast} from './blast.mjs';
 import {Breaches} from './breach.mjs';
 import {Clothes} from './clothes.mjs';
+import {rule} from './laws.mjs';
 import {Folk, VEST, VEST_HEALTH, burnScale, checkedUpgrades, forVault, stepOf, upgraded} from './folk.mjs';
 import {Errands} from './errands.mjs';
-import {Indoors} from './indoors.mjs';
+import {Indoors, homeOf} from './indoors.mjs';
 import {FALL_LEAVES, LEAP, fallShare, leapWay} from './houses.mjs';
 import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
-import {BAG, BLADE, BREACH, FOLK, GUNS, HEARD, MAZE_SUPPLIES, ROYALE, SHOUTS, STEPS, VOICES, WARDROBE, ZOOM} from './data.mjs';
+import {BAG, BLADE, BREACH, COVER, FEATS, FOLK, GUNS, HEARD, KIND, MAZE_SUPPLIES, ROYALE, SCRIPTS, SHOUTS, STEPS, VOICES, WARDROBE, ZOOM} from './data.mjs';
 import {weaponIcon} from './street.mjs';
 import {Prowl} from './prowl.mjs';
+import {Kinds, SHIELD, SNIPER} from './kinds.mjs';
+import {Records} from './feats.mjs';
 import {HAND, MIND, beside, burstFor, isOneOf, nextRound, normal, readOn, wanderFor} from './mind.mjs';
 import {KERB, START, HOSPITAL_DOOR, STATION_DOOR, groundAt, mapNumber, onGrass} from './city.mjs';
 
@@ -29,9 +34,13 @@ const turn = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.co
 const PLAYER_RADIUS = 0.34;
 /** How far down the player can look: from upstairs nearly to the foot of the house. */
 export const lowest = p => p.z > 1.7 && !p.car ? -1.5 : -1.2;
+const PULL = 9.8; // the gravity of the Earth; the rule of a map says how much of it there is
 const PIVOT = 1.55; // height of the point the camera turns around
+const FLAT = COVER.flat;
+const eyeUp = p => PIVOT - COVER.sinks * (p.low || 0) - (FLAT.sinks - COVER.sinks) * (p.flat || 0) + p.z; // lower when somebody crouches, and lower still when they lie down
 const GUARD_SEES = 8.5; // the machines in front of the gate notice the player late, so that there is time to look and to aim
 const DOORSTEP = [-1.6, 0];
+const pick = list => list[Math.floor(Math.random() * list.length)];
 
 class Machine {
   constructor(maze, number, type, cell, skill, zombie = false) {
@@ -40,28 +49,35 @@ class Machine {
     this.woman = zombie && Math.floor(this.look * 997) % 2 === 1; // as drawn by figures.mjs
     this.x = maze.x(cell); this.y = maze.y(cell);
     this.yaw = rand(-Math.PI, Math.PI);
-    this.size = skill.size * (type === 4 ? 1.12 : 1);
+    this.size = skill.size * (type === 4 || (zombie && type === KIND.bloater) ? 1.12 : 1);
     this.radius = 0.36 * this.size; this.height = 1.85 * this.size;
     this.health = this.maxHealth = spec.health * skill.health;
     this.mag = this.gun.mag;
-    this.hunting = false; this.visible = false; this.dead = false; this.aiming = false;
+    this.hunting = false; this.visible = false; this.dead = false; this.aiming = false; this.crouch = false; this.low = 0;
     this.wait = rand(0.5, 3); this.sightIn = rand(0, 0.2); this.repath = 0;
-    this.path = []; this.known = null;
+    this.path = []; this.known = null; this.z = 0;
     this.nextShot = 0; this.lastSeen = -99; this.lastReport = -99;
     this.since = -1; this.sawAt = -99; this.reads = [0, 0]; this.burst = 0; this.side = 1; this.sideUntil = 0; // see watch() and attack()
     this.walked = rand(0, 2); this.speed = 0; this.pitch = 0; this.shotAt = -9; this.hitAt = -9; this.deadAt = 0;
+    Kinds.equip(this);
   }
 }
 
 const BACKPACK = 'wear' + WARDROBE.flatMap(s => s.choices).find(c => c.need[0] === 4 && c.need[1] === BAG.backpack).shape;
 
+/** So high is what a bullet hits of the player. */
+const bodyOf = p => COVER.body - (COVER.body - COVER.lowBody) * (p.low || 0) - (COVER.lowBody - FLAT.body) * (p.flat || 0);
+
 export class Game {
-  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0, found = [], money = FOLK.start, lessons, upgrades = 0, bag = 0} = {}) {
+  constructor({level = R.NORMAL, vault = 1, seed = 1, explorer = false, zombies = false, lesson = 0, place = 'gate', rivals = 0, found = [], money = FOLK.start, lessons, upgrades = 0, bag = 0, tale = null, man = false, tally} = {}) {
+    // A scene of the campaign: the level and the vault of its act, and none of the other game modes.
+    if (tale) { level = levelOfAct(tale.act); vault = tale.act + 1; zombies = false; rivals = 0; lesson = 99; place = 'city'; }
     const [x, y] = place === 'city' ? START : [-14, 0];
     Object.assign(this, {level, vault, explorer, zombies: zombies && !explorer && !rivals, rivals: explorer ? 0 : rivals, royale: null, lesson, seed: seed >>> 0 || 1});
     this.time = 0;      // of the world: slow in torch light
     this.real = 0;
     this.events = [];
+    this.records = new Records(tally); // the list of the caller: it is saved with everything else
     this.torch = new R.Torch();
     this.glow = 0;
     this.deeds = {};
@@ -71,18 +87,19 @@ export class Game {
       x, y, z: groundAt(x, y), car: null, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, speed: 0, walked: 0, turned: 0, steps: 0, own: 0,
       health: R.LEVELS[level].own, maxHealth: R.LEVELS[level].own, quiet: 0, dead: false, deadAt: -9, hurtAt: -9, aiming: false, sprinting: false, combat: false, ready: false, held: false,
       weapon: 0, owned: WEAPONS.slice(0, GUNS).map((_, k) => k < 2), ammo: WEAPONS.slice(0, GUNS).map(w => ({mag: w.mag, reserve: w.reserve})), nextShot: 0, lastShot: -9, shotAt: -9, reloadEnd: 0,
-      arm: 3.8, side: 0.55, zoom: 1, room: 1};
+      arm: 3.8, side: 0.55, zoom: 1, room: 1, crouch: false, covers: false, low: 0, lies: false, flat: 0, slide: 0, slope: 0};
     this.clothes = new Clothes(this, found);
     this.bag = new Bag(this, bag);
     this.indoors = new Indoors(this);
     this.blasts = new Blasts(this);
+    this.kinds = new Kinds(this);
     this.blows = []; // arms that have gone up: {m, p, damage, at}
     this.breaches = new Breaches(this);
     this.prowl = new Prowl(this);
     this.broken = new Map(); // windows without glass
     this.open();
     // The machines of a robbery in the city stand outside the maze and have no cell.
-    this.heist = new Heist(this, (px, py, k, type) => new Machine({x: () => px, y: () => py}, k, type, 0, R.forVault(this.vault, this.level)));
+    this.heist = new Heist(this, (px, py, k, type, skill = R.forVault(this.vault, this.level)) => new Machine({x: () => px, y: () => py}, k, type, 0, skill));
     this.streets = new Streets(this, (px, py, k, type, skill) => new Machine({x: () => px, y: () => py}, k, type, 0, skill, true));
     if (this.rivals) {
       const p = this.player;
@@ -97,14 +114,18 @@ export class Game {
     this.learn = new Learning(this, lessons);
     if (lesson >= LESSONS.length) this.taught();
     this.errands = new Errands(this);
+    this.talks = new Talks(this);
+    this.man = man;
+    this.tale = tale ? new Tale(this, tale) : null;
     this.upgrades = checkedUpgrades(upgrades);
     this.equip();
+    if (this.tale) this.tale.start();
     this.camera(1);
   }
   /** The health of the level, and what was bought for good; in a battle royale nobody has bought anything. The same share is left as before. */
   equip() {
     const p = this.player, left = p.health / p.maxHealth;
-    this.torch.burnScale = burnScale(this.upgrades);
+    this.torch.burnScale = burnScale(this.upgrades) / rule().burn;
     p.maxHealth = R.LEVELS[this.level].own + (this.rivals ? 0 : VEST_HEALTH * stepOf(this.upgrades, VEST));
     p.health = left * p.maxHealth;
   }
@@ -137,6 +158,31 @@ export class Game {
       this.idle = rand(...VOICES.idle);
       const one = near(m => !m.zombie && m.who < 0 && !m.hunting && !m.aiming);
       if (one) this.cry(one, 'Idle');
+    }
+    this.banter(world);
+  }
+  /** Two machines with nobody to fight talk to each other while the player is near enough to hear it. */
+  banter(world) {
+    const B = SCRIPTS.banter, p = this.player, calm = m => !m.dead && !m.zombie && !(m.who >= 0) && !m.hunting && !m.aiming, far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0)), say = (m, name, text) => this.tell('voice', {name, who: 'MACHINE', text, x: m.x, y: m.y, z: m.z || 0});
+    if (this.reply) {
+      const {m, k, at} = this.reply;
+      if (this.real < at) return;
+      this.reply = null;
+      if (calm(m)) say(m, `${B.all[k][1]}TalkB${k + 1}`, B.all[k][3]);
+      return;
+    }
+    if ((this.chatIn = (this.chatIn ?? rand(...B.wait) / 2) - world) > 0) return;
+    this.chatIn = 1.5;
+    if (this.royale || p.car || p.dead || this.real - (this.folk.heard ?? -9) < 6) return;
+    const near = this.closeMachines.filter(m => calm(m) && far(m, p) < B.ears);
+    for (const one of near) for (const other of near) if (one !== other && far(one, other) < B.reach) {
+      const fits = B.all.map((b, k) => k).filter(k => k !== this.lastChat && B.all[k][0] === R.voiceOf(one) && B.all[k][1] === R.voiceOf(other));
+      if (!fits.length) continue;
+      const k = this.lastChat = pick(fits);
+      say(one, `${B.all[k][0]}TalkA${k + 1}`, B.all[k][2]);
+      this.reply = {m: other, k, at: this.real + 1.2 + B.all[k][2].length * 0.055 + B.answer};
+      this.chatIn = rand(...B.wait);
+      return;
     }
   }
   /** What the player walks on, by the name of its step (TTStepLogic.h). */
@@ -177,11 +223,13 @@ export class Game {
 
   /** Builds the maze of this vault. */
   open() {
+    this.wasHurt = false;
     this.maze = R.mazeFor(this.seed, this.level);
     this.walls = new Walls(this.maze);
     this.walls.shown = (n, level) => this.indoors.shown(n, level);
     this.breaches.open();
     this.blasts.clear();
+    this.kinds.clear();
     this.seen = new Uint8Array(this.maze.open.length);
     this.sentHome = new Set();
     this.worn = new Map(); // what the others have left of their health, 0 to 1
@@ -278,6 +326,8 @@ export class Game {
     return out.sort((a, b) => far(a) - far(b));
   }
   objective() {
+    const told = this.tale ? this.tale.objective() : '';
+    if (told) return told;
     if (this.royale) {
       const r = this.royale.ring, far = Math.round(this.royale.way().far), left = Math.ceil(r.left);
       if (this.state === 'complete') return this.royale.match.place === 1 ? 'The last one standing' : 'The match goes on without you';
@@ -312,9 +362,9 @@ export class Game {
   step(dt, input) {
     const p = this.player, playing = !p.dead && this.respawn <= 0;
     this.real += dt;
-    this.torch.refillScale = R.LEVELS[this.level].refill;
-    const burns = !this.royale || ROYALE.torch;
-    if (!burns && input.torch && !this.asked && playing) this.say('NO TIME TORCH IN BATTLE ROYALE', 1.5);
+    this.torch.refillScale = R.LEVELS[this.level].refill * rule().refill;
+    const dark = !!this.tale && this.tale.dark, burns = (!this.royale || ROYALE.torch) && !dark;
+    if (!burns && input.torch && !this.asked && playing) this.say(dark ? 'YOU DO NOT HAVE YOUR TORCH YET' : 'NO TIME TORCH IN BATTLE ROYALE', 1.5);
     this.asked = !!input.torch;
     if (this.torch.update(dt, !!input.torch && playing && burns)) this.tell(this.torch.lit ? 'torchOn' : 'torchOff');
     const low = this.torch.lit && this.torch.fuel < R.LOW_FUEL;
@@ -327,10 +377,13 @@ export class Game {
     const x = p.x, y = p.y;
     if (playing && input.use && !p.using) { if (p.car) this.traffic.leave(); else { const c = this.traffic.nearest(); if (!this.folk.use(c) && c) this.traffic.take(c); } }
     p.using = !!input.use;
-    if (playing && p.car) this.drive(own, input); else if (playing) this.movePlayer(own, input); else p.speed = 0;
+    if (playing && p.car) { p.crouch = p.lies = false; p.low = p.flat = 0; this.drive(own, input); } else if (playing) this.movePlayer(own, input); else p.speed = 0;
     this.traffic.update(world);
     this.heist.update(world);
+    for (const m of this.closeMachines) if (m.crouch || m.low) { m.low = clamp(m.low + (m.crouch && !m.dead ? world : -world) / COVER.seconds, 0, 1); m.height = (1.85 - (COVER.body - COVER.lowBody) * m.low) * m.size; }
     this.errands.update(world, own);
+    this.talks.update();
+    if (this.tale) this.tale.update(world, own);
     this.streets.update(world);
     if (this.royale) this.royale.update(world);
     if (playing) this.murmur(world);
@@ -339,6 +392,7 @@ export class Game {
     if (playing && !p.car) this.weapons(input);
     this.blasts.update(world);
     for (const m of this.machines) if (!m.dead) this.think(m, world);
+    this.kinds.update(world);
     if (this.blows.length) this.land();
     if (this.machines.length > this.alive) this.machines = this.machines.filter(m => {
       if (!m.dead || this.time - m.deadAt < 1.6) return true;
@@ -408,7 +462,7 @@ export class Game {
   /** Somebody in the air without a floor below them: down, along the walls. Returns how deep the fall was in cm when they land, else 0. */
   fall(o, dt, radius) {
     o.z += o.rise * dt;
-    o.rise -= 9.8 * dt;
+    o.rise -= PULL * rule().gravity * dt;
     o.top = Math.max(o.top ?? o.z, o.z);
     const floor = this.indoors.floor(o.x, o.y, o.z);
     if (o.z > floor || o.rise > 0) return 0;
@@ -433,16 +487,18 @@ export class Game {
       return;
     }
     p.aiming = !!input.aim && !this.explorer;
+    this.crouches(dt, input);
     p.combat = !this.explorer && (p.aiming || !!input.fire || p.own - p.lastShot < 0.8);
     let f = input.forward || 0, r = input.right || 0;
     const l = Math.hypot(f, r);
     if (l > 1) { f /= l; r /= l; }
     p.sprinting = !!input.sprint && l > 0.3 && !p.combat;
+    if (p.sprinting) p.crouch = p.lies = false;
     // After a long run: out of breath.
     if (p.sprinting) p.ranFor = (p.ranFor || 0) + dt; else { if (p.ranFor > 7) this.tell('call', {group: 'Breath', own: true}); p.ranFor = 0; }
     // Where machines are, the weapon is up and can be seen; it costs no speed.
     p.ready = !this.explorer && !p.sprinting && (p.combat || this.inMaze() || this.closeMachines.some(m => !m.dead && (m.hunting || m.post || m.street) && Math.hypot(m.x - p.x, m.y - p.y) < 26));
-    const speed = p.combat ? 2.34 : (p.sprinting ? 6.8 : 3.6) * (this.real < p.quickUntil ? FOLK.quick : 1), c = Math.cos(p.yaw), s = Math.sin(p.yaw), k = Math.min(1, 12 * dt);
+    const speed = rule().pace * (p.combat ? 2.34 : (p.sprinting ? 6.8 : 3.6) * (this.real < p.quickUntil ? FOLK.quick : 1)) * (1 - (1 - COVER.speed) * p.low - (COVER.speed - FLAT.speed) * p.flat), c = Math.cos(p.yaw), s = Math.sin(p.yaw), k = Math.min(1, 12 * dt);
     p.vx += ((f * c - r * s) * speed - p.vx) * k;
     p.vy += ((f * s + r * c) * speed - p.vy) * k;
     const x = p.x, y = p.y;
@@ -456,20 +512,24 @@ export class Game {
     const moved = Math.hypot(p.x - x, p.y - y);
     p.speed = moved / dt;
     p.walked += moved;
-    const steps = Math.floor(p.walked / (p.sprinting ? 1.25 : 0.8));
-    if (steps !== p.steps && l > 0.1) this.tell('step', {loud: p.sprinting ? 1 : 0.55, ground: this.ground});
+    const flat = p.flat > 0.5, steps = Math.floor(p.walked / (flat ? FLAT.pull : p.sprinting ? 1.25 : 0.8));
+    if (steps !== p.steps && l > 0.1) this.tell(flat ? 'crawl' : 'step', {loud: flat ? 0.16 : p.sprinting ? 1 : 0.55, ground: this.ground});
     p.steps = steps;
-    if (p.ready) p.face = turn(p.face, p.yaw, 18 * dt); else if (moved > 0.2 * dt) p.face = turn(p.face, Math.atan2(p.vy, p.vx), 11 * dt);
+    // Who lies always looks where the head looks, and turns slowly.
+    if (flat) p.face = turn(p.face, p.yaw, 5 * dt); else if (p.ready) p.face = turn(p.face, p.yaw, 18 * dt); else if (moved > 0.2 * dt) p.face = turn(p.face, Math.atan2(p.vy, p.vx), 11 * dt);
     const floor = p.foot = this.indoors.floor(p.x, p.y, p.foot);
-    if (input.brake && !p.jumped && !p.rise) {
+    if (flat) this.settles(dt);
+    if (input.brake && !p.jumped && (p.crouch || p.low > 0.5)) p.crouch = p.lies = false; // up first
+    else if (input.brake && !p.jumped && !p.rise) {
       // Right at a window the jump leads through it: where they are going, or where they look.
       const way = l > 0.1 ? [f * c - r * s, f * s + r * c] : [c, s], leap = this.indoors.leapAt(p.x, p.y, p.z, ...way);
       this.tell('jump');
-      if (leap) { p.leap = leap; p.top = p.z; p.jumped = true; this.leaps = (this.leaps || 0) + 1; this.learn.note('leaps'); return; }
-      p.rise = 4.2;
+      if (leap) { p.leap = leap; p.top = p.z; p.jumped = true; this.leaps = (this.leaps || 0) + 1; this.learn.note('leaps'); this.count('leaps'); return; }
+      p.rise = 4.8; // 1.2 m: over the railing of the stairs
     }
     p.jumped = !!input.brake;
-    if (!p.falls && p.z - floor > 0.6 && (!p.rise || p.z - floor > 1.2)) { p.falls = true; p.rise = p.rise || -0.01; } // over an edge
+    if (!p.falls && p.z - floor > 0.6 && (!p.rise || p.z - floor > 1.3 / rule().gravity)) { p.falls = true; p.rise = p.rise || -0.01; } // over an edge
+    if (p.rise > 0 && p.z - floor > 1.25) { const h = this.indoors.at(p.x, p.y); if (h && this.indoors.level(h, floor + 0.1) < h.plan.floors) p.rise = -0.01; } // who weighs little jumps up to the ceiling
     if (p.falls) {
       const deep = this.fall(p, dt, PLAYER_RADIUS);
       if (!deep && !p.rushes && p.rise < -STEPS.rush) { p.rushes = true; this.tell('rush'); }
@@ -477,7 +537,9 @@ export class Game {
       if (deep) this.landed(deep);
     } else if (p.rise) {
       p.z += p.rise * dt;
-      p.rise = (p.rise - 9.8 * dt) || -0.01;
+      p.rise = (p.rise - PULL * rule().gravity * dt) || -0.01;
+      const most = this.walls.room(p.x, p.y, p.foot, PLAYER_RADIUS); // the head does not go into the wood over a door
+      if (p.z > most) { p.z = most; p.rise = Math.min(p.rise, -0.01); }
       if (p.z <= floor && p.rise < 0) { p.z = floor; p.rise = 0; this.tell('land'); this.tell('step', {loud: 0.8, ground: this.ground}); }
     } else this.indoors.stand(p, dt, 14);
     const here = this.maze.at(p.x, p.y);
@@ -501,8 +563,8 @@ export class Game {
     this.loud(p.x, p.y, 8);
   }
   camera(dt) {
-    const p = this.player, k = Math.min(1, 10 * dt), pivot = p.car ? 1.8 + p.z : PIVOT + p.z;
-    p.arm += ((p.car ? 7.2 : p.aiming ? 1.9 : 3.8) - p.arm) * k;
+    const p = this.player, k = Math.min(1, 10 * dt), pivot = p.car ? p.car.kind.eye + p.z : eyeUp(p);
+    p.arm += ((p.car ? p.car.kind.camera : p.aiming ? 1.9 : 3.8) - p.arm) * k;
     p.side += ((p.car ? 0 : p.aiming ? 0.65 : 0.55) - p.side) * k;
     const c = Math.cos(p.yaw), s = Math.sin(p.yaw), cp = Math.cos(p.pitch), sp = Math.sin(p.pitch);
     const forward = [c * cp, s * cp, sp], right = [-s, c, 0], up = [-c * sp, -s * sp, cp];
@@ -513,7 +575,7 @@ export class Game {
     p.zoom = want < p.zoom ? want : Math.min(want, p.zoom + 2.5 * dt);
     this.cam = {x: p.x + off[0] * p.zoom, y: p.y + off[1] * p.zoom, z: Math.max(0.25 + p.z, pivot + off[2] * p.zoom), forward, right, up, distance: l * p.zoom};
     // Who takes aim right at a window upstairs or at the edge of a roof leans out and sees what is below.
-    const eye = p.aiming && !p.falls && p.z > 1.7 ? this.indoors.leanAt(p.x, p.y, p.z, c, s) : null;
+    const eye = p.aiming && !p.falls && !p.flat && p.z > 1.7 ? this.indoors.leanAt(p.x, p.y, p.z, c, s) : null;
     if (eye) p.leansTo = eye;
     p.lean = clamp((p.lean || 0) + (eye ? 6 : -6) * dt, 0, 1);
     if (p.lean > 0 && p.leansTo) {
@@ -526,7 +588,7 @@ export class Game {
     p.scope = clamp((p.scope || 0) + (looks ? 7 : -7) * dt, 0, 1);
     this.cam.zoom = 1;
     if (p.scope > 0) {
-      const q = p.scope * p.scope * (3 - 2 * p.scope), to = p.lean > 0.6 && p.leansTo ? p.leansTo : [p.x, p.y, PIVOT + p.z];
+      const q = p.scope * p.scope * (3 - 2 * p.scope), to = p.lean > 0.6 && p.leansTo ? p.leansTo : [p.x, p.y, eyeUp(p)];
       this.cam.x += (to[0] - this.cam.x) * q; this.cam.y += (to[1] - this.cam.y) * q; this.cam.z += (to[2] - this.cam.z) * q;
       this.cam.distance *= 1 - q;
       this.cam.zoom = 1 + (ZOOM[p.weapon] - 1) * q;
@@ -601,13 +663,14 @@ export class Game {
     this.tell('shot', {weapon: p.weapon, x: mx, y: my, z: mz, own: true, left: p.ammo[p.weapon].mag, hard: !STEPS.soft.includes(this.ground)});
     if (p.weapon === GRENADE && Math.random() < SHOUTS.thrown) this.tell('call', {group: 'Throw', own: true});
     // The ray starts beside the player, so that nothing behind is hit.
-    const skip = Math.max(0, (p.x - cam.x) * f[0] + (p.y - cam.y) * f[1] + (PIVOT + p.z - cam.z) * f[2]);
+    const skip = Math.max(0, (p.x - cam.x) * f[0] + (p.y - cam.y) * f[1] + (eyeUp(p) - cam.z) * f[2]);
     const sx = cam.x + f[0] * skip, sy = cam.y + f[1] * skip, sz = cam.z + f[2] * skip;
-    const spread = this.scoped ? 0 : w.spread * (p.aiming ? 0.5 : 1), hurt = new Map(), panes = [];
+    const spread = this.scoped ? 0 : w.spread * (p.aiming ? 0.5 : 1) * (p.flat > 0.5 ? FLAT.steady : p.crouch ? COVER.steady : 1), hurt = new Map(), panes = [];
     if (isBlast(p.weapon)) { // it flies on its own (blast.mjs)
       const d = cone(...f, spread), hit = this.trace(sx, sy, sz, ...d, w.range), to = [sx + d[0] * hit.t - mx, sy + d[1] * hit.t - my, sz + d[2] * hit.t - mz], l = Math.hypot(...to);
       // From the shoulder when a wall is closer than the hand.
-      const close = !this.walls.sees(sx, sy, sz, mx, my, mz), from = close ? [p.x, p.y, 1.45 + p.z] : [mx, my, mz];
+      const close = !this.walls.sees(sx, sy, sz, mx, my, mz), from = close ? [p.x, p.y, eyeUp(p) - 0.1] : [mx, my, mz];
+      if (this.tale) ++this.tale.run.shots;
       this.blasts.fire(p.weapon, from, p.weapon === BAZOOKA && !close && l > 1.5 ? to.map(v => v / l) : f);
       this.loud(p.x, p.y, HEARD[p.weapon]);
       return;
@@ -642,6 +705,7 @@ export class Game {
         else if (hit.n) {
           this.tell('impact', {...at, n: hit.n, material: this.breaches.material(hit.b), wood: this.indoors.wood(...to)});
           const wall = this.breaches.shot(hit.b, to, hit.n, p.weapon, damage), out = wall && !walls && BREACH.pierce[p.weapon] ? this.breaches.behind(hit.b, to, d) : null;
+          if (wall && wall.fell) this.count('walls');
           if (wall && wall.hurt.size && !this.breaches.said && [...wall.hurt.values()].some(v => v < 0.67)) { this.breaches.said = true; this.say('WALLS BREAK - GO ON AND MAKE A WAY', 2.5, 'pale'); }
           if (out) { // the bullet goes on behind one wall, weaker
             if (!wall.fell) this.tell('impact', {x: out[0], y: out[1], z: out[2], n: d, material: wall.material});
@@ -656,6 +720,9 @@ export class Game {
         break;
       }
     }
+    this.count('shots');
+    if (this.tale) ++this.tale.run.shots;
+    if ([...hurt.keys()].some(m => m instanceof Machine)) this.count('hits');
     for (const [m, damage] of hurt) if (m instanceof Machine) this.hurtMachine(m, damage); else this.traffic.hurt(m, damage, p.x, p.y, true, false);
     if (panes.length) this.shatter(panes);
     for (const q of panes) this.breaches.through(q, p.weapon, w.damage);
@@ -665,9 +732,10 @@ export class Game {
   muzzle() {
     const p = this.player, {x, y, z, forward: f, right: r} = this.cam || {};
     if (p.lean > 0.6 && p.leansTo) return [x + f[0] * 0.5 + r[0] * 0.16, y + f[1] * 0.5 + r[1] * 0.16, z + f[2] * 0.5 - 0.14]; // the weapon is outside as well
-    if (this.scoped) return [p.x + f[0] * 0.2, p.y + f[1] * 0.2, PIVOT + p.z + f[2] * 0.2 - 0.04]; // a rim that the eye looks over does not stop the bullet
+    if (this.scoped) return [p.x + f[0] * 0.2, p.y + f[1] * 0.2, eyeUp(p) + f[2] * 0.2 - 0.04]; // a rim that the eye looks over does not stop the bullet
     const c = Math.cos(p.yaw), s = Math.sin(p.yaw), out = p.weapon ? 0.25 : 0.22;
-    return [p.x + c * 0.78 - s * out, p.y + s * 0.78 + c * out, 1.36 + p.z + Math.sin(p.pitch) * 0.5];
+    const far = 0.78 + 0.25 * p.flat + p.slide;
+    return [p.x + c * far - s * out * (1 - 0.4 * p.flat), p.y + s * far + c * out * (1 - 0.4 * p.flat), 1.36 - COVER.sinks * p.low - 0.5 * p.flat + p.z + Math.sin(p.pitch) * 0.5];
   }
   /** The way of somebody else's bullet. Close to the head of the player it is heard. */
   streak(from, to, more) {
@@ -677,21 +745,50 @@ export class Game {
     const head = [p.x, p.y, 1.6 + (p.z || 0)], t = head.reduce((sum, v, i) => sum + (v - from[i]) * d[i] / l, 0), at = from.map((v, i) => v + d[i] / l * t);
     if (t > 3.5 && t < l - 1.2 && Math.hypot(...at.map((v, i) => v - head[i])) < 1.7) this.tell('whizz', {x: at[0], y: at[1]});
   }
+  /** Up and down, and whether something low stands in front that hides who crouches: then taking aim is enough to stand up. */
+  crouches(dt, input) {
+    const p = this.player;
+    if (input.lie) { p.lies = !p.lies; p.crouch = p.lies; if (p.lies) { this.learn.note('crouched'); this.hasLain = true; } } // from the ground at once to the feet
+    if (input.crouch) { if (p.lies) p.lies = false; else p.crouch = !p.crouch; this.learn.note('crouched'); }
+    if (p.rise || p.falls || p.leap || p.car || p.dead || this.talks.on) p.crouch = p.lies = false;
+    p.covers = p.crouch && this.covered();
+    // Down on the knees first, then on the ground; and up in the same way.
+    const was = p.flat, down = p.crouch && (p.lies || !(p.covers && p.aiming));
+    p.flat = clamp(was + (p.lies && p.low === 1 ? dt : -dt) / FLAT.seconds, 0, 1);
+    if (p.flat > 0 && !was) this.tell('crawl', {loud: 0.5, ground: this.ground, down: true});
+    p.low = p.flat > 0 ? 1 : clamp((p.low || 0) + (down ? dt : -dt) / COVER.seconds, 0, 1);
+    if (!p.flat) p.slide = p.slope = 0;
+  }
+  /** How the body lies: along the ground, also on stairs, and away from a wall in front of the head or behind the feet. */
+  settles(dt) {
+    const p = this.player, c = Math.cos(p.face), s = Math.sin(p.face), k = Math.min(1, 8 * dt), long = FLAT.long;
+    const free = side => Math.min(long, this.walls.ray(p.x, p.y, p.z + 0.32, c * side, s * side, 0, long).t), ahead = free(1), behind = free(-1);
+    p.slide += (clamp((long - behind) - (long - ahead), -0.6, 0.6) - p.slide) * k;
+    const up = side => this.indoors.floor(p.x + c * side * Math.min(0.6, side > 0 ? ahead : behind), p.y + s * side * Math.min(0.6, side > 0 ? ahead : behind), p.foot);
+    p.slope += (clamp(Math.atan2(up(1) - up(-1), 1.2), -0.6, 0.6) - p.slope) * k;
+  }
+  /** Is there something right in front that is higher than a crouched body and lower than the eyes? */
+  covered() {
+    const p = this.player, c = Math.cos(p.yaw), s = Math.sin(p.yaw), t = this.walls.ray(p.x, p.y, p.z + (p.lies ? FLAT.low : COVER.low), c, s, 0, COVER.near).t;
+    return t < COVER.near && this.walls.ray(p.x, p.y, p.z + COVER.high, c, s, 0, t + 0.6).t > t + 0.55;
+  }
   /** Points on the way a grenade would take if it was thrown now, or null. */
   throwWay() {
     const p = this.player, cam = this.cam, f = cam.forward;
     if (p.weapon !== GRENADE || !p.aiming || p.dead || p.car || !p.ammo[GRENADE].mag || p.own < p.nextShot) return null;
-    const skip = Math.max(0, (p.x - cam.x) * f[0] + (p.y - cam.y) * f[1] + (PIVOT + p.z - cam.z) * f[2]), m = this.muzzle();
-    return this.blasts.way(GRENADE, this.walls.sees(cam.x + f[0] * skip, cam.y + f[1] * skip, cam.z + f[2] * skip, ...m) ? m : [p.x, p.y, 1.45 + p.z], f);
+    const skip = Math.max(0, (p.x - cam.x) * f[0] + (p.y - cam.y) * f[1] + (eyeUp(p) - cam.z) * f[2]), m = this.muzzle();
+    return this.blasts.way(GRENADE, this.walls.sees(cam.x + f[0] * skip, cam.y + f[1] * skip, cam.z + f[2] * skip, ...m) ? m : [p.x, p.y, eyeUp(p) - 0.1], f);
   }
   /** Everybody hears a shot or a blast at a place; far: how far it is heard in the streets. */
   loud(x, y, far) {
     const at = {x, y};
-    if (this.inMaze(at, 15)) this.alertNear(x, y, Math.min(far, 45) * 0.75, null, true);
-    if (!this.inMaze(at, 17)) { if (far > 10) this.traffic.report('shots', x, y); // the ground in front of the gate belongs to the maze
+    const shot = far > 10, noise = rule().noise;
+    if (this.inMaze(at, 15)) this.alertNear(x, y, Math.min(far, 45) * 0.75 * noise, null, true);
+    far *= noise;
+    if (!this.inMaze(at, 17)) { if (shot) this.traffic.report('shots', x, y); // the ground in front of the gate belongs to the maze
       this.traffic.panicAround(x, y, far);
       this.streets.call(x, y, far); }
-    if (this.royale && far > 10) this.royale.noise(x, y);
+    if (this.royale && shot) this.royale.noise(x, y);
   }
   /** Windows break when the first shot goes through; they are whole again when the player has been away. */
   shatter(panes) {
@@ -714,7 +811,7 @@ export class Game {
     if (panes.length) this.shatter(panes);
   }
   /** What others see of somebody and aim at: the chest, the head over the sill of a window, and the head of a player who leans out. */
-  marks(p) { const z = p.z || 0, all = [[p.x, p.y, z + 1.15], [p.x, p.y, z + 1.6]]; if (p.lean > 0.6 && p.leansTo) all.push(p.leansTo); return all; }
+  marks(p) { const z = p.z || 0, all = COVER.marks.map((v, k) => [p.x, p.y, z + v + (COVER.lowMarks[k] - v) * (p.low || 0) + (FLAT.marks[k] - COVER.lowMarks[k]) * (p.flat || 0)]); if (p.lean > 0.6 && p.leansTo) all.push(p.leansTo); return all; }
   sighted(x, y, z, p = this.player) { return this.marks(p).some(q => this.walls.sees(x, y, z, ...q)); }
   /** Where a shot at somebody starts and where it goes: from the weapon, or from the eye when a sill is in the way of the weapon. */
   aimed(m, p, size = m.size || 1) {
@@ -732,20 +829,35 @@ export class Game {
     }
     if (Math.min(x, x + dx * best.t) < 12) best = this.traffic.trace(x, y, z, dx, dy, dz, best, except);
     if (atPlayer && !this.player.car) {
-      const p = this.player, out = p.lean > 0.6 && p.leansTo, t = Math.min(rayBody(x, y, z, dx, dy, dz, p, PLAYER_RADIUS, 1.8), out ? rayBody(x, y, z, dx, dy, dz, {x: out[0], y: out[1], z: out[2] - 0.45}, 0.26, 0.65) : Infinity);
+      const p = this.player, out = p.lean > 0.6 && p.leansTo, t = Math.min(rayBody(x, y, z, dx, dy, dz, p, PLAYER_RADIUS, bodyOf(p)), out ? rayBody(x, y, z, dx, dy, dz, {x: out[0], y: out[1], z: out[2] - 0.45}, 0.26, 0.65) : Infinity);
       if (t < best.t) best = {t, player: true};
     }
     if (panes) for (let k = panes.length - 1; k >= 0; --k) if (panes[k].t > best.t) panes.splice(k, 1);
     return best;
   }
-  hurtMachine(m, damage, byPlayer = true) {
-    if (m.rival !== undefined) { m.hitAt = this.time; const killed = this.royale.hurt(m, damage); if (killed) this.learn.note('beaten'); else this.cry(m, 'Hurt', VOICES.hurt); this.tell('hit', {killed}); return; }
+  /** Something for the records. An achievement that is complete with it is told. */
+  count(what, by = 1) { for (const k of this.records.add(what, by)) this.tell('feat', {k}); }
+  /** The player has beaten somebody. */
+  fallen(m) {
+    const p = this.player, rival = m.rival !== undefined;
+    this.count(rival ? 'rivals' : m.zombie ? 'zombies' : 'machines');
+    if (!rival && !m.zombie && m.type === 4) this.count('guards');
+    if (!rival && m.type >= SNIPER) this.count('specials');
+    if (Math.hypot(m.x - p.x, m.y - p.y, (m.z || 0) - p.z) >= FEATS.far) this.count('far');
+  }
+  /** from: where it comes from, for a shield. */
+  hurtMachine(m, damage, byPlayer = true, from = this.player) {
+    const p = this.player, hard = damage;
+    damage = this.kinds.through(m, damage, from.x, from.y);
+    if (m.past) damage = this.tale.bears(m, damage);
+    const up = byPlayer && !p.car && this.prowl.struck(m, p.x, p.y, p.z); // out of a house or from its roof
+    if (m.rival !== undefined) { m.hitAt = this.time; const killed = this.royale.hurt(m, damage); if (killed) { this.learn.note('beaten'); this.fallen(m); } else this.cry(m, 'Hurt', VOICES.hurt); this.tell('hit', {killed}); return; }
     m.health -= damage;
-    m.hitAt = this.time;
-    if (byPlayer) this.tell('hit', {killed: m.health <= 0});
-    if (m.health > 0) this.cry(m, 'Hurt', VOICES.hurt);
-    if (byPlayer && m.street) m.provoked = this.time + 6; // knows where the shots come from, also from far away
-    if (m.health > 0 && m.street) { if (m.wild) this.streets.notice(m, this.player.x, this.player.y); return; }
+    if (damage > 0) m.hitAt = this.time;
+    if (byPlayer && (damage > 0 || !hard)) this.tell('hit', {killed: m.health <= 0});
+    if (m.health > 0 && damage > 0) this.cry(m, 'Hurt', VOICES.hurt);
+    if (byPlayer && m.street && !up) m.provoked = this.time + 6; // knows where the shots come from, also from far away
+    if (m.health > 0 && m.street) { if (m.wild) this.streets.hear(m, p.x, p.y); return; }
     if (m.health > 0) {
       if (R.staysHome(this.level, this.rewinds)) this.worn.set(m.number, Math.max(0.05, m.health / m.maxHealth));
       this.alert(m, ...(m.visible ? [this.player.x, this.player.y] : this.about(m, this.player.x, this.player.y)), true);
@@ -755,7 +867,7 @@ export class Game {
     m.deadAt = this.time;
     m.aiming = false;
     if (!m.street) --this.alive;
-    if (byPlayer) { this.folk.earn(FOLK.machine, true); this.learn.note('beaten'); }
+    if (byPlayer) { this.folk.earn(FOLK.machine, true); this.learn.note('beaten'); this.fallen(m); }
     if (R.staysHome(this.level, this.rewinds) && !m.street) this.sentHome.add(m.number);
     // Its own last words, or those of another machine that saw it.
     const kin = !m.zombie && Math.random() < VOICES.kin && this.everyMachine.find(o => !o.dead && !o.zombie && Math.hypot(o.x - m.x, o.y - m.y) < VOICES.kinRange);
@@ -771,6 +883,7 @@ export class Game {
     if (boss && !m.zombie) this.things.push({kind: 'ammo', weapon: 5, amount: 1, x: m.x - 0.5, y: m.y, z: m.z, until});
     this.clothes.maybe(m.x, m.y, m.z);
     if (boss && !m.zombie) this.guard(true);
+    if (m.zombie && m.type === KIND.bloater) this.kinds.burst(m);
     if (!this.alive && !m.street) this.say(this.zombies ? 'THE MAZE IS QUIET' : 'ALL GUARD MACHINES ARE DOWN', 2.5, 'good');
   }
 
@@ -778,6 +891,7 @@ export class Game {
 
   think(m, dt) {
     m.speed = 0;
+    if (m.x < -1) { if (this.prowl.fly(m, dt)) return; this.indoors.stand(m, dt); } // out in the city after somebody
     if ((m.sightIn -= dt) <= 0) { m.sightIn = 0.2; this.perceive(m); }
     if (m.hunting) this.hunt(m, dt); else this.patrol(m, dt);
     m.walked += m.speed * dt;
@@ -792,14 +906,15 @@ export class Game {
     const dx = p.x - m.x, dy = p.y - m.y, d = m.distance = Math.hypot(dx, dy);
     // The light of the torch calls them, also around a corner.
     if (m.zombie && !m.hunting && this.glow > 0.5 && d < ZOMBIES.light) this.alert(m, p.x, p.y, true);
-    m.visible = d <= m.spec.sight * m.skill.sight
+    m.visible = d <= m.spec.sight * m.skill.sight * this.prowl.reach(m) * (m.hunting || p.low < 0.5 ? 1 : p.flat > 0.5 ? FLAT.seen : COVER.seen)
       && (m.hunting || !m.post || d <= GUARD_SEES) && (m.hunting || d <= 4 || (dx * Math.cos(m.yaw) + dy * Math.sin(m.yaw)) / d >= Math.cos(75 * Math.PI / 180))
-      && this.sighted(m.x, m.y, 1.5 * m.size + (m.z || 0));
+      && this.sighted(m.x, m.y, (m.crouch ? 1 : 1.5) * m.size + (m.z || 0));
     if (this.learn.practice && !m.street) m.visible = false;
     if (!m.visible) return;
     if (m.type === 4 && !m.zombie) this.guard(false);
     const first = !m.hunting;
     m.known = {x: p.x, y: p.y};
+    this.prowl.sees(m, p);
     m.goes = [p.vx, p.vy];
     m.looked = null;
     m.lastSeen = this.time;
@@ -838,12 +953,18 @@ export class Game {
   moves(o) { const c = o.car; return c ? [Math.cos(c.yaw) * (c.fast || 0), Math.sin(c.yaw) * (c.fast || 0)] : o.vx === undefined ? [Math.cos(o.yaw) * (o.speed || 0), Math.sin(o.yaw) * (o.speed || 0)] : [o.vx, o.vy]; }
   /** Turns as fast as a person can. True when it looks there well enough to shoot or to strike. */
   face(m, x, y, dt) {
-    const off = Math.atan2(Math.sin(Math.atan2(y - m.y, x - m.x) - m.yaw), Math.cos(Math.atan2(y - m.y, x - m.x) - m.yaw)), most = this.prowl.hand(m).turn * Math.PI / 180 * dt, by = clamp(off * Math.min(1, 12 * dt), -most, most);
+    const off = Math.atan2(Math.sin(Math.atan2(y - m.y, x - m.x) - m.yaw), Math.cos(Math.atan2(y - m.y, x - m.x) - m.yaw)), most = this.prowl.hand(m).turn * (m.shield > 0 ? KIND.shieldTurn : 1) * Math.PI / 180 * dt, by = clamp(off * Math.min(1, 12 * dt), -most, most);
     m.yaw += by;
     return Math.abs(off - by) < (m.blade ? HAND.blade : HAND.facing) * Math.PI / 180;
   }
   /** To one side for a while, then perhaps to the other: never in time with anything. */
   sidestep(m) { if (this.time > m.sideUntil) { m.side = Math.random() < 0.5 ? -1 : 1; m.sideUntil = this.time + rand(...HAND.step); } return m.side; }
+  /** From side to side while it shoots, but not into the furniture, down the stairs or over the edge of a roof. */
+  weaves(m, dt, speed) {
+    const side = this.sidestep(m), x = -Math.sin(m.yaw) * side, y = Math.cos(m.yaw) * side, h = this.indoors.at(m.x, m.y);
+    if (h && !homeOf(h).on(this.indoors.level(h, m.z)).free([(m.x + 0.6 * x) * 100, (m.y + 0.6 * y) * 100])) { m.sideUntil = 0; return; }
+    this.walk(m, m.x + x, m.y + y, dt, speed, false, m.z);
+  }
   /** The way to somebody; the better ones without a gun do not run straight into an aim. */
   swerve(m, p, d) {
     const from = Math.atan2(m.y - p.y, m.x - p.x);
@@ -851,7 +972,7 @@ export class Game {
     const a = from + Math.PI + 0.75 * this.sidestep(m);
     return [m.x + Math.cos(a) * 3, m.y + Math.sin(a) * 3];
   }
-  calm(m) { m.hunting = false; m.path = []; m.aiming = false; m.looked = m.hide = m.goes = null; }
+  calm(m) { m.hunting = false; m.path = []; m.aiming = m.crouch = false; m.looked = m.hide = m.goes = null; }
   alert(m, x, y, tellOthers) {
     if (m.dead || (this.learn.practice && !m.street)) return;
     const was = m.hunting;
@@ -893,7 +1014,7 @@ export class Game {
     let dx = x - m.x, dy = y - m.y;
     const d = Math.hypot(dx, dy) || 1;
     dx /= d; dy /= d;
-    if (face) m.yaw = turn(m.yaw, Math.atan2(dy, dx), 10 * dt);
+    if (face) m.yaw = turn(m.yaw, Math.atan2(dy, dx), 10 * (m.shield > 0 ? KIND.shieldTurn : 1) * dt);
     // Keeps a little distance to the others.
     let sx = 0, sy = 0;
     for (const o of m.rival !== undefined ? this.royale.near : m.wild ? this.streets.walkers : m.street ? this.heist.crew : this.machines) {
@@ -915,6 +1036,7 @@ export class Game {
     const maze = this.maze;
     if (m.post) { // back to the gate
       const at = maze.at(m.x, m.y);
+      m.hurry = Math.hypot(m.post[0] - m.x, m.post[1] - m.y) > 20; // from far away it runs
       if (at < 0) m.path = [m.post]; else if (at === maze.entrance) m.path = [DOORSTEP, m.post]; else this.pathTo(m, ...DOORSTEP);
       return;
     }
@@ -931,22 +1053,28 @@ export class Game {
     const mind = this.prowl.mind(m);
     m.reach = m.zombie && d < 10;
     this.watch(m, p, m.visible, dt);
-    if (this.hides(m, dt, run, mind)) return;
-    if (m.visible && d <= Math.max(m.spec.range, m.blade ? 4 : 0)) {
+    if (this.kinds.act(m, dt)) return;
+    if (!(m.shield > 0) && this.hides(m, dt, run, mind)) return;
+    const fights = m.visible && d <= Math.max(this.prowl.range(m), m.blade ? 4 : 0);
+    // Shots from a roof or out of a window: it finds out from where, and answers them.
+    if (!fights && this.prowl.busy(m)) {
+      if (this.prowl.chase(m, dt)) { m.lastSeen = Math.max(m.lastSeen, this.time - 1); return; }
+      if (!this.prowl.busy(m) && !m.visible) { this.calm(m); m.wait = 0.5; if (!m.zombie) this.cry(m, 'Lost'); return; } // back to the others
+    }
+    if (fights) {
       let around = false; // they see the player through a hole that is too high to climb through
       m.aiming = !m.blade;
       m.pitch = Math.atan2(1.2 + p.z - 1.4 * m.size - (m.z || 0), d);
       const faces = this.face(m, p.x, p.y, dt);
       // Blades and shotguns keep closing in; the others hold their place, on the hardest levels they come closer as well.
-      if ((m.blade && d > 1) || (m.type === 1 && d > 5) || (m.skill.tactics > 1 && d > 9)) {
+      if ((m.blade && d > 1) || (m.type === 1 && d > 5) || (m.type === SHIELD && d > 3.5) || (m.skill.tactics > 1 && d > 9)) {
         // Guard machines hold the gate: they come as far as the ground in front of it.
-        if (m.zombie || m.rival !== undefined || this.maze.at(p.x, p.y) >= 0 || Math.hypot(p.x - DOORSTEP[0], p.y - DOORSTEP[1]) < 12) {
-          if (this.breaches.faces.size && this.maze.inside(m.x, m.y, 1) && !this.walls.sees(m.x, m.y, 0.7, p.x, p.y, 0.7)) around = true; else this.walk(m, ...(m.blade ? this.swerve(m, p, d) : [p.x, p.y]), dt, run, false);
+        if (m.zombie || m.rival !== undefined || this.maze.at(p.x, p.y) >= 0 || Math.hypot(p.x - DOORSTEP[0], p.y - DOORSTEP[1]) < 12 || this.prowl.storming(m)) {
+          if (this.breaches.faces.size && this.maze.inside(m.x, m.y, 1) && !this.walls.sees(m.x, m.y, 0.7, p.x, p.y, 0.7)) around = true; else this.walk(m, ...(m.blade ? this.swerve(m, p, d) : [p.x, p.y]), dt, run, false, p.z);
         }
-      } else if (mind.weave && !m.blade && m.type !== 4) {
+      } else if (mind.weave && !m.blade && m.type !== 4 && m.type !== SNIPER && !(m.shield > 0)) {
         // From side to side between the shots; the good ones stand still for a burst.
-        const side = this.sidestep(m);
-        this.walk(m, m.x - Math.sin(m.yaw) * side, m.y + Math.cos(m.yaw) * side, dt, m.burst > 0 && m.skill.tactics > 0 ? 0.25 * mind.weave : mind.weave, false);
+        this.weaves(m, dt, m.burst > 0 && m.skill.tactics > 0 ? 0.25 * mind.weave : mind.weave);
       }
       if (faces && this.time >= m.nextShot && this.respawn <= 0 && (m.blade ? !around : this.mayShoot(m))) this.attack(m, d);
       if (around) {
@@ -1014,14 +1142,23 @@ export class Game {
       const maze = this.maze, at = maze.at(m.x, m.y);
       if (at < 0) return false;
       const way = maze.distances(at), out = maze.within(at, 4).filter(c => c !== at && !this.walls.sees(p.x, p.y, 1.5, maze.x(c), maze.y(c), 1.3) && maze.at(p.x, p.y) !== c).sort((a, b) => way[a] - way[b])[0];
-      if (out === undefined) return false;
-      m.hide = {until: this.time + MIND.coverSeconds + way[out] * 1.2};
-      this.pathTo(m, maze.x(out), maze.y(out));
+      // Or behind one of the low walls, crouched, when that is nearer and there is a straight way. The head of a giant looks over it.
+      let wall = null, near = Math.min(COVER.barrierNear, out === undefined ? 1e9 : way[out] * R.CELL);
+      for (const b of this.walls.barriers) {
+        const [x, y] = R.behind(b, p.x, p.y), far = Math.hypot(x - m.x, y - m.y);
+        if (far < near && Math.hypot(x - p.x, y - p.y) > 2.5 && !this.walls.sees(p.x, p.y, 1.5, x, y, COVER.lowMarks[0] * m.size) && this.walls.sees(m.x, m.y, 1.4, x, y, 1.4)) { near = far; wall = b; }
+      }
+      if (!wall && out === undefined) return false;
+      m.hide = {until: this.time + MIND.coverSeconds + (wall ? near / R.CELL : way[out]) * 1.2, low: wall && R.behind(wall, p.x, p.y)};
+      if (wall) m.path = R.wayBehind(maze, wall, m.x, m.y, p.x, p.y); else this.pathTo(m, maze.x(out), maze.y(out));
       m.aiming = false;
       if (m.mag <= 0) this.tell('reload', {weapon: m.spec.gun, x: m.x, y: m.y, far: true});
     }
-    if (this.time > m.hide.until) { m.hide = null; m.mag = m.gun.mag; m.repath = 0; return false; }
-    if (this.follow(m, dt, run)) { m.yaw = turn(m.yaw, Math.atan2(p.y - m.y, p.x - m.x), 6 * dt); m.hide.until = Math.min(m.hide.until, this.time + MIND.coverSeconds); }
+    if (this.time > m.hide.until) { m.hide = null; m.crouch = false; m.mag = m.gun.mag; m.repath = 0; return false; }
+    // The last steps are exact: otherwise the shoulder looks out.
+    const there = this.follow(m, dt, run), low = m.hide.low;
+    if (there && low && !m.crouch && Math.hypot(low[0] - m.x, low[1] - m.y) > 0.25) this.walk(m, ...low, dt, run, true);
+    else if (there) { m.crouch = !!low; m.yaw = turn(m.yaw, Math.atan2(p.y - m.y, p.x - m.x), 6 * dt); m.hide.until = Math.min(m.hide.until, this.time + MIND.coverSeconds); }
     return true;
   }
   /** Only a few shoot at the same time; a turn lasts a moment. */
@@ -1045,8 +1182,8 @@ export class Game {
     while (k + 1 < way.length && m.openCount(way[k]) < 3) ++k;
     return {x: m.x(way[k]), y: m.y(way[k])};
   }
-  /** At the player, or at an officer (target) in the city. */
-  attack(m, distance, target = this.player) {
+  /** At the player, or at an officer (target) in the city. place: where nobody is to be seen. */
+  attack(m, distance, target = this.player, place = null, sure = false) {
     const g = m.gun, damage = g.damage * m.spec.damage * m.skill.damage, p = target, h = this.prowl.hand(m);
     if (!g.mag) {
       if (distance > g.range || Math.abs((p.z || 0) - (m.z || 0)) > 1.7) return;
@@ -1058,16 +1195,17 @@ export class Game {
       return;
     }
     if (m.mag <= 0) { this.load(m); return; }
+    if (m.type === SNIPER && !m.zombie && !sure) { this.kinds.aims(m, place || this.aimed(m, p).to); return; } // first a beam
     --m.mag;
-    if (m.burst <= 0) m.burst = m.burstOf = burstFor(h, g, distance / m.spec.range);
+    if (m.burst <= 0) m.burst = m.burstOf = burstFor(h, g, distance / this.prowl.range(m));
     const shot = m.burstOf - m.burst--;
     m.nextShot = this.time + nextRound(g, m.skill.cadence, m.burstOf, m.burst, rand(0.8, 1.3));
     m.shotAt = this.time;
-    const {from: [x, y, z], to: at} = this.aimed(m, p);
+    const {from: [x, y, z], to: at} = place ? {from: [m.x + Math.cos(m.yaw) * 0.6 * m.size, m.y + Math.sin(m.yaw) * 0.6 * m.size, (m.z || 0) + 1.35 * m.size], to: place} : this.aimed(m, p);
     this.tell('shot', {weapon: m.spec.gun, x, y, z});
     this.cry(m, 'Fire', VOICES.fire);
     // Like a hand: behind somebody who changes direction, wide at first, surer after a moment.
-    const off = beside(h, m.reads, this.moves(p)), ex = at[0] + off[0] - x, ey = at[1] + off[1] - y, wander = wanderFor(h, m.spec.accuracy * m.skill.accuracy, m.since >= 0 ? this.time - m.since : 1, shot, m.speed) * Math.PI / 180;
+    const off = place ? [0, 0] : beside(h, m.reads, this.moves(p)), ex = at[0] + off[0] - x, ey = at[1] + off[1] - y, wander = sure ? 0.004 : wanderFor(h, m.spec.accuracy * m.skill.accuracy, m.since >= 0 ? this.time - m.since : 1, shot, m.speed) * Math.PI / 180;
     const yaw = Math.atan2(ey, ex) + wander * normal(), pitch = Math.atan2(at[2] - z, Math.hypot(ex, ey)) + HAND.upright * wander * normal(), wide = g.pellets > 1 ? g.spread * Math.PI / 360 : 0;
     let hurt = 0;
     for (let k = 0; k < g.pellets; ++k) {
@@ -1076,7 +1214,7 @@ export class Game {
       this.streak([x, y, z], to);
       if (glass.length) this.shatter(glass);
       if (hit.n) this.wallHit(hit, to, m.spec.gun, g.damage);
-      else if (hit.player) hurt += damage; else if (hit.person && m.street) this.traffic.hurt(hit.person, damage, m.x, m.y, false, false); else if (hit.car) { if (hit.car.player) hurt += damage * 0.6; this.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); }
+      else if (hit.player) hurt += damage; else if (hit.person && m.street) this.traffic.hurt(hit.person, damage, m.x, m.y, false, false); else if (hit.car) { if (hit.car.player) hurt += damage * hit.car.kind.cover; this.tell('impact', {x: to[0], y: to[1], z: to[2], n: [-d[0], -d[1], 0.3], machine: true}); }
     }
     if (hurt) this.hurtPlayer(hurt, m);
   }
@@ -1099,6 +1237,8 @@ export class Game {
     p.health -= damage;
     p.quiet = 6;
     p.hurtAt = this.real;
+    this.wasHurt = true;
+    if (p.health <= 0) this.count('downs');
     this.tell('hurt', {damage, from: Math.atan2(from.y - p.y, from.x - p.x), burns: from.burns && p.health > 0, dead: p.health <= 0});
     if (p.health > 0) return;
     if (p.car) this.traffic.leave();
@@ -1106,7 +1246,7 @@ export class Game {
     p.dead = true;
     p.deadAt = this.real;
     if (this.royale) return; // no second try
-    if (this.state !== 'complete' && this.inMaze(p, 4)) this.rewind(false); else this.leaveTo(HOSPITAL_DOOR, 'YOU WENT DOWN', 'bad');
+    if (this.state !== 'complete' && this.inMaze(p, 4)) this.rewind(false); else if (!this.tale || !this.tale.again()) this.leaveTo(HOSPITAL_DOOR, 'YOU WENT DOWN', 'bad');
   }
   /** Out of the city for a moment: wakes up at the hospital or the police station. */
   leaveTo(place, text, tone) {
@@ -1135,11 +1275,13 @@ export class Game {
     if (p.car) this.traffic.leave();
     this.wake = null;
     this.blasts.clear();
+    this.kinds.clear();
     this.blows = [];
     this.traffic.clear(false);
-    Object.assign(p, {x, y, z: groundAt(x, y), leap: null, falls: false, lean: 0, top: undefined, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, rise: 0, health: p.maxHealth, dead: false, quiet: 0, reloadEnd: 0, aiming: false, combat: false, zoom: 1});
+    Object.assign(p, {x, y, z: groundAt(x, y), leap: null, falls: false, lean: 0, crouch: false, lies: false, low: 0, flat: 0, slide: 0, slope: 0, top: undefined, yaw: 0, pitch: -0.08, face: 0, vx: 0, vy: 0, rise: 0, health: p.maxHealth, dead: false, quiet: 0, reloadEnd: 0, aiming: false, combat: false, zoom: 1});
     p.ammo[0] = {mag: WEAPONS[0].mag, reserve: -1};
     if (this.state !== 'complete') { this.breaches.mendMaze(); this.populate(); }
+    if (this.tale) this.tale.returned();
     this.tell('turn', {yaw: 0, pitch: -0.08});
   }
   /** From the menu: the same maze from the start, or another one for a new level; the rewinds are forgotten. */
@@ -1240,7 +1382,7 @@ export class Game {
       if (!this.rewinds) this.radio('enter', true);
     } else if (this.state === 'escaping') {
       if (!inside) this.secure(); else if (this.gateLeft === 0) this.rewind(true);
-    } else if (this.state === 'complete' && !inside && this.time - this.doneAt > 7) {
+    } else if (this.state === 'complete' && !inside && !this.tale && this.time - this.doneAt > 7) {
       ++this.vault;
       this.seed = R.nextSeed(this.seed);
       this.open();
@@ -1255,9 +1397,15 @@ export class Game {
     const seconds = this.runSeconds, rank = R.rankFor(seconds, this.par, this.rewinds), score = R.scoreFor(this.vault, seconds, this.par, this.sent, this.rewinds, this.level);
     this.total += score;
     this.deeds.secured = true;
-    if (!this.explorer && !this.empty && this.lesson >= 6) this.heist.quest.vaultSecured();
+    this.count('vaults');
+    this.count('maps', 1 << mapNumber());
+    if (!this.explorer) {
+      if (!this.wasHurt && !this.rewinds) this.count('unhurt');
+      if (this.level >= 20) this.count('masters');
+    }
+    if (!this.explorer && !this.empty && !this.tale && this.lesson >= 6) this.heist.quest.vaultSecured();
     this.radio('secured', true);
-    if (this.vault === R.CHAPTERS) this.radio('ending');
+    if (this.vault === R.CHAPTERS && !this.tale) this.radio('ending');
     const money = forVault(this.level, rank);
     this.folk.earn(money, true);
     this.tell('secured', {money, vault: this.vault, level: this.level, seconds, par: this.par, rank, score, sent: this.sent, crew: this.crewSize, rewinds: this.rewinds});

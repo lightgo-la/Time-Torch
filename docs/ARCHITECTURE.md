@@ -6,7 +6,7 @@
  TTCoreLogic.h    roads, wanted,  ──►  TTCityGenerator, TTTrafficManager,   ◄──  Scripts/art/meshes.py
                   tyre physics,        TTVehicle, TTWantedSystem,                Scripts/art/materials.py
                   picture quality      TTStoryDirector
- TTMapLogic.h     eleven cities   ──►  TTCityGenerator, TTCityMaps.cpp,
+ TTMapLogic.h     thirteen cities ──►  TTCityGenerator, TTCityMaps.cpp,
                                        TTEnvironment, TTMenu, TTHUD
  TTMazeLogic.h    maze, weapons,  ──►  TTMazeMission, TTRobber, TTPickup         Scripts/art/heads.py
                   guard machines                                                 Scripts/art/audio.py
@@ -32,17 +32,30 @@
                   age regions
  TTLessonLogic.h  tutorial parts  ──►  TTStoryDirector, TTMenu, TTHUD
  TTZombieLogic.h  zombie mode     ──►  TTZombie, TTTrafficManager
+ TTKindLogic.h    special kinds   ──►  TTKinds, TTRobber, TTZombie
+ TTCoverLogic.h   crouching,      ──►  TTPlayerCharacter, TTMazeMission,
+                  barriers             TTRobber
+ TTRuleLogic.h    a rule for each ──►  TTStoryDirector and whoever it is
+                  map                  about
+ TTFeatLogic.h    achievements    ──►  TTProfile, TTStoryDirector, TTHUD
+ TTKeyLogic.h     keys            ──►  TTProfile, TTPlayerController, TTMenu
+ TTTaleLogic.h    the campaign    ──►  TTTale, TTStoryDirector, TTMenu, TTHUD
+ TTTalkLogic.h    conversations   ──►  TTTalks, TTTale, TTFolk
+ TTScriptLogic.h  stories, first  ──►  TTFolk, TTTalks, TTRoyale, TTMenu
+                  words
+ TTCarLogic.h     vehicles        ──►  TTVehicle, TTTrafficManager            Scripts/art/meshes.py
+ TTFaceLogic.h    faces, moods    ──►  TTHumanBase, TTHUD                      Scripts/art/heads.py
       │                                     │
  Tests/Offline (seconds)               Tests/TTPlayTest.cpp (plays the game with key presses)
 ```
 
-**Rules first.** Everything that can be decided without a world is a pure function in one of 23 headers. They compile with
+**Rules first.** Everything that can be decided without a world is a pure function in one of 33 headers. They compile with
 any C++ compiler, so a full check of the rules takes seconds. The engine classes only apply them.
 
 **Nothing is placed by hand.** `TTGameMode` builds the city when the game starts. Roads, buildings and props are instanced
 meshes (about 200,000 instances). Rooms behind windows exist only in the shader.
 
-**Eleven maps.** `TTMapLogic.h` holds every city as a plan of 17 lines with 17 letters (blocks, crossings and what lies between them: a street, a way for walkers, a lawn or a canal) and as a look: walls, trees,
+**Thirteen maps.** `TTMapLogic.h` holds every city as a plan of 17 lines with 17 letters (blocks, crossings and what lies between them: a street, a way for walkers, a lawn or a canal) and as a look: walls, trees,
 light, sky, mist, what falls and what lies around it. All other rules ask the plan: where a car may turn, where a signal stands, where a house has a door, where a musician finds listeners. The map is chosen before the
 city is built (`TTMap::Use`), so another one means a new world (`UTTProfile::Travel`). The materials read ground, leaves, snow and rain from one parameter collection (`MPC_Map`), whose defaults are the first city; what
 falls is one mesh whose quads the material moves around the camera, and nothing falls inside the houses close to it. `maps.mjs` is the same table for the browser, written by the C++ program, and one number for every map
@@ -91,6 +104,41 @@ with every floor. Landing on a head or on a car does not end a fall. `WindowsOn`
 They turn 200 to 560 degrees a second and shoot only when they look there. They follow what they saw 0.3 to 0.15 s ago and need a moment to read a movement, so somebody who keeps changing direction is missed (`ReadOn`, `Beside`). The first shots are wide, a burst climbs, and running makes both worse (`WanderFor`).
 A blow lands 0.5 to 0.22 s after the arm went up, if somebody is still there. A shot or a call tells them only roughly where to go (`Guess`), an empty weapon is loaded around a corner, and from Normal on two or three wait for each other before they come (`Team`).
 `ATTRobber` (`Watch`, `FaceTowards`, `Attack`, `Land`, `Gathers`) carries it out for all of them, `game.mjs` in the browser. `Tests/Web/hands.test.mjs` checks what it feels like, `rules.test.mjs` that both editions calculate the same.
+
+**Shots from above.** The row of a level in `TTMindLogic.h` (`Trace`, `Astray`, `Storm`, `Many`) also says how long somebody needs to find out from which window a shot came, how exactly, and whether they come in. `FTTProwl::Chase` leads them through the door and up
+the stairs to that floor; in the maze and in the battle royale the same numbers count. `siege.test.mjs` and `TimeTorch.Siege.World` wait on a roof until somebody arrives.
+
+**Special kinds.** `FTTKind` (`TTKinds.h`) belongs to every machine and zombie and does what only this one can: the beam and the shot of the sniper, the bow of a grenade, the shield that breaks, the hands of the medic, the scream, the spittle and the burst.
+Every one of them announces itself, and every one has a weak side. The numbers are in `TTKindLogic.h`, `kinds.mjs` is the port.
+
+**Cover.** Barriers stand on one side of every seventh straight corridor (`TTCover::Barriers`). Seeing is a line to two heights of a body, and crouching lowers both, so any desk or sill that is high enough hides somebody without a list of places.
+Lying down is a third height (`Flat…`) with its own speed, spread and distance of being noticed. On the way there and back everybody passes the knees. No animation was recorded for it: `FTTHumanAnimProxy::PlantFeet` and `pose()` in `bodies.mjs` put the hips on the ground,
+prop up the chest, let the hands keep the weapon and pull one leg and the other arm in turn by the way that was crawled. The body follows a slope and moves back from a wall in front of the head.
+
+**The picture.** Both editions calculate their light every frame; nothing is baked. The browser edition has a second look at its shadow map to find out how far away the thing is that throws a shadow, and makes the edge as soft as that. Behind it follow half-size passes: corners, sun rays, reflections of what is on the screen on
+wet upward faces outside, and one pixel that remembers how bright the picture was, so that the eye gets used to it. `adapt()` in `render.mjs` leaves out the fine parts first when a picture takes too long. In the engine `ATTEnvironment` does the same with Lumen, contact shadows, volumetric fog on the two better qualities and a colour of its own
+for the shadows and the lights of every map; the title and the photos have a depth of field (`ATTStoryDirector::Focus`).
+
+**A rule for each map.** `TTRule::Now()` is one row of factors (sight, noise, aim, torch, pace, health, prices) that the places where these numbers are used multiply in. The first city has only ones, so the measured balance stays what it is there.
+
+**The campaign.** `TTTaleLogic.h` holds the five acts as data: 25 scenes with a goal (take, beat, hold, leave, talk, vault), who comes, who waits, and what is said at the start, in the middle and at the end. `TTTale::Run` is the referee of one scene and knows neither
+engine nor browser. `ATTTale` finds the house with a seventh floor next to the gate, opens it to the top, puts things and people there, sends the machines (`ATTHeistQuest` lends them) and lets the ordinary vault rules do the last scene of every act. When the player goes down, only the scene begins again.
+Each act has a city and a level of its own; the journey is the same as for another map, and the profile remembers the next scene, the finished acts and four things that were said.
+`Tests/Web/tale.test.mjs` plays all 25 scenes in both modes, `TimeTorch.Tale.World` does it in the engine.
+
+**Conversations.** `TTTalk::Chat` walks through a small graph: a line, up to five answers, where each leads, and what it leaves behind. The same class serves the ten talks of the campaign and those with everybody in the street (`CityTalk`), whose first line is the one they always had.
+`FTTTalks` speaks the lines and ends a talk when somebody walks away; the world does not stop for it.
+`TTScript` adds a story of three parts for every kind of passer-by, every keeper and the police. The first one who is asked becomes its teller (`ATTFolk::Tells`), one bit for each story in the profile fills the page *People of the city*, and the same file holds the first words of the rivals (`ATTRoyale::Introduce`) and what machines on their rounds say to each other (`ATTFolk::Banter`).
+
+**Vehicles.** `TTCarLogic.h` is a table: size, axles, push, brakes, weight, where the driver sits, how far away the camera is, and how likely each kind is on Earth and in space. A trailer is a second body behind a joint that folds only so far; traffic leaves it more room at corners. The shapes are data in `site/play/cars.mjs`, and `Scripts/art/meshes.py` builds those of the Windows edition from the same file.
+
+**Faces.** `TTFaceLogic.h` makes a face from one number (age, skin, eyes, brows, hair, beard, freckles, make-up) and chooses the mood from what somebody goes through. The shader of the head moves lids, brows and mouth by it; machines show the same moods on their visors, and every kind of zombie has a face of its own.
+
+**Space.** On the Moon and on Mars `NeedsSpaceSuit()` dresses everybody who breathes; machines, zombies and whoever tries on clothes go without. `TTRule` holds the gravity, and jumps, falls, grenades and vehicles read it.
+
+**Houses in space.** `House::bBase` marks a house on the Moon or on Mars. It keeps its plan, rooms, doors and health, so every rule about houses holds there too; only what one sees is another: windows have round corners (`GlassOf`, `PaneOf`), the fronts carry what a base needs (`BaseTrimsOf`), and `HullOf` says what the hull is made of. The 52 shapes come from `Scripts/art/base_shapes.py`, which writes `site/play/base.mjs`; the browser edition builds them when the page loads and `bases()` in `meshes.py` makes `SM_Base_*` of them, each in the place of an ordinary shape of the same size (`TTArt::HouseMesh`). The hull, the rooms and the decks are drawn by the shaders of the fronts and rooms in both editions, switched by the number `Space` of the map.
+
+**Records.** Whoever does something worth counting tells the director (`ATTStoryDirector::Count`), which adds it to the profile and shows a new achievement once. The table in `TTFeatLogic.h` is all that has to change for another one.
 
 **What hangs on the houses and in the rooms.** `TTTrimLogic.h` decides from the number of a house which of sixteen parts its front gets (sills, hoods, flowers, awnings, blinds, a porch, pipes, coolers, lamps, fire escapes, fins, belts, pillars, dishes, vents,
 spots) and which rugs, pictures and clocks the rooms have. Whatever hangs on a panel falls with it. Furniture and people have a soft shadow on the floor, one quad each (`M_Shade`), because the light of the rooms casts none. `trims.mjs` is the port, and one number proves that both agree.

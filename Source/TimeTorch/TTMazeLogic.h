@@ -483,6 +483,10 @@ namespace TTWeapons
 		Rifleman,   // long range, accurate
 		Rusher,     // knife, fast
 		Boss,       // vault guard next to the Bitcoin box
+		Sniper,     // a beam shows where it aims
+		Grenadier,  // throws grenades behind cover
+		Shield,     // nothing gets through from the front
+		Medic,      // repairs the others
 		Count
 	};
 
@@ -507,6 +511,10 @@ namespace TTWeapons
 			{"Rifleman", Weapon::Rifle, 90.0, 380.0, 3600.0, 3200.0, 0.50, 0.75, 0.30},
 			{"Rusher", Weapon::Knife, 70.0, 620.0, 2400.0, 160.0, 0.90, 0.25, 0.30},
 			{"Vault Guard", Weapon::Rifle, 300.0, 360.0, 3000.0, 2800.0, 0.55, 0.45, 0.35},
+			{"Sniper", Weapon::Sniper, 70.0, 350.0, 5200.0, 5000.0, 0.70, 0.90, 0.26},
+			{"Grenadier", Weapon::SMG, 105.0, 380.0, 2600.0, 1900.0, 0.36, 0.70, 0.28},
+			{"Shield Bearer", Weapon::Pistol, 130.0, 330.0, 2400.0, 1700.0, 0.42, 0.60, 0.35},
+			{"Medic", Weapon::Pistol, 80.0, 440.0, 2400.0, 1800.0, 0.34, 0.70, 0.30},
 		};
 		const int I = (int)T;
 		return Table[(I >= 0 && I < (int)RobberType::Count) ? I : 0];
@@ -526,5 +534,15 @@ namespace TTWeapons
 	{
 		return {RobberType::Boss, RobberType::Rifleman, RobberType::Rifleman, RobberType::Shotgunner, RobberType::Shotgunner,
 		        RobberType::Thug, RobberType::Thug, RobberType::Thug, RobberType::Rusher, RobberType::Rusher};
+	}
+
+	/** How many of the special kinds are known on a level and in a vault: they come one after the other, on the harder levels at once. */
+	inline int SpecialsKnown(int Vault, int LevelIndex) { return std::max(0, std::min(4, (LevelIndex + 2 * (std::max(1, Vault) - 1)) / 2)); }
+	/** The K-th special one of a crew. */
+	inline RobberType Special(int K, int Vault, int LevelIndex)
+	{
+		static const RobberType Order[4] = {RobberType::Shield, RobberType::Medic, RobberType::Grenadier, RobberType::Sniper};
+		const int Known = SpecialsKnown(Vault, LevelIndex);
+		return Known <= 0 ? RobberType::Thug : Order[(K + std::max(1, Vault) - 1) % Known];
 	}
 } // namespace TTWeapons

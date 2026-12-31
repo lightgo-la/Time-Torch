@@ -36,7 +36,7 @@ test('every choice can be reached, in explorer mode without the rewards of the b
     do { const to = nextChoice(s, at, 1, explorer); assert.equal(nextChoice(s, to, -1, explorer), at); at = to; seen.add(at); } while (at);
     assert.equal(seen.size, WARDROBE[s].choices.filter(c => !explorer || c.need[0] !== 3).length);
   }
-  assert.ok(!slots(true).includes(GUNS) && !slots(false).includes(FACE));
+  assert.ok(!slots(true).includes(GUNS) && slots(true).includes(FACE));
 });
 
 test('a damaged or locked look falls back to the start', () => {

@@ -124,7 +124,7 @@ export class Indoors {
     homeOf(h).on(level).lie.forEach(([x, y], n) => {
       const k = first + n, l = s.taken[k] ? null : lootAt(h.plan, k, s.round, !g.explorer, !!g.royale, g.level);
       s.things[k] = null;
-      if (!l) return;
+      if (!l || (g.tale && g.tale.holds(x / 100, y / 100, z))) return;
       if (l.what === 'clothes') { g.clothes.put(x / 100, y / 100, undefined, {indoors: true, z}); s.things[k] = g.clothes.list[g.clothes.list.length - 1]; return; }
       g.things.push(s.things[k] = {kind: l.what, weapon: l.gun, amount: l.amount, good: l.good, x: x / 100, y: y / 100, z, indoors: true});
     });

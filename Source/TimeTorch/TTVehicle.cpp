@@ -24,10 +24,13 @@
 #include "TTEffects.h"
 #include "TTGameMode.h"
 #include "TTHumanBase.h"
+#include "TTMapLogic.h"
+#include "TTPedestrian.h"
 #include "TTPlayerCharacter.h"
 #include "TTPlayerController.h"
 #include "TTRobber.h"
 #include "TTShared.h"
+#include "TTStoryDirector.h"
 #include "TTTrafficManager.h"
 
 namespace
@@ -46,14 +49,14 @@ namespace
 		return C;
 	}
 
-	struct FModel
-	{
-		const TCHAR* Mesh;
-		float FrontX;
-		float RearX;
-	};
-	/** Wheel positions match Scripts/art/meshes.py. */
-	const FModel Models[] = {{TEXT("SM_Sedan"), 138.f, -138.f}, {TEXT("SM_Hatch"), 128.f, -122.f}, {TEXT("SM_SUV"), 138.f, -138.f}, {TEXT("SM_Van"), 138.f, -138.f}, {TEXT("SM_Taxi"), 138.f, -138.f}};
+	/** From the middle of the body down to the ground, when it rests on its springs. */
+	constexpr double RideHeight = 70.0;
+	/** TTCar::Tyre: the mesh and the radius it is made with. */
+	const TCHAR* const TyreMesh[] = {TEXT("SM_Wheel"), TEXT("SM_WheelTruck"), TEXT("SM_WheelBike"), TEXT("SM_WheelScooter"), TEXT("SM_WheelRover")};
+	constexpr double TyreRadius[] = {35.0, 50.0, 31.0, 23.0, 42.0};
+	/** TTCar::Motor. */
+	const TCHAR* const MotorSound[] = {TEXT("S_Engine"), TEXT("S_EngineBike"), TEXT("S_EngineTruck"), TEXT("S_EngineRover")};
+	bool IsFirst(int32 Model) { return Model < TTCar::Motorcycle; } // these share the springs of the specification
 }
 
 ATTVehicle::ATTVehicle()
@@ -133,43 +136,301 @@ void ATTVehicle::BeginPlay()
 	Body->OnComponentBeginOverlap.AddDynamic(this, &ATTVehicle::OnBodyOverlap);
 	Body->OnComponentHit.AddDynamic(this, &ATTVehicle::OnBodyHit);
 
-	for (UStaticMeshComponent* W : Wheels)
-	{
-		W->SetStaticMesh(TTArt::Mesh(TEXT("SM_Wheel"), TT::CylinderPath()));
-	}
 	LightBar->SetStaticMesh(TTArt::Mesh(TEXT("SM_LightBar")));
 	LightBarLeft->SetStaticMesh(TTArt::Mesh(TEXT("SM_Box")));
 	LightBarRight->SetStaticMesh(TTArt::Mesh(TEXT("SM_Box")));
 	SirenLeftMID = TTArt::Tint(LightBarLeft, 0, FLinearColor(0.3f, 0.f, 0.f));
 	SirenRightMID = TTArt::Tint(LightBarRight, 0, FLinearColor(0.f, 0.f, 0.3f));
-	SetupLook(bPolice, PaintColor);
+	SetupLook(bPolice, PaintColor, Model);
 }
 
-void ATTVehicle::SetupLook(bool bInPolice, const FLinearColor& InPaint)
+void ATTVehicle::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (ATTPedestrian* Who = Rider.Get(); Who && Reason == EEndPlayReason::Destroyed)
+	{
+		Who->Destroy();
+	}
+	Super::EndPlay(Reason);
+}
+
+void ATTVehicle::SetupLook(bool bInPolice, const FLinearColor& InPaint, int32 InModel, const FLinearColor& LoadPaint)
 {
 	bPolice = bInPolice;
-	PaintColor = bPolice ? FLinearColor(0.82f, 0.83f, 0.85f) : InPaint;
-	CruiseSpeed = bPolice ? 1000.f : FMath::FRandRange(950.f, 1250.f);
+	const bool bSpace = TTMap::InSpace(TTMap::Chosen());
+	Model = bPolice ? TTCar::Police(bSpace) : InModel;
+	const TTCar::Kind& Kind = GetKind();
+	PaintColor = bPolice ? FLinearColor(0.82f, 0.83f, 0.85f) : Model == TTCar::Taxi ? FLinearColor(0.95f, 0.55f, 0.02f) : InPaint;
+	CruiseSpeed = bPolice ? 1000.f : FMath::FRandRange(950.f, 1250.f) * static_cast<float>(Kind.Cruise);
 	for (UStaticMeshComponent* Part : {LightBar.Get(), LightBarLeft.Get(), LightBarRight.Get()})
 	{
 		Part->SetVisibility(bPolice);
 	}
 
-	// Sedans are the most common; every eighth car is a taxi.
-	static const int32 Mix[] = {0, 0, 0, 1, 1, 2, 2, 3};
-	const int32 Pick = bPolice ? 0 : (FMath::RandRange(0, 7) == 0 ? 4 : Mix[FMath::RandRange(0, 7)]);
-	const FModel& Model = Models[Pick];
 	Shell->EmptyOverrideMaterials();
-	Shell->SetStaticMesh(TTArt::Mesh(Model.Mesh));
-	PaintMID = TTArt::Tint(Shell, 0, Pick == 4 ? FLinearColor(0.95f, 0.55f, 0.02f) : PaintColor);
+	Shell->SetStaticMesh(TTArt::Mesh(UTF8_TO_TCHAR(Kind.Mesh)));
+	PaintMID = TTArt::Tint(Shell, 0, PaintColor);
+	if (PaintMID)
+	{
+		PaintMID->SetScalarParameterValue(TEXT("Seams"), IsFirst(Model) ? 1.f : 0.f);
+	}
 	if (PaintMID && bPolice)
 	{
 		PaintMID->SetVectorParameterValue(TEXT("Color2"), FLinearColor(0.01f, 0.03f, 0.13f));
 		PaintMID->SetScalarParameterValue(TEXT("Livery"), 1.f);
+		PaintMID->SetScalarParameterValue(TEXT("Belt"), IsFirst(Model) ? 0.f : 102.f);
 	}
-	// The suspension keeps its own wheel base; only the look follows the model.
-	WheelX[0] = Model.FrontX;
-	WheelX[1] = Model.RearX;
+	LightBar->SetRelativeLocation(IsFirst(Model) ? FVector(-12.0, 0.0, 143.0) : FVector(-92.0, 0.0, 236.0));
+	SirenLight->SetRelativeLocation(LightBar->GetRelativeLocation() + FVector(-13.0, 0.0, 57.0 - RideHeight));
+	FitBody();
+	if (TrailerShell)
+	{
+		if (UMaterialInstanceDynamic* MID = TTArt::Tint(TrailerShell, 0, LoadPaint))
+		{
+			MID->SetScalarParameterValue(TEXT("Seams"), 0.f);
+		}
+	}
+}
+
+UStaticMeshComponent* ATTVehicle::AddPart(USceneComponent* Parent, const TCHAR* Mesh, const FVector& Where, double Scale)
+{
+	UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(this);
+	Part->SetStaticMesh(TTArt::Mesh(Mesh, TT::CylinderPath()));
+	Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Part->SetGenerateOverlapEvents(false);
+	Part->SetCanEverAffectNavigation(false);
+	Part->SetupAttachment(Parent);
+	Part->SetRelativeLocation(Where);
+	Part->SetRelativeScale3D(FVector(Scale));
+	Part->RegisterComponent();
+	AddInstanceComponent(Part);
+	return Part;
+}
+
+UBoxComponent* ATTVehicle::AddBox(USceneComponent* Parent, const FVector& Middle, const FVector& Half)
+{
+	UBoxComponent* Box = NewObject<UBoxComponent>(this);
+	Box->BodyInstance.bAutoWeld = false; // its weight and its touch are not those of the body
+	Box->SetBoxExtent(Half);
+	Box->SetCollisionProfileName(UCollisionProfile::PhysicsActor_ProfileName);
+	Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Box->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	Box->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	Box->SetGenerateOverlapEvents(false);
+	Box->SetCanEverAffectNavigation(false);
+	Box->SetHiddenInGame(true);
+	Box->SetupAttachment(Parent);
+	Box->SetRelativeLocation(Middle);
+	Box->RegisterComponent();
+	AddInstanceComponent(Box);
+	return Box;
+}
+
+void ATTVehicle::Drop(TObjectPtr<UBoxComponent>& Box)
+{
+	if (Box)
+	{
+		RemoveInstanceComponent(Box);
+		Box->DestroyComponent();
+		Box = nullptr;
+	}
+}
+
+void ATTVehicle::FitBody()
+{
+	const TTCar::Kind& K = GetKind();
+	const bool bBike = TTCar::IsBike(Model);
+	Spec = TTLogic::VehicleSpec();
+	Spec.MassKg *= K.Weight;
+	Spec.SpringK *= K.Weight;
+	Spec.DamperC *= K.Weight;
+	Spec.EngineAccel = K.Push * 100.0;
+	Spec.ReverseAccel = FMath::Min(350.0, K.Push * 60.0);
+	Spec.BrakeAccel = K.Brake * 100.0;
+	Spec.HandbrakeAccel *= K.Brake / 14.0;
+	Spec.DragCoef = Spec.MassKg * TTCar::Drag(K) / 100.0;
+	Spec.WheelRadius = K.Radius;
+	Spec.AttachZ = K.Radius - 45.0; // so that every one rests at the same height
+	Spec.HalfTrack = bBike ? 45.0 : K.Track;
+
+	WheelX[0] = static_cast<float>(K.Front);
+	WheelX[1] = static_cast<float>(K.Rear);
+	WheelX[2] = static_cast<float>(K.Rear2);
+	// The first five keep the wheel base of the specification; only the look follows the model.
+	const double Front = IsFirst(Model) ? Spec.HalfWheelBase : K.Front, Rear = IsFirst(Model) ? -Spec.HalfWheelBase : K.Rear2 != 0.0 ? (K.Rear + K.Rear2) * 0.5 : K.Rear;
+	for (int32 I = 0; I < 4; ++I)
+	{
+		WheelLocal[I] = FVector(I < 2 ? Front : Rear, I % 2 ? Spec.HalfTrack : -Spec.HalfTrack, Spec.AttachZ);
+		LastCompression[I] = 0.f;
+	}
+	Body->SetBoxExtent(FVector(K.Long, K.Wide, 35.0));
+	Body->SetMassOverrideInKg(NAME_None, static_cast<float>(Spec.MassKg), true);
+	Body->SetCenterOfMass(FVector((Front + Rear) * 0.5, 0.0, bBike ? -40.0 : -25.0));
+	CameraBoom->TargetArmLength = static_cast<float>(K.Camera);
+	CameraBoom->SetRelativeLocation(FVector(0.0, 0.0, K.Eye - RideHeight));
+
+	// ---- wheels ----
+	for (UStaticMeshComponent* Old : Extras)
+	{
+		if (Old)
+		{
+			RemoveInstanceComponent(Old);
+			Old->DestroyComponent();
+		}
+	}
+	Extras.Reset();
+	const int32 Kind = static_cast<int32>(K.Wheels), Axles = K.Rear2 != 0.0 ? 3 : 2;
+	const double Scale = K.Radius / TyreRadius[Kind];
+	while (Wheels.Num() < Axles * 2)
+	{
+		Wheels.Add(AddPart(Body, TyreMesh[Kind], FVector::ZeroVector));
+	}
+	const bool bTwins = K.Wheels == TTCar::Tyre::Truck;
+	for (int32 I = 0; I < Wheels.Num(); ++I)
+	{
+		Wheels[I]->SetStaticMesh(TTArt::Mesh(TyreMesh[Kind], TT::CylinderPath()));
+		Wheels[I]->SetRelativeScale3D(FVector(Scale));
+		Wheels[I]->SetVisibility(I < Axles * 2 && !(bBike && I % 2));
+		if (bTwins && I >= 2 && I < Axles * 2)
+		{
+			UStaticMeshComponent* Twin = AddPart(Wheels[I], TyreMesh[Kind], FVector(0.0, -30.0 / Scale, 0.0));
+			Twin->SetCullDistance(6000.f);
+			Extras.Add(Twin);
+		}
+	}
+
+	// ---- what stands above ----
+	Drop(High);
+	Drop(TrailerHigh);
+	Drop(TrailerBody);
+	TrailerWheels.Reset();
+	TrailerShell = nullptr;
+	if (K.Driver != TTCar::Seat::Hidden)
+	{
+		High = AddBox(Shell, FVector(K.HipX + 8.0, K.HipY, K.HipZ + 38.0), FVector(26.0, 26.0, 42.0)); // who sits there
+	}
+	else if (K.High > 160.0)
+	{
+		High = AddBox(Body, FVector(0.0, 0.0, (35.0 + K.High - RideHeight) * 0.5), FVector(K.Long * 0.98, K.Wide * 0.96, (K.High - RideHeight - 35.0) * 0.5));
+	}
+	if (K.Trailer >= 0)
+	{
+		const TTCar::Load& L = TTCar::Trailers[K.Trailer];
+		TrailerYaw = FMath::DegreesToRadians(GetActorRotation().Yaw);
+		LastHitch = FVector::ZeroVector;
+		TrailerBody = AddBox(Body, FVector::ZeroVector, FVector((L.Tail - L.Skirt) * 0.5, L.Wide, 43.0));
+		// This one is touched: cars and people cannot go through it, and it pushes them.
+		TrailerBody->SetUsingAbsoluteLocation(true);
+		TrailerBody->SetUsingAbsoluteRotation(true);
+		TrailerBody->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+		TrailerBody->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		TrailerBody->SetGenerateOverlapEvents(true);
+		TrailerBody->OnComponentBeginOverlap.AddDynamic(this, &ATTVehicle::OnBodyOverlap);
+		TrailerShell = AddPart(TrailerBody, UTF8_TO_TCHAR(L.Mesh), FVector((L.Skirt + L.Tail) * 0.5, 0.0, -78.0));
+		Extras.Add(TrailerShell);
+		TrailerHigh = AddBox(TrailerShell, FVector((L.Nose - L.Tail) * 0.5, 0.0, (L.Low + L.Roof) * 0.5), FVector((L.Nose + L.Tail) * 0.5, L.Wide, (L.Roof - L.Low) * 0.5));
+		for (const double Axle : {L.Axle1, L.Axle2})
+		{
+			for (const double Side : {-1.0, 1.0})
+			{
+				UStaticMeshComponent* Wheel = AddPart(TrailerShell, TyreMesh[Kind], FVector(-Axle, Side * K.Track, K.Radius), Scale);
+				TrailerWheels.Add(Wheel);
+				Extras.Add(Wheel);
+				UStaticMeshComponent* Twin = AddPart(Wheel, TyreMesh[Kind], FVector(0.0, -30.0 / Scale, 0.0));
+				Twin->SetCullDistance(6000.f);
+				Extras.Add(Twin);
+			}
+		}
+		UpdateTrailer(0.f);
+	}
+}
+
+USceneComponent* ATTVehicle::GetSeat() const { return Shell; }
+
+void ATTVehicle::SetRider(ATTPedestrian* Who)
+{
+	Rider = Who;
+	if (Who)
+	{
+		Who->Ride(this);
+	}
+}
+
+ATTPedestrian* ATTVehicle::TakeRider()
+{
+	ATTPedestrian* Who = Rider.Get();
+	Rider.Reset();
+	if (Who)
+	{
+		Who->Ride(nullptr);
+	}
+	return Who;
+}
+
+float ATTVehicle::GetFold() const
+{
+	return TrailerBody ? static_cast<float>(FMath::RadiansToDegrees(FMath::FindDeltaAngleRadians(FMath::DegreesToRadians(static_cast<double>(GetActorRotation().Yaw)), TrailerYaw))) : 0.f;
+}
+
+float ATTVehicle::DistanceTo(const FVector& Where) const
+{
+	const FVector At = GetActorTransform().InverseTransformPositionNoScale(Where), Half = Body->GetUnscaledBoxExtent();
+	return static_cast<float>(FVector2D(FMath::Max(0.0, FMath::Abs(At.X) - Half.X), FMath::Max(0.0, FMath::Abs(At.Y) - Half.Y)).Size());
+}
+
+void ATTVehicle::UpdateTrailer(float DeltaSeconds)
+{
+	if (!TrailerBody)
+	{
+		return;
+	}
+	const TTCar::Load& L = TTCar::Trailers[GetKind().Trailer];
+	const double Yaw = FMath::DegreesToRadians(static_cast<double>(GetActorRotation().Yaw)), Middle = (L.Skirt + L.Tail) * 0.5;
+	const FVector Hitch = Body->GetComponentTransform().TransformPositionNoScale(FVector(L.Hitch, 0.0, -RideHeight));
+	auto Way = [](double Angle) { return FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.0); };
+	if (FVector::DistSquared(Hitch, LastHitch) > FMath::Square(400.0))
+	{
+		TrailerYaw = Yaw; // put down somewhere else
+	}
+	else if (DeltaSeconds > 0.f)
+	{
+		const FVector V = Body->GetPhysicsLinearVelocityAtPoint(Hitch), Before = Way(TrailerYaw);
+		TrailerYaw = TTCar::Follow(TrailerYaw, V.X, V.Y, FMath::Sin(TrailerYaw), FMath::Cos(TrailerYaw), (L.Axle1 + L.Axle2) * 0.5, DeltaSeconds);
+		TrailerYaw = Yaw + FMath::Clamp(FMath::FindDeltaAngleRadians(Yaw, TrailerYaw), -TTCar::MaxFold, TTCar::MaxFold);
+		// A wall turns it away, and holds up the truck.
+		if (V.SizeSquared2D() > 100.0)
+		{
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(TTTrailer), false, this);
+			Params.MobilityType = EQueryMobilityType::Static;
+			const FVector Up(0.0, 0.0, 138.0);
+			for (const double Behind : {L.Skirt + L.Wide, Middle, L.Tail - L.Wide})
+			{
+				const FVector Now = Way(TrailerYaw), From = LastHitch - Before * Behind + Up, To = Hitch - Now * Behind + Up;
+				FHitResult Hit;
+				if (!GetWorld()->SweepSingleByChannel(Hit, From, To, FQuat::Identity, ECC_PhysicsBody, FCollisionShape::MakeSphere(static_cast<float>(L.Wide - 6.0)), Params))
+				{
+					continue;
+				}
+				const FVector Out = Hit.Normal.GetSafeNormal2D();
+				const double Deep = Hit.bStartPenetrating ? Hit.PenetrationDepth + 1.0 : FMath::Max(0.0, FVector::DotProduct(Hit.Location - To, Out)) + 0.5;
+				const double Along = FVector::DotProduct(Out, Now), Across = FVector::DotProduct(Out, FVector(-Now.Y, Now.X, 0.0));
+				TrailerYaw -= Across * Deep / Behind;
+				const FVector Moves = Body->GetPhysicsLinearVelocity();
+				const double Pull = FVector::DotProduct(Moves, Now);
+				if (Pull * Along < 0.0)
+				{
+					Body->SetPhysicsLinearVelocity(Moves - Now * Pull * FMath::Abs(Along) + Now * Along * FMath::Min(Deep * 4.0, 60.0));
+				}
+			}
+			TrailerYaw = Yaw + FMath::Clamp(FMath::FindDeltaAngleRadians(Yaw, TrailerYaw), -TTCar::MaxFold, TTCar::MaxFold);
+		}
+	}
+	LastHitch = Hitch;
+	TrailerBody->SetWorldLocationAndRotation(Hitch - Way(TrailerYaw) * Middle + FVector(0.0, 0.0, 78.0), FRotator(0.0, FMath::RadiansToDegrees(TrailerYaw), 0.0), false, nullptr, ETeleportType::None);
+	for (int32 I = 0; I < TrailerWheels.Num(); ++I)
+	{
+		const bool bLeft = I % 2 == 0;
+		TrailerWheels[I]->SetRelativeRotation(FRotator(0.f, bLeft ? 180.f : 0.f, 0.f).Quaternion() * FRotator(bLeft ? WheelSpin[2] : -WheelSpin[2], 0.f, 0.f).Quaternion());
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -292,6 +553,7 @@ void ATTVehicle::Tick(float DeltaSeconds)
 	UpdateAI(DeltaSeconds);
 	RunOver();
 	UpdatePhysics(DeltaSeconds);
+	UpdateTrailer(DeltaSeconds);
 	AutoRight(DeltaSeconds);
 	UpdateSiren(DeltaSeconds);
 	UpdateEffects(DeltaSeconds);
@@ -314,7 +576,7 @@ bool ATTVehicle::IsUpsideDown() const
 FVector ATTVehicle::GetExitLocation(bool bLeftSide) const
 {
 	const FVector Right = GetActorRightVector();
-	FVector Loc = GetActorLocation() + Right * (bLeftSide ? -200.f : 200.f);
+	FVector Loc = GetActorLocation() + Right * (bLeftSide ? -1.0 : 1.0) * (GetKind().Wide + 105.0);
 	Loc.Z = GetActorLocation().Z + 40.f;
 	return Loc;
 }
@@ -384,7 +646,7 @@ void ATTVehicle::UpdatePhysics(float DeltaSeconds)
 		const FVector Fwd = T.GetUnitAxis(EAxis::X);
 		const float FwdSpeed = FVector::DotProduct(Vel, Fwd);
 
-		const float TargetSteer = SteerInput * static_cast<float>(TTLogic::MaxSteerDeg(FMath::Abs(FwdSpeed)));
+		const float TargetSteer = SteerInput * static_cast<float>(TTLogic::MaxSteerDeg(FMath::Abs(FwdSpeed)) * GetKind().Steer / 35.0);
 		SteerAngle = FMath::FInterpTo(SteerAngle, TargetSteer, Step, 8.f);
 
 		double Drive = 0.0, Brake = 0.0;
@@ -408,6 +670,11 @@ void ATTVehicle::UpdatePhysics(float DeltaSeconds)
 		// Aerodynamic drag.
 		FVector Force = -Vel * Vel.Size() * static_cast<float>(Spec.DragCoef);
 		FVector Torque = FVector::ZeroVector;
+		if (TTCar::IsBike(Model))
+		{
+			// The rider keeps it upright.
+			Torque = Rotation.RotateVector(Rotation.UnrotateVector(FVector::CrossProduct(Up, FVector::UpVector) * 60.0 - (Spin - Up * FVector::DotProduct(Spin, Up)) * 6.0) * Inertia);
+		}
 		for (int32 I = 0; I < 4; ++I)
 		{
 			const bool bFront = I < 2;
@@ -469,17 +736,36 @@ void ATTVehicle::UpdatePhysics(float DeltaSeconds)
 	Body->AddForce(ForceSum / Steps);
 	Body->AddTorqueInRadians(TorqueSum / Steps);
 
-	for (int32 I = 0; I < 4; ++I)
+	PlaceWheels(WheelDrop, DeltaSeconds);
+}
+
+void ATTVehicle::PlaceWheels(const float (&WheelDrop)[4], float DeltaSeconds)
+{
+	const TTCar::Kind& K = GetKind();
+	const bool bBike = TTCar::IsBike(Model);
+	FQuat Tilt = FQuat::Identity;
+	if (bBike)
 	{
-		if (Wheels.IsValidIndex(I) && Wheels[I])
+		// Into the curve, about the line on which it stands. The body itself stays upright.
+		const double Wanted = Body->GetPhysicsAngularVelocityInRadians().Z * GetForwardSpeed() / 980.0;
+		Lean = FMath::FInterpTo(Lean, static_cast<float>(FMath::Clamp(Wanted, -0.75, 0.75)), DeltaSeconds, 7.f);
+		Tilt = FRotator(0.f, 0.f, FMath::RadiansToDegrees(Lean)).Quaternion();
+		Shell->SetRelativeRotation(Tilt);
+	}
+	for (int32 I = 0; I < Wheels.Num(); ++I)
+	{
+		if (!Wheels[I] || !Wheels[I]->IsVisible())
 		{
-			const bool bFront = I < 2;
-			const bool bLeft = I % 2 == 0;
-			// The rim faces outside: wheels on the left are turned around and then roll the other way.
-			const FQuat Roll = FRotator(bLeft ? WheelSpin[I] : -WheelSpin[I], 0.f, 0.f).Quaternion();
-			const FQuat Turn = FRotator(0.f, (bFront ? SteerAngle : 0.f) + (bLeft ? 180.f : 0.f), 0.f).Quaternion();
-			Wheels[I]->SetRelativeLocationAndRotation(FVector(WheelX[bFront ? 0 : 1], bLeft ? -80.f : 80.f, WheelLocal[I].Z - WheelDrop[I]), Turn * Roll);
+			continue;
 		}
+		const bool bFront = I < 2, bLeft = I % 2 == 0 && !bBike;
+		const int32 Ray = FMath::Min(I, 2 + I % 2);
+		// The rim faces outside: wheels on the left are turned around and then roll the other way.
+		const FQuat Roll = FRotator(bLeft ? WheelSpin[Ray] : -WheelSpin[Ray], 0.f, 0.f).Quaternion();
+		const FQuat Turn = FRotator(0.f, (bFront ? SteerAngle : 0.f) + (bLeft ? 180.f : 0.f), 0.f).Quaternion();
+		const double Falls = bBike ? (WheelDrop[Ray] + WheelDrop[Ray + 1]) * 0.5 : WheelDrop[Ray];
+		const FVector Foot(0.0, 0.0, -RideHeight), At(WheelX[I / 2], bBike ? 0.0 : bLeft ? -K.Track : K.Track, WheelLocal[Ray].Z - Falls);
+		Wheels[I]->SetRelativeLocationAndRotation(Foot + Tilt.RotateVector(At - Foot), Tilt * Turn * Roll);
 	}
 }
 
@@ -579,7 +865,7 @@ void ATTVehicle::UpdateEffects(float DeltaSeconds)
 	// Only the player's own engine is audible; the city loop covers the traffic.
 	if (bPlayer && !EngineSound)
 	{
-		if (USoundBase* Loop = ATTEffects::Sound(TEXT("S_Engine")))
+		if (USoundBase* Loop = ATTEffects::Sound(MotorSound[static_cast<int32>(GetKind().Sound)]))
 		{
 			EngineSound = UGameplayStatics::SpawnSoundAttached(Loop, Body, NAME_None, FVector::ZeroVector, EAttachLocation::KeepRelativeOffset, true, 0.f);
 		}
@@ -595,8 +881,10 @@ void ATTVehicle::UpdateEffects(float DeltaSeconds)
 		else
 		{
 			// Four gears: the pitch climbs and drops back at every shift.
-			const float Gear = FMath::Frac(FMath::Min(Speed, 159.f) / 40.f);
-			EngineSound->SetPitchMultiplier(0.7f + Gear * 0.65f + FMath::Min(Speed / 400.f, 0.4f));
+			const TTCar::Kind& Kind = GetKind();
+			const float Shift = Kind.Sound == TTCar::Motor::Truck ? 22.f : 40.f, Gear = FMath::Frac(FMath::Min(Speed, Shift * 3.99f) / Shift);
+			const float Turns = Kind.Sound == TTCar::Motor::Electric ? 0.6f + FMath::Min(Speed / 90.f, 1.1f) : 0.7f + Gear * 0.65f + FMath::Min(Speed / 400.f, 0.4f); // electric ones have no gears
+			EngineSound->SetPitchMultiplier(Turns * static_cast<float>(Kind.Pitch));
 			EngineSound->SetVolumeMultiplier(0.28f + 0.22f * Throttle);
 		}
 	}
@@ -620,11 +908,21 @@ void ATTVehicle::UpdateEffects(float DeltaSeconds)
 	if (Damage > 0.55f && HoodTimer <= 0.f)
 	{
 		HoodTimer = FMath::Lerp(0.32f, 0.12f, (Damage - 0.55f) / 0.45f);
-		FX->Smoke(GetActorTransform().TransformPosition(FVector(165.f, 0.f, 45.f)), Body->GetPhysicsLinearVelocity() * 0.35f + FVector(0.f, 0.f, 120.f), 20.f + 22.f * Damage, 1.5f, 0.2f + 0.2f * Damage);
+		FX->Smoke(GetActorTransform().TransformPosition(FVector(GetKind().Long - 55.0, 0.0, 45.0)), Body->GetPhysicsLinearVelocity() * 0.35f + FVector(0.f, 0.f, 120.f), 20.f + 22.f * Damage, 1.5f, 0.2f + 0.2f * Damage);
+	}
+
+	// The brakes of a truck let off their air when it has come to a stop.
+	if (GetKind().Sound == TTCar::Motor::Truck)
+	{
+		if (bRolls && Speed < 2.f)
+		{
+			FX->Play(TEXT("S_AirBrake"), GetActorLocation(), 0.45f);
+		}
+		bRolls = Speed > 18.f || (bRolls && Speed >= 2.f);
 	}
 
 	SmokeTimer -= DeltaSeconds;
-	if (SmokeTimer <= 0.f && RearSlip > 420.f && Wheels.Num() == 4)
+	if (SmokeTimer <= 0.f && RearSlip > 420.f && Wheels.Num() >= 4)
 	{
 		SmokeTimer = 0.05f;
 		const FVector Drift = Body->GetPhysicsLinearVelocity() * 0.15f + FVector(0.f, 0.f, 40.f);
@@ -679,7 +977,12 @@ void ATTVehicle::SetDriveMode(ETTDriveMode Mode)
 void ATTVehicle::ChooseNextDir()
 {
 	const int32 InDir = TTLogic::DirBetween(LaneFrom, LaneTo);
-	const std::vector<int> Exits = TTLogic::ValidExits(LaneTo, InDir < 0 ? 0 : InDir);
+	std::vector<int> Exits = TTLogic::ValidExits(LaneTo, InDir < 0 ? 0 : InDir);
+	if (TTCar::IsLong(Model) && Exits.size() > 1)
+	{
+		// To the right it is too narrow for a long one.
+		Exits.erase(std::remove(Exits.begin(), Exits.end(), (InDir + 1) % 4), Exits.end());
+	}
 	// Prefer going straight half of the time so traffic spreads through the city.
 	for (int Dir : Exits)
 	{
@@ -696,8 +999,11 @@ void ATTVehicle::BuildLaneRoute()
 {
 	const double Z = GetActorLocation().Z;
 	Route.Reset();
-	Route.Add(TT::ToVector(TTLogic::EntryPoint(LaneFrom, LaneTo), Z));
-	Route.Add(TT::ToVector(TTLogic::ExitPoint(LaneTo, NextDir), Z));
+	// Wide ones keep a little nearer to the middle of the road.
+	const double Shift = GetKind().Wide > 100.0 ? -30.0 : 0.0;
+	auto Kept = [Shift](const TTLogic::Vec2& P, int32 Dir) { const TTLogic::Vec2 D = TTLogic::DirVec(FMath::Max(0, Dir)); return TTLogic::Vec2(P.X - D.Y * Shift, P.Y + D.X * Shift); };
+	Route.Add(TT::ToVector(Kept(TTLogic::EntryPoint(LaneFrom, LaneTo), TTLogic::DirBetween(LaneFrom, LaneTo)), Z));
+	Route.Add(TT::ToVector(Kept(TTLogic::ExitPoint(LaneTo, NextDir), NextDir), Z));
 	RouteIndex = 0;
 }
 
@@ -811,7 +1117,7 @@ void ATTVehicle::StartPassing(AActor* Obstacle, float Distance)
 float ATTVehicle::ProbeObstacle(float Range, bool bIgnorePlayer, AActor** OutObstacle) const
 {
 	const FVector Fwd = GetActorForwardVector();
-	const FVector Start = GetActorLocation() + Fwd * 240.f + FVector(0, 0, 20);
+	const FVector Start = GetActorLocation() + Fwd * (GetKind().Long + 20.0) + FVector(0, 0, 20);
 	const FVector End = Start + Fwd * Range;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTCarProbe), false, this);
 	APawn* PlayerPawn = nullptr;
@@ -820,7 +1126,7 @@ float ATTVehicle::ProbeObstacle(float Range, bool bIgnorePlayer, AActor** OutObs
 		PlayerPawn = GM->GetPlayerPawn();
 	}
 	TArray<FHitResult> Hits;
-	GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity, TT::TrafficObstacleObjects(), FCollisionShape::MakeSphere(100.f), Params);
+	GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity, TT::TrafficObstacleObjects(), FCollisionShape::MakeSphere(static_cast<float>(FMath::Max(60.0, GetKind().Wide + 5.0))), Params);
 	float Closest = -1.f;
 	for (const FHitResult& Hit : Hits)
 	{
@@ -864,6 +1170,19 @@ float ATTVehicle::ProbeObstacle(float Range, bool bIgnorePlayer, AActor** OutObs
 		}
 	}
 	return Closest;
+}
+
+bool ATTVehicle::HasRoomBehindCrossing() const
+{
+	const TTCar::Kind& K = GetKind();
+	const double Need = (K.Trailer >= 0 ? TTCar::Trailers[K.Trailer].Tail - TTCar::Trailers[K.Trailer].Hitch : K.Long) + K.Long + 100.0;
+	const FVector Dir = TT::ToVector(TTLogic::DirVec(NextDir)), Exit = Route.Last() + FVector(0.0, 0.0, 20.0);
+	TArray<FOverlapResult> Hits;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTCarRoom), false, this);
+	FCollisionObjectQueryParams Cars(ECC_PhysicsBody);
+	Cars.AddObjectTypesToQuery(ECC_Vehicle);
+	GetWorld()->OverlapMultiByObjectType(Hits, Exit + Dir * (Need * 0.5 - 100.0), Dir.ToOrientationQuat(), Cars, FCollisionShape::MakeBox(FVector(Need * 0.5 + 100.0, 110.0, 30.0)), Params);
+	return !Hits.ContainsByPredicate([](const FOverlapResult& H) { const ATTVehicle* Car = Cast<ATTVehicle>(H.GetActor()); return Car && Car->GetVelocity().Size() < 300.f; });
 }
 
 void ATTVehicle::UpdateAI(float DeltaSeconds)
@@ -965,10 +1284,17 @@ void ATTVehicle::UpdateAI(float DeltaSeconds)
 			GetRouteLine(LineStart, LineDir, LineLength);
 			const float ToCrossing = LineLength - static_cast<float>(FVector::DotProduct(Pos - LineStart, LineDir));
 			const TTLogic::Light Light = TTLogic::SignalFor(LaneTo, TTLogic::DirBetween(LaneFrom, LaneTo), GetWorld()->GetTimeSeconds());
-			if (Light != TTLogic::Light::Green && ToCrossing > (Light == TTLogic::Light::Yellow ? 1300.f : 430.f))
+			const float More = static_cast<float>(FMath::Max(0.0, GetKind().Long - 220.0)); // the front bumper stops before the line
+			if (Light != TTLogic::Light::Green && ToCrossing > (Light == TTLogic::Light::Yellow ? 1300.f : 430.f) + More)
 			{
-				TargetSpeed = FMath::Min(TargetSpeed, FMath::Max(0.f, (ToCrossing - 560.f) * 0.9f));
+				TargetSpeed = FMath::Min(TargetSpeed, FMath::Max(0.f, (ToCrossing - 560.f - More) * 0.9f));
 				bWaitsAtLight = ToCrossing < 4200.f;
+			}
+			else if (TTCar::IsLong(Model) && ToCrossing > 340.f + More && ToCrossing < 1600.f + More && !HasRoomBehindCrossing())
+			{
+				// A long one waits until there is room for all of it on the other side.
+				TargetSpeed = FMath::Min(TargetSpeed, FMath::Max(0.f, (ToCrossing - 560.f - More) * 0.9f));
+				bWaitsAtLight = true;
 			}
 		}
 
@@ -977,7 +1303,9 @@ void ATTVehicle::UpdateAI(float DeltaSeconds)
 			PassTime -= DeltaSeconds;
 			GetRouteLine(LineStart, LineDir, LineLength);
 			const FVector To = Obstacle->GetActorLocation() - Pos;
-			const bool bBehind = FVector::DotProduct(To, Fwd) < -450.f;
+			const ATTVehicle* Other = Cast<ATTVehicle>(Obstacle);
+			const double Back = GetKind().Trailer >= 0 ? TTCar::Trailers[GetKind().Trailer].Tail - TTCar::Trailers[GetKind().Trailer].Hitch : GetKind().Long;
+			const bool bBehind = FVector::DotProduct(To, Fwd) < -10.0 - Back - (Other ? Other->GetKind().Long : 220.0);
 			if (PassTime <= 0.f || bBehind || To.Size2D() > 3000.f || Obstacle->GetVelocity().Size() > 300.f)
 			{
 				PassObstacle.Reset();
@@ -1031,7 +1359,7 @@ void ATTVehicle::UpdateAI(float DeltaSeconds)
 		StuckTime += DeltaSeconds;
 		if (Before < 2.f && StuckTime >= 2.f && !bPolice && Probe >= 0.f && GM && Ahead && Ahead == GM->GetPlayerPawn() && GM->Effects)
 		{
-			GM->Effects->Honk(GetActorLocation());
+			GM->Effects->Honk(GetActorLocation(), GetKind().Sound == TTCar::Motor::Truck ? TEXT("S_HornTruck") : GetKind().Sound == TTCar::Motor::Bike ? TEXT("S_HornBike") : TEXT("S_Horn"));
 		}
 		const bool bBlockedByCar = Probe >= 0.f;
 		if ((!bBlockedByCar && StuckTime > 2.5f) || StuckTime > 9.f)
@@ -1074,6 +1402,16 @@ void ATTVehicle::OnBodyHit(UPrimitiveComponent* HitComponent, AActor* OtherActor
 	{
 		AddDamage(FMath::Clamp(Bump / 5000.f, 0.03f, 0.3f));
 	}
+	// Nothing is around who sits in the open.
+	if (ATTPlayerCharacter* Driver = PlayerDriver.Get(); Driver && Bump > 800.f && GetKind().Driver != TTCar::Seat::Hidden && GetWorld()->GetTimeSeconds() - LastHumanHitTime > 0.4f)
+	{
+		LastHumanHitTime = GetWorld()->GetTimeSeconds();
+		const ATTGameMode* GM = ATTGameMode::Get(this);
+		if (!GM || !GM->Story || !GM->Story->IsExplorer())
+		{
+			Driver->TakeDamage(FMath::Min(40.f, (Bump - 800.f) * 0.04f), FDamageEvent(), nullptr, OtherActor);
+		}
+	}
 	if (Bump > 250.f && PlayerDriver.IsValid() && GetWorld()->GetTimeSeconds() - CrashSoundTime > 0.25f)
 	{
 		CrashSoundTime = GetWorld()->GetTimeSeconds();
@@ -1106,7 +1444,7 @@ void ATTVehicle::OnBodyHit(UPrimitiveComponent* HitComponent, AActor* OtherActor
 
 void ATTVehicle::AddDamage(float Amount)
 {
-	Damage = FMath::Min(1.f, Damage + Amount);
+	Damage = FMath::Min(1.f, Damage + Amount / static_cast<float>(GetKind().Tough));
 	if (PaintMID)
 	{
 		PaintMID->SetScalarParameterValue(TEXT("Damage"), Damage);
@@ -1120,7 +1458,7 @@ float ATTVehicle::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent
 	if (ATTPlayerCharacter* Driver = PlayerDriver.Get())
 	{
 		// Bodywork absorbs part of the hit.
-		Driver->TakeDamage(Applied * 0.6f, DamageEvent, EventInstigator, DamageCauser);
+		Driver->TakeDamage(Applied * static_cast<float>(GetKind().Cover), DamageEvent, EventInstigator, DamageCauser);
 	}
 	else if (bHasAIDriver && !bPolice && EventInstigator && EventInstigator->IsPlayerController())
 	{

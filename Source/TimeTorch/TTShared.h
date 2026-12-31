@@ -22,6 +22,18 @@ namespace TT
 
 	inline FVector ToVector(const TTLogic::Vec2& V, double Z = 0.0) { return FVector(V.X, V.Y, Z); }
 	inline TTLogic::Vec2 ToVec2(const FVector& V) { return TTLogic::Vec2(V.X, V.Y); }
+
+	/**
+	 * For a light that somebody can stand right beside: the usual light has no limit close to the lamp (twice as near, four times as bright)
+	 * and burnt arms and faces. This one is Peak at the lamp and gets thinner from there; the larger Exponent, the sooner.
+	 */
+	template <typename LightType>
+	void SoftLight(LightType* Light, float Peak, float Exponent)
+	{
+		Light->bUseInverseSquaredFalloff = false;
+		Light->LightFalloffExponent = Exponent;
+		Light->SetIntensity(Peak);
+	}
 	inline FLinearColor ToColor(const TTMap::Rgb& C) { return FLinearColor(static_cast<float>(C.R), static_cast<float>(C.G), static_cast<float>(C.B)); }
 
 	// ECC_WorldDynamic is used only by the invisible touch spheres of the Bitcoin box and the pickups. Object

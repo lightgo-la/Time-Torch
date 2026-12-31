@@ -15,6 +15,8 @@ namespace TTArt
 {
 	/** /Game/TT/Meshes/<Name>; an engine basic shape when the art has not been generated. */
 	UStaticMesh* Mesh(const TCHAR* Name, const TCHAR* Fallback = TT::CubePath());
+	/** What stands in, on and at a house: on the Moon and on Mars SM_Base_* in the place of SM_* (Scripts/art/meshes.py, bases), if there is such a shape. */
+	UStaticMesh* HouseMesh(const TCHAR* Name);
 	/** /Game/TT/Materials/<Name>; BasicShapeMaterial when the art has not been generated. */
 	UMaterialInterface* Material(const TCHAR* Name);
 

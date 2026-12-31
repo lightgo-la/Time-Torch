@@ -1,6 +1,7 @@
 #include "TTPlayerController.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
+#include "TTProfile.h"
 #include "TTErrands.h"
 #include "TTHeistQuest.h"
 #include "TTPlayerCharacter.h"
@@ -10,6 +11,7 @@
 #include "Engine/LocalPlayer.h"
 #include "InputAction.h"
 #include "TTStoryDirector.h"
+#include "TTTale.h"
 #include "TTVehicle.h"
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
@@ -92,6 +94,8 @@ void ATTPlayerController::EnsureInput()
 		SteerAction = MakeAction(this, TEXT("IA_Steer"), EInputActionValueType::Axis1D);
 		HandbrakeAction = MakeAction(this, TEXT("IA_Handbrake"), EInputActionValueType::Boolean);
 		ReloadAction = MakeAction(this, TEXT("IA_Reload"), EInputActionValueType::Boolean);
+		CrouchAction = MakeAction(this, TEXT("IA_Crouch"), EInputActionValueType::Boolean);
+		LieAction = MakeAction(this, TEXT("IA_Lie"), EInputActionValueType::Boolean);
 		Weapon1Action = MakeAction(this, TEXT("IA_Weapon1"), EInputActionValueType::Boolean);
 		Weapon2Action = MakeAction(this, TEXT("IA_Weapon2"), EInputActionValueType::Boolean);
 		Weapon3Action = MakeAction(this, TEXT("IA_Weapon3"), EInputActionValueType::Boolean);
@@ -122,6 +126,9 @@ void ATTPlayerController::EnsureInput()
 		MapTriggerAxis(Context, AimAction, EKeys::Gamepad_LeftTriggerAxis);
 		MapKey(Context, InteractAction, EKeys::F);
 		MapKey(Context, InteractAction, EKeys::Gamepad_FaceButton_Top);
+		MapKey(Context, CrouchAction, EKeys::X);
+		MapKey(Context, CrouchAction, EKeys::LeftControl);
+		MapKey(Context, LieAction, EKeys::Z);
 		MapKey(Context, ReloadAction, EKeys::R);
 		MapKey(Context, ReloadAction, EKeys::Gamepad_FaceButton_Left);
 		MapKey(Context, Weapon1Action, EKeys::One);
@@ -165,28 +172,97 @@ void ATTPlayerController::EnsureInput()
 	}
 }
 
-bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Params)
+const UTTProfile* ATTPlayerController::GetProfile() const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	return GM && GM->Story ? GM->Story->GetProfile() : nullptr;
+}
+
+int32 ATTPlayerController::PlaceOf(const FKey& Key)
+{
+	static const TMap<FName, int32> All = []()
+	{
+		TMap<FName, int32> Out;
+		for (int32 K = 0; K < static_cast<int32>(TTKey::Keys().size()); ++K)
+		{
+			Out.Add(FName(TTKey::Keys()[K].Engine), K);
+		}
+		return Out;
+	}();
+	const int32* At = All.Find(Key.GetFName());
+	return At ? *At : INDEX_NONE;
+}
+
+FKey ATTPlayerController::GetMeaning(const FKey& Key) const
+{
+	const UTTProfile* Profile = GetProfile();
+	const int32 At = Profile ? PlaceOf(Key) : INDEX_NONE;
+	if (At == INDEX_NONE)
+	{
+		return Key;
+	}
+	const int32 Means = TTKey::Means(Profile->Keys, At);
+	return Means == At ? Key : Means < 0 ? FKey() : FKey(FName(TTKey::Keys()[Means].Engine));
+}
+
+FString ATTPlayerController::WithKeys(const FString& Text) const
+{
+	const UTTProfile* Profile = GetProfile();
+	return bGamepad || !Profile || Profile->Keys == TTKey::First() ? Text : FString(UTF8_TO_TCHAR(TTKey::Written(TCHAR_TO_UTF8(*Text), Profile->Keys).c_str()));
+}
+
+bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Pressed)
 {
 	// In a window and in the browser the first click only captures the mouse. Firing on it would put a
 	// bullet into the street and the police on the player before the game has even started.
 	const double Now = FPlatformTime::Seconds();
 	const bool bIdle = Now - LastInputTime > WakeClickIdleSeconds;
 	// Tiny axis changes are the jitter that comes with the click itself, not the player playing.
-	const bool bStick = Params.Key.IsAnalog() && Params.Key.IsGamepadKey() && FMath::Abs(Params.AmountDepressed) > 0.4f;
-	if (!Params.Key.IsAnalog() || bStick || FMath::Abs(Params.AmountDepressed) > 2.f)
+	const bool bStick = Pressed.Key.IsAnalog() && Pressed.Key.IsGamepadKey() && FMath::Abs(Pressed.AmountDepressed) > 0.4f;
+	if (!Pressed.Key.IsAnalog() || bStick || FMath::Abs(Pressed.AmountDepressed) > 2.f)
 	{
 		LastInputTime = Now;
-		bGamepad = Params.Key.IsGamepadKey();
+		bGamepad = Pressed.Key.IsGamepadKey();
 	}
 	if (Menu.IsOpen())
 	{
-		Menu.HandleKey(Params.Key, Params.Event, Params.AmountDepressed);
+		Menu.HandleKey(Pressed.Key, Pressed.Event, Pressed.AmountDepressed);
 		return true;
+	}
+	// From here on every key is the one that belongs to the same action from the start (TTKeyLogic.h).
+	FInputKeyEventArgs Params = Pressed;
+	Params.Key = GetMeaning(Pressed.Key);
+	if (!Params.Key.IsValid())
+	{
+		return true; // another key does its work now
 	}
 	if (Params.Event == IE_Pressed && (Params.Key == EKeys::Escape || Params.Key == EKeys::P || Params.Key == EKeys::Gamepad_Special_Right))
 	{
 		Menu.Open(ETTScreen::Pause);
 		return true;
+	}
+	// Somebody waits for an answer: numbers, or the wheel and a click, or the pad. Everything else goes on as always.
+	if (ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Talks.IsAsking() && Params.Event == IE_Pressed)
+	{
+		static const FKey Digits[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven};
+		for (int32 K = 0; K < UE_ARRAY_COUNT(Digits); ++K)
+		{
+			if (Params.Key == Digits[K])
+			{
+				GM->Talks.Choose(K);
+				return true;
+			}
+		}
+		if (Params.Key == EKeys::MouseScrollUp || Params.Key == EKeys::MouseScrollDown || Params.Key == EKeys::Gamepad_DPad_Up || Params.Key == EKeys::Gamepad_DPad_Down)
+		{
+			GM->Talks.Mark(Params.Key == EKeys::MouseScrollUp || Params.Key == EKeys::Gamepad_DPad_Up ? -1 : 1);
+			return true;
+		}
+		if (Params.Key == EKeys::F || Params.Key == EKeys::LeftMouseButton || Params.Key == EKeys::Gamepad_FaceButton_Top || Params.Key == EKeys::Gamepad_FaceButton_Bottom)
+		{
+			GM->Talks.Choose();
+			return true;
+		}
 	}
 	if (Params.Event == IE_Pressed && (Params.Key == EKeys::C || Params.Key == EKeys::I || Params.Key == EKeys::Gamepad_Special_Left))
 	{
@@ -254,6 +330,14 @@ bool ATTPlayerController::InputKey(const FInputKeyEventArgs& Params)
 			}
 			return true;
 		}
+	}
+	if ((Params.Event == IE_Pressed || Params.Event == IE_Released) && Params.Key == EKeys::Gamepad_DPad_Down) // down answers a question first, see above
+	{
+		if (ATTPlayerCharacter* Me = Cast<ATTPlayerCharacter>(GetPawn()))
+		{
+			Me->HoldLow(Params.Event == IE_Pressed);
+		}
+		return true;
 	}
 	if (Params.Event == IE_Pressed && (Params.Key == EKeys::H || Params.Key == EKeys::Gamepad_DPad_Up)) // up answers a question first, see above
 	{

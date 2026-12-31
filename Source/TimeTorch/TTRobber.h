@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "TTHumanBase.h"
 #include "TTMindLogic.h"
+#include "TTKinds.h"
 #include "TTProwl.h"
 #include "TTStoryLogic.h"
 #include "TTRobber.generated.h"
@@ -39,6 +40,10 @@ public:
 	void OpenFire();
 
 	virtual void Tick(float DeltaSeconds) override;
+	/** Health that it cannot fall below: the last guard of the campaign goes back in time instead. */
+	float HoldsAt = 0.f;
+	void GiveBack(float Amount) { Health = FMath::Min(GetMaxHealth(), Health + Amount); }
+
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 	virtual void Die(AController* Killer) override;
 
@@ -46,6 +51,8 @@ public:
 	void Alert(const FVector& Where, bool bRadioOthers);
 	/** Another machine sees the player. */
 	void Inform(const FVector& Where);
+	/** Shots of the player there: out of a house they come from more or less there, until it has found out more. */
+	void Hear(const FVector& Where);
 
 	/** Place in the crew of this maze. */
 	int32 GetNumber() const { return Number; }
@@ -60,8 +67,14 @@ public:
 	/** Hand to body: from skin to skin on the ground, so that a giant reaches as far as the others. */
 	float ReachTo(const APawn* Target) const;
 	bool IsHunting() const { return State == ETTRobberState::Hunt; }
+	/** A machine on its rounds, with time for a word. */
+	bool IsCalm() const { return State == ETTRobberState::Patrol && !bWantsAimPose && bAndroid && !bDead && !IsRival() && !IsAsleep(); }
+	/** What it knows of the player is gone (tests). */
+	void Forget() { StopHunting(); }
 	/** The arm is up and has not come down yet. */
 	bool IsStriking() const { return BlowTime >= 0.f; }
+	/** It has somebody in view, as of the last look. */
+	bool SeesSomebody() const { return bTargetVisible || Prey.IsValid(); }
 	TTWeapons::RobberType GetType() const { return Type; }
 	/** How clever it is on the level that is played (TTMindLogic.h). */
 	const TTMind::Mind& GetMind() const;
@@ -75,6 +88,9 @@ public:
 	/** What it does in the houses. */
 	FTTProwl Prowl{*this};
 	friend class FTTProwl;
+	/** What only some of them do: aim with a beam, throw grenades, carry a shield, repair, scream, spit, burst. */
+	FTTKinds Kind{*this};
+	friend struct FTTKinds;
 
 protected:
 	virtual void BeginPlay() override;
@@ -84,8 +100,16 @@ protected:
 	void Thud(float Drop);
 
 	virtual const TTWeapons::RobberSpec& GetSpec() const { return TTWeapons::Robber(Type); }
-	/** Guard machines hold the gate and do not follow into the city. */
+	/** Guard machines hold the gate and do not follow into the city, except after somebody who shoots at them out of a house. */
 	virtual bool HoldsGate() const { return true; }
+	/** May it go into a house after somebody? The guard of the vault and the two on the way to it stay. */
+	bool MayLeave() const { return !Mission.IsValid() || (Type != TTWeapons::RobberType::Boss && Number != 1 && Number != 2); }
+	/** Tells the others of its crew from which window or roof somebody shoots. */
+	void CallOut(const FVector& Where);
+	/** How far it shoots: further when it knows at which window to look. */
+	float GetFireRange() const;
+	/** From side to side while it shoots, but not into the furniture, down the stairs or over the edge of a roof. */
+	void Weaves(double Speed);
 	/** The one that knows the player and speaks. */
 	/** In the part of the tutorial about the weapons the machines at the vault wait. */
 	bool IsAsleep() const;
@@ -115,7 +139,8 @@ protected:
 	void SetPathTo(const FVector& Goal);
 	/** Walks the current path; returns true when it is finished. */
 	bool FollowPath(float DeltaSeconds);
-	void Attack(APawn* Target, float Distance);
+	/** At somebody, or at a place where nobody is to be seen. */
+	void Attack(APawn* Target, float Distance, const FVector* At = nullptr);
 	void Reload();
 	/** Eyes like those of a person: whoever comes back into view has to be found first, and a movement has to be read before a shot can lead it. */
 	void Watch(APawn* Target, bool bSees, float DeltaSeconds);
@@ -131,6 +156,8 @@ protected:
 	float Now() const;
 
 	virtual float GetAimPitch() const override { return AimPitch; }
+	virtual bool IsAngry() const override { return State == ETTRobberState::Hunt; }
+	virtual int32 GetKindNumber() const override { return static_cast<int32>(Type); }
 	/** Visor: the colour of the weapon while it patrols, red while it hunts, off when it is down. */
 	virtual void UpdateLights();
 
@@ -162,7 +189,7 @@ protected:
 	bool bGoes = false;
 	/** The cells of the maze it has looked at since. */
 	TArray<TTMaze::Cell> Looked;
-	bool bHides = false;
+	bool bHides = false, bHidesLow = false;
 	float HideUntil = 0.f, BraveUntil = 0.f;
 	/** In a robbery: the prey it has lost. */
 	bool bLost = false;

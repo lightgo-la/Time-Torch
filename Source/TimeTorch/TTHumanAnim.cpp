@@ -16,8 +16,15 @@ namespace
 	UAnimSequence* LoadSequence(const FString& Path)
 	{
 		const FString Package = FString(AnimRoot) + Path;
-		return FPackageName::DoesPackageExist(Package)
+		UAnimSequence* Sequence = FPackageName::DoesPackageExist(Package)
 			? LoadObject<UAnimSequence>(nullptr, *FString::Printf(TEXT("%s.%s"), *Package, *FPackageName::GetShortName(Package))) : nullptr;
+		// The class keeps the movements from one city to the next (Load), but in a packed game nothing that a class object holds is safe:
+		// it was made at the start, and what was made then is not looked through when memory is cleared. Without this the next city read freed memory.
+		if (Sequence && !Sequence->IsRooted())
+		{
+			Sequence->AddToRoot();
+		}
+		return Sequence;
 	}
 
 	/** Ground speed the animation was made for, from its root motion. */
@@ -272,15 +279,25 @@ void UTTHumanAnim::Advance(float Dt, FTTHumanAnimProxy& Proxy)
 			Proxy.Adds.Add({Add.Sequence, Add.Time, Weight});
 		}
 	}
-	Proxy.FootLeft = Pose.FootLeft * Upright * Ground;
-	Proxy.FootRight = Pose.FootRight * Upright * Ground;
+	Proxy.FootLeft = Pose.FootLeft * Upright * Ground * (1.f - Pose.Flat);
+	Proxy.FootRight = Pose.FootRight * Upright * Ground * (1.f - Pose.Flat);
 	Proxy.Arms[0] = Pose.Arms[0];
 	Proxy.Arms[1] = Pose.Arms[1];
 	Proxy.ArmBlend[0] = Pose.ArmBlend[0];
 	Proxy.ArmBlend[1] = Pose.ArmBlend[1];
+	Proxy.Low = Pose.Low * Upright;
+	Proxy.Flat = Pose.Flat * Upright;
+	Proxy.Slope = Pose.Slope;
+	Proxy.Slid = Pose.Slid;
+	Proxy.Crawled = Pose.Crawled;
+	Proxy.Crawl = Pose.Crawl;
+	Proxy.Still = 1.f - Moving;
 	Proxy.HeadTilt = Pose.HeadTilt;
 	Proxy.HeadTurn = Pose.HeadTurn;
 	Proxy.HeadLift = Pose.HeadLift;
+	Proxy.Seat = Pose.Seat;
+	Proxy.Steer = Pose.Steer;
+	Proxy.Size = Pose.Size;
 }
 
 void FTTHumanAnimProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
@@ -364,14 +381,16 @@ bool FTTHumanAnimProxy::Evaluate(FPoseContext& Output)
 		Output.Pose.NormalizeRotations();
 	}
 
-	if (FMath::Abs(Pitch) > 0.3f)
+	// Who lies looks up and down with the arms and the head (below).
+	const float Bend = Pitch * (1.f - Flat);
+	if (FMath::Abs(Bend) > 0.3f)
 	{
 		// Look up and down with the upper spine. The mannequin faces +Y in component space.
 		FCSPose<FCompactPose> Component;
 		Component.InitPose(Output.Pose);
 		const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
 		static const FName Spine[3] = {TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04")};
-		const FQuat Turn(FVector::ForwardVector, FMath::DegreesToRadians(Pitch / 3.f));
+		const FQuat Turn(FVector::ForwardVector, FMath::DegreesToRadians(Bend / 3.f));
 		for (const FName& Name : Spine)
 		{
 			const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Name);
@@ -387,7 +406,7 @@ bool FTTHumanAnimProxy::Evaluate(FPoseContext& Output)
 		}
 		FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Component), Output.Pose);
 	}
-	if (FMath::Abs(FootLeft) > 0.3f || FMath::Abs(FootRight) > 0.3f)
+	if (FMath::Abs(FootLeft) > 0.3f || FMath::Abs(FootRight) > 0.3f || Low > 0.01f)
 	{
 		PlantFeet(Output);
 	}
@@ -395,7 +414,88 @@ bool FTTHumanAnimProxy::Evaluate(FPoseContext& Output)
 	{
 		PlaceArms(Output);
 	}
+	if (Seat)
+	{
+		Sit(Output);
+	}
 	return true;
+}
+
+void FTTHumanAnimProxy::Sit(FPoseContext& Output) const
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	auto Find = [&Bones](const TCHAR* Name)
+	{
+		const int32 PoseIndex = Bones.GetPoseBoneIndexForBoneName(Name);
+		return PoseIndex != INDEX_NONE ? Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(PoseIndex)) : FCompactPoseBoneIndex(INDEX_NONE);
+	};
+	const FCompactPoseBoneIndex Pelvis = Find(TEXT("pelvis"));
+	const FCompactPoseBoneIndex Limbs[4][3] = {{Find(TEXT("thigh_l")), Find(TEXT("calf_l")), Find(TEXT("foot_l"))}, {Find(TEXT("thigh_r")), Find(TEXT("calf_r")), Find(TEXT("foot_r"))},
+		{Find(TEXT("upperarm_l")), Find(TEXT("lowerarm_l")), Find(TEXT("hand_l"))}, {Find(TEXT("upperarm_r")), Find(TEXT("lowerarm_r")), Find(TEXT("hand_r"))}};
+	bool bAll = Pelvis.IsValid();
+	for (int32 K = 0; K < 12; ++K)
+	{
+		bAll &= Limbs[K / 3][K % 3].IsValid();
+	}
+	if (!bAll)
+	{
+		return;
+	}
+	FCSPose<FCompactPose> Component;
+	Component.InitPose(Output.Pose);
+	const TTCar::Kind& K = *Seat;
+	const FVector Side = FVector::ForwardVector;
+	// The vehicle has x to the front and y to the right; the mannequin faces +Y, its left hand is at +X.
+	const auto At = [&](double X, double Y, double Z) { return FVector(-Y, X, Z) / Size; };
+	const auto Bend = [&](const FCompactPoseBoneIndex Bone, double Angle)
+	{
+		if (Bone.IsValid())
+		{
+			FTransform T = Component.GetComponentSpaceTransform(Bone);
+			T.SetRotation(FQuat(Side, -Angle) * T.GetRotation());
+			const FBoneTransform Change(Bone, T);
+			Component.LocalBlendCSBoneTransforms(MakeArrayView(&Change, 1), 1.f);
+		}
+	};
+	const FQuat Soles[2] = {Component.GetComponentSpaceTransform(Limbs[0][2]).GetRotation(), Component.GetComponentSpaceTransform(Limbs[1][2]).GetRotation()};
+	const double Hips = K.Back * 0.35 - 0.1, Bars = FMath::DegreesToRadians(Steer) * 0.5;
+	FTransform Hip = Component.GetComponentSpaceTransform(Pelvis);
+	Hip.SetLocation(At(K.HipX, K.HipY, K.HipZ));
+	Hip.SetRotation(FQuat(Side, -Hips) * Hip.GetRotation());
+	const FBoneTransform Down(Pelvis, Hip);
+	Component.LocalBlendCSBoneTransforms(MakeArrayView(&Down, 1), 1.f);
+	for (const TCHAR* Name : {TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05")})
+	{
+		Bend(Find(Name), (K.Back - Hips) / 5.0);
+	}
+	// The face looks ahead.
+	Bend(Find(TEXT("neck_01")), -K.Back * 0.45);
+	Bend(Find(TEXT("head")), -K.Back * 0.45);
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const bool bLeg = I < 2;
+		const double Out = I % 2 == 0 ? -1.0 : 1.0; // -1: the left one
+		FTransform Upper3 = Component.GetComponentSpaceTransform(Limbs[I][0]), Lower3 = Component.GetComponentSpaceTransform(Limbs[I][1]), End = Component.GetComponentSpaceTransform(Limbs[I][2]);
+		const FQuat Held = Lower3.GetRotation().Inverse() * End.GetRotation();
+		const FVector Root = Upper3.GetLocation();
+		const FVector Goal = bLeg ? At(K.FootX, K.HipY + Out * K.FootY, K.FootZ + 10.0) : At(K.HandX - 7.0 - Out * K.HandY * FMath::Sin(Bars), K.HipY + Out * K.HandY, K.HandZ + 4.0);
+		const FVector Pole = Root + (bLeg ? FVector(-Out * 26.0, 70.0, 45.0) : FVector(-Out * 70.0, -10.0, -45.0));
+		AnimationCore::SolveTwoBoneIK(Upper3, Lower3, End, Pole, Goal, false, 1.0, 1.0);
+		if (bLeg)
+		{
+			End.SetRotation(FQuat(FVector::UpVector, Out * 0.12) * FQuat(Side, -0.12) * Soles[I]);
+		}
+		else
+		{
+			// The back of the hand turns up, half of it in the lower arm.
+			const FVector Along = (End.GetLocation() - Lower3.GetLocation()).GetSafeNormal();
+			Lower3.SetRotation(FQuat(Along, Out * 0.55) * Lower3.GetRotation());
+			End.SetRotation(FQuat(Along, Out * 0.55) * Lower3.GetRotation() * Held);
+		}
+		const FBoneTransform Changes[3] = {FBoneTransform(Limbs[I][0], Upper3), FBoneTransform(Limbs[I][1], Lower3), FBoneTransform(Limbs[I][2], End)};
+		Component.LocalBlendCSBoneTransforms(MakeArrayView(Changes, 3), 1.f);
+	}
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Component), Output.Pose);
 }
 
 void FTTHumanAnimProxy::PlaceArms(FPoseContext& Output) const
@@ -463,22 +563,135 @@ void FTTHumanAnimProxy::PlantFeet(FPoseContext& Output) const
 	}
 	FCSPose<FCompactPose> Component;
 	Component.InitPose(Output.Pose);
+	const FVector Side = FVector::ForwardVector, Ahead = FVector::RightVector, Up = FVector::UpVector; // the mannequin faces +Y, its left hand is at +X
 	FVector Goals[2] = {Component.GetComponentSpaceTransform(Legs[0][2]).GetLocation(), Component.GetComponentSpaceTransform(Legs[1][2]).GetLocation()};
+	FQuat Soles[2] = {Component.GetComponentSpaceTransform(Legs[0][2]).GetRotation(), Component.GetComponentSpaceTransform(Legs[1][2]).GetRotation()};
+	const double Lies = Flat, Beat = FMath::Sin(Crawled) * Crawl;
+	const FQuat Ground(Side, Slope);
+	// How the hands hold the weapon, or hang down, before the body goes to the ground.
+	const FCompactPoseBoneIndex Limbs[2][3] = {{Find(TEXT("upperarm_l")), Find(TEXT("lowerarm_l")), Find(TEXT("hand_l"))}, {Find(TEXT("upperarm_r")), Find(TEXT("lowerarm_r")), Find(TEXT("hand_r"))}};
+	bool bArms = Lies > 0.01;
+	for (int32 K = 0; K < 6; ++K)
+	{
+		bArms &= Limbs[K / 3][K % 3].IsValid();
+	}
+	FTransform Hands[2];
+	FVector Reach = FVector::ZeroVector;
+	const FCompactPoseBoneIndex HeadBone = Find(TEXT("head"));
+	const FQuat Face = HeadBone.IsValid() ? Component.GetComponentSpaceTransform(HeadBone).GetRotation() : FQuat::Identity;
+	if (bArms)
+	{
+		Hands[0] = Component.GetComponentSpaceTransform(Limbs[0][2]);
+		Hands[1] = Component.GetComponentSpaceTransform(Limbs[1][2]);
+		Reach = Hands[1].GetLocation() - Component.GetComponentSpaceTransform(Limbs[1][0]).GetLocation();
+	}
 	Goals[0].Z += FootLeft;
 	Goals[1].Z += FootRight;
 	// The hips go down to the lower foot, the other knee bends.
 	FTransform Hip = Component.GetComponentSpaceTransform(Pelvis);
-	Hip.AddToTranslation(FVector(0.0, 0.0, FMath::Min3(0.f, FootLeft, FootRight)));
+	Hip.AddToTranslation(FVector(0.0, -6.0 * Low, FMath::Min3(0.f, FootLeft, FootRight) - 44.0 * Low));
+	if (Low > 0.01f)
+	{
+		// Crouched: one foot ahead of the other and the heel of the rear one up, the back leans forward and the head looks up again.
+		const FQuat Upright = Hip.GetRotation();
+		Hip.SetRotation(FQuat(Side, -0.30 * Low) * Upright);
+		Goals[0].Y += 13.0 * Low * Still;
+		Goals[1].Y -= 13.0 * Low * Still;
+		Goals[1].Z += 7.0 * Low * Still;
+		Soles[1] = FQuat(Side, -0.5 * Low * Still) * Soles[1];
+		if (Lies > 0.01)
+		{
+			// Face down. A leg is pulled up beside the body while the other arm reaches out.
+			const FVector At = Ground.RotateVector(FVector(3.0 * Beat, 10.0 + Slid, 16.5));
+			Hip.SetLocation(FMath::Lerp(Hip.GetLocation(), At, Lies));
+			Hip.SetRotation(FQuat::Slerp(Hip.GetRotation(), Ground * FQuat(Up, 0.12 * Beat) * FQuat(Side, -1.5) * Upright, Lies));
+			for (int32 K = 0; K < 2; ++K)
+			{
+				const double Out = K == 0 ? 1.0 : -1.0, Draw = FMath::Max(0.0, -Out * FMath::Sin(Crawled)) * Crawl;
+				Goals[K] = FMath::Lerp(Goals[K], Ground.RotateVector(FVector(Out * (15.0 + 13.0 * Draw), Slid - 71.0 + 36.0 * Draw, 8.0)), Lies);
+				Soles[K] = FQuat::Slerp(Soles[K], Ground * FQuat(Up, -0.3 * Out) * FQuat(Side, -2.25) * Component.GetComponentSpaceTransform(Legs[K][2]).GetRotation(), Lies);
+			}
+		}
+	}
 	const FBoneTransform Down(Pelvis, Hip);
 	Component.LocalBlendCSBoneTransforms(MakeArrayView(&Down, 1), 1.f);
-	for (int32 Side = 0; Side < 2; ++Side)
+	if (const FCompactPoseBoneIndex Neck = Find(TEXT("neck_01")); Neck.IsValid() && Low > 0.01f)
 	{
-		FTransform Thigh = Component.GetComponentSpaceTransform(Legs[Side][0]);
-		FTransform Calf = Component.GetComponentSpaceTransform(Legs[Side][1]);
-		FTransform Foot = Component.GetComponentSpaceTransform(Legs[Side][2]);
-		AnimationCore::SolveTwoBoneIK(Thigh, Calf, Foot, Calf.GetLocation() + FVector(0.0, 40.0, 0.0), Goals[Side], false, 1.0, 1.0);
-		const FBoneTransform Changes[3] = {FBoneTransform(Legs[Side][0], Thigh), FBoneTransform(Legs[Side][1], Calf), FBoneTransform(Legs[Side][2], Foot)};
+		FTransform Raised = Component.GetComponentSpaceTransform(Neck);
+		Raised.SetRotation(FQuat(Side, 0.28 * Low * (1.0 - Lies)) * Raised.GetRotation());
+		const FBoneTransform Lift(Neck, Raised);
+		Component.LocalBlendCSBoneTransforms(MakeArrayView(&Lift, 1), 1.f);
+	}
+	for (int32 K = 0; K < 2; ++K)
+	{
+		FTransform Thigh = Component.GetComponentSpaceTransform(Legs[K][0]);
+		FTransform Calf = Component.GetComponentSpaceTransform(Legs[K][1]);
+		FTransform Foot = Component.GetComponentSpaceTransform(Legs[K][2]);
+		// The knee points ahead, and to the side when the body lies.
+		const FVector Knee = FMath::Lerp(Calf.GetLocation() + Ahead * 40.0, Thigh.GetLocation() + Ground.RotateVector(FVector(K == 0 ? 90.0 : -90.0, -20.0, -4.0)), Lies);
+		AnimationCore::SolveTwoBoneIK(Thigh, Calf, Foot, Knee, Goals[K], false, 1.0, 1.0);
+		if (Low > 0.01f)
+		{
+			Foot.SetRotation(Soles[K]);
+		}
+		const FBoneTransform Changes[3] = {FBoneTransform(Legs[K][0], Thigh), FBoneTransform(Legs[K][1], Calf), FBoneTransform(Legs[K][2], Foot)};
 		Component.LocalBlendCSBoneTransforms(MakeArrayView(Changes, 3), 1.f);
+	}
+	if (Lies > 0.01)
+	{
+		// Propped up: the chest comes off the ground and the face looks ahead.
+		const double Look = FMath::DegreesToRadians(FMath::Clamp(static_cast<double>(Pitch), -20.0, 35.0));
+		const auto Raise = [&](const TCHAR* Name, double Angle, double Twist)
+		{
+			if (const FCompactPoseBoneIndex Bone = Find(Name); Bone.IsValid())
+			{
+				FTransform T = Component.GetComponentSpaceTransform(Bone);
+				T.SetRotation(FQuat(Up, Twist * Lies) * FQuat(Side, Angle * Lies) * T.GetRotation());
+				const FBoneTransform Change(Bone, T);
+				Component.LocalBlendCSBoneTransforms(MakeArrayView(&Change, 1), 1.f);
+			}
+		};
+		Raise(TEXT("spine_02"), 0.14, 0.0);
+		Raise(TEXT("spine_03"), 0.16, -0.24 * Beat);
+		Raise(TEXT("spine_04"), 0.14, 0.0);
+		Raise(TEXT("neck_01"), 0.42 + 0.3 * Look, 0.12 * Beat);
+		Raise(TEXT("neck_02"), 0.3 + 0.2 * Look, 0.0);
+		if (HeadBone.IsValid())
+		{
+			// The face looks where it would look on the feet.
+			FTransform T = Component.GetComponentSpaceTransform(HeadBone);
+			T.SetRotation(FQuat::Slerp(T.GetRotation(), FQuat(Side, 0.08 + 0.7 * Look) * Face, Lies));
+			const FBoneTransform Change(HeadBone, T);
+			Component.LocalBlendCSBoneTransforms(MakeArrayView(&Change, 1), 1.f);
+		}
+		if (bArms)
+		{
+			// The right hand keeps its place before the shoulder and the left one its place at the weapon, as if somebody stood. Without a weapon they lie on the ground and pull.
+			const FQuat Aims = Ground * FQuat(Side, FMath::DegreesToRadians(FMath::Clamp(static_cast<double>(Pitch), -14.0, 45.0)));
+			const FVector Shoulder = Component.GetComponentSpaceTransform(Limbs[1][0]).GetLocation();
+			FTransform Right = Hands[1];
+			// Lower than on the feet, and closer, so that the elbows rest on the ground.
+			const FVector Held = Shoulder + Aims.RotateVector(FVector(Reach.X * 0.8, Reach.Y * 0.8, FMath::Min(Reach.Z, -7.0))) + Ahead * 5.0 * Beat;
+			Right.SetLocation(FVector(Held.X, Held.Y, FMath::Max(Held.Z, 15.0 + Ground.RotateVector(FVector(0.0, Held.Y, 0.0)).Z)));
+			Right.SetRotation(Aims * Hands[1].GetRotation());
+			const FTransform Armed[2] = {Hands[0].GetRelativeTransform(Hands[1]) * Right, Right};
+			for (int32 K = 0; K < 2; ++K)
+			{
+				const double Out = K == 0 ? 1.0 : -1.0;
+				FTransform UpperArm = Component.GetComponentSpaceTransform(Limbs[K][0]);
+				FTransform LowerArm = Component.GetComponentSpaceTransform(Limbs[K][1]);
+				FTransform Hand = Component.GetComponentSpaceTransform(Limbs[K][2]);
+				const FVector Top = UpperArm.GetLocation(), OnGround = Ground.RotateVector(FVector(0.0, 0.0, 6.0 + 5.0 * FMath::Max(0.0, Out * FMath::Cos(Crawled)) * Crawl));
+				const FVector Free(Out * 15.0, Top.Y + 20.0 + Out * 13.0 * Beat, OnGround.Z + FMath::Tan(Slope) * (Top.Y + 20.0));
+				const FQuat Palm = Ground * FQuat(Ahead, -Out * HALF_PI) * FQuat(Side, HALF_PI) * Hands[K].GetRotation();
+				const FVector Goal = FMath::Lerp(Hand.GetLocation(), FMath::Lerp(Free, Armed[K].GetLocation(), static_cast<double>(AimAlpha)), Lies);
+				const FQuat Turn = FQuat::Slerp(Hand.GetRotation(), FQuat::Slerp(Palm, Armed[K].GetRotation(), AimAlpha), Lies);
+				AnimationCore::SolveTwoBoneIK(UpperArm, LowerArm, Hand, FMath::Lerp(LowerArm.GetLocation(), Top + FVector(Out * 40.0, 2.0, -28.0), Lies), Goal, false, 1.0, 1.0);
+				Hand.SetRotation(Turn);
+				const FBoneTransform Changes[3] = {FBoneTransform(Limbs[K][0], UpperArm), FBoneTransform(Limbs[K][1], LowerArm), FBoneTransform(Limbs[K][2], Hand)};
+				Component.LocalBlendCSBoneTransforms(MakeArrayView(Changes, 3), 1.f);
+			}
+		}
 	}
 	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Component), Output.Pose);
 }

@@ -20,6 +20,7 @@
 #include "TTBreach.h"
 #include "TTCallLogic.h"
 #include "TTCityGenerator.h"
+#include "TTCoverLogic.h"
 #include "TTEffects.h"
 #include "TTFolk.h"
 #include "TTGameMode.h"
@@ -36,6 +37,7 @@
 #include "TTShared.h"
 #include "TTStepLogic.h"
 #include "TTStoryDirector.h"
+#include "TTTale.h"
 #include "TTTrafficManager.h"
 #include "TTVehicle.h"
 #include "TTWantedSystem.h"
@@ -79,12 +81,12 @@ ATTPlayerCharacter::ATTPlayerCharacter()
 	TorchLight->SetRelativeLocation(FVector(70.f, -25.f, 50.f));
 	TorchLight->SetLightColor(FLinearColor(1.f, 0.55f, 0.16f));
 	TorchLight->SetAttenuationRadius(900.f);
-	TorchLight->SetIntensity(0.f);
+	TT::SoftLight(TorchLight.Get(), 0.f, 16.f);
 	TorchLight->SetCastShadows(false);
 	TorchLight->SetVisibility(false);
 
 	BodyType = 1;
-	HeadName = TEXT("F1");
+	OwnFace = 0;
 	bOpenJacket = true;
 	ShortSleeves = 0.f;
 	HairColor = FLinearColor(0.16f, 0.045f, 0.015f);
@@ -125,11 +127,10 @@ void ATTPlayerCharacter::SetHero(const UTTProfile& Who)
 	GunColor.A = Who.GetLook(TTWardrobe::Gun) > 0 ? 1.f : -1.f;
 	GunGlow = static_cast<float>(Of(TTWardrobe::Gun).Glow);
 
-	static const TCHAR* Heads[2][3] = {{TEXT("F1"), TEXT("F0"), TEXT("F2")}, {TEXT("M1"), TEXT("M0"), TEXT("M2")}};
-	const FString Face_ = Heads[Who.bMan ? 1 : 0][FMath::Clamp(Who.GetLook(Face), 0, 2)];
-	const bool bNewBody = HeadName != Face_ || IsMan() != Who.bMan;
+	const bool bNewBody = OwnFace != Who.GetLook(TTWardrobe::Face) || IsMan() != Who.bMan;
 	BodyType = Who.bMan ? 0 : 1;
-	HeadName = Face_;
+	OwnFace = Who.GetLook(TTWardrobe::Face);
+	FaceSeed = TTFace::Owns[FMath::Clamp(OwnFace, 0, TTFace::OwnCount - 1)][Who.bMan ? 0 : 1].Seed + 1;
 	auto Own = [&](Slot S) { FLinearColor C = Color(Of(S)); C.A = Who.GetLook(S) > 0 ? 1.f : -1.f; return C; };
 	GloveColor = Own(Gloves);
 	ShoeColor = Own(Shoes);
@@ -156,6 +157,22 @@ void ATTPlayerCharacter::SetHero(const UTTProfile& Who)
 	// While the game waits behind the menu nothing else would move the new body out of its first pose.
 	GetMesh()->TickAnimation(0.f, false);
 	GetMesh()->RefreshBoneTransforms();
+}
+
+TTFace::Mood ATTPlayerCharacter::GetMood() const
+{
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	const bool bTalks = GM && GM->Talks.IsOn(), bWon = GM && GM->Mission && GM->Mission->GetState() == ETTMissionState::Complete;
+	return TTFace::OfPlayer(bDead, SinceHurt(), Health / MaxHealth, GetVelocity().Z < -500.0, bAiming || bWantsAimPose, bSprinting, bTalks, bWon);
+}
+
+void ATTPlayerCharacter::ShowClothes(bool bOn)
+{
+	if (bShowsClothes != bOn)
+	{
+		bShowsClothes = bOn;
+		UpdateSpaceSuit();
+	}
 }
 
 APlayerController* ATTPlayerCharacter::GetOwningPlayerController() const
@@ -191,6 +208,8 @@ void ATTPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	Input->BindAction(PC->FireAction, ETriggerEvent::Triggered, this, &ATTPlayerCharacter::OnFire);
 	Input->BindAction(PC->FireAction, ETriggerEvent::Completed, this, &ATTPlayerCharacter::OnFireCompleted);
 	Input->BindAction(PC->ReloadAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnReload);
+	Input->BindAction(PC->CrouchAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnCrouch);
+	Input->BindAction(PC->LieAction, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnLie);
 	Input->BindAction(PC->Weapon1Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon1);
 	Input->BindAction(PC->Weapon2Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon2);
 	Input->BindAction(PC->Weapon3Action, ETriggerEvent::Started, this, &ATTPlayerCharacter::OnWeapon3);
@@ -242,12 +261,89 @@ void ATTPlayerCharacter::OnJumpStarted(const FInputActionValue& Value)
 	{
 		return;
 	}
+	if (bCrouches || GetSunk() > 0.5f)
+	{
+		bCrouches = bLies = false; // up first
+		return;
+	}
 	// Right at a window the jump leads through it: where they are going, or where they look.
 	const FVector Going = GetLastMovementInputVector();
 	if (!TryLeap(Going.SizeSquared2D() > 0.01 ? Going : FRotator(0.0, GetControlRotation().Yaw, 0.0).Vector()))
 	{
 		Jump();
 	}
+}
+
+void ATTPlayerCharacter::ToggleCrouch()
+{
+	if (!bDead && !IsLeaping() && !IsInVehicle() && !IsInAir())
+	{
+		bCrouches = bLies || !bCrouches; // from the ground up on the knees
+		bLies = false;
+	}
+}
+
+FVector ATTPlayerCharacter::Feet() const
+{
+	return GetActorLocation() - FVector(0.0, 0.0, GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() - 2.0);
+}
+
+void ATTPlayerCharacter::ToggleLie()
+{
+	if (!bDead && !IsLeaping() && !IsInVehicle() && !IsInAir())
+	{
+		bCrouches = bLies = !bLies;
+		bHasLain |= bLies;
+	}
+}
+
+void ATTPlayerCharacter::HoldLow(bool bDown)
+{
+	if (!bDown && LowHeld >= 0.f)
+	{
+		ToggleCrouch();
+	}
+	LowHeld = bDown ? 0.f : -1.f;
+}
+
+void ATTPlayerCharacter::MoveLow(float DeltaSeconds)
+{
+	if (LowHeld >= 0.f && (LowHeld += DeltaSeconds) > TTCover::FlatHold)
+	{
+		LowHeld = -1.f;
+		ToggleLie();
+	}
+	const ATTGameMode* GM = ATTGameMode::Get(this);
+	if (bDead || (GM && GM->Talks.IsOn()) || IsLeaping() || IsInVehicle() || IsInAir() || (bSprinting && GetVelocity().Size2D() > WalkSpeed * 0.3f && !bAiming))
+	{
+		bCrouches = bLies = false;
+	}
+	bCovers = bCrouches && FindsCover();
+	// Behind something low taking aim is enough to stand up. To the ground and up again it goes over the knees.
+	SetLow((bCrouches && (bLies || !(bCovers && bAiming))) || GetLaid() > 0.f);
+	const bool bWas = IsFlat();
+	SetFlat(bLies && GetSunk() >= 1.f);
+	if (IsFlat() && !bWas)
+	{
+		if (ATTEffects* FX = ATTEffects::Get(this))
+		{
+			FX->Play(TEXT("S_Cloth"), Feet(), 0.5f, 0.8f);
+		}
+	}
+	if (IsFlat() && !bDead)
+	{
+		// Who lies always looks where the head looks, and turns slowly.
+		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0.0, GetControlRotation().Yaw, 0.0), DeltaSeconds, 5.f));
+	}
+	CameraBoom->TargetOffset.Z = static_cast<float>(RaisedTo(155.0) - 65.0);
+}
+
+bool ATTPlayerCharacter::FindsCover() const
+{
+	const FVector Foot = GetActorLocation() - FVector(0.0, 0.0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), Ahead = FRotator(0.0, GetControlRotation().Yaw, 0.0).Vector();
+	const FVector Low = Foot + FVector(0.0, 0.0, bLies ? TTCover::FlatLow : TTCover::Low), High = Foot + FVector(0.0, 0.0, TTCover::High);
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(TTCover), false, this);
+	return !TTGlass::Sees(this, Low, Low + Ahead * TTCover::Near, Params) && TTGlass::Sees(this, High, High + Ahead * (TTCover::Near + 50.0), Params);
 }
 
 bool ATTPlayerCharacter::TryLeap(const FVector& Dir)
@@ -261,6 +357,10 @@ bool ATTPlayerCharacter::TryLeap(const FVector& Dir)
 	}
 	BeginLeap(Way, House);
 	++Leaps;
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
+	{
+		GM->Story->Count(TTFeat::Count::Leaps);
+	}
 	if (ATTEffects* FX = ATTEffects::Get(this))
 	{
 		FX->Play(TEXT("S_Jump"), Feet(), 0.35f);
@@ -293,7 +393,7 @@ float ATTPlayerCharacter::GetLowestPitch() const
 void ATTPlayerCharacter::MoveLean(float DeltaSeconds)
 {
 	// Who takes aim right at a window upstairs or at the edge of a roof leans out and sees what is below.
-	ATTHouses* Houses = bAiming && !bDead && !IsInVehicle() && !IsInAir() && GetActorLocation().Z > ATTCityGenerator::RoomFloor + 260.0 ? ATTHouses::Get(this) : nullptr;
+	ATTHouses* Houses = bAiming && !bDead && !IsFlat() && !IsInVehicle() && !IsInAir() && GetActorLocation().Z > ATTCityGenerator::RoomFloor + 260.0 ? ATTHouses::Get(this) : nullptr;
 	FVector Eye;
 	const bool bLeans = Houses && Houses->LeanAt(GetActorLocation(), FRotator(0.0, GetControlRotation().Yaw, 0.0).Vector(), Eye);
 	if (bLeans)
@@ -411,6 +511,8 @@ void ATTPlayerCharacter::OnFell(float Drop)
 }
 
 void ATTPlayerCharacter::OnJumpCompleted(const FInputActionValue& Value) { StopJumping(); }
+void ATTPlayerCharacter::OnCrouch(const FInputActionValue& Value) { ToggleCrouch(); }
+void ATTPlayerCharacter::OnLie(const FInputActionValue& Value) { ToggleLie(); }
 void ATTPlayerCharacter::OnSprintStarted(const FInputActionValue& Value) { bSprinting = true; }
 void ATTPlayerCharacter::OnSprintCompleted(const FInputActionValue& Value) { bSprinting = false; }
 void ATTPlayerCharacter::OnAimStarted(const FInputActionValue& Value) { bAiming = true; }
@@ -568,7 +670,7 @@ void ATTPlayerCharacter::SetTorch(float Glow)
 {
 	TorchGlow = Glow;
 	TorchLight->SetVisibility(Glow > 0.01f);
-	TorchLight->SetIntensity(2400.f * Glow);
+	TorchLight->SetIntensity(4.5f * Glow);
 }
 
 void ATTPlayerCharacter::SetPhotoPose(int32 Pose, int32 View)
@@ -597,7 +699,7 @@ void ATTPlayerCharacter::SetPhotoPose(int32 Pose, int32 View)
 	}
 	const float Glow = bTorch ? 0.6f : TorchGlow;
 	TorchLight->SetVisibility(Glow > 0.01f);
-	TorchLight->SetIntensity(2400.f * Glow);
+	TorchLight->SetIntensity(4.5f * Glow);
 }
 
 float ATTPlayerCharacter::GetAimPitch() const
@@ -721,7 +823,7 @@ FVector ATTPlayerCharacter::AimFrom(FVector& AimDir) const
 FVector ATTPlayerCharacter::HandAt() const
 {
 	const FRotator Yaw(0.f, GetControlRotation().Yaw, 0.f);
-	return IsLeaning() ? MuzzleAt() : GetActorLocation() + Yaw.RotateVector(FVector(60.f, 18.f, 46.f));
+	return IsLeaning() ? MuzzleAt() : GetActorLocation() + Yaw.RotateVector(FVector(60.0, 18.0, RaisedTo(136.0) + 10.0 * GetLaid()));
 }
 
 FVector ATTPlayerCharacter::MuzzleAt() const
@@ -732,7 +834,7 @@ FVector ATTPlayerCharacter::MuzzleAt() const
 	}
 	if (!IsLeaning())
 	{
-		return GetActorLocation() + GetActorForwardVector() * 60.f + FVector(0.f, 0.f, 40.f);
+		return GetActorLocation() + GetActorForwardVector() * (60.0 + 45.0 * GetLaid()) + FVector(0.0, 0.0, RaisedTo(130.0) + 12.0 * GetLaid());
 	}
 	// The weapon is outside as well.
 	const FRotationMatrix View(GetControlRotation());
@@ -755,7 +857,11 @@ void ATTPlayerCharacter::LaunchOne(const FVector& Start, const FVector& AimDir, 
 			Aim = To.GetSafeNormal();
 		}
 	}
-	ATTBlast::Launch(this, CurrentWeapon, bClose ? GetActorLocation() + FVector(0.f, 0.f, 50.f) : Muzzle, Aim);
+	if (ATTTale* Tale = ATTTale::Get(this))
+	{
+		Tale->NoteShot();
+	}
+	ATTBlast::Launch(this, CurrentWeapon, bClose ? EyeAt() - FVector(0.0, 0.0, 15.0) : Muzzle, Aim);
 	Loud(GetActorLocation(), static_cast<float>(TTWeapons::HeardOf(CurrentWeapon)));
 }
 
@@ -771,22 +877,23 @@ void ATTPlayerCharacter::ShowThrow()
 	{
 		FVector AimDir;
 		const FVector Start = AimFrom(AimDir), Hand = HandAt();
-		ATTBlast::FindWay(this, TTGlass::Sees(this, Start, Hand, FCollisionQueryParams(SCENE_QUERY_STAT(TTPlayerThrow), false, this)) ? Hand : GetActorLocation() + FVector(0.f, 0.f, 50.f), AimDir, Way);
+		ATTBlast::FindWay(this, TTGlass::Sees(this, Start, Hand, FCollisionQueryParams(SCENE_QUERY_STAT(TTPlayerThrow), false, this)) ? Hand : EyeAt() - FVector(0.0, 0.0, 15.0), AimDir, Way);
 	}
 	FX->ShowWay(Way);
 }
 
-void ATTPlayerCharacter::Loud(const FVector& Where, float Far) const
+void ATTPlayerCharacter::Loud(const FVector& Where, float HowFar) const
 {
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	if (!GM)
 	{
 		return;
 	}
-	const bool bShot = Far > 1000.f; // a throw is only heard close by
+	const bool bShot = HowFar > 1000.f; // a throw is only heard close by
+	const float Far = HowFar * static_cast<float>(TTRule::Now().Noise);
 	if (GM->Mission)
 	{
-		GM->Mission->OnPlayerShot(Where, FMath::Min(Far, 4500.f) * 0.75f);
+		GM->Mission->OnPlayerShot(Where, FMath::Min(HowFar, 4500.f) * 0.75f * static_cast<float>(TTRule::Now().Noise));
 	}
 	if (GM->Wanted && bShot)
 	{
@@ -821,7 +928,7 @@ void ATTPlayerCharacter::FireOnce()
 	const FVector Start = AimFrom(AimDir);
 	SetActorRotation(FRotator(0.f, AimDir.Rotation().Yaw, 0.f));
 	const FVector Muzzle = MuzzleAt();
-	const float Spread = IsScoped() ? 0.f : FMath::DegreesToRadians(static_cast<float>(Spec.SpreadDeg) * (bAiming ? 0.5f : 1.f));
+	const float Spread = IsScoped() ? 0.f : FMath::DegreesToRadians(static_cast<float>(Spec.SpreadDeg) * (bAiming ? 0.5f : 1.f) * static_cast<float>(IsFlat() ? TTCover::FlatSteady : bCrouches ? TTCover::Steady : 1.0));
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTPlayerShot), false, this);
 	ATTEffects* FX = ATTEffects::Get(this);
 	bWantsAimPose = true;
@@ -858,6 +965,8 @@ void ATTPlayerCharacter::FireOnce()
 	}
 	ATTBreach* Breach = ATTBreach::Get(this);
 	TArray<TTGlass::FPane> Panes;
+	int32 Fell = 0;
+	bool bMet = false;
 	for (int32 Pellet = 0; Pellet < Spec.Pellets; ++Pellet)
 	{
 		const FVector Dir = Spread > 0.f ? FMath::VRandCone(AimDir, Spread) : AimDir;
@@ -906,6 +1015,7 @@ void ATTPlayerCharacter::FireOnce()
 			{
 				break;
 			}
+			bMet |= Hit.GetActor()->IsA<ATTRobber>();
 			UGameplayStatics::ApplyPointDamage(Hit.GetActor(), static_cast<float>(Damage), Dir, Hit, PC, this, UDamageType::StaticClass());
 			if (UPrimitiveComponent* Comp = Hit.GetComponent())
 			{
@@ -916,6 +1026,7 @@ void ATTPlayerCharacter::FireOnce()
 			}
 			const ETTMatter Matter = Breach ? Breach->MatterOf(Hit) : ETTMatter::None;
 			const ATTBreach::FStruck Wall = Matter != ETTMatter::None ? Breach->Struck(Hit, Dir, CurrentWeapon, Damage) : ATTBreach::FStruck();
+			Fell += Wall.bFell ? 1 : 0;
 			FVector Out;
 			if (!Wall.bWall || Walls || TTBreach::Pierce(CurrentWeapon) <= 0.0 || !Breach->Behind(Hit, Dir, Out))
 			{
@@ -935,6 +1046,16 @@ void ATTPlayerCharacter::FireOnce()
 	{
 		Breach->Beside(Panes, CurrentWeapon, Spec.Damage);
 	}
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
+	{
+		GM->Story->Count(TTFeat::Count::Shots);
+		if (GM->Tale)
+		{
+			GM->Tale->NoteShot();
+		}
+		GM->Story->Count(TTFeat::Count::Hits, bMet ? 1 : 0);
+		GM->Story->Count(TTFeat::Count::Walls, Fell);
+	}
 
 	Loud(GetActorLocation(), static_cast<float>(TTWeapons::HeardOf(CurrentWeapon)));
 }
@@ -952,7 +1073,9 @@ ATTVehicle* ATTPlayerCharacter::FindNearbyVehicle() const
 		{
 			continue;
 		}
-		const float Dist = FVector::Dist2D(V->GetActorLocation(), GetActorLocation());
+		// From its middle, or from the cab of a longer one.
+		const FVector At = V->GetActorTransform().InverseTransformPositionNoScale(GetActorLocation());
+		const float Dist = static_cast<float>(FVector2D(FMath::Max(0.0, FMath::Abs(At.X) - FMath::Max(0.0, V->GetKind().Long - 220.0)), At.Y).Size());
 		if (Dist < BestDist && FMath::Abs(V->GetActorLocation().Z - GetActorLocation().Z) < 250.f)
 		{
 			Best = V;
@@ -995,6 +1118,7 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 		return;
 	}
 	NearbyVehicle = FindNearbyVehicle();
+	MoveLow(DeltaSeconds);
 	UpdateMovementMode();
 	// After a long run: out of breath.
 	if (bSprinting && GetVelocity().Size2D() > WalkSpeed)
@@ -1012,10 +1136,15 @@ void ATTPlayerCharacter::Tick(float DeltaSeconds)
 	if (GetCharacterMovement()->IsMovingOnGround())
 	{
 		StepTravel += static_cast<float>(GetVelocity().Size2D()) * DeltaSeconds;
-		if (StepTravel > (bSprinting ? 190.f : 125.f))
+		if (StepTravel > (IsFlat() ? static_cast<float>(TTCover::FlatPull) : bSprinting ? 190.f : 125.f))
 		{
 			StepTravel = 0.f;
-			if (FX)
+			if (FX && IsFlat())
+			{
+				FX->Play(TEXT("S_Cloth"), Feet(), 0.16f, FMath::FRandRange(1.15f, 1.35f));
+				FX->Play(UTF8_TO_TCHAR(Ground()), Feet(), 0.07f, 0.8f);
+			}
+			else if (FX)
 			{
 				FX->Play(UTF8_TO_TCHAR(Ground()), Feet(), bSprinting ? 0.5f : 0.3f);
 			}
@@ -1090,13 +1219,16 @@ void ATTPlayerCharacter::MoveCamera(float DeltaSeconds)
 void ATTPlayerCharacter::UpdateMovementMode()
 {
 	const bool bCombatStance = !IsUnarmed() && (bAiming || OwnTime() - LastShotTime < 0.8f);
-	bWantsAimPose = bCombatStance;
+	// Who lies holds the weapon ahead, and turns in MoveLow.
+	bWantsAimPose = bCombatStance || (IsFlat() && !IsUnarmed() && CurrentWeapon != TTWeapons::Weapon::Grenade);
 	UCharacterMovementComponent* Move = GetCharacterMovement();
-	Move->bOrientRotationToMovement = !bCombatStance;
-	bUseControllerRotationYaw = bCombatStance;
+	Move->bOrientRotationToMovement = !bCombatStance && !IsFlat();
+	bUseControllerRotationYaw = bCombatStance && !IsFlat();
 	const ATTFolk* Folk = ATTFolk::Get(this);
 	const float Quick = Folk && Folk->GetQuick() > 0.f ? static_cast<float>(TTFolk::Quick) : 1.f; // after a coffee
-	Move->MaxWalkSpeed = bCombatStance ? WalkSpeed * 0.65f : (bSprinting ? SprintSpeed : WalkSpeed) * Quick;
+	const float Pace = static_cast<float>(TTRule::Now().Pace);
+	Move->MaxWalkSpeed = (bCombatStance ? WalkSpeed * 0.65f : (bSprinting ? SprintSpeed : WalkSpeed) * Quick) * Pace;
+	Move->MaxWalkSpeedCrouched = Move->MaxWalkSpeed * static_cast<float>(FMath::Lerp(TTCover::Speed, TTCover::FlatSpeed, GetLaid()));
 }
 
 float ATTPlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
@@ -1108,6 +1240,11 @@ float ATTPlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Dam
 void ATTPlayerCharacter::OnDamaged(float Amount, AController* EventInstigator, AActor* DamageCauser, bool bKilled)
 {
 	HealthRegenDelay = 6.f;
+	if (const ATTGameMode* GM = ATTGameMode::Get(this); GM && GM->Story)
+	{
+		GM->Story->OnHurt();
+		GM->Story->Count(TTFeat::Count::Downs, bKilled ? 1 : 0);
+	}
 	if (ATTEffects* FX = ATTEffects::Get(this); FX && (DamageCauser || bKilled)) // the edge of the ring has a sound that goes on
 	{
 		FX->Play2D(TEXT("S_HitCoat"), 0.6f);
@@ -1162,14 +1299,27 @@ void ATTPlayerCharacter::EnterVehicle(ATTVehicle* Vehicle)
 	Move->StopMovementImmediately();
 	Move->DisableMovement();
 	SetActorEnableCollision(false);
-	SetActorHiddenInGame(true);
-	AttachToActor(Vehicle, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+	const TTCar::Kind& Kind = Vehicle->GetKind();
+	const bool bOpen = Kind.Driver != TTCar::Seat::Hidden;
+	if (bOpen)
+	{
+		Ride(Vehicle); // everybody sees who sits there
+	}
+	else
+	{
+		SetActorHiddenInGame(true);
+		AttachToActor(Vehicle, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+	}
 
 	Vehicle->SetPlayerDriver(this);
 	if (ATTEffects* FX = ATTEffects::Get(this))
 	{
-		FX->Play(TEXT("S_CarDoor"), Vehicle->GetActorLocation(), 0.7f);
-		FX->PlayLater(TEXT("S_CarStart"), Vehicle->GetActorLocation(), 0.7f, 0.5f);
+		static const TCHAR* const Starts[] = {TEXT("S_CarStart"), TEXT("S_BikeStart"), TEXT("S_TruckStart"), TEXT("S_RoverStart")};
+		if (!bOpen)
+		{
+			FX->Play(TEXT("S_CarDoor"), Vehicle->GetActorLocation(), 0.7f);
+		}
+		FX->PlayLater(Starts[static_cast<int32>(Kind.Sound)], Vehicle->GetActorLocation(), 0.7f, bOpen ? 0.1f : 0.5f);
 	}
 	PC->Possess(Vehicle);
 	PC->SetControlRotation(FRotator(-12.f, Vehicle->GetActorRotation().Yaw, 0.f));
@@ -1201,9 +1351,10 @@ void ATTPlayerCharacter::ExitVehicle()
 		PC = Cast<APlayerController>(Vehicle->GetController());
 	}
 
+	Ride(nullptr);
 	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
 	Vehicle->SetPlayerDriver(nullptr);
-	if (ATTEffects* FX = ATTEffects::Get(this))
+	if (ATTEffects* FX = Vehicle->GetKind().Driver == TTCar::Seat::Hidden ? ATTEffects::Get(this) : nullptr)
 	{
 		FX->Play(TEXT("S_Door"), Vehicle->GetActorLocation(), 0.7f);
 	}

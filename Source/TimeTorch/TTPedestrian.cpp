@@ -1,4 +1,5 @@
 #include "TTPedestrian.h"
+#include "TTVehicle.h"
 
 #include "Algo/AnyOf.h"
 #include "AIController.h"
@@ -54,6 +55,14 @@ void ATTPedestrian::Become(TTFolk::Role InJob, const TTFolk::Dress& Look)
 	Dress(Look);
 }
 
+void ATTPedestrian::BecomeBody(bool bWoman, uint32 Seed, int32 Own)
+{
+	BodyType = bWoman ? 1 : 0;
+	OwnFace = Own;
+	FaceSeed = Seed;
+	DressBody();
+}
+
 void ATTPedestrian::Speaks(float Seconds)
 {
 	SetTalking(1.f);
@@ -90,7 +99,7 @@ void ATTPedestrian::TickTalk(float DeltaSeconds)
 void ATTPedestrian::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	if (bDead || IsDown())
+	if (bDead || IsDown() || IsRiding())
 	{
 		return;
 	}
@@ -161,6 +170,7 @@ void ATTPedestrian::Panic(const FVector& Source, float Seconds)
 	{
 		Shout(FX->HasJustBurst(GetActorLocation()) ? TEXT("Boom") : TEXT("Fear"));
 	}
+	ScaredAt = State != ETTPedState::Flee ? static_cast<float>(GetWorld()->GetTimeSeconds()) : ScaredAt;
 	FleeFrom = Source;
 	TalkLeft = 0.f;
 	State = ETTPedState::Flee;
@@ -190,6 +200,10 @@ void ATTPedestrian::ResumeWalkingNearby()
 
 float ATTPedestrian::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
+	if (ATTVehicle* On = GetRide())
+	{
+		On->EjectAIDriver(DamageCauser ? DamageCauser->GetActorLocation() : GetActorLocation()); // thrown off first
+	}
 	const ATTGameMode* GM = ATTGameMode::Get(this);
 	if (GM && GM->Story && GM->Story->IsExplorer())
 	{

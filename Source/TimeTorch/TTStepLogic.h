@@ -44,7 +44,7 @@ namespace TTSteps
 	{
 		if (M.View.Snow > 0.5) return "S_Snow";
 		if (!bGrass) return M.View.Weather == TTMap::Air::Rain ? "S_Wet" : Stone;
-		return M.View.Weather == TTMap::Air::Dust || M.View.Weather == TTMap::Air::Ash ? "S_Sand" : "S_Grass";
+		return M.View.Weather == TTMap::Air::Dust || M.View.Weather == TTMap::Air::Ash || M.View.Kind == TTMap::Trees::Rock ? "S_Sand" : "S_Grass";
 	}
 	/** An empty shell rings only where it is hard. */
 	inline bool IsHard(const std::string& Step) { return Step != "S_Grass" && Step != "S_Snow" && Step != "S_Sand"; }

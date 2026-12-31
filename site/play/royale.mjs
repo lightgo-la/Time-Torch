@@ -1,10 +1,11 @@
 // The mode BATTLE ROYALE. Match is a port of Source/TimeTorch/TTRoyaleLogic.h: centimetres, the middle of the city at (0, 0).
 // Tests/Web/royale.test.mjs compares whole matches with the C++ version. Royale below brings a match into the browser game.
-import {LEVELS, ROYALE, ROYALE_LINES, VOICES} from './data.mjs';
+import {LEVELS, ROYALE, ROYALE_LINES, SCRIPTS, VOICES} from './data.mjs';
 import {Rng, WEAPONS, forVault, clock, zombieLoot} from './rules.mjs';
 import {CX, groundAt} from './city.mjs';
 import {clothe} from './folk.mjs';
-import {mindFor} from './mind.mjs';
+import {rule} from './laws.mjs';
+import {isOneOf, mindFor} from './mind.mjs';
 import {Person} from './traffic.mjs';
 
 const {stages: STAGES, kinds: KINDS, dead: DEAD, supplies: SUPPLIES, loot: LOOT, corners: CORNERS, beat: BEAT, first: FIRST} = ROYALE;
@@ -55,7 +56,7 @@ export function ringAt(time, crowd, [fx, fy]) {
 
 export function skillFor(level) {
   const l = Math.max(0, Math.min(LEVELS.length - 1, level)), d = forVault(1, l);
-  return {...d, weight: 1.5 - 0.045 * l, truce: 14 - 0.25 * l, hearing: 2000 + 75 * l,
+  return {...d, weight: 1.5 - 0.045 * l, truce: 14 - 0.25 * l, hearing: (2000 + 75 * l) * rule().noise,
     stroll: 200 + 5 * l, rest: 4.5 - 0.15 * l, early: l >= 5, dodge: l >= 5 ? 120 + 8 * l : 0, flee: l >= 5 ? 0.15 + 0.01 * l : 0, follow: l >= 10 ? 2500 + 120 * l : 0, weakest: l >= 15 ? 0.02 * l - 0.1 : 0,
     memory: 0.75 * mindFor(l, false).memory, foresee: 2 * mindFor(l, false).foresee};
 }
@@ -186,7 +187,7 @@ export class Match {
     let least = 1e12, best = NOBODY;
     const look = (who, weight) => {
       const o = this.placeOf(who), dx = o.x - r.x, dy = o.y - r.y, d = len(dx, dy), counts = d * weight * (who === before ? 0.7 : 1) * (1 - this.skill.weakest * (1 - this.healthOf(who)));
-      if (d > range || counts >= least) return;
+      if (d > (who === PLAYER ? range * (r.keen || 1) : range) || counts >= least) return;
       if (who !== before && d > 700 && dx * r.fx + dy * r.fy < 0.2 * d) return;
       if (who === PLAYER && r.held ? !r.seesPlayer : !sees(r.x, r.y, o.x, o.y)) return;
       least = counts;
@@ -213,7 +214,7 @@ export class Match {
       this.next(r, true);
       return;
     }
-    const wanted = !w.mag ? 110 : r.type === 1 ? 600 : s.range * 0.8;
+    const fires = r.target === PLAYER ? s.range * (r.keen || 1) : s.range, wanted = !w.mag ? 110 : r.type === 1 ? 600 : fires * 0.8; // keen: it knows at which window to look
     r.speed = 0;
     if (this.outside(r.x, r.y)) { [r.gx, r.gy] = this.spot(r.number, r.i, r.j); this.next(r, true); } else if (d > wanted) {
       r.gx = o.x; r.gy = o.y;
@@ -224,7 +225,7 @@ export class Match {
       const side = (Math.trunc(this.beats / 12) + r.number) % 2 ? 200 : -200, x = r.x - r.fy * side, y = r.y + r.fx * side;
       if (sees(x, y, x, y) && Math.abs(x) < HALF && Math.abs(y) < HALF) { r.gx = x; r.gy = y; r.speed = this.skill.dodge; }
     }
-    if (this.time < r.nextShot || this.time < this.skill.truce || d > (w.mag ? s.range : ROYALE.blade)) return;
+    if (this.time < r.nextShot || this.time < this.skill.truce || d > (w.mag ? fires : ROYALE.blade)) return;
     if (r.target === PLAYER && w.mag && !this.mayShoot(r.number)) return;
     if (w.mag && r.rounds <= 0) { r.rounds = w.mag; r.nextShot = this.time + w.reload * Math.max(0.6, this.skill.cadence); return; }
     if (w.mag) --r.rounds;
@@ -336,7 +337,22 @@ export class Royale {
   }
   outside() { const p = this.game.player; return this.match.outside((p.x - CX) * 100, p.y * 100); }
   say(moment) { const n = this.said[moment] = (this.said[moment] ?? -1) + 1; this.game.tell('radio', {lines: royaleLines(moment, n), interrupt: moment !== 'ring'}); }
-  noise(x, y) { this.match.noise((x - CX) * 100, y * 100); }
+  noise(x, y) {
+    const g = this.game, M = this.match;
+    M.noise((x - CX) * 100, y * 100);
+    // Shots out of a house: some of those around want to know who that is.
+    for (const m of this.near) if (!m.dead && M.rivals[m.rival].target === NOBODY && !g.prowl.busy(m) && isOneOf(m.rival + 5, g.prowl.mind(m).storm) && Math.hypot(m.x - x, m.y - y) * 100 < M.skill.hearing) g.prowl.hear(m, x, y, g.player.z);
+  }
+  /** In the first seconds the people nearby call out who they are. */
+  introduce() {
+    const I = SCRIPTS.intro, g = this.game, t = this.match.time, p = g.player, n = this.called ??= new Set();
+    if (n.size >= I.most || t < I.after + n.size * I.every || t > I.after + (I.most + 2) * I.every) return;
+    const one = this.bodies.filter(m => !m.dead && m.who >= 0 && !n.has(m.who) && Math.hypot(m.x - p.x, m.y - p.y) < I.reach).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
+    if (!one) return;
+    n.add(one.who);
+    const k = Math.min(1, I.heard / Math.max(1, Math.hypot(one.x - p.x, one.y - p.y)));
+    g.tell('voice', {name: `R${one.who}_Intro1`, who: ROYALE.characters[one.who].title, text: I.all[one.who], x: p.x + (one.x - p.x) * k, y: p.y + (one.y - p.y) * k, z: p.z || 0});
+  }
   /** The player or a car of the player hits one of them. */
   hurt(m, damage) { return this.match.hurt(m.rival, damage, PLAYER); }
 
@@ -356,11 +372,12 @@ export class Royale {
     }
     for (const m of this.near) if (!m.dead && (m.sightIn -= dt) <= 0) {
       m.sightIn = 0.2;
-      M.rivals[m.rival].seesPlayer = !p.dead && Math.hypot(m.x - p.x, m.y - p.y) < m.spec.sight * m.skill.sight && g.sighted(m.x, m.y, 1.5 * m.size + m.z);
+      M.rivals[m.rival].seesPlayer = !p.dead && Math.hypot(m.x - p.x, m.y - p.y) < m.spec.sight * m.skill.sight * g.prowl.reach(m) && g.sighted(m.x, m.y, 1.5 * m.size + m.z);
     }
     M.update(dt);
     // Those with nothing better to do look into the houses, but nobody whom the ring calls.
     g.prowl.update(dt, this.near, m => { const r = M.rivals[m.rival]; return r.held && r.target === NOBODY && r.fleeUntil < M.time && r.heardUntil < M.time && M.hasTime(r.x, r.y, 20); }, 0.5);
+    this.introduce();
     for (const m of this.bodies) if (!m.dead) this.move(m, M.rivals[m.rival], dt);
     for (const e of M.events.splice(0)) this.happened(e);
     if (this.fallen) this.bodies = this.bodies.filter(m => { if (!m.dead || g.time - m.deadAt < 1.6) return true; g.tell('sentHome', {x: m.x, y: m.y, size: m.size}); this.numbered[m.rival] = null; --this.fallen; return false; });
@@ -382,6 +399,21 @@ export class Royale {
     if (m.hunting && !was) g.tell('alert', g.voiced(m));
     // In the air, through a window.
     if (g.prowl.fly(m, dt)) { r.x = (m.x - CX) * 100; r.y = m.y * 100; m.walked += m.speed * dt; return; }
+    if (m.hunting && r.seesPlayer) g.prowl.sees(m, p);
+    r.keen = g.prowl.reach(m);
+    if (!r.held) g.prowl.forget(m);
+    // Shots from a roof or out of a window: it finds out from where, shoots back, takes cover or goes in, as long as the ring does not call.
+    if (!p.dead && g.prowl.busy(m) && (r.target === NOBODY || (m.hunting && !r.seesPlayer)) && r.fleeUntil < this.match.time) {
+      const more = this.match.hasTime(r.x, r.y) && g.prowl.chase(m, dt);
+      if (!more) { g.prowl.forget(m); this.match.stuck(m.rival); } // and on from the nearest corner
+      r.x = (m.x - CX) * 100; r.y = m.y * 100;
+      g.indoors.stand(m, dt);
+      m.walked += m.speed * dt;
+      return;
+    }
+    // In the rooms the rules do not say where to step.
+    const room = r.held && m.hunting && r.seesPlayer && !m.blade && !!g.indoors.at(m.x, m.y);
+    if (room && g.prowl.withdraw(m, p, dt, Math.min(7.6, m.spec.speed * m.skill.speed))) { r.x = (m.x - CX) * 100; r.y = m.y * 100; g.indoors.stand(m, dt); m.walked += m.speed * dt; return; }
     if (r.target !== NOBODY || !r.held) m.visit = null;
     // It has lost the player in a house: it looks for them there.
     else if (was && !p.dead && g.indoors.at(p.x, p.y)) g.prowl.seek(m, p.x, p.y, p.z);
@@ -400,6 +432,7 @@ export class Royale {
       const x = X(r.x), y = Y(r.y), k = Math.min(1, 12 * dt), dx = (x - m.x) * k, dy = (y - m.y) * k;
       m.x += dx; m.y += dy;
       m.speed = Math.min(8, Math.hypot(dx, dy) / dt);
+      if (m.speed < 0.3) g.walls.move(m, 0, 0, Math.min(m.radius, 0.5)); // the rules know nothing of lamps and trees
       if (!o && r.speed) m.yaw = turn(m.yaw, Math.atan2(r.gy - r.y, r.gx - r.x), 10 * dt);
     } else if (m.visit) {
       m.aiming = false;
@@ -416,7 +449,7 @@ export class Royale {
       if (m.speed < 0.35 * r.speed / 100) { m.stuck += dt; if (m.stuck > 0.5 && m.aside <= 0) { m.aside = 0.8; m.bend = (m.bend || 1) > 0 ? -1.2 : 1.2; } if (m.stuck > 2.5) { m.stuck = 0; this.match.stuck(m.rival); } } else m.stuck = Math.max(0, m.stuck - dt);
       r.x = (m.x - CX) * 100;
       r.y = m.y * 100;
-    }
+    } else if (room && g.prowl.mind(m).weave) { g.weaves(m, dt, g.prowl.mind(m).weave); r.x = (m.x - CX) * 100; r.y = m.y * 100; }
     g.indoors.stand(m, dt);
     m.walked += m.speed * dt;
   }
@@ -468,6 +501,8 @@ export class Royale {
     g.state = 'complete';
     g.doneAt = g.time;
     if (place > 1) { g.say(`PLACE ${place} OF ${crowd + 1}`, 4, 'bad'); this.say('out'); }
+    g.count('matches');
+    if (r.place === 1) g.count('crowns');
     g.tell('royale', r);
   }
 }

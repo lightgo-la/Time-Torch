@@ -20,6 +20,7 @@
 #include "TTProfile.h"
 #include "TTRoyale.h"
 #include "TTStoryDirector.h"
+#include "TTTale.h"
 #include "TTTrafficManager.h"
 #include "TTVehicle.h"
 #include "TTWantedSystem.h"
@@ -42,6 +43,9 @@ void ATTGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 {
 	Super::InitGame(MapName, Options, ErrorMessage);
 	UWorld* World = GetWorld();
+	// The menus show the player in a paused world, from a camera of their own. Without this the engine keeps the last picture of the game
+	// as the one before: light and edges never settle, which left motion blur and small dark blue blocks in the picture.
+	World->bIsCameraMoveableWhenPaused = true;
 
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -75,6 +79,7 @@ AActor* ATTGameMode::ChoosePlayerStart_Implementation(AController* Player)
 void ATTGameMode::StartPlay()
 {
 	Bag.Init(this);
+	Talks.Init(this);
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	Traffic = GetWorld()->SpawnActor<ATTTrafficManager>(ATTTrafficManager::StaticClass(), FTransform::Identity, Params);
@@ -85,6 +90,7 @@ void ATTGameMode::StartPlay()
 	Royale = GetWorld()->SpawnActor<ATTRoyale>(ATTRoyale::StaticClass(), FTransform::Identity, Params);
 	Folk = GetWorld()->SpawnActor<ATTFolk>(ATTFolk::StaticClass(), FTransform::Identity, Params);
 	Errands = GetWorld()->SpawnActor<ATTErrands>(ATTErrands::StaticClass(), FTransform::Identity, Params);
+	Tale = GetWorld()->SpawnActor<ATTTale>(ATTTale::StaticClass(), FTransform::Identity, Params);
 	Super::StartPlay();
 	StartTime = GetWorld()->GetTimeSeconds();
 }
@@ -182,6 +188,10 @@ void ATTGameMode::OnPlayerDown(ATTPlayerCharacter* Player)
 		Royale->OnPlayerDown(); // one life
 		return;
 	}
+	if (Tale && Tale->IsOn() && Tale->Again())
+	{
+		return;
+	}
 	// Already on the way back (the gate was shut a moment ago): that counts once.
 	if (City && !IsPlayerRespawning())
 	{
@@ -197,6 +207,11 @@ void ATTGameMode::OnPlayerDown(ATTPlayerCharacter* Player)
 		}
 		BeginRespawn(Player, City->GetHospitalLocation(), TEXT("YOU WENT DOWN"), FLinearColor(1.f, 0.55f, 0.3f));
 	}
+}
+
+void ATTGameMode::Rewind(const FVector& Where, const FString& Text)
+{
+	BeginRespawn(GetPlayerCharacter(), Where, Text, FLinearColor(1.f, 0.7f, 0.25f), 2.2f);
 }
 
 void ATTGameMode::RestartVault()
@@ -239,6 +254,12 @@ void ATTGameMode::UpdateMenus()
 				Profile->NextPart = INDEX_NONE;
 				Controls->Menu.Learn(Part);
 			}
+			if (Profile->NextScene != INDEX_NONE)
+			{
+				const int32 Scene = Profile->NextScene;
+				Profile->NextScene = INDEX_NONE;
+				Controls->Menu.PlayTale(Scene);
+			}
 		};
 		if (Profile->bSkipIntro)
 		{
@@ -249,6 +270,10 @@ void ATTGameMode::UpdateMenus()
 		Story->ShowTitle();
 		Controls->Menu.Open(Profile->GetAudience() == TTStory::Audience::Unknown ? ETTScreen::Age : Profile->bHeroChosen ? ETTScreen::Title : ETTScreen::Hero);
 		GoOnWithTutorial();
+	}
+	else if (Tale && Tale->IsFinished() && !Controls->Menu.IsOpen())
+	{
+		Controls->Menu.Open(ETTScreen::Act);
 	}
 	else if (Profile->bAskAge && Profile->GetAudience() != TTStory::Audience::Unknown && Controls->GetIdleSeconds() > 180.0)
 	{
@@ -342,6 +367,7 @@ void ATTGameMode::Tick(float DeltaSeconds)
 	{
 		return; // only the menus go on
 	}
+	Talks.Tick(DeltaSeconds / FMath::Max(0.01f, GetWorld()->GetWorldSettings()->GetEffectiveTimeDilation()));
 	if (RespawnTimer <= 0.f)
 	{
 		return;
@@ -358,6 +384,10 @@ void ATTGameMode::Tick(float DeltaSeconds)
 	}
 	if (ATTPlayerCharacter* Player = RespawnTarget.Get())
 	{
+		if (Tale)
+		{
+			Tale->Prepare();
+		}
 		Player->RespawnAt(RespawnLocation, 0.f);
 		if (APlayerController* PC = Player->GetOwningPlayerController())
 		{
@@ -371,6 +401,10 @@ void ATTGameMode::Tick(float DeltaSeconds)
 	{
 		// Same maze, fresh crew and the box back in its cell. After the player has left: somebody who still stands there would take it.
 		Mission->ResetRun();
+	}
+	if (Tale)
+	{
+		Tale->Returned();
 	}
 
 	RespawnTarget.Reset();

@@ -23,6 +23,7 @@ ATTPoliceOfficer::ATTPoliceOfficer()
 	RunSpeed = 540.f;
 	ShirtColor = FLinearColor(0.04f, 0.08f, 0.25f);
 	PantsColor = FLinearColor(0.02f, 0.03f, 0.08f);
+	StripeColor = FLinearColor(0.03f, 0.07f, 0.42f); // of the space suit
 	GunLook = ETTGunLook::Pistol;
 	ShortSleeves = 1.f;
 }
@@ -31,9 +32,7 @@ FString ATTPoliceOfficer::CallOf(const FString& Moment) const { return UTF8_TO_T
 
 void ATTPoliceOfficer::BeginPlay()
 {
-	// Hair that fits under the cap.
 	BodyType = FMath::FRand() < 0.4f ? 1 : 0;
-	HeadName = IsWoman() ? TEXT("F2") : TEXT("M2");
 	Super::BeginPlay();
 	SetCap(FLinearColor(0.015f, 0.025f, 0.09f));
 }
@@ -199,7 +198,7 @@ void ATTPoliceOfficer::TickChase(float DeltaSeconds)
 
 	// Close in (to arrest at level 1, or to get a line of sight).
 	const float Keep = bMayShoot ? 600.f : 110.f;
-	if (Dist > Keep)
+	if (Dist > Keep || !bSees) // right below somebody one has not arrived yet
 	{
 		MoveTowards(Target->GetActorLocation(), DeltaSeconds);
 	}

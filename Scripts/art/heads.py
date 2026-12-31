@@ -17,11 +17,21 @@ HEADS = {
     'M0': dict(hair='short'),
     'M1': dict(hair='side', width=1.03, jaw=1.12, nose=.9, nose_w=1.15, lips=1.1, brow=1.15, line=.4),
     'M2': dict(hair='crop', width=.98, jaw=.94, nose=1.15, nose_w=.95, lips=.85, cheek=.8, line=1.0),
+    # The rest of the cuts in TTFaceLogic.h. Everything else about a face is done by M_Face, which pulls every head into a shape of its own.
+    'M3': dict(hair='quiff', jaw=1.04, brow=1.05, line=.5),
+    'M4': dict(hair='curls', width=1.01, nose_w=1.1, lips=1.1),
+    'M5': dict(hair='bald', width=1.02, jaw=1.08, brow=1.1),
+    'M6': dict(hair='mane', width=.98, jaw=.96, line=.3),
     # body 1 (Quinn)
     'F0': dict(hair='bob', width=.96, jaw=.80, chin=.82, brow=.45, nose=.82, nose_w=.85, lips=1.25, lid=1.12, cheek=1.1),
     'F1': dict(hair='bun', width=.95, jaw=.76, chin=.80, brow=.4, nose=.78, nose_w=.95, lips=1.35, lid=1.08, cheek=1.2, face=.97),
     'F2': dict(hair='long', width=.97, jaw=.84, chin=.86, brow=.5, nose=.9, nose_w=.8, lips=1.15, lid=1.15, cheek=.95, face=1.02),
+    'F3': dict(hair='tail', width=.95, jaw=.80, chin=.82, brow=.42, nose=.84, nose_w=.86, lips=1.2, lid=1.12, cheek=1.05),
+    'F4': dict(hair='curly', width=.96, jaw=.80, chin=.82, brow=.42, nose=.84, nose_w=1.0, lips=1.35, lid=1.1, cheek=1.1),
+    'F5': dict(hair='pixie', width=.95, jaw=.78, chin=.80, brow=.42, nose=.80, nose_w=.85, lips=1.2, lid=1.12, cheek=1.1),
 }
+SHORT = ('short', 'side', 'crop', 'quiff', 'curls', 'bald', 'pixie')
+NO_EARS = ('bob', 'long', 'mane', 'curly')                      # hair hangs over them
 
 
 def smin(a, b, k):
@@ -131,23 +141,30 @@ def hair_height(x, y, z, q):
     ax, style = abs(x), q['hair']
     # Hair line: over the forehead, down the temples, around the ear, into the neck.
     front = 171.9 + .35 * q['line'] - .030 * ax * ax + (.5 * q['line'] * max(0, 1 - (ax - 4.2) ** 2 / 3))
-    temple = 166.2 if style in ('short', 'side', 'crop') else 165.0
+    temple = 166.2 if style in SHORT else 165.0
     line = front + (temple - front) * step(6.4, 2.6, y)
     line = line + (167.0 - line) * step(2.2, 1.4, y) * step(-3.4, -2.4, y)
-    line = line + ((158.2 if style == 'crop' else 157.0) - line) * step(-1.8, -3.6, y)
+    line = line + ((158.2 if style in ('crop', 'bald') else 157.0) - line) * step(-1.8, -3.6, y)
     over = z - line + .16 * math.sin(x * 5.1 + y * 3) + .10 * math.sin(x * 11.7 + z * 2)
-    grow = step(0, {'crop': 5.0, 'short': 3.6, 'side': 2.8}.get(style, 2.2), over)
+    grow = step(0, {'crop': 5.0, 'short': 3.6, 'side': 2.8, 'quiff': 3.4, 'curls': 3.0, 'pixie': 3.2}.get(style, 2.2), over)
     top = step(167, 175, z)
-    base = {'crop': .28, 'short': .55 + .75 * top, 'side': .55 + 1.15 * top, 'bob': 1.1, 'bun': .75, 'long': 1.15}[style]
+    base = {'crop': .28, 'short': .55 + .75 * top, 'side': .55 + 1.15 * top, 'bob': 1.1, 'bun': .75, 'long': 1.15,
+            'quiff': .45 + .8 * top, 'curls': 1.15 + .75 * top, 'bald': 0, 'mane': .95, 'tail': .75, 'curly': 1.3, 'pixie': .6 + .6 * top}[style]
     h = base * grow
     if style == 'side':
         part = math.exp(-((x - 3.0) / .42) ** 2) * step(171, 174, z)                            # the parting
         h *= 1 - .75 * part
     strands = math.sin(x * 6.3 + 1.7 * math.sin(y * .8)) * .5 + math.sin(x * 13.1 + y * 2.1 + z * .7) * .3
-    if style == 'bun':
+    if style in ('bun', 'tail'):
         strands = math.sin((z + y * .5) * 6 + ax) * .6
     h += .05 * strands * step(.1, .6, h)
+    if style == 'curls':
+        h += .34 * curl(x, y, z) * step(.1, .8, h)
     return over, h
+
+
+def curl(x, y, z):
+    return math.sin(x * 2.9 + 1.6 * math.sin(z * 1.3)) * math.sin(y * 3.1 + 1.6 * math.sin(x * 1.2)) + .8 * math.sin(z * 3.0 + 1.5 * math.sin(y * 1.4))
 
 
 def hair_volume(x, y, z, q):
@@ -164,6 +181,22 @@ def hair_volume(x, y, z, q):
         return smax(d, y - (2.4 - .26 * max(0, 168 - z)), 1.2)
     if style == 'bun':
         return ellipsoid(x, y, z, (0, -10.6, 171.4), (3.1, 2.6, 2.9)) + .10 * math.sin(math.atan2(x, z - 171.4) * 3 + y * 5)
+    if style == 'mane':
+        d = ellipsoid(ax, y, z, (0, -2.2, 165.2), (8.5, 8.8, 10.0)) + wave
+        d = smin(d, ellipsoid(ax, y, z, (0, -4.0, 157.5), (7.7, 4.6, 7.6)) + wave, 1.5)
+        return smax(d, y - (1.8 - .20 * max(0, 168 - z)), 1.2)
+    if style == 'curly':
+        d = ellipsoid(ax, y, z, (0, -2.6, 167.4), (10.2, 9.8, 10.6)) - .42 * curl(x, y, z)
+        d = smax(d, min(y - 1.6, 172.2 - .03 * ax * ax - z), .9)
+        return smax(d, 157.8 + .3 * max(0, y + 2) - z, .9)
+    if style == 'tail':
+        d = ellipsoid(x, y, z, (0, -10.4, 171.2), (1.9, 2.0, 1.9))
+        d = smin(d, capsule(x, y, z, (0, -11.6, 170.6), (0, -13.0, 164.5), 2.0, 2.2), .8)
+        return smin(d, capsule(x, y, z, (0, -13.0, 164.5), (.4, -11.8, 154.0), 2.2, .9), .8) + .10 * math.sin(math.atan2(x, -y - 11.5) * 9 + z * .5)
+    if style == 'quiff':
+        return smin(capsule(x, y, z, (-3.3, 4.7, 175.0), (3.2, 4.9, 176.2), 2.1, 2.5), ellipsoid(x, y, z, (0, .6, 175.8), (5.2, 5.4, 2.4)), 1.6) + .07 * math.sin(x * 6 + y)
+    if style == 'pixie':
+        return capsule(x, y, z, (4.4, 5.6, 172.0), (-3.4, 5.4, 174.6), 1.0, 1.6) + .06 * math.sin(x * 5 - y * 3)
     return None
 
 
@@ -197,7 +230,7 @@ def surface(q):
     def fields(x, y, z):
         over, _ = hair_height(x, y, z, q)
         v = hair_volume(x, y, z, q)
-        hair = over * .35
+        hair = over * .35 if q['hair'] != 'bald' else min(over * .35, -.10)          # shaved: only a shadow
         if v is not None:
             hair = max(hair, .5 - 2.2 * v)
         ax = abs(x)
@@ -293,7 +326,7 @@ def build(name, cols=200, rows=150):
             c, d = a + cols, b + cols
             tris += [(a, b, c), (b, d, c)]
     colors = [fields(*v) for v in verts]
-    if q['hair'] not in ('bob', 'long'):
+    if q['hair'] not in NO_EARS:
         for side in (1, -1):
             add_ear(q, side, verts, tris, colors)
     normals = [[0.0, 0.0, 0.0] for _ in verts]

@@ -165,8 +165,9 @@ private:
 		UInstancedStaticMeshComponent* Ice = nullptr;
 		UInstancedStaticMeshComponent* Lava = nullptr;
 		UInstancedStaticMeshComponent* Bollard = nullptr;
+		UInstancedStaticMeshComponent* QuayRail = nullptr;
 		UInstancedStaticMeshComponent* Hull = nullptr; // what containers are made of for everybody who runs into them
-		UInstancedStaticMeshComponent* Parts[5][2] = {}; // by shape, soft and hard
+		UInstancedStaticMeshComponent* Parts[TTMap::Shapes][2] = {}; // by shape, soft and hard
 		UInstancedStaticMeshComponent* Far[6] = {};
 	};
 
@@ -194,7 +195,7 @@ private:
 	void ScatterGrass(const FVector2D& Min, const FVector2D& Max, float Z, int32 Count, FRandomStream& Rng);
 
 	/** Building whose windows are drawn by M_Facade from per-instance data. Base is the centre of its footprint. Shell: the walls and roofs of a house that is hollow, heights above the pavement; it looks as if it were one box. */
-	void AddBuilding(const FVector& Base, const FVector& Size, int32 Style, const FLinearColor& Color, float LitShare, bool bCollision, const std::vector<TTHouse::Box>* Shell = nullptr);
+	void AddBuilding(const FVector& Base, const FVector& Size, int32 Style, const FLinearColor& Color, float LitShare, bool bCollision, const std::vector<TTHouse::Box>* Shell = nullptr, const TTHouse::House* Of = nullptr);
 	void MakeRoomLayers(FRoomLayers& To, const TCHAR* Name, bool bHigh);
 	/** Takes a house into the list and builds its first floors and the frames of its doors. */
 	void AddRoom(const TTHouse::House& H);
@@ -209,7 +210,7 @@ private:
 	/** The roof of a house in the colour of its front: the low wall round it, the house over the stairs and what stands there (TTHouse::Furniture). */
 	void AddRoof(const TTHouse::House& H, const FLinearColor& Color);
 	/** A cube of M_Detail. */
-	void AddTrim(const TTHouse::Box& B, double Z, const FLinearColor& Color, double Grow = 0.0, bool bSolid = true);
+	void AddTrim(const TTHouse::Box& B, double Z, const FLinearColor& Color, double Grow = 0.0, bool bSolid = true, bool bDeck = false);
 	/** Roofs once were furnished by chance. The dice are still thrown, so that all that is built after them stays where it was. */
 	static void ThrowRoofDice(int32 Style, FRandomStream& Rng);
 	/** bGreen: not in a street. */

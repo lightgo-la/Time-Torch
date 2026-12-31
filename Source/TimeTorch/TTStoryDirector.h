@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "TTCoreLogic.h"
+#include "TTFeatLogic.h"
 #include "TTLessonLogic.h"
 #include "TTPhotoLogic.h"
 #include "TTRoyaleLogic.h"
@@ -74,6 +75,8 @@ public:
 	bool IsOnRoof() const;
 	bool IsZombies() const;
 	bool IsRoyale() const;
+	/** A scene of the campaign is played. */
+	bool IsTale() const;
 	/** No traffic, people or police: in the modes ZOMBIES and BATTLE ROYALE. */
 	bool IsCityEmpty() const { return IsZombies() || IsRoyale(); }
 	int32 GetVault() const;
@@ -138,6 +141,21 @@ public:
 	/** The player did something a step may wait for. */
 	void Note(int TTLesson::Deeds::*What) { ++(PartDeeds.*What); }
 
+	// ---- records ----
+	/** Something for the records. An achievement that is complete with it is shown for a while. */
+	void Count(TTFeat::Count What, int32 By = 1);
+	/** A tape of the campaign was found: a notice like that of an achievement. */
+	void TellTape(int32 Number) { NewFeats.Add(FirstTape - Number); }
+	/** And somebody has told their story (TTScriptLogic.h). */
+	void TellStory(int32 Number) { NewFeats.Add(FirstStory - Number); }
+	/** The player lost health: this vault is not UNTOUCHED any more. */
+	void OnHurt() { bHurt = true; }
+	/** An achievement, or the rule of the map at the beginning: what is shown right now. Share: 0 to 1, how much of it. */
+	struct FNotice { FString Head, Title, Text; float Share = 0.f; };
+	bool GetNotice(FNotice& Out) const;
+	/** Says at the beginning what is different on this map. */
+	void TellRule();
+
 	// ---- vault ----
 	void OnVaultOpened();
 	void OnVaultEntered();
@@ -186,7 +204,6 @@ public:
 	/** The character window: puts a choice on, or takes the place empty with 0. */
 	void Wear(int32 Slot, int32 Choice);
 	/** The camera of a page looks at the player. */
-	bool IsFramed() const { return bFramed; }
 	/** While the game waits, the player turns to the camera; bBack shows what is worn on the back. From: where the camera would like to stand. */
 	void FrameHero(bool bOn, bool bBack, const FTTPhoto* Photo = nullptr, const float* From = nullptr);
 	/** What the picture would show right now, for the words on it. */
@@ -206,6 +223,8 @@ private:
 	void MakeTitleCamera();
 	/** The whole body in the middle of what the menu leaves free. Yaw: from the player to the camera; Room: how far that can be. */
 	void AimAtHero(const FVector& Body, float Yaw, float Room);
+	/** Sharp so many cm away, the rest softer; 0 = sharp everywhere. */
+	void Focus(float Distance, float Opening);
 	/** How far the camera can go back from the eyes of the player, at most Most. */
 	float RoomTo(float Yaw, float Most) const;
 	void AimPhoto(const FTTPhoto& Photo, float Yaw);
@@ -217,6 +236,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UPointLightComponent> HeroLight;
 	void NoteEarned(const TTWardrobe::Progress& Before);
+	void UpdateRecords(float RealSeconds);
+	TArray<int32> NewFeats; // INDEX_NONE = the rule of the map; from FirstTape on downwards: a tape of the campaign
+	static constexpr int32 FirstTape = -10;
+	static constexpr int32 FirstStory = -100;
+	float FeatLeft = 0.f, FeatFor = 1.f, Played = 0.f;
+	bool bHurt = false;
 	void UpdateRadio(float RealSeconds);
 	void UpdateTorch(float RealSeconds);
 	void UpdateLesson(float RealSeconds);

@@ -1,6 +1,7 @@
 // Everything solid as rectangles: the walls of the maze and the houses, trunks and posts of the city.
 // Sliding along them, bullets and lines of sight.
-import {CELL, WALL, WALL_HEIGHT, Rng} from './rules.mjs';
+import {CELL, WALL, WALL_HEIGHT, Rng, barriers} from './rules.mjs';
+import {COVER} from './data.mjs';
 import {cityPlan, KERB, SOUTH, SIDE} from './city.mjs';
 import {STOREY, paneAt} from './houses.mjs';
 
@@ -41,6 +42,9 @@ export class Walls {
       if (maze.j(c) === 0 && !maze.isOpen(c, 3)) side(c, 3, x, y - half);
     }
     for (let i = 0; i <= maze.size; ++i) for (let j = 0; j <= maze.size; ++j) box(i * CELL, maze.minY + j * CELL, w, w);
+    // Low walls to hide behind.
+    this.barriers = barriers(maze);
+    for (const b of this.barriers) { const [long, deep, high] = COVER.barrier; box(b.x, b.y, (b.alongX ? long : deep) / 2, (b.alongX ? deep : long) / 2, high, 'barrier'); }
     for (const s of [-1, 1]) {
       box(0, s * (half + 0.4), 0.4, 0.4, WALL_HEIGHT + 1.4, 'pillar');
       box(-0.7, s * 0.9, 0.11, 0.11, 0.95, 'bollard');
@@ -72,13 +76,13 @@ export class Walls {
 
   /** Moves a round body and slides along what it touches. The hedge around the world holds everybody. What is over the head or below the knee does not count. */
   move(o, dx, dy, r) {
-    const feet = o.foot ?? o.z ?? 0, head = feet + 1.7, knee = feet + 0.45, over = (o.z ?? 0) + 0.45;
+    const feet = o.foot ?? o.z ?? 0, head = Math.max(feet, o.z ?? 0) + 1.7, knee = feet + 0.45, over = (o.z ?? 0) + 0.45;
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / (r * 0.7)));
     for (let s = 0; s < steps; ++s) {
       o.x = clamp(o.x + dx / steps, SOUTH + 1, this.north - 1);
       o.y = clamp(o.y + dy / steps, -SIDE + 1, SIDE - 1);
       for (let pass = 0; pass < 2; ++pass) for (const b of this.near(o.x, o.y)) {
-        if (b.low > head || b.h < (b.kind === 'rim' ? over : knee) || b.kind === 'steps' || b.kind === 'house') continue; // a jump leads over the edge of a roof
+        if (b.low > head || b.h < (b.kind === 'rim' || b.kind === 'rail' ? over : knee) || b.kind === 'steps' || b.kind === 'house') continue; // a jump leads over the edge of a roof and over the railing of the stairs
         const px = clamp(o.x, b.x0, b.x1), py = clamp(o.y, b.y0, b.y1), ex = o.x - px, ey = o.y - py, d = Math.hypot(ex, ey);
         if (d >= r) continue;
         if (d > 1e-6) { o.x = px + ex / d * r; o.y = py + ey / d * r; continue; }
@@ -86,6 +90,13 @@ export class Walls {
         if (k === 0) o.x = b.x0 - r; else if (k === 1) o.x = b.x1 + r; else if (k === 2) o.y = b.y0 - r; else o.y = b.y1 + r;
       }
     }
+  }
+
+  /** How high the feet of a round body can get before the head touches what is above it: the wood over a door. */
+  room(x, y, feet, r) {
+    let most = Infinity;
+    for (const b of this.near(x, y)) if (b.low > feet + 1.7 && Math.hypot(x - clamp(x, b.x0, b.x1), y - clamp(y, b.y0, b.y1)) < r) most = Math.min(most, b.low - 1.75);
+    return Math.max(most, feet);
   }
 
   /** The window through which a ray goes that meets the wall b of a house at a, or null. It has to come out of the same one. */

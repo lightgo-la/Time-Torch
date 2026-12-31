@@ -3,6 +3,7 @@
 // Plain C++ without Unreal headers, also built by Tests/Offline and Tests/Web. site/play/blast.mjs is its port. Units: cm.
 
 #include "TTMazeLogic.h"
+#include "TTRuleLogic.h"
 
 namespace TTBlast
 {
@@ -55,9 +56,10 @@ namespace TTBlast
 	/** Where it would be after a step if nothing is in the way. */
 	inline Vec3 Step(Flight& F, const Kind& K, double Dt)
 	{
+		const double Pull = K.Gravity * TTRule::Now().Gravity;
 		F.Age += Dt;
-		const Vec3 To{F.At.X + F.Speed.X * Dt, F.At.Y + F.Speed.Y * Dt, F.At.Z + F.Speed.Z * Dt - 0.5 * K.Gravity * Dt * Dt};
-		F.Speed.Z -= K.Gravity * Dt;
+		const Vec3 To{F.At.X + F.Speed.X * Dt, F.At.Y + F.Speed.Y * Dt, F.At.Z + F.Speed.Z * Dt - 0.5 * Pull * Dt * Dt};
+		F.Speed.Z -= Pull * Dt;
 		return To;
 	}
 	/** N: the direction in which the wall or floor looks. */

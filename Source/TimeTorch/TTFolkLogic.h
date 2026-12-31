@@ -97,18 +97,19 @@ namespace TTFolk
 	inline std::vector<Offer> OffersOf(TTHouse::Kind K, int Shop, bool bArmed, int Wanted, unsigned Found, int Upgrades = 0)
 	{
 		std::vector<Offer> All;
+		const auto Add = [&All](Offer O) { O.Price = TTRule::Cost(O.Price); All.push_back(O); };
 		const auto Clothes = [&](int Most, int From, bool bLost) {
 			for (int N = 0; N < TTWardrobe::ItemCount && Most > 0; ++N)
 			{
 				const int Item = (Shop * 5 + From + N * 7) % TTWardrobe::ItemCount;
 				if (Found >> Item & 1u) continue;
-				All.push_back({Ware::Clothes, Item, bLost ? 35 : PriceOf(Item), 0, "", bLost ? "Lost and found. Nobody has asked for it." : "You put it on at once, and it is yours for good."});
+				Add({Ware::Clothes, Item, bLost ? 35 : PriceOf(Item), 0, "", bLost ? "Lost and found. Nobody has asked for it." : "You put it on at once, and it is yours for good."});
 				--Most;
 			}
 		};
 		const Offer Oil{Ware::Torch, 0, 25, 0, "TORCH OIL", "The Time Torch is full again."};
 		const auto Better = [&](int Which, const char* Name, const char* About) {
-			if (const int Step = StepOf(Upgrades, Which); Step < UpgradeSteps) All.push_back({Ware::Upgrade, Which, UpgradePrice(Step), Step + 1, Name, About});
+			if (const int Step = StepOf(Upgrades, Which); Step < UpgradeSteps) Add({Ware::Upgrade, Which, UpgradePrice(Step), Step + 1, Name, About});
 		};
 		const int Stars = std::max(1, Wanted);
 		switch (K)
@@ -117,44 +118,44 @@ namespace TTFolk
 			Clothes(3, 0, false);
 			break;
 		case TTHouse::Kind::Cafe:
-			All.push_back({Ware::Coffee, 0, 15, 90, "COFFEE", "You run a quarter faster for 90 seconds."});
-			if (bArmed) All.push_back({Ware::Meal, 0, 20, 40, "SANDWICH", "+40 health."});
+			Add({Ware::Coffee, 0, 15, 90, "COFFEE", "You run a quarter faster for 90 seconds."});
+			if (bArmed) Add({Ware::Meal, 0, 20, 40, "SANDWICH", "+40 health."});
 			break;
 		case TTHouse::Kind::Lobby:
-			if (bArmed) All.push_back({Ware::Police, 0, 70 * Stars, 0, "LAWYER", "One call, and the police stop looking for you."});
+			if (bArmed) Add({Ware::Police, 0, 70 * Stars, 0, "LAWYER", "One call, and the police stop looking for you."});
 			break;
 		case TTHouse::Kind::Store:
 			if (bArmed)
 			{
-				All.push_back({Ware::Kit, 0, 25, 50, "FIRST-AID KIT", "+50 health."});
+				Add({Ware::Kit, 0, 25, 50, "FIRST-AID KIT", "+50 health."});
 				// Every store has rockets and grenades, and one half of the other rounds or the other half.
-				if (Shop % 2) All.push_back({Ware::Rounds, 1, 45, 60, "SMG ROUNDS", "60 rounds. The first box comes with the weapon."});
-				else All.push_back({Ware::Rounds, 2, 45, 16, "SHOTGUN SHELLS", "16 shells. The first box comes with the weapon."});
-				if (Shop % 2) All.push_back({Ware::Rounds, 3, 60, 50, "RIFLE ROUNDS", "50 rounds. The first box comes with the weapon."});
-				else All.push_back({Ware::Rounds, 6, 80, 10, "SNIPER ROUNDS", "10 rounds. The first box comes with the rifle and its telescope."});
-				All.push_back({Ware::Rounds, 5, 90, 1, "ROCKET", "For the bazooka, which comes with the first one."});
-				All.push_back({Ware::Rounds, 4, 60, 2, "GRENADES", "Two of them, to throw. They burst after two seconds."});
+				if (Shop % 2) Add({Ware::Rounds, 1, 45, 60, "SMG ROUNDS", "60 rounds. The first box comes with the weapon."});
+				else Add({Ware::Rounds, 2, 45, 16, "SHOTGUN SHELLS", "16 shells. The first box comes with the weapon."});
+				if (Shop % 2) Add({Ware::Rounds, 3, 60, 50, "RIFLE ROUNDS", "50 rounds. The first box comes with the weapon."});
+				else Add({Ware::Rounds, 6, 80, 10, "SNIPER ROUNDS", "10 rounds. The first box comes with the rifle and its telescope."});
+				Add({Ware::Rounds, 5, 90, 1, "ROCKET", "For the bazooka, which comes with the first one."});
+				Add({Ware::Rounds, 4, 60, 2, "GRENADES", "Two of them, to throw. They burst after two seconds."});
 			}
 			Better(Wick, "LONGER WICK", "The Time Torch burns half a second longer, for good. There are three steps.");
 			break;
 		case TTHouse::Kind::Hospital:
 			if (bArmed)
 			{
-				All.push_back({Ware::Treatment, 0, 40, 0, "TREATMENT", "Full health."});
-				All.push_back({Ware::Pills, 0, 30, 90, "PAINKILLERS", "Half of the damage for 90 seconds."});
+				Add({Ware::Treatment, 0, 40, 0, "TREATMENT", "Full health."});
+				Add({Ware::Pills, 0, 30, 90, "PAINKILLERS", "Half of the damage for 90 seconds."});
 			}
-			All.push_back({Ware::Vitamins, 0, 25, 180, "VITAMINS", "You run a quarter faster for three minutes."});
+			Add({Ware::Vitamins, 0, 25, 180, "VITAMINS", "You run a quarter faster for three minutes."});
 			return All;
 		default:
 			if (bArmed)
 			{
-				All.push_back({Ware::Police, 0, 45 * Stars, 0, "PAY THE FINE", "The police stop looking for you."});
+				Add({Ware::Police, 0, 45 * Stars, 0, "PAY THE FINE", "The police stop looking for you."});
 				Better(Vest, "BETTER VEST", "10 more health, for good. There are three steps. Not in a battle royale.");
 			}
 			Clothes(1, 3, true);
 			return All;
 		}
-		All.push_back(Oil);
+		Add(Oil);
 		return All;
 	}
 	/** What can be carried away in the bag instead of being used at the counter; -1 = nothing of the kind. */

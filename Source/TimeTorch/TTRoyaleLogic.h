@@ -186,7 +186,7 @@ namespace TTRoyale
 	{
 		const int L = std::max(0, std::min(TTStory::LevelCount - 1, LevelIndex));
 		const TTStory::Difficulty D = TTStory::ForVault(1, L);
-		return {D.Accuracy, D.Reaction, D.Damage, D.Health, D.Speed, D.Cadence, D.Sight, D.Size, D.Shooters, 1.5 - 0.045 * L, 14.0 - 0.25 * L, 2000.0 + 75.0 * L,
+		return {D.Accuracy, D.Reaction, D.Damage, D.Health, D.Speed, D.Cadence, D.Sight, D.Size, D.Shooters, 1.5 - 0.045 * L, 14.0 - 0.25 * L, (2000.0 + 75.0 * L) * TTRule::Now().Noise,
 			200.0 + 5.0 * L, 4.5 - 0.15 * L, L >= TTStory::StepsPerTier, L >= TTStory::StepsPerTier ? 120.0 + 8.0 * L : 0.0, L >= TTStory::StepsPerTier ? 0.15 + 0.01 * L : 0.0,
 			L >= 2 * TTStory::StepsPerTier ? 2500.0 + 120.0 * L : 0.0, L >= 3 * TTStory::StepsPerTier ? 0.02 * L - 0.1 : 0.0,
 			0.75 * TTMind::MindFor(L, false).Memory, 2.0 * TTMind::MindFor(L, false).Foresee};
@@ -306,6 +306,7 @@ namespace TTRoyale
 		int Who = Nobody;      // one of the people: which character
 		bool bHeld = false;    // has a body: the edition moves it and says if it sees the player
 		bool bSeesPlayer = false;
+		double Keen = 1.0;      // so much further than usual it sees and shoots at the player: it knows at which window to look
 	};
 
 	inline const TTWeapons::RobberSpec& SpecOf(const Rival& R) { return R.bZombie ? TTZombie::Spec(R.Type) : TTWeapons::Robber(R.Type); }
@@ -569,10 +570,10 @@ namespace TTRoyale
 			{
 				const Vec2 To = PlaceOf(Who) - R.At;
 				// Most of a large crowd are far away: this is the same answer without a square root.
-				if (std::fabs(To.X) > Range || std::fabs(To.Y) > Range) return;
+				if (Who != Player && (std::fabs(To.X) > Range || std::fabs(To.Y) > Range)) return;
 				const double D = To.Length();
 				const double Counts = D * Weight * (Who == Before ? 0.7 : 1.0) * (1.0 - Ability.Weakest * (1.0 - HealthOf(Who)));
-				if (D > Range || Counts >= Least) return;
+				if (D > (Who == Player ? Range * R.Keen : Range) || Counts >= Least) return;
 				// Behind its back it notices only who is near.
 				if (Who != Before && D > 700.0 && To.Dot(R.Face) < 0.2 * D) return;
 				if (Who == Player && R.bHeld ? !R.bSeesPlayer : !Sees(R.At, PlaceOf(Who))) return;
@@ -613,7 +614,8 @@ namespace TTRoyale
 				return;
 			}
 			// Blades and shotguns close in, the others only until they can shoot. Out of the ring everybody runs.
-			const double Wanted = W.MagSize == 0 ? 110.0 : R.Type == RobberType::Shotgunner ? 600.0 : S.FireRange * 0.8;
+			const double Fires = R.Target == Player ? S.FireRange * R.Keen : S.FireRange;
+			const double Wanted = W.MagSize == 0 ? 110.0 : R.Type == RobberType::Shotgunner ? 600.0 : Fires * 0.8;
 			R.Speed = 0.0;
 			if (IsOutside(R.At))
 			{
@@ -638,7 +640,7 @@ namespace TTRoyale
 					R.Speed = Ability.Dodge;
 				}
 			}
-			if (Time < R.NextShot || Time < Ability.Truce || D > std::max(W.MagSize ? S.FireRange : W.Range, 0.0)) return;
+			if (Time < R.NextShot || Time < Ability.Truce || D > std::max(W.MagSize ? Fires : W.Range, 0.0)) return;
 			if (R.Target == Player && W.MagSize > 0 && !MayShoot(R.Number)) return;
 			if (W.MagSize > 0 && R.Rounds <= 0)
 			{

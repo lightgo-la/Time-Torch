@@ -40,7 +40,7 @@ namespace TTWardrobe
 		using TTStory::Rank;
 		constexpr int Normal = TTStory::StepsPerTier, Hard = 2 * TTStory::StepsPerTier;
 		static const std::vector<Choice> All[SlotCount] = {
-			{{"ONE"}, {"TWO"}, {"THREE"}},
+			{{"ONE"}, {"TWO"}, {"THREE"}, {"FOUR"}, {"FIVE"}, {"SIX"}, {"SEVEN"}, {"EIGHT"}}, // see TTFace::Owns
 			{{"COPPER", 0.16, 0.045, 0.015}, {"BLACK", 0.012, 0.009, 0.008}, {"DARK BROWN", 0.035, 0.018, 0.010}, {"BROWN", 0.11, 0.055, 0.025},
 				{"BLONDE", 0.33, 0.21, 0.09}, {"GREY", 0.22, 0.21, 0.20}, {"WHITE", 0.55, 0.53, 0.50}, {"BLUE", 0.02, 0.07, 0.22}},
 			{{"WARM", 0.60, 0.30, 0.155}, {"PALE", 0.72, 0.46, 0.34}, {"LIGHT", 0.62, 0.38, 0.25}, {"OLIVE", 0.44, 0.25, 0.13}, {"BROWN", 0.24, 0.115, 0.055}, {"DARK", 0.095, 0.042, 0.022}},

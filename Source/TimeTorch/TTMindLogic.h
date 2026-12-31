@@ -2,6 +2,7 @@
 // How clever the others are on every level, and what they do in the houses. Plain C++, the same for both editions:
 // machines, zombies and rivals look for somebody they have lost, think ahead, step out of the line of fire, cut off the way,
 // go into the houses, rage there from floor to floor, and leave through a window if that is shorter.
+// Who is shot at from a roof or out of a window finds out from where, shoots back, takes cover from it, or goes in and up the stairs.
 // They also see, aim and strike like people who play at that level (Hand): nobody is quicker, surer or better informed than a person can be.
 
 #include "TTHouseLogic.h"
@@ -30,6 +31,13 @@ namespace TTMind
 		int Floors;     // so many floors of a house they go through
 		double Rage;    // seconds between two blows at what stands in a room
 		bool bWindows;  // they jump through windows
+		// When somebody shoots at them out of a house or from its roof:
+		double Trace;   // seconds until they have found out from where
+		double Astray;  // share of those who look for them on the wrong floor first
+		double Reach;   // so much further than usual they see and shoot, once they know where to look
+		double Storm;   // share of those with a gun who go in after them, up to the roof; blades and hands always do
+		int Many;       // so many of them at the same time
+		double Pin;     // seconds the others fire at the window or the edge where they saw somebody last
 	};
 
 	/** Beginners meet simple ones, and every level adds a little. Zombies learn later and less: from the third tier on they come from more than one side. */
@@ -50,6 +58,12 @@ namespace TTMind
 		M.Floors = 1 + L / 6;
 		M.Rage = 2.5 - 0.05 * L;
 		M.bWindows = L >= TTStory::StepsPerTier;
+		M.Trace = bZombie ? 3.6 - 0.08 * L : 3.2 - 0.11 * L;
+		M.Astray = bZombie ? 0.6 - 0.015 * L : 0.5 - 0.02 * L;
+		M.Reach = bZombie ? 1.0 : 1.0 + 0.025 * L;
+		M.Storm = bZombie ? 1.0 : 0.2 + 0.02 * L;
+		M.Many = (bZombie ? 4 : 2) + L / 4;
+		M.Pin = bClever ? 0.6 + 0.1 * L : 0.0;
 		return M;
 	}
 	// ---- how they play: like people ------------------------------------------------------------------------------------------
@@ -135,8 +149,26 @@ namespace TTMind
 	/** Is this one of the share? Always the same ones, spread over the crew. */
 	inline bool IsOneOf(int Number, double Share) { return (Number * 7 + 3) % 20 < Share * 20.0 - 1e-9; }
 
-	/** Out of the line of fire: once in a while, and for so long. */
-	constexpr double CoverSeconds = 3.0, CoverAgain = 20.0;
+	/** Out of the line of fire: once in a while, and for so long. From somebody up there they hide more often. */
+	constexpr double CoverSeconds = 3.0, CoverAgain = 20.0, DuckAgain = 8.0;
+	/** Into a house further away than this nobody goes after somebody; at the door they wait for each other when they are this close to it (cm). */
+	constexpr double StormFar = 9000.0, DoorNear = 800.0, DoorHere = 250.0;
+	inline bool GoesIn(const Mind& M, int Number, bool bBlade) { return bBlade || IsOneOf(Number + 11, M.Storm); }
+	/** On which floor they look for somebody who shoots out of a house: on the right one, or on the one next to it. Highest: the roof counts. Dice, Way: 0 to 1. */
+	inline int FloorFor(const Mind& M, int Level, int Highest, double Dice, double Way)
+	{
+		if (Dice >= M.Astray || Highest < 1) return Level;
+		return Level <= 0 ? 1 : Level >= Highest ? Highest - 1 : Level + (Way < 0.5 ? -1 : 1);
+	}
+	/** Nobody on the floor where they thought somebody was: so many of those beside it they look at as well. */
+	inline int FloorsMore(const Mind& M) { return M.Search >= 3 ? 2 : 1; }
+	/** The next of these, the one above first. Done: how many they have seen already. -1 = no more. */
+	inline int NextFloor(const Mind& M, int Guess, int Highest, int Done)
+	{
+		const int Up = Guess < Highest ? Guess + 1 : -1, Down = Guess > 0 ? Guess - 1 : -1;
+		const int First = Up >= 0 ? Up : Down, Second = Up >= 0 ? Down : -1;
+		return Done >= FloorsMore(M) ? -1 : Done == 0 ? First : Done == 1 ? Second : -1;
+	}
 	/** They wait for each other at most so long (seconds), at this distance from where somebody must be; who is within Beside counts as here (cm). */
 	constexpr double GatherSeconds = 4.0, GatherNear = 500.0, GatherFar = 1500.0, GatherHere = 700.0, GatherComing = 3200.0;
 	/** From floors up to this one they jump. A fall hurts them less than the player and never finishes them. */

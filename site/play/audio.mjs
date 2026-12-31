@@ -8,7 +8,7 @@ const FILES = ['S_Pistol', 'S_SMG', 'S_Shotgun', 'S_Rifle', 'S_Throw', 'S_Launch
   'S_UIPick', 'S_Door', 'S_Horn', 'A_Vault', 'S_Claw', 'S_Cash', 'S_Coins', 'S_Bell', 'S_Drink', 'S_Bag', 'S_Eat', 'S_Bandage', 'S_Pills', 'S_Pour', 'S_Beep', 'S_Paper', 'S_HitBot', 'S_HitWall', 'S_HitCoat', 'S_Thud', 'S_Empty', 'S_Select', 'S_Alarm', 'S_Cuffs', 'S_Slide', 'S_Cloth',
   'S_RingWarn', 'S_Lose', 'S_Champion', 'S_Freeze', 'S_Grass', 'S_Wood', 'M_Still',
   'S_HitBrick', 'S_HitHedge', 'S_HitMetal', 'S_HitGlass', 'S_Crack', 'S_CrackBrick', 'S_CrackMetal', 'S_CrackGlass', 'S_CrackHedge', 'S_Crumble', 'S_CrumbleBrick', 'S_CrumbleMetal', 'S_CrumbleGlass', 'S_CrumbleHedge',
-  'S_ReloadSMG', 'S_ReloadShotgun', 'S_ReloadRifle', 'S_ReloadGrenade', 'S_ReloadBazooka', 'S_Sniper', 'S_Bolt', 'S_ReloadSniper', 'S_Scope', 'S_Shell', 'S_ShellShot', 'S_Ricochet', 'S_Whizz', 'S_Slash', 'S_Jump', 'S_Land', 'S_Tile', 'S_Steel', 'S_Snow', 'S_Sand', 'S_Rubble', 'S_CarDoor', 'S_CarStart',
+  'S_ReloadSMG', 'S_ReloadShotgun', 'S_ReloadRifle', 'S_ReloadGrenade', 'S_ReloadBazooka', 'S_Sniper', 'S_Bolt', 'S_ReloadSniper', 'S_Scope', 'S_Shell', 'S_ShellShot', 'S_Ricochet', 'S_Whizz', 'S_Slash', 'S_Jump', 'S_Land', 'S_Tile', 'S_Steel', 'S_Snow', 'S_Sand', 'S_Rubble', 'S_CarDoor', 'S_CarStart', 'S_EngineBike', 'S_EngineTruck', 'S_EngineRover', 'S_BikeStart', 'S_TruckStart', 'S_RoverStart', 'S_HornTruck', 'S_HornBike', 'S_AirBrake',
   'S_BotStep', 'S_Drag', 'S_Smash', 'S_HitWood', 'S_Fall', 'S_LandHard', 'S_Wet', 'S_Shutter', 'S_TorchLow', 'S_Drop', 'S_No'];
 /** More takes of what is heard most often. */
 const TAKES = {S_Blast: 2, S_Glass: 3, S_Knock: 2, S_Step: 4, S_Pistol: 3, S_SMG: 3, S_Shotgun: 3, S_Rifle: 3, S_Horn: 2, S_HitBot: 3, S_HitWall: 3, S_HitCoat: 2, S_Thud: 2, S_Grass: 3, S_Wood: 3,
@@ -17,6 +17,8 @@ const TAKES = {S_Blast: 2, S_Glass: 3, S_Knock: 2, S_Step: 4, S_Pistol: 3, S_SMG
 for (const [name, count] of Object.entries(TAKES)) for (let k = 2; k <= count; ++k) FILES.push(name + k);
 /** The three pieces of the vault have one tempo and one length and play together: a change is only a change of volume. Name: loudness. */
 const TOGETHER = {vault: ['M_Vault', 0.34], chase: ['M_Chase', 0.52], escape: ['M_Escape', 0.52]};
+/** What drives the kinds of vehicles (motor in data.mjs), and how it starts. */
+const MOTORS = ['S_Engine', 'S_EngineBike', 'S_EngineTruck', 'S_EngineRover'], STARTS = ['S_CarStart', 'S_BikeStart', 'S_TruckStart', 'S_RoverStart'];
 /** The lost song: with every page one more instrument. The four recordings play together, and one of them is heard. */
 const SONG = ['M_Song1', 'M_Song2', 'M_Song3', 'M_Song4'];
 /** Pieces for one place or one moment: loudness. Each is loaded when it is needed for the first time. */
@@ -70,6 +72,9 @@ export class Sound {
       .then(b => this.context.decodeAudioData(b)).then(b => { this.files.set(name, b); }).catch(() => {}));
     return this.asked.get(name);
   }
+  /** One of the recordings of the people, at the ear; quiet() ends it. */
+  tell(name) { this.quiet(); return this.says(name, {x: 1, y: 0}, {x: 0, y: 0, yaw: 0}); }
+  quiet() { this.lastSaid = null; if (this.person) { this.person.onended = null; this.person.stop(); this.person = null; } }
   /** Somebody next to the player speaks; whoever spoke before stops. */
   async says(name, at, ear) {
     const c = this.context;
@@ -377,12 +382,23 @@ export class Sound {
     if (e.type === 'jump' || e.type === 'land') { this.play(e.type === 'jump' ? 'S_Jump' : 'S_Land', own(e.type === 'jump' ? 0.22 : 0.34)); return; }
     // Something in a room breaks, and somebody comes down from a window.
     if (e.type === 'rage') { this.play(e.zombie ? 'S_Claw' : 'S_HitCoat', this.place(e, ear, 0.5, 7)); if (!e.glass) { this.play('S_Thud', this.place(e, ear, 0.5, 9), 0.85 + Math.random() * 0.3); this.play('S_Smash', this.place(e, ear, 0.6, 9)); } return; }
+    // The special kinds (kinds.mjs): the same sounds as in the Windows edition.
+    if (e.type === 'beam') { this.play('S_Scope', this.place(e, ear, 0.9, 25), 0.9); return; }
+    if (e.type === 'throw' && e.far) { this.play('S_Throw', this.place(e, ear, 0.9, 12)); return; }
+    if (e.type === 'shield') { this.play(e.broken ? 'S_CrumbleMetal' : 'S_Steel', this.place(e, ear, 0.8, 10), 0.92 + Math.random() * 0.16); return; }
+    if (e.type === 'heal') { this.play('S_Beep', this.place(e, ear, 0.4, 7), 1.3); return; }
+    if (e.type === 'scream') { this.play('S_Siren', this.place(e, ear, 0.35, 25), 1.9); this.call(e.voice + 'Seen', e, ear, 1.35); return; }
+    if (e.type === 'spit' || e.type === 'splash') { this.play('S_Wet', this.place(e, ear, 0.8, 8), e.type === 'spit' ? 1.6 : 1.25); return; }
+    if (e.type === 'burst') { this.play('S_Blast', this.place(e, ear, 0.45, 20), 1.35); this.play('S_Wet', this.place(e, ear, 1, 12), 0.7); return; }
     if (e.type === 'thud') { this.play('S_Thud', this.place(e, ear, 0.4 + 0.4 * e.hard, 8), 1.1); return; }
-    if (e.type === 'drive') { this.play('S_CarStart', this.place(e, ear, 0.4, 9), 1, 0.7); if (this.play('S_CarDoor', this.place(e, ear, 0.6, 7))) return; e = {...e, type: 'door'}; }
+    if (e.type === 'drive') { this.play(this.files.has(STARTS[e.motor || 0]) ? STARTS[e.motor || 0] : 'S_CarStart', this.place(e, ear, 0.45, 9), 1, e.open ? 0.1 : 0.7); if (e.open || this.play('S_CarDoor', this.place(e, ear, 0.6, 7))) return; e = {...e, type: 'door'}; }
+    if (e.type === 'air') { this.play('S_AirBrake', this.place(e, ear, 0.3, 9)); return; }
+    if (e.type === 'horn' && (e.truck || e.bike) && this.play(e.truck ? 'S_HornTruck' : 'S_HornBike', this.place(e, ear, 0.45, 16))) return;
     if (e.type === 'impact' && matter && this.play('S_Hit' + matter, this.place(e, ear, 0.34, 6))) return;
     if (e.type === 'crack' && (this.play('S_Crack' + matter, this.place(e, ear, 0.5, 8)) || this.play('S_Crack', this.place(e, ear, 0.5, 8)))) return;
     if (e.type === 'crumble' && (this.play('S_Crumble' + matter, this.place(e, ear, 0.8, 12)) || this.play('S_Crumble', this.place(e, ear, 0.8, 12)))) return;
     if (e.type === 'impact' && this.play(e.wood ? 'S_HitWood' : e.coat ? 'S_HitCoat' : e.machine ? 'S_HitBot' : 'S_HitWall', this.place(e, ear, 0.34, 6))) return;
+    if (e.type === 'crawl') { this.play('S_Cloth', own(e.loud), e.down ? 0.8 : 1.15 + 0.2 * Math.random()); if (e.ground) this.play(e.ground, own(0.4 * e.loud), 0.8); return; }
     if (e.type === 'step' && e.ground && this.play(e.ground, own(0.35 * e.loud))) return;
     if (e.type === 'royale' && this.play(e.place === 1 ? 'S_Champion' : 'S_Lose', own(0.7))) return;
     if (e.type === 'errandLost' && this.play(e.froze ? 'S_Freeze' : 'S_Lose', own(e.froze ? 0.8 : 0.45))) return;
@@ -458,8 +474,11 @@ export class Sound {
       air.buffer = this.noise; air.loop = true; air.connect(low).connect(hum); air.start();
       this.engine = {loud, muffle, a: osc('sawtooth', muffle), b: osc('square', muffle), wail, way, level, s: osc('triangle', level), hum};
     }
-    const motor = this.loop('S_Engine', this.soft), horn = this.loop('S_Siren', this.engine.way), town = this.files.has('A_City');
-    const t = c.currentTime, e = this.engine, kmh = car ? car.fast * 3.6 : 0, pitch = 0.7 + Math.min(kmh, 159) / 40 % 1 * 0.65 + Math.min(kmh / 400, 0.4), to = (p, v, s = 0.05) => p.setTargetAtTime(v, t, s);
+    // Every kind of engine has its own recording; the others are silent.
+    const kind = car ? car.kind : null, mine = kind && this.files.has(MOTORS[kind.motor]) ? MOTORS[kind.motor] : 'S_Engine';
+    for (const name of MOTORS) if (name !== mine && this.loops.has(name)) this.loops.get(name).gain.setTargetAtTime(0, c.currentTime, 0.08);
+    const motor = this.loop(mine, this.soft), horn = this.loop('S_Siren', this.engine.way), town = this.files.has('A_City');
+    const t = c.currentTime, e = this.engine, kmh = car ? car.fast * 3.6 : 0, gear = kind && kind.motor === 2 ? 22 : 40, pitch = (kind && kind.motor === 3 ? 0.6 + Math.min(kmh / 90, 1.1) : 0.7 + Math.min(kmh, gear * 3.99) / gear % 1 * 0.65 + Math.min(kmh / 400, 0.4)) * (kind ? kind.pitch : 1), to = (p, v, s = 0.05) => p.setTargetAtTime(v, t, s);
     const push = car ? 0.11 + 0.09 * Math.abs(car.throttle) : 0;
     to(e.loud.gain, motor ? 0 : push, 0.08);
     if (motor) { to(motor.gain, push * 2.2, 0.08); to(motor.rate, pitch); }

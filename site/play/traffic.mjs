@@ -2,7 +2,7 @@
 // TTWantedSystem (Source/TimeTorch) without a physics engine: a car is four tyres and a box on flat ground.
 // Nobody dies here: who is hit too hard lies down for some seconds and gets up again.
 import * as C from './city.mjs';
-import {CALLS, CROWD, FOLK, SHOUTS} from './data.mjs';
+import {CALLS, CARS, CROWD, FOLK, KERB, LONG, SHOUTS, TRAILERS} from './data.mjs';
 import {clothe, roleOf} from './folk.mjs';
 import {rayBody, cone} from './walls.mjs';
 
@@ -13,11 +13,27 @@ const angle = a => Math.atan2(Math.sin(a), Math.cos(a));
 const turn = (from, to, share) => from + angle(to - from) * Math.min(1, share);
 
 export const LIMITS = {cars: 22, people: CROWD.people, parked: 10, patrol: CROWD.patrol};
-/** 0 sedan, 1 hatchback, 2 SUV, 3 van, 4 taxi: middle of the front and the rear wheels. */
-export const MODELS = [{front: 1.38, rear: -1.38, high: 1.5}, {front: 1.28, rear: -1.22, high: 1.6}, {front: 1.38, rear: -1.38, high: 1.83}, {front: 1.38, rear: -1.38, high: 2.16}, {front: 1.38, rear: -1.38, high: 1.65}];
+const round = (from, to, r) => { const n = Math.max(3, Math.ceil((from - to) / (r * 1.75)) + 1); return Array.from({length: n}, (_, k) => from - (from - to) * k / (n - 1)); };
+/**
+ * The kinds of TTCarLogic.h and what follows from their measures: base and mid are half of the way between the axles and the place in its middle (the first five share those of the specification),
+ * balls the places of the round bodies that stand for the box, tail those of the trailer behind its hitch, ends how far the whole thing reaches ahead and back.
+ */
+export const MODELS = CARS.map((k, n) => {
+  const rear = k.rear2 ? (k.rear + k.rear2) / 2 : k.rear, load = TRAILERS[k.trailer], axles = [k.front, k.rear, ...(k.rear2 ? [k.rear2] : [])];
+  return {...k, axles, base: n < 5 ? 1.4 : (k.front - rear) / 2, mid: n < 5 ? 0 : (k.front + rear) / 2, balls: round(k.long - k.wide, k.wide - k.long, k.wide), load, back: load ? load.tail - load.hitch : k.long, isLong: k.long > 3 || !!load, lane: k.wide > 1 ? 3.2 : C.LANE,
+    tail: load ? round(-load.skirt, load.wide - load.tail, load.wide) : [], axle: load ? (load.axles[0] + load.axles[1]) / 2 : 1};
+});
+const POLICE = 0, POLICE_ROVER = CARS.findIndex(k => k.shape === 'Rover'), TAXI = CARS.findIndex(k => k.name === 'TAXI');
+/** A kind for a random number, as often as it is common there; isLong: whether one with a trailer may come. */
+export function pickKind(space, random, isLong) {
+  const share = k => k.trailer >= 0 && !isLong ? 0 : space ? k.space : k.earth;
+  let left = random % CARS.reduce((sum, k) => sum + share(k), 0);
+  return CARS.findIndex(k => share(k) > 0 && (left -= share(k)) < 0);
+}
+/** What stands at the kerb near the start: a car, something on two wheels, a truck and more. */
+export const parkedKind = (space, place, random) => place < 4 ? KERB[space ? 1 : 0][random % 2][place] : pickKind(space, random, false);
+const dice = () => Math.floor(Math.random() * 2 ** 31);
 const PAINTS = [[0.55, 0.04, 0.04], [0.05, 0.12, 0.45], [0.02, 0.02, 0.02], [0.75, 0.75, 0.75], [0.85, 0.55, 0.05], [0.07, 0.30, 0.12], [0.35, 0.35, 0.37], [0.90, 0.90, 0.88], [0.30, 0.05, 0.35]];
-const HALF_LONG = 2.2, HALF_WIDE = 0.95, BASE = 1.4, TRACK = 0.8, WHEEL = 0.35;
-const BALLS = [-1.25, 0, 1.25]; // three round bodies stand for the box
 
 export const maxSteer = speed => (35 - 23 * Math.min(1, speed / 30)) * Math.PI / 180;
 /** Steering (-1 to 1, + is right) that turns a car towards a point. */
@@ -25,31 +41,36 @@ export const steerTowards = (car, x, y) => clamp(angle(Math.atan2(y - car.y, x -
 export const throttleFor = (target, speed) => { const t = clamp((target - speed) / 4, -1, 1); return t < 0 && speed < 0.8 ? 0 : t; };
 
 export class Car {
-  constructor(x, y, yaw, police) {
-    const r = Math.floor(Math.random() * 8);
-    this.model = police ? 0 : r === 0 ? 4 : pick([0, 0, 0, 1, 1, 2, 2, 3]);
-    this.paint = police ? [0.82, 0.83, 0.85] : this.model === 4 ? [0.95, 0.55, 0.02] : pick(PAINTS);
+  constructor(x, y, yaw, police, model = pickKind(C.inSpace(), dice(), false)) {
+    this.model = police ? C.inSpace() ? POLICE_ROVER : POLICE : model;
+    const K = this.kind = MODELS[this.model];
+    this.paint = police ? [0.82, 0.83, 0.85] : this.model === TAXI ? [0.95, 0.55, 0.02] : pick(PAINTS);
+    this.load = pick(PAINTS); // of the trailer
+    this.turned = yaw;        // the trailer
     Object.assign(this, {x, y, yaw, police, vx: 0, vy: 0, spin: 0, steer: 0, throttle: 0, wheel: 0, brake: true, braking: false, slip: 0, rolled: 0, damage: 0, z: C.groundAt(x, y),
-      mode: 'parked', driver: false, player: false, cruise: police ? 10 : rand(9.5, 12.5), route: [], at: 0, from: 0, to: 0, next: 0, pass: null, passTime: 0, back: 0, stuck: 0, jam: 0, jamX: x, jamY: y, waits: false, repath: 0, lean: 0, pitch: 0, hitAt: -9, sent: false, siren: false, phase: Math.random()});
+      mode: 'parked', driver: false, player: false, cruise: police ? 10 : rand(9.5, 12.5) * K.cruise, route: [], at: 0, from: 0, to: 0, next: 0, pass: null, passTime: 0, back: 0, stuck: 0, jam: 0, jamX: x, jamY: y, waits: false, repath: 0, lean: 0, pitch: 0, hitAt: -9, sent: false, siren: false, phase: Math.random()});
   }
   get speed() { return this.vx * Math.cos(this.yaw) + this.vy * Math.sin(this.yaw); }
   get fast() { return Math.hypot(this.vx, this.vy); }
 
+  /** Where the trailer hangs. */
+  get hitch() { return [this.x + Math.cos(this.yaw) * this.kind.load.hitch, this.y + Math.sin(this.yaw) * this.kind.load.hitch]; }
+
   /** Forces of the four tyres, as TTVehicle::UpdatePhysics does with equal load on each. */
   drive(dt) {
-    const c = Math.cos(this.yaw), s = Math.sin(this.yaw), speed = this.speed, v = this.fast;
-    this.steer += (this.wheel * maxSteer(Math.abs(speed)) - this.steer) * Math.min(1, 8 * dt);
+    const K = this.kind, c = Math.cos(this.yaw), s = Math.sin(this.yaw), speed = this.speed, v = this.fast;
+    this.steer += (this.wheel * maxSteer(Math.abs(speed)) * K.steer / 35 - this.steer) * Math.min(1, 8 * dt);
     const t = this.throttle;
     let push = 0, brake = 0;
-    if (t > 0.05) { if (speed > -0.8) push = t * 7; else brake = t * 14; }
-    else if (t < -0.05) { if (speed > 0.8) brake = -t * 14; else push = t * 3.5; }
+    if (t > 0.05) { if (speed > -0.8) push = t * K.push; else brake = t * K.brake; }
+    else if (t < -0.05) { if (speed > 0.8) brake = -t * K.brake; else push = t * Math.min(3.5, K.push * 0.6); }
     else brake = 1.2;
-    if (this.brake && Math.abs(t) < 0.05) brake = Math.max(brake, 7);
+    if (this.brake && Math.abs(t) < 0.05) brake = Math.max(brake, K.brake / 2);
     this.braking = brake > 2;
     let ax = 0, ay = 0, torque = 0;
     this.slip = 0;
     for (const front of [1, 0]) {
-      const lx = front ? BASE : -BASE, a = this.yaw + (front ? this.steer : 0), wc = Math.cos(a), ws = Math.sin(a), locked = this.brake && !front && Math.abs(speed) > 1;
+      const lx = K.mid + (front ? K.base : -K.base), a = this.yaw + (front ? this.steer : 0), wc = Math.cos(a), ws = Math.sin(a), locked = this.brake && !front && Math.abs(speed) > 1;
       const px = this.vx - this.spin * s * lx, py = this.vy + this.spin * c * lx, along = px * wc + py * ws, across = -px * ws + py * wc; // left and right wheel together
       let f = push / 2 - (along >= 0 ? 1 : -1) * (brake / 2 + (locked ? 9 : 0)) * Math.min(1, Math.abs(along) / 0.5), g = -across * 5 * (locked ? 0.25 : 1);
       const most = 1.3 * 9.8 / 2, m = Math.hypot(f, g);
@@ -59,43 +80,72 @@ export class Car {
       ax += fx; ay += fy;
       torque += (c * lx) * fy - (s * lx) * fx;
     }
-    ax -= this.vx * v * 0.004; ay -= this.vy * v * 0.004;
+    ax -= this.vx * v * K.drag; ay -= this.vy * v * K.drag;
     this.vx += ax * dt; this.vy += ay * dt;
-    this.spin = (this.spin + torque / 1.914 * dt) * Math.max(0, 1 - 0.6 * dt);
+    this.spin = (this.spin + torque / K.inertia * dt) * Math.max(0, 1 - 0.6 * dt);
     if (this.brake && Math.abs(t) < 0.05 && this.fast < 0.25) { this.vx = this.vy = 0; this.spin *= 0.5; }
+    if (K.load) { // the axles of the trailer roll, they do not slide
+      const hx = this.vx - this.spin * s * K.load.hitch, hy = this.vy + this.spin * c * K.load.hitch;
+      this.turned = angle(this.turned + (-hx * Math.sin(this.turned) + hy * Math.cos(this.turned)) / K.axle * dt);
+    }
     this.x += this.vx * dt; this.y += this.vy * dt;
     this.yaw = angle(this.yaw + this.spin * dt);
-    if (!(this.brake && Math.abs(t) < 0.05)) this.rolled += speed * dt / WHEEL;
+    if (K.load) this.turned = angle(this.yaw + clamp(angle(this.turned - this.yaw), -LONG.fold, LONG.fold));
+    if (!(this.brake && Math.abs(t) < 0.05)) this.rolled += speed * dt / K.radius;
     const k = Math.min(1, 7 * dt), side = -ax * s + ay * c, ahead = ax * c + ay * s;
-    this.lean += (clamp(side * 0.006, -0.06, 0.06) - this.lean) * k;
+    // Something on two wheels leans into the curve, everything else out of it.
+    this.lean += ((K.track ? clamp(side * 0.006 * Math.min(1.6, K.high / 1.6), -0.07, 0.07) : clamp(-this.spin * speed / 9.8, -0.75, 0.75)) - this.lean) * k;
     this.pitch += (clamp(ahead * 0.005, -0.05, 0.05) - this.pitch) * k;
     this.z += (C.groundAt(this.x, this.y) - this.z) * Math.min(1, 12 * dt);
   }
-  ball(k) { return [this.x + Math.cos(this.yaw) * BALLS[k], this.y + Math.sin(this.yaw) * BALLS[k]]; }
+  ball(k) { const at = this.kind.balls[k]; return [this.x + Math.cos(this.yaw) * at, this.y + Math.sin(this.yaw) * at]; }
+  /** The round bodies of the whole thing: [x, y, radius, how far behind the hitch, 0 for the car itself]. */
+  rounds() {
+    const K = this.kind, all = K.balls.map((_, k) => [...this.ball(k), K.wide, 0]);
+    if (K.load) { const [hx, hy] = this.hitch, c = Math.cos(this.turned), s = Math.sin(this.turned); for (const at of K.tail) all.push([hx + c * at, hy + s * at, K.load.wide, -at]); }
+    return all;
+  }
   /** A push at a place: changes the speed and the spin. Returns how hard it was. */
   bump(px, py, nx, ny, share = 1) {
     const rx = px - this.x, ry = py - this.y, vn = (this.vx - this.spin * ry) * nx + (this.vy + this.spin * rx) * ny;
     if (vn >= 0) return 0;
-    const rn = rx * ny - ry * nx, j = -vn * 1.15 * share / (1 + rn * rn / 1.914);
+    const rn = rx * ny - ry * nx, I = this.kind.inertia, j = -vn * 1.15 * share / (1 + rn * rn / I);
     this.vx += nx * j; this.vy += ny * j;
-    this.spin = clamp(this.spin + rn * j / 1.914, -4, 4);
+    this.spin = clamp(this.spin + rn * j / I, -4, 4);
     return -vn;
   }
   /** In the frame of the car: [ahead, right]. */
   local(x, y) { const c = Math.cos(this.yaw), s = Math.sin(this.yaw), dx = x - this.x, dy = y - this.y; return [dx * c + dy * s, -dx * s + dy * c]; }
-  covers(x, y, r) { const [a, b] = this.local(x, y); return Math.abs(a) < HALF_LONG + r && Math.abs(b) < HALF_WIDE + r; }
+  /** The same in the frame of the trailer, from the hitch. */
+  behind(x, y) { const [hx, hy] = this.hitch, c = Math.cos(this.turned), s = Math.sin(this.turned), dx = x - hx, dy = y - hy; return [dx * c + dy * s, -dx * s + dy * c]; }
+  /** Whether a place on the ground, or somebody of the radius r there, is in the way of the body. */
+  covers(x, y, r) {
+    const K = this.kind, [a, b] = this.local(x, y);
+    if (Math.abs(a) < K.long + r && Math.abs(b) < K.wide + r) return true;
+    if (!K.load) return false;
+    const [u, v] = this.behind(x, y);
+    return u < r - K.load.skirt && u > -K.load.tail - r && Math.abs(v) < K.load.wide + r;
+  }
+  /** Whether somebody at a place can be met at all. */
+  near(x, y, more) { const far = this.kind.back + more; return Math.abs(x - this.x) < far && Math.abs(y - this.y) < far; }
   /** Where a ray enters the body, or Infinity. */
   ray(x, y, z, dx, dy, dz) {
-    const c = Math.cos(this.yaw), s = Math.sin(this.yaw), [a, b] = this.local(x, y), da = dx * c + dy * s, db = -dx * s + dy * c;
-    let near = 0, far = Infinity;
-    for (const [p, d, lo, hi] of [[a, da, -HALF_LONG, HALF_LONG], [b, db, -HALF_WIDE, HALF_WIDE], [z, dz, 0.2, MODELS[this.model].high]]) {
-      if (Math.abs(d) < 1e-9) { if (p < lo || p > hi) return Infinity; continue; }
-      const t0 = ((d > 0 ? lo : hi) - p) / d, t1 = ((d > 0 ? hi : lo) - p) / d;
-      near = Math.max(near, t0); far = Math.min(far, t1);
-    }
-    return near <= far && near > 0 ? near : Infinity;
+    const K = this.kind, L = K.load, enter = (yaw, [a, b], x0, x1, wide, low, high) => {
+      const c = Math.cos(yaw), s = Math.sin(yaw), da = dx * c + dy * s, db = -dx * s + dy * c;
+      let near = 0, far = Infinity;
+      for (const [p, d, lo, hi] of [[a, da, x0, x1], [b, db, -wide, wide], [z - (this.z || 0), dz, low, high]]) {
+        if (Math.abs(d) < 1e-9) { if (p < lo || p > hi) return Infinity; continue; }
+        const t0 = ((d > 0 ? lo : hi) - p) / d, t1 = ((d > 0 ? hi : lo) - p) / d;
+        near = Math.max(near, t0); far = Math.min(far, t1);
+      }
+      return near <= far && near > 0 ? near : Infinity;
+    };
+    const own = enter(this.yaw, this.local(x, y), -K.long, K.long, K.wide, 0.2, K.high);
+    if (!L) return own;
+    const at = this.behind(x, y);
+    return Math.min(own, enter(this.turned, at, -L.tail, L.nose, L.wide, L.low, L.roof), enter(this.turned, at, -L.tail, -L.skirt, L.wide, 0.3, L.low));
   }
-  side(left) { const s = left ? -2 : 2; return [this.x - Math.sin(this.yaw) * s, this.y + Math.cos(this.yaw) * s]; }
+  side(left) { const s = (left ? -1 : 1) * (this.kind.wide + 1.05); return [this.x - Math.sin(this.yaw) * s, this.y + Math.cos(this.yaw) * s]; }
 }
 
 /** A passer-by, or a police officer (cop). */
@@ -145,12 +195,12 @@ export class Traffic {
 
   // ---- filling the streets ---------------------------------------------------------------------
 
-  free(x, y, r) { return this.cars.every(c => Math.hypot(c.x - x, c.y - y) > r + 2.6) && Math.hypot(this.game.player.x - x, this.game.player.y - y) > r; }
+  free(x, y, r) { return this.cars.every(c => c.rounds().every(b => Math.hypot(b[0] - x, b[1] - y) > r + b[2] - 0.4)) && Math.hypot(this.game.player.x - x, this.game.player.y - y) > r; }
   spawnParked() {
     const west = C.node(3, 4), mid = C.node(4, 4), south = C.node(4, 3);
-    for (const [to, t, d] of [[west, 0.3, 2], [west, 0.52, 2], [west, 0.74, 2], [south, 0.4, 3]]) this.cars.push(new Car(...C.lanePoint(mid, to, t, C.PARK), Math.atan2(C.DIR[d][1], C.DIR[d][0]), false));
+    [[west, 0.3, 2], [west, 0.52, 2], [west, 0.74, 2], [south, 0.4, 3]].forEach(([to, t, d], k) => this.cars.push(new Car(...C.lanePoint(mid, to, t, C.PARK), Math.atan2(C.DIR[d][1], C.DIR[d][0]), false, parkedKind(C.inSpace(), k, dice()))));
     // One stands ready on the ground in front of the gate, for the way back.
-    this.cars.push(new Car(-12.5, 9, Math.PI / 2, false));
+    this.cars.push(new Car(-12.5, 9, Math.PI / 2, false, parkedKind(C.inSpace(), 0, dice())));
   }
   /** The modes ZOMBIES and BATTLE ROYALE: cars stand where they stopped, nobody else is there. */
   spawnLeft() {
@@ -164,14 +214,15 @@ export class Traffic {
     }
   }
   spawnCar(police, mode, least, most, quarter = -1) {
-    const p = this.game.player;
+    const p = this.game.player, model = pickKind(C.inSpace(), dice(), this.cars.filter(c => c.kind.load).length < LONG.most), K = MODELS[police ? C.inSpace() ? POLICE_ROVER : POLICE : model];
     for (let k = 0; k < 40; ++k) {
       const a = Math.floor(Math.random() * C.LINES * C.LINES), d = Math.floor(Math.random() * 4), b = C.step(a, d);
       if (!C.hasStreet(a, d)) continue;
-      const [x, y] = C.lanePoint(a, b, rand(0.25, 0.75)), far = Math.hypot(x - p.x, y - p.y);
-      if (far < least || far > most || !this.free(x, y, 3) || (quarter >= 0 && k < 30 && C.quarterOf(...C.blockOf(x, y)) !== quarter)) continue;
-      const car = new Car(x, y, Math.atan2(C.DIR[d][1], C.DIR[d][0]), police);
+      const [x, y] = C.lanePoint(a, b, K.load ? rand(0.45, 0.72) : rand(0.25, 0.75), K.lane), far = Math.hypot(x - p.x, y - p.y);
+      if (far < least + K.back - 2 || far > most || !this.free(x, y, K.back + 0.8) || (quarter >= 0 && k < 30 && C.quarterOf(...C.blockOf(x, y)) !== quarter)) continue;
+      const car = new Car(x, y, Math.atan2(C.DIR[d][1], C.DIR[d][0]), police, model);
       Object.assign(car, {driver: true, mode, brake: false, from: a, to: b});
+      if (K.seat) car.rider = new Person(x, y);
       car.vx = Math.cos(car.yaw) * 6; car.vy = Math.sin(car.yaw) * 6;
       this.lane(car);
       this.cars.push(car);
@@ -232,6 +283,10 @@ export class Traffic {
     if (!g.empty && (this.keep -= dt) <= 0) { this.keep = 1; this.maintain(); }
     for (const c of this.cars) if (!c.player) this.think(c, dt);
     for (const c of this.cars) if (c.fast > 0.01 || c.throttle || Math.abs(c.spin) > 0.01 || c.player) c.drive(dt);
+    for (const c of this.cars) if (c.kind.motor === 2) { // the brakes of a truck let off their air when it has come to a stop
+      if (c.rolls && c.fast < 0.5) this.game.tell('air', {x: c.x, y: c.y});
+      c.rolls = c.fast > 5 || (c.rolls && c.fast >= 0.5);
+    }
     this.collide();
     for (const o of this.people) this.walk(o, dt);
     if (!g.empty) this.police(dt);
@@ -240,9 +295,10 @@ export class Traffic {
   // ---- drivers ---------------------------------------------------------------------------------
 
   lane(c) {
-    const d = C.dirBetween(c.from, c.to), list = C.exits(c.to, d < 0 ? 0 : d);
+    const d = C.dirBetween(c.from, c.to), K = c.kind, all = C.exits(c.to, d < 0 ? 0 : d), wide = K.isLong ? all.filter(k => k !== (d + 1) % 4) : all, list = wide.length ? wide : all; // to the right it is too narrow for a long one
     c.next = list.includes(d) && Math.random() < 0.5 ? d : pick(list);
-    c.route = [C.entryPoint(c.from, c.to), C.exitPoint(c.to, c.next)];
+    const keep = ([x, y], k) => { const [a, b] = C.DIR[Math.max(0, k)], by = K.lane - C.LANE; return [x - b * by, y + a * by]; };
+    c.route = [keep(C.entryPoint(c.from, c.to), d), keep(C.exitPoint(c.to, c.next), c.next)];
     c.at = 0;
   }
   advance(c) {
@@ -270,22 +326,27 @@ export class Traffic {
   /** The nearest thing in front: {d, who}. */
   probe(c, range, skipPlayer) {
     let best = null;
-    const see = (who, x, y, r) => {
+    const front = c.kind.long + 0.2, half = c.kind.wide + 0.05, see = (who, x, y, r) => {
       const [a, b] = c.local(x, y);
-      if (a < HALF_LONG || Math.abs(b) > 1 + r || a - r - 2.4 > range) return;
-      const d = Math.max(0, a - r - 2.4);
+      if (a < c.kind.long || Math.abs(b) > half + r || a - r - front > range) return;
+      const d = Math.max(0, a - r - front);
       if (!best || d < best.d) best = {d, who};
     };
     for (const o of this.cars) {
-      if (o === c || o === c.pass || Math.hypot(o.x - c.x, o.y - c.y) > range + 8 || (skipPlayer && o.player)) continue;
+      if (o === c || o === c.pass || Math.hypot(o.x - c.x, o.y - c.y) > range + 5.8 + o.kind.back + front - 2.4 || (skipPlayer && o.player)) continue;
       const v = o.fast, [a] = c.local(o.x, o.y);
-      if (v > 1.5 && (o.vx * Math.cos(c.yaw) + o.vy * Math.sin(c.yaw)) / v < 0.5 && a > 4.5 + 2.4 + HALF_WIDE) continue; // crossing or oncoming
-      for (let k = 0; k < 3; ++k) see(o, ...o.ball(k), HALF_WIDE);
+      if (v > 1.5 && (o.vx * Math.cos(c.yaw) + o.vy * Math.sin(c.yaw)) / v < 0.5 && a > 4.5 + front + o.kind.wide) continue; // crossing or oncoming
+      for (const [x, y, r] of o.rounds()) see(o, x, y, r);
     }
     for (const o of this.people) if (!o.down && Math.abs(o.x - c.x) < range + 4 && Math.abs(o.y - c.y) < range + 4) see(o, o.x, o.y, 0.35);
     const p = this.game.player;
     if (!skipPlayer && !p.car && !p.dead) see(p, p.x, p.y, 0.35);
     return best;
+  }
+  /** Whether nothing stands where a long one goes behind the crossing. */
+  room(c) {
+    const [ex, ey] = c.route[1], [dx, dy] = C.DIR[c.next];
+    return !this.cars.some(o => o !== c && o.fast < 3 && o.rounds().some(([x, y]) => { const u = (x - ex) * dx + (y - ey) * dy, v = -(x - ex) * dy + (y - ey) * dx; return u > -2 && u < c.kind.back + c.kind.long + 1 && Math.abs(v) < 2; }));
   }
   think(c, dt) {
     c.siren = c.police && c.driver && c.mode === 'pursuit';
@@ -322,12 +383,14 @@ export class Traffic {
       c.waits = false;
       if (c.at === 0) {
         const left = L.l - L.along, light = C.signal(c.to, C.dirBetween(c.from, c.to), this.time);
-        if (light !== 2 && left > (light === 1 ? 13 : 4.3)) { want = Math.min(want, Math.max(0, (left - 5.6) * 0.9)); c.waits = left < 42; }
+        const more = Math.max(0, c.kind.long - 2.2); // the front bumper stops before the line
+        if (light !== 2 && left > (light === 1 ? 13 : 4.3) + more) { want = Math.min(want, Math.max(0, (left - 5.6 - more) * 0.9)); c.waits = left < 42; }
+        else if (c.kind.isLong && left > 3.4 + more && left < 16 + more && !this.room(c)) { want = Math.min(want, Math.max(0, (left - 5.6 - more) * 0.9)); c.waits = true; } // a long one waits until there is room for all of it behind the crossing
       }
       if (c.pass) {
         const o = c.pass, dx = o.x - c.x, dy = o.y - c.y;
         c.passTime -= dt;
-        if (c.passTime <= 0 || dx * fx + dy * fy < -4.5 || Math.hypot(dx, dy) > 30 || (o.fast ?? o.speed) > 3) c.pass = null;
+        if (c.passTime <= 0 || dx * fx + dy * fy < -0.1 - c.kind.back - (o instanceof Car ? o.kind.long : 2.2) || Math.hypot(dx, dy) > 30 || (o.fast ?? o.speed) > 3) c.pass = null;
         else {
           const along = Math.max(0, L.along) + 6.5;
           tx = L.a[0] + L.d[0] * along + L.d[1] * 4; ty = L.a[1] + L.d[1] * along - L.d[0] * 4;
@@ -347,7 +410,7 @@ export class Traffic {
     if (!c.waits && (want > 3 || hit) && Math.abs(speed) < 0.6) {
       const p = this.game.player, before = c.stuck;
       c.stuck += dt;
-      if (before < 2 && c.stuck >= 2 && hit && !c.police && hit.who === (p.car || p) && this.time >= (this.nextHorn || 0)) { this.nextHorn = this.time + 5; this.game.tell('horn', {x: c.x, y: c.y}); }
+      if (before < 2 && c.stuck >= 2 && hit && !c.police && hit.who === (p.car || p) && this.time >= (this.nextHorn || 0)) { this.nextHorn = this.time + 5; this.game.tell('horn', {x: c.x, y: c.y, truck: c.kind.motor === 2, bike: c.kind.motor === 1}); }
       if ((!hit && c.stuck > 2.5) || c.stuck > 9) { c.back = 1.6; if (!hit) c.stuck = 0; }
     } else if (Math.abs(speed) > 2) c.stuck = 0;
     c.throttle = throttleFor(want, speed);
@@ -358,72 +421,89 @@ export class Traffic {
 
   crash(c, hard, x, y) {
     if (hard < 2.5) return;
-    c.damage = Math.min(1, c.damage + clamp(hard / 50, 0.03, 0.3));
+    c.damage = Math.min(1, c.damage + clamp(hard / 50, 0.03, 0.3) / c.kind.tough);
     if (this.time - c.hitAt < 0.25) return;
     c.hitAt = this.time;
+    if (c.player && c.kind.seat && hard > 8 && !this.game.explorer) this.game.hurtPlayer(Math.min(40, (hard - 8) * 4), {x, y}); // nothing around who sits there
     this.game.tell('crash', {x, y, z: 0.7, hard: clamp(hard / 12, 0.3, 1), own: c.player});
   }
   collide() {
     const g = this.game, cars = this.cars;
     for (const c of cars) {
       if (c.fast < 0.02 && !c.player) continue;
-      for (let k = 0; k < 3; ++k) {
-        let [x, y] = c.ball(k);
-        const done = new Set();
-        for (const ox of [-0.5, 0.5]) for (const oy of [-0.5, 0.5]) for (const b of g.walls.near(x + ox, y + oy)) {
-          if (done.has(b) || b.kind === 'inner' || b.kind === 'steps') continue; // the whole house stops a car
+      for (const [x0, y0, wide, behind] of c.rounds()) {
+        let x = x0, y = y0;
+        const done = new Set(), step = wide > 0.6 ? [-0.5, 0.5] : [0];
+        for (const ox of step) for (const oy of step) for (const b of g.walls.near(x + ox, y + oy)) {
+          if (done.has(b) || b.kind === 'inner' || b.kind === 'rail' || b.kind === 'steps') continue; // the whole house stops a car
           done.add(b);
           const px = clamp(x, b.x0, b.x1), py = clamp(y, b.y0, b.y1);
           let nx = x - px, ny = y - py, d = Math.hypot(nx, ny), deep;
-          if (d >= HALF_WIDE) continue;
-          if (d > 1e-5) { nx /= d; ny /= d; deep = HALF_WIDE - d; }
-          else { const out = [x - b.x0, b.x1 - x, y - b.y0, b.y1 - y], m = out.indexOf(Math.min(...out)); nx = [-1, 1, 0, 0][m]; ny = [0, 0, -1, 1][m]; deep = out[m] + HALF_WIDE; }
+          if (d >= wide) continue;
+          if (d > 1e-5) { nx /= d; ny /= d; deep = wide - d; }
+          else { const out = [x - b.x0, b.x1 - x, y - b.y0, b.y1 - y], m = out.indexOf(Math.min(...out)); nx = [-1, 1, 0, 0][m]; ny = [0, 0, -1, 1][m]; deep = out[m] + wide; }
+          if (behind) { this.swing(c, behind, nx, ny, deep, px, py); x += nx * deep; y += ny * deep; continue; }
           c.x += nx * deep; c.y += ny * deep; x += nx * deep; y += ny * deep;
-          this.crash(c, c.bump(x - nx * HALF_WIDE, y - ny * HALF_WIDE, nx, ny), px, py);
+          this.crash(c, c.bump(x - nx * wide, y - ny * wide, nx, ny), px, py);
         }
       }
       c.x = clamp(c.x, C.SOUTH + 3, g.walls.north - 3); c.y = clamp(c.y, -C.SIDE + 3, C.SIDE - 3);
     }
     for (let i = 0; i < cars.length; ++i) for (let j = i + 1; j < cars.length; ++j) {
-      const a = cars[i], b = cars[j];
-      if (Math.abs(a.x - b.x) > 4.5 || Math.abs(a.y - b.y) > 4.5) continue;
+      const a = cars[i], b = cars[j], far = a.kind.back + b.kind.back + 0.1;
+      if (Math.abs(a.x - b.x) > far || Math.abs(a.y - b.y) > far) continue;
       let best = null;
-      for (let k = 0; k < 3; ++k) for (let l = 0; l < 3; ++l) {
-        const [ax, ay] = a.ball(k), [bx, by] = b.ball(l), d = Math.hypot(ax - bx, ay - by);
-        if (d < 2 * HALF_WIDE && (!best || d < best.d)) best = {d, nx: (ax - bx) / (d || 1), ny: (ay - by) / (d || 1), x: (ax + bx) / 2, y: (ay + by) / 2};
+      for (const [ax, ay, ra, ta] of a.rounds()) for (const [bx, by, rb, tb] of b.rounds()) {
+        const d = Math.hypot(ax - bx, ay - by), gap = d - ra - rb;
+        if (gap < 0 && (!best || gap < best.gap)) best = {gap, ta, tb, nx: (ax - bx) / (d || 1), ny: (ay - by) / (d || 1), x: (ax * rb + bx * ra) / (ra + rb), y: (ay * rb + by * ra) / (ra + rb)};
       }
       if (!best) continue;
-      const deep = (2 * HALF_WIDE - best.d) / 2, {nx, ny, x, y} = best, rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
-      a.x += nx * deep; a.y += ny * deep; b.x -= nx * deep; b.y -= ny * deep;
+      // The heavier one gives way less; a trailer not at all.
+      const {nx, ny, x, y, ta, tb} = best, light = ta && tb ? 0.5 : ta ? 0 : tb ? 1 : b.kind.weight / (a.kind.weight + b.kind.weight), rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+      a.x -= nx * best.gap * light; a.y -= ny * best.gap * light; b.x += nx * best.gap * (1 - light); b.y += ny * best.gap * (1 - light);
       if (rel >= 0) continue;
-      // Both get half of the difference in speed.
-      const vx = (a.vx + b.vx) / 2, vy = (a.vy + b.vy) / 2;
-      for (const [c, s] of [[a, 1], [b, -1]]) { c.vx -= vx; c.vy -= vy; const hard = c.bump(x, y, nx * s, ny * s); c.vx += vx; c.vy += vy; this.crash(c, hard * 2, x, y); }
+      const vx = a.vx * (1 - light) + b.vx * light, vy = a.vy * (1 - light) + b.vy * light;
+      for (const [c, s, tail] of [[a, 1, ta], [b, -1, tb]]) {
+        if (tail) { this.crash(c, -rel * 0.3, x, y); continue; }
+        c.vx -= vx; c.vy -= vy; const hard = c.bump(x, y, nx * s, ny * s); c.vx += vx; c.vy += vy; this.crash(c, hard * 2, x, y);
+      }
     }
     // People in front of a car.
     const p = g.player, machines = g.closeMachines;
     for (const c of cars) {
       const v = c.fast;
       for (const o of this.people) {
-        if (o.down || Math.abs(o.x - c.x) > 3 || Math.abs(o.y - c.y) > 3 || !c.covers(o.x, o.y, 0.3)) continue;
+        if (o.down || !c.near(o.x, o.y, 0.8) || !c.covers(o.x, o.y, 0.3)) continue;
         if (v > 2.5 && !g.explorer) { this.hurt(o, v > 9 ? 999 : v * 8, c.x, c.y, c.player, true); if (!o.down) g.walls.move(o, c.vx * 0.12, c.vy * 0.12, 0.3); } else this.shove(c, o, 0.3);
       }
       for (const m of machines) { // the guards in front of the gate, robbers in the city
-        if (m.dead || Math.abs(m.x - c.x) > 3.5 || Math.abs(m.y - c.y) > 3.5 || !c.covers(m.x, m.y, m.radius)) continue;
-        if (v > 4 && c.player && !(this.time - m.hitAt < 0.4)) { g.hurtMachine(m, v * 14); this.crash(c, v * 0.5, m.x, m.y); }
+        if (m.dead || !c.near(m.x, m.y, 1.3) || !c.covers(m.x, m.y, m.radius)) continue;
+        if (v > 4 && c.player && !(this.time - m.hitAt < 0.4)) { g.hurtMachine(m, v * 14 * clamp(Math.sqrt(c.kind.weight), 0.5, 1.8)); this.crash(c, v * 0.5, m.x, m.y); }
         if (!m.dead) this.shove(c, m, m.radius);
       }
-      if (p.car || p.dead || g.respawn > 0 || Math.abs(p.x - c.x) > 3 || Math.abs(p.y - c.y) > 3 || !c.covers(p.x, p.y, 0.34)) continue;
+      if (p.car || p.dead || g.respawn > 0 || !c.near(p.x, p.y, 0.8) || !c.covers(p.x, p.y, 0.34)) continue;
       this.shove(c, p, 0.34);
       if (v > 4 && !g.explorer && this.time - (p.bumpAt ?? -9) > 0.6) { p.bumpAt = this.time; p.vx += c.vx * 0.8; p.vy += c.vy * 0.8; g.hurtPlayer(v * 4, c); }
     }
   }
   /** Moves somebody out of the body of a car. */
   shove(c, o, r) {
-    const [a, b] = c.local(o.x, o.y), da = HALF_LONG + r - Math.abs(a), db = HALF_WIDE + r - Math.abs(b), cs = Math.cos(c.yaw), sn = Math.sin(c.yaw);
-    if (da <= 0 || db <= 0) return;
-    const [x, y] = da < db ? [Math.sign(a) * da, 0] : [0, (Math.sign(b) || 1) * db];
-    this.game.walls.move(o, x * cs - y * sn, x * sn + y * cs, r);
+    const K = c.kind, L = K.load, out = (yaw, [a, b], long, wide) => {
+      const da = long + r - Math.abs(a), db = wide + r - Math.abs(b), cs = Math.cos(yaw), sn = Math.sin(yaw);
+      if (da <= 0 || db <= 0) return;
+      const [x, y] = da < db ? [Math.sign(a) * da, 0] : [0, (Math.sign(b) || 1) * db];
+      this.game.walls.move(o, x * cs - y * sn, x * sn + y * cs, r);
+    };
+    out(c.yaw, c.local(o.x, o.y), K.long, K.wide);
+    if (L) { const [a, b] = c.behind(o.x, o.y), half = (L.tail - L.skirt) / 2; out(c.turned, [a + L.skirt + half, b], half, L.wide); }
+  }
+  /** Something pushes the trailer so far behind the hitch: it turns, and what is left of the push holds up the tractor. */
+  swing(c, behind, nx, ny, deep, px, py) {
+    const tx = Math.cos(c.turned), ty = Math.sin(c.turned), along = nx * tx + ny * ty, across = -nx * ty + ny * tx;
+    c.turned = angle(c.turned - across * deep / behind);
+    c.x += tx * along * deep; c.y += ty * along * deep;
+    const v = c.vx * tx + c.vy * ty;
+    if (v * along < 0) { const hard = Math.abs(v * along); c.vx -= tx * v * Math.abs(along); c.vy -= ty * v * Math.abs(along); this.crash(c, hard, px, py); }
   }
 
   // ---- people ----------------------------------------------------------------------------------
@@ -443,7 +523,7 @@ export class Traffic {
     const px = o.x, py = o.y;
     this.game.walls.move(o, dx / d * speed * dt + sx * 2 * dt, dy / d * speed * dt + sy * 2 * dt, 0.3);
     if (o.x > -0.6 && px <= -0.6) o.x = -0.6; // the maze belongs to the machines
-    for (const c of this.cars) if (Math.abs(c.x - o.x) < 3 && Math.abs(c.y - o.y) < 3 && c.fast < 2.5) this.shove(c, o, 0.35);
+    for (const c of this.cars) if (c.fast < 2.5 && c.near(o.x, o.y, 0.8)) this.shove(c, o, 0.35);
     o.speed = Math.hypot(o.x - px, o.y - py) / dt;
     o.walked += o.speed * dt;
     return left;
@@ -493,6 +573,7 @@ export class Traffic {
   }
   panic(o, x, y, seconds) {
     if (o.cop) { if (this.level) o.engaged = true; return; }
+    if (o.state !== 'flee') o.scaredAt = this.time;
     if (o.state !== 'flee') this.shout(o, this.boomed(o) && !o.keeper ? 'Boom' : 'Fear');
     Object.assign(o, {fromX: x, fromY: y, state: 'flee', clock: Math.max(0, 8 - seconds), phone: false, talk: 0, goal: null, run: 4.8 * rand(0.85, 1.1)});
   }
@@ -646,14 +727,14 @@ export class Traffic {
 
   // ---- the player and the cars -----------------------------------------------------------------
 
-  /** The car the player can take: within 4.2 m. In explorer mode only one without a driver that is not of the police. */
+  /** The car the player can take: within 4.2 m of its middle, or of the cab of a longer one. In explorer mode only one without a driver that is not of the police. */
   nearest() {
     const p = this.game.player;
     let best = null, least = 4.2;
     if (p.car || p.dead) return null;
     for (const c of this.cars) {
       if (this.game.explorer && (c.driver || c.police)) continue;
-      const d = Math.hypot(c.x - p.x, c.y - p.y);
+      const [a, b] = c.local(p.x, p.y), d = Math.hypot(Math.max(0, Math.abs(a) - Math.max(0, c.kind.long - 2.2)), b);
       if (d < least) { least = d; best = c; }
     }
     return best;
@@ -661,17 +742,23 @@ export class Traffic {
   take(c) {
     const g = this.game, p = g.player, had = c.driver;
     Object.assign(c, {driver: false, player: true, mode: 'parked', brake: false, pass: null, back: 0, throttle: 0, wheel: 0, siren: false});
-    Object.assign(p, {car: c, vx: 0, vy: 0, aiming: false, sprinting: false, combat: false, reloadEnd: 0, arm: 7.2, zoom: 0.6});
+    Object.assign(p, {car: c, vx: 0, vy: 0, aiming: false, sprinting: false, combat: false, reloadEnd: 0, arm: c.kind.camera, zoom: 0.6});
     if (had) {
-      const o = new Person(...c.side(false), c.police);
+      const o = this.stepOff(c, c.police);
       this.people.push(o);
       g.walls.move(o, 0, 0, 0.3);
       o.block = C.blockOf(o.x, o.y);
       if (o.cop) o.engaged = this.level > 0; else this.panic(o, p.x, p.y, 10);
     }
-    g.tell('drive', {x: c.x, y: c.y});
+    g.tell('drive', {x: c.x, y: c.y, motor: c.kind.motor, open: !!c.kind.seat});
     g.tell('turn', {yaw: c.yaw, pitch: -0.21});
     if (c.police) this.report('copAssault', p.x, p.y); else if (had) this.report('carjack', p.x, p.y);
+  }
+  /** Who was at the wheel, on the feet beside the car: the same person that was seen on a saddle. */
+  stepOff(c, police = false) {
+    const [x, y] = c.side(false), o = c.rider || new Person(x, y, police);
+    c.rider = null;
+    return Object.assign(o, {x, y, z: C.groundAt(x, y)});
   }
   leave() {
     const g = this.game, p = g.player, c = p.car;
@@ -681,14 +768,14 @@ export class Traffic {
     const blocked = ([x, y]) => g.walls.near(x, y).some(b => x > b.x0 - 0.3 && x < b.x1 + 0.3 && y > b.y0 - 0.3 && y < b.y1 + 0.3) || this.cars.some(o => o !== c && o.covers(x, y, 0.3)), left = c.side(true), right = c.side(false), at = blocked(left) && !blocked(right) ? right : left;
     Object.assign(p, {x: at[0], y: at[1], vx: 0, vy: 0, yaw: c.yaw, face: c.yaw, arm: 3.8, zoom: 1, speed: 0});
     g.walls.move(p, 0, 0, 0.34);
-    g.tell('door', {x: c.x, y: c.y});
+    if (!c.kind.seat) g.tell('door', {x: c.x, y: c.y});
     g.tell('turn', {yaw: c.yaw, pitch: -0.17});
   }
   /** Bullets: the nearest car or person on a ray. */
   trace(x, y, z, dx, dy, dz, best, except) {
     const own = this.game.player.car;
     for (const c of this.cars) {
-      if (Math.abs(c.x - x) > best.t + 4 || Math.abs(c.y - y) > best.t + 4 || (c === own && except === null)) continue;
+      if (!c.near(x, y, best.t + 1.8) || (c === own && except === null)) continue;
       const t = c.ray(x, y, z, dx, dy, dz);
       if (t < best.t) best = {t, car: c};
     }
@@ -701,11 +788,11 @@ export class Traffic {
   }
   shotAtCar(c, damage) {
     const p = this.game.player;
-    c.damage = Math.min(1, c.damage + damage * 0.002);
+    c.damage = Math.min(1, c.damage + damage * 0.002 / c.kind.tough);
     if (!c.driver || c.police || this.game.explorer) return;
     // The driver bails out.
     c.driver = false; c.mode = 'parked';
-    const o = new Person(...c.side(false));
+    const o = this.stepOff(c);
     this.game.walls.move(o, 0, 0, 0.3);
     this.people.push(o);
     this.panic(o, p.x, p.y, 10);

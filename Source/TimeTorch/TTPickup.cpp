@@ -73,7 +73,7 @@ ATTPickup::ATTPickup()
 	Glow = CreateDefaultSubobject<UPointLightComponent>(TEXT("Glow"));
 	Glow->SetupAttachment(Trigger);
 	Glow->SetRelativeLocation(FVector(0.f, 0.f, 50.f));
-	Glow->SetIntensity(1500.f);
+	TT::SoftLight(Glow.Get(), 5.f, 7.f);
 	Glow->SetAttenuationRadius(300.f);
 	Glow->SetCastShadows(false);
 	// A match has hundreds of them.
@@ -111,7 +111,7 @@ ATTPickup* ATTPickup::SpawnPickup(UWorld* World, const FVector& Location, ETTPic
 	if (P->IsToken())
 	{
 		// Things the player looks for can be seen from the end of a corridor.
-		P->Glow->SetIntensity(5000.f);
+		TT::SoftLight(P->Glow.Get(), 7.f, 10.f);
 		P->Glow->SetAttenuationRadius(650.f);
 		P->Crate->SetRelativeScale3D(FVector(1.5f));
 	}
@@ -129,6 +129,7 @@ ATTPickup* ATTPickup::SpawnGood(UWorld* World, const FVector& Location, TTBag::G
 void ATTPickup::LiesIndoors()
 {
 	Glow->SetAttenuationRadius(200.f);
+	TT::SoftLight(Glow.Get(), Glow->Intensity, 4.f);
 	Glow->MaxDrawDistance = 3500.f;
 	Glow->MaxDistanceFadeRange = 800.f;
 	Glow->MarkRenderStateDirty();
@@ -178,7 +179,7 @@ ATTPickup* ATTPickup::SpawnClothes(UWorld* World, const FVector& Location, int32
 		P->Middle = Size.Origin * Scale;
 	}
 	P->Glow->SetLightColor(FLinearColor(0.85f, 0.35f, 1.f));
-	P->Glow->SetIntensity(3000.f);
+	TT::SoftLight(P->Glow.Get(), 6.f, 8.f);
 	P->Glow->SetAttenuationRadius(420.f);
 	P->Trigger->OnComponentBeginOverlap.AddDynamic(P, &ATTPickup::OnOverlap);
 	P->CollectAtOnce();

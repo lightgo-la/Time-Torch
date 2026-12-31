@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "InputActionValue.h"
+#include "TTCarLogic.h"
 #include "TTCoreLogic.h"
 #include "TTVehicle.generated.h"
 
@@ -14,6 +15,7 @@ class UMaterialInterface;
 class UPointLightComponent;
 class USpringArmComponent;
 class UStaticMeshComponent;
+class ATTPedestrian;
 class ATTPlayerCharacter;
 
 UENUM(BlueprintType)
@@ -26,8 +28,9 @@ enum class ETTDriveMode : uint8
 };
 
 /**
- * Drivable car: a physics box with four raycast wheels (suspension + clamped tyre forces from
- * TTCoreLogic). The same pawn is used for player driving, civilian traffic and police cars.
+ * Everything that drives (TTCarLogic.h): a physics box with four raycast wheels (suspension + clamped tyre forces from
+ * TTCoreLogic). The same pawn is used for player driving, civilian traffic and police cars. Something on two wheels stands
+ * on four rays as well and only looks as if it leans; the trailer of a truck is a second body that rolls after its hitch.
  */
 UCLASS()
 class TIMETORCH_API ATTVehicle : public APawn
@@ -40,6 +43,7 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void UnPossessed() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
 	/** Starts AI driving along the lane from intersection From to To. */
@@ -47,8 +51,23 @@ public:
 	void SetDriveMode(ETTDriveMode Mode);
 	ETTDriveMode GetDriveMode() const { return DriveMode; }
 
-	/** Paint, siren lights and police behaviour. Call right after spawning. */
-	void SetupLook(bool bPolice, const FLinearColor& Paint);
+	/** Kind (TTCar::Id), paint, siren lights and police behaviour. Call right after spawning. LoadPaint: of a trailer. */
+	void SetupLook(bool bPolice, const FLinearColor& Paint, int32 InModel = TTCar::Sedan, const FLinearColor& LoadPaint = FLinearColor(0.05f, 0.12f, 0.45f));
+	int32 GetModel() const { return Model; }
+	const TTCar::Kind& GetKind() const { return TTCar::Of(Model); }
+	const FLinearColor& GetPaint() const { return PaintColor; }
+	/** On a saddle or in the open the driver is somebody to be seen; the same person is thrown out later. */
+	void SetRider(ATTPedestrian* Who);
+	ATTPedestrian* GetRider() const { return Rider.Get(); }
+	ATTPedestrian* TakeRider();
+	/** Its frame on the ground, in which who rides sits. */
+	USceneComponent* GetSeat() const;
+	/** The front wheels, in degrees to the right. */
+	float GetSteer() const { return SteerAngle; }
+	/** How far the trailer stands across, in degrees. */
+	float GetFold() const;
+	/** From the outline of the body, in cm. */
+	float DistanceTo(const FVector& Where) const;
 	bool IsPolice() const { return bPolice; }
 
 	bool HasAIDriver() const { return bHasAIDriver; }
@@ -110,6 +129,8 @@ protected:
 	/** True for something that will not drive on by itself, so waiting behind it makes no sense. */
 	bool IsStandingObstacle(const AActor* Other) const;
 	void StartPassing(AActor* Obstacle, float Distance);
+	/** Whether nothing stands where a long one goes after the crossing. */
+	bool HasRoomBehindCrossing() const;
 	bool HasLineOfSightTo(const AActor* Target) const;
 
 	UFUNCTION()
@@ -121,7 +142,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Vehicle")
 	TObjectPtr<UBoxComponent> Body;
 
-	/** Painted body, glass, lamps and trim in one mesh (one of five models). */
+	/** Painted body, glass, lamps and trim in one mesh. */
 	UPROPERTY(VisibleAnywhere, Category = "Vehicle")
 	TObjectPtr<UStaticMeshComponent> Shell;
 
@@ -167,11 +188,40 @@ protected:
 	bool bWaitsAtLight = false;
 
 	TTLogic::VehicleSpec Spec;
+	int32 Model = TTCar::Sedan;
+	/** Measures of the body, springs, wheels and trailer of the kind. */
+	void FitBody();
+	void PlaceWheels(const float (&WheelDrop)[4], float DeltaSeconds);
+	void UpdateTrailer(float DeltaSeconds);
+	UStaticMeshComponent* AddPart(USceneComponent* Parent, const TCHAR* Mesh, const FVector& Where, double Scale = 1.0);
+	UBoxComponent* AddBox(USceneComponent* Parent, const FVector& Middle, const FVector& Half);
+	void Drop(TObjectPtr<UBoxComponent>& Box);
+	/** What stands higher than the body itself (a load, a rider): only bullets and looks meet it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UBoxComponent> High;
+	UPROPERTY(Transient)
+	TObjectPtr<UBoxComponent> TrailerBody;
+	UPROPERTY(Transient)
+	TObjectPtr<UBoxComponent> TrailerHigh;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> TrailerShell;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> TrailerWheels;
+	/** The second tyres next to those at the back of a truck, and everything else that is only looks. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> Extras;
+	double TrailerYaw = 0.0;
+	FVector LastHitch = FVector::ZeroVector;
+	/** How far it leans into the curve (rad), only on two wheels. */
+	float Lean = 0.f;
+	TWeakObjectPtr<ATTPedestrian> Rider;
+	bool bRolls = false;
+
 	FVector WheelLocal[4];
 	float LastCompression[4] = {0, 0, 0, 0};
 	float WheelSpin[4] = {0, 0, 0, 0};
-	/** Where the current model has its wheels (front, rear). */
-	float WheelX[2] = {138.f, -138.f};
+	/** Where the current model has its axles. */
+	float WheelX[3] = {138.f, -138.f, 0.f};
 	/** Sideways speed of the sliding rear wheels, cm/s. */
 	float RearSlip = 0.f;
 

@@ -40,8 +40,8 @@ foreach ($Dir in 'Source', 'Config', 'Scripts', 'Tests') {
 # The icon of the program.
 New-Item -ItemType Directory -Force (Join-Path $WorkDir 'Build\Windows') | Out-Null
 Copy-Item (Join-Path $Root 'Build\Windows\Application.ico') (Join-Path $WorkDir 'Build\Windows\Application.ico') -Force
-# The shapes of the clothing items are shared with the browser edition.
-Copy-Item (Join-Path $Root 'site\play\wear.mjs') (Join-Path $WorkDir 'Scripts\art\wear.mjs') -Force
+# The shapes of the clothing items and of the vehicles are shared with the browser edition.
+foreach ($Shared in 'wear.mjs', 'cars.mjs', 'base.mjs') { Copy-Item (Join-Path $Root "site\play\$Shared") (Join-Path $WorkDir "Scripts\art\$Shared") -Force }
 # Recordings made with Scripts\voices.py and Scripts\sounds.py, if there are any.
 foreach ($Dir in 'Voices', 'Sounds') {
     if (-not (Test-Path (Join-Path $Root $Dir))) { continue }

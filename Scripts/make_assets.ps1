@@ -15,8 +15,8 @@ if (-not $Root) { $Root = Get-BuildRoot $WorkDir }
 $Content = Join-Path $Root 'Content'
 $Art = Join-Path $Root 'Scripts\art'
 
-# The shapes of the clothing items are shared with the browser edition; sync_workdir.ps1 puts a copy next to the scripts.
-$Wear = @((Join-Path $Art 'wear.mjs'), (Join-Path $Root 'site\play\wear.mjs') | Where-Object { Test-Path $_ } | Select-Object -First 1 | Get-Item)
+# The shapes of the clothing items, of the vehicles and of the houses in space are shared with the browser edition; sync_workdir.ps1 puts copies next to the scripts.
+$Wear = @('wear.mjs', 'cars.mjs', 'base.mjs' | ForEach-Object { (Join-Path $Art $_), (Join-Path $Root "site\play\$_") | Where-Object { Test-Path $_ } | Select-Object -First 1 | Get-Item })
 $Inputs = @(Get-ChildItem $Art -Filter *.py) + $Wear + @(Get-ChildItem (Join-Path $Root 'Textures') -Filter T_*.png) + @('Voices', 'Sounds' | ForEach-Object { Get-ChildItem (Join-Path $Root $_) -Filter *.wav -ErrorAction SilentlyContinue }) + @(Get-Item $PSCommandPath)
 $Stamp = (($Inputs | Sort-Object Name | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash }) -join '') + (Get-EngineBranch $EngineDir)
 $StampFile = Join-Path $Content 'TT\made_by.txt'

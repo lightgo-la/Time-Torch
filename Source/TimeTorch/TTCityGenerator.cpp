@@ -72,7 +72,7 @@ void ATTCityGenerator::Place(UInstancedStaticMeshComponent* Layer, const FVector
 	}
 }
 
-void ATTCityGenerator::AddBuilding(const FVector& Base, const FVector& Size, int32 Style, const FLinearColor& Color, float LitShare, bool bCollision, const std::vector<TTHouse::Box>* Shell)
+void ATTCityGenerator::AddBuilding(const FVector& Base, const FVector& Size, int32 Style, const FLinearColor& Color, float LitShare, bool bCollision, const std::vector<TTHouse::Box>* Shell, const TTHouse::House* Of)
 {
 	UInstancedStaticMeshComponent* Layer = bCollision ? L.Facade : L.Skyline;
 	const int32 Number = bCollision ? Facades++ : Layer->GetInstanceCount();
@@ -80,7 +80,7 @@ void ATTCityGenerator::AddBuilding(const FVector& Base, const FVector& Size, int
 	const float Data[12] = {
 		static_cast<float>(Base.X), static_cast<float>(Base.Y), static_cast<float>(Base.Z),
 		static_cast<float>(Size.X), static_cast<float>(Size.Y), static_cast<float>(Size.Z),
-		static_cast<float>(Number % 97) + 1.f, static_cast<float>(Shell ? Style + 8 : Style), LitShare, // 8: there are rooms behind its windows
+		static_cast<float>(Of && Of->bBase ? Of->Pick % 97 : Number % 97) + 1.f, static_cast<float>(Shell ? Style + 8 : Style), LitShare, // 8: there are rooms behind its windows
 		 Color.R, Color.G, Color.B};
 	// Every part has the numbers of the whole house, so that it looks as if it were one box.
 	auto Part = [&](const FVector& Middle, const FVector& Full)
@@ -281,7 +281,7 @@ void ATTCityGenerator::AddFloor(const FRoomLayers& To, int32 House, int32 Level)
 	for (const TTTrim::Accent& A : TTTrim::AccentsOf(H, Level, Pieces))
 	{
 		UInstancedStaticMeshComponent* Layer = To.Decor[static_cast<int32>(A.What)];
-		Note(Layer, FTransform(FRotator(0.f, A.Turn * 90.f, 0.f), TT::ToVector(A.At, Stand + A.Up), FVector(A.Deep, A.Wide, 1.0)), Thing);
+		Note(Layer, FTransform(FRotator(0.f, A.Turn * 90.f, 0.f), TT::ToVector(A.At, Stand + A.Up), FVector(A.Deep, A.Wide, A.High)), Thing);
 		if (A.Side >= 0)
 		{
 			// Falls with the wall it hangs on.
@@ -464,12 +464,12 @@ void ATTCityGenerator::ThrowRoofDice(int32 Style, FRandomStream& Rng)
 	}
 }
 
-void ATTCityGenerator::AddTrim(const TTHouse::Box& B, double Z, const FLinearColor& Color, double Grow, bool bSolid)
+void ATTCityGenerator::AddTrim(const TTHouse::Box& B, double Z, const FLinearColor& Color, double Grow, bool bSolid, bool bDeck)
 {
 	UInstancedStaticMeshComponent* Layer = bSolid ? L.Trim : L.TrimSoft;
 	const FVector Middle((B.X0 + B.X1) * 0.5, (B.Y0 + B.Y1) * 0.5, Z + (B.Z0 + B.Z1) * 0.5), Size(B.X1 - B.X0 + 2.0 * Grow, B.Y1 - B.Y0 + 2.0 * Grow, B.Z1 - B.Z0);
 	const int32 Index = Layer->AddInstance(FTransform(FRotator::ZeroRotator, Middle, Size / 100.0), true);
-	const float Data[4] = {Color.R, Color.G, Color.B, 1.f};
+	const float Data[4] = {Color.R, Color.G, Color.B, bDeck ? 2.f : 1.f}; // as in M_Detail
 	Layer->SetCustomData(Index, MakeArrayView(Data), false);
 }
 
@@ -477,7 +477,7 @@ void ATTCityGenerator::AddRoof(const TTHouse::House& H, const FLinearColor& Colo
 {
 	using namespace TTHouse;
 	auto Shade = [](const FLinearColor& C, float Times, float Plus = 0.f) { return FLinearColor(C.R * Times + Plus, C.G * Times + Plus, C.B * Times + Plus); };
-	const FLinearColor Stone = H.Style == Slate || H.Style == Concrete ? Shade(Color, 0.55f, 0.06f) : FLinearColor(0.50f, 0.48f, 0.44f);
+	const FLinearColor Stone = H.bBase ? FLinearColor(0.33f, 0.34f, 0.36f) : H.Style == Slate || H.Style == Concrete ? Shade(Color, 0.55f, 0.06f) : FLinearColor(0.50f, 0.48f, 0.44f);
 	const int32 Low = LowFloors(H.Floors);
 	const double Z = RoomFloor + H.Floors * Storey;
 	// Round every roof runs a low wall with a coping of stone; a cornice below it closes the front.
@@ -505,7 +505,7 @@ void ATTCityGenerator::AddRoof(const TTHouse::House& H, const FLinearColor& Colo
 	{
 		if (B.X1 - B.X0 > 0.5 && B.Y1 - B.Y0 > 0.5)
 		{
-			AddTrim(B, Z, Decks[static_cast<int32>(RoofOf(H))]);
+			AddTrim(B, Z, Decks[static_cast<int32>(RoofOf(H))], 0.0, true, H.bBase);
 		}
 	}
 	const std::vector<Box> Over = Hut(H);
@@ -538,6 +538,12 @@ void ATTCityGenerator::AddRoof(const TTHouse::House& H, const FLinearColor& Colo
 void ATTCityGenerator::AddTree(const FVector& Where, float Scale, FRandomStream& Rng, bool bGreen)
 {
 	Place((bGreen ? L.Greens : L.Trees)[Rng.RandRange(0, 2)], Where, Rng.FRandRange(0.f, 360.f), Scale);
+	if (TTMap::View().Kind == TTMap::Trees::Rock) // a boulder, or a plant under its glass
+	{
+		const double Wide = (bGreen ? 110.0 : 84.0) * Scale, High = (bGreen ? 105.0 : 190.0) * Scale;
+		AddBox(L.Blocker, Where + FVector(0, 0, High * 0.5), FVector(Wide, Wide, High));
+		return;
+	}
 	AddBox(L.Blocker, Where + FVector(0, 0, 150), FVector(36.0 * Scale, 36.0 * Scale, 300));
 }
 
@@ -569,9 +575,9 @@ void ATTCityGenerator::AddTrims(const TTHouse::House& H, const FLinearColor& Col
 		const Paint Tone = PaintOf(O.Paint, {Color.R, Color.G, Color.B});
 		const float Data[4] = {static_cast<float>(Tone.R), static_cast<float>(Tone.G), static_cast<float>(Tone.B), 0.f};
 		Layer->SetCustomData(P.Index, MakeArrayView(Data), false);
-		if (O.What == Deco::Fin || O.What == Deco::Belt || O.What == Deco::Pipe || O.What == Deco::Escape)
+		if (Stays(O.What))
 		{
-			continue; // steel that goes past a hole stays
+			continue;
 		}
 		// Falls as a whole when its middle is gone, see TTTrim::Falls.
 		P.bHangs = true;
@@ -672,7 +678,7 @@ void ATTCityGenerator::MakeRoomLayers(FRoomLayers& To, const TCHAR* Name, bool b
 	}
 	To.Stops = TTArt::Layer(this, *Named(TEXT("Stops")), Cube, nullptr, true);
 	To.Stops->SetVisibility(false);
-	To.Lamps = TTArt::Layer(this, *Named(TEXT("Lamps")), TTArt::Mesh(TEXT("SM_InLamp")), nullptr, false);
+	To.Lamps = TTArt::Layer(this, *Named(TEXT("Lamps")), TTArt::HouseMesh(TEXT("SM_InLamp")), nullptr, false);
 	static const TCHAR* Pieces[RoomThings] = {TEXT("SM_InShelf"), TEXT("SM_InIsland"), TEXT("SM_InCounter"), TEXT("SM_InTable"), TEXT("SM_InSofa"), TEXT("SM_InCrates"),
 		TEXT("SM_InPlant"), TEXT("SM_InBed"), TEXT("SM_InLocker"), TEXT("SM_InStairs")};
 	// The rooms have light of their own and are only seen from close by; those above, one house, only from the floors next to them.
@@ -682,12 +688,13 @@ void ATTCityGenerator::MakeRoomLayers(FRoomLayers& To, const TCHAR* Name, bool b
 	To.Lamps->SetCullDistances(0, bHigh ? 3500 : 6000);
 	To.Lamps->SetAffectDistanceFieldLighting(false);
 	To.Shades = MakeShades(*Named(TEXT("Shades")));
-	static const TCHAR* Accents[TTTrim::Decors] = {TEXT("SM_InRug"), TEXT("SM_InPicture"), TEXT("SM_InPrint"), TEXT("SM_InClock")};
+	static const TCHAR* Accents[TTTrim::Decors] = {TEXT("SM_InRug"), TEXT("SM_InPicture"), TEXT("SM_InPrint"), TEXT("SM_InClock"), TEXT("SM_InRadiator"), TEXT("SM_InCurtain"), TEXT("SM_InBlind"),
+		TEXT("SM_InExit"), TEXT("SM_InSwitch"), TEXT("SM_InSocket"), TEXT("SM_InExtinguisher"), TEXT("SM_InVent"), TEXT("SM_InDetector"), TEXT("SM_InMat"), TEXT("SM_InNotice"), TEXT("SM_InPendant")};
 	for (int32 K = 0; K < RoomThings + TTTrim::Decors; ++K)
 	{
 		const bool bAccent = K >= RoomThings;
 		const TCHAR* Mesh = bAccent ? Accents[K - RoomThings] : Pieces[K];
-		UInstancedStaticMeshComponent* Piece = TTArt::Layer(this, *Named(Mesh), TTArt::Mesh(Mesh), RoomMaterial, false);
+		UInstancedStaticMeshComponent* Piece = TTArt::Layer(this, *Named(Mesh), TTArt::HouseMesh(Mesh), RoomMaterial, false);
 		(bAccent ? To.Decor[K - RoomThings] : To.Furniture[K]) = Piece;
 		Piece->SetNumCustomDataFloats(9);
 		Piece->SetCastShadow(false);
@@ -765,28 +772,29 @@ void ATTCityGenerator::CreateLayers()
 		L.Rest[2]->SetAffectDynamicIndirectLighting(false);
 	}
 	L.CarStops = TTArt::Layer(this, TEXT("CarStops"), Cube, nullptr, true);
-	L.DoorFrames = Own(TEXT("SM_DoorFrame"));
+	L.DoorFrames = TTArt::Layer(this, TEXT("SM_DoorFrame"), TTArt::HouseMesh(TEXT("SM_DoorFrame")), nullptr, false);
 	TTArt::FFinish Glow;
 	Glow.Emissive = 1.5f;
 	L.Cross = TTArt::Layer(this, TEXT("Cross"), Cube, TTArt::Make(this, TEXT("M_Solid"), FLinearColor(0.85f, 0.03f, 0.03f), Glow), false);
 	L.Blue = TTArt::Layer(this, TEXT("Blue"), Cube, TTArt::Make(this, TEXT("M_Solid"), FLinearColor(0.02f, 0.07f, 0.32f), {0.35f}), false);
-	// Palms stand in the streets of the desert town and cacti in its parks; everywhere else the same trees grow in both.
-	static const TCHAR* Kinds[5][3] = {{TEXT("SM_Tree1"), TEXT("SM_Tree2"), TEXT("SM_Tree3")}, {TEXT("SM_Pine1"), TEXT("SM_Pine2"), nullptr}, {TEXT("SM_Palm1"), TEXT("SM_Palm2"), nullptr},
-		{TEXT("SM_Cactus1"), TEXT("SM_Cactus2"), nullptr}, {TEXT("SM_Bare1"), TEXT("SM_Bare2"), nullptr}};
+	// Palms stand in the streets of the desert town and cacti in its parks; everywhere else the same trees grow in both. On the Moon and on Mars plants need a glass, and stones lie in the parks.
+	static const TCHAR* Kinds[7][3] = {{TEXT("SM_Tree1"), TEXT("SM_Tree2"), TEXT("SM_Tree3")}, {TEXT("SM_Pine1"), TEXT("SM_Pine2"), nullptr}, {TEXT("SM_Palm1"), TEXT("SM_Palm2"), nullptr},
+		{TEXT("SM_Cactus1"), TEXT("SM_Cactus2"), nullptr}, {TEXT("SM_Bare1"), TEXT("SM_Bare2"), nullptr}, {TEXT("SM_Rock1"), TEXT("SM_Rock2"), nullptr}, {TEXT("SM_Pod1"), TEXT("SM_Pod2"), nullptr}};
 	const TCHAR* const* Green = Kinds[static_cast<int32>(View.Kind)];
-	const TCHAR* const* Street = View.Kind == TTMap::Trees::Cactus ? Kinds[2] : Green;
+	const TCHAR* const* Street = View.Kind == TTMap::Trees::Cactus ? Kinds[2] : View.Kind == TTMap::Trees::Rock ? Kinds[6] : Green;
 	for (int32 K = 0; K < 3; ++K)
 	{
 		L.Trees[K] = Street[K] ? Own(Street[K]) : L.Trees[0];
 		L.Greens[K] = Street == Green ? L.Trees[K] : Green[K] ? Own(Green[K]) : L.Greens[0];
 	}
 	L.Tuft = Own(TEXT("SM_Grass"));
-	L.Hedge = Own(TEXT("SM_Hedge"));
+	const bool bSpace = View.Kind == TTMap::Trees::Rock;
+	L.Hedge = Own(bSpace ? TEXT("SM_Stones") : TEXT("SM_Hedge"));
 	L.Lamp = Own(TEXT("SM_Lamp"));
 	L.Bench = Own(TEXT("SM_Bench"));
 	L.Bin = Own(TEXT("SM_Bin"));
 	L.Hydrant = Own(TEXT("SM_Hydrant"));
-	L.Planter = Own(TEXT("SM_Planter"));
+	L.Planter = Own(bSpace ? TEXT("SM_GlassBed") : TEXT("SM_Planter"));
 	L.BusStop = Own(TEXT("SM_BusStop"));
 	UMaterialInterface* Detail = TTArt::Material(TEXT("M_Detail"));
 	auto Detailed = [this, Detail](const TCHAR* Name, UStaticMesh* Mesh, bool bSolid, int32 VisibleTo)
@@ -807,20 +815,20 @@ void ATTCityGenerator::CreateLayers()
 		if (OnRoofs[K])
 		{
 			const bool bHigh = K == static_cast<int32>(TTHouse::Thing::Tank) || K == static_cast<int32>(TTHouse::Thing::Mast);
-			L.RoofThings[K] = Detailed(*(FString(TEXT("Roof")) + OnRoofs[K]), TTArt::Mesh(OnRoofs[K]), false, bHigh ? 0 : 20000);
+			L.RoofThings[K] = Detailed(*(FString(TEXT("Roof")) + OnRoofs[K]), TTArt::HouseMesh(OnRoofs[K]), false, bHigh ? 0 : 20000);
 		}
 	}
-	// The order of TTTrim::Deco.
+	// The order of TTTrim::Deco. The last one, the round corner of a house in space, is on no house of the other maps.
 	static const TCHAR* OnFronts[TTTrim::Decos] = {TEXT("SM_TrimSill"), TEXT("SM_TrimHood"), TEXT("SM_TrimFlowers"), TEXT("SM_TrimAwning"), TEXT("SM_TrimBlind"), TEXT("SM_TrimPorch"), TEXT("SM_TrimPipe"), TEXT("SM_TrimCooler"),
-		TEXT("SM_TrimLamp"), TEXT("SM_TrimEscape"), TEXT("SM_TrimFin"), TEXT("SM_TrimBelt"), TEXT("SM_TrimPier"), TEXT("SM_TrimDish"), TEXT("SM_TrimVent"), TEXT("SM_TrimSpots")};
+		TEXT("SM_TrimLamp"), TEXT("SM_TrimEscape"), TEXT("SM_TrimFin"), TEXT("SM_TrimBelt"), TEXT("SM_TrimPier"), TEXT("SM_TrimDish"), TEXT("SM_TrimVent"), TEXT("SM_TrimSpots"), TEXT("SM_TrimStrut")};
 	for (int32 K = 0; K < TTTrim::Decos; ++K)
 	{
 		const bool bSmall = TTTrim::IsSmall(static_cast<TTTrim::Deco>(K));
-		L.Trims[K] = Detailed(OnFronts[K] + 3, TTArt::Mesh(OnFronts[K]), false, bSmall ? 11000 : 26000);
+		L.Trims[K] = Detailed(OnFronts[K] + 3, static_cast<TTTrim::Deco>(K) == TTTrim::Deco::Strut && !bSpace ? Cube : TTArt::HouseMesh(OnFronts[K]), false, bSmall ? 11000 : 26000);
 		L.Trims[K]->SetAffectDistanceFieldLighting(false);
 		L.Trims[K]->SetAffectDynamicIndirectLighting(false);
 	}
-	L.HutFrame = Detailed(TEXT("HutFrame"), TTArt::Mesh(TEXT("SM_HutFrame")), false, 16000);
+	L.HutFrame = Detailed(TEXT("HutFrame"), TTArt::HouseMesh(TEXT("SM_HutFrame")), false, 16000);
 	L.RoofPad = Detailed(TEXT("RoofPad"), TTArt::Mesh(TEXT("SM_RoofPad")), false, 60000);
 	L.Billboard = Own(TEXT("SM_Billboard"));
 	auto Panels = [this](const TCHAR* Name, const TCHAR* Material, int32 VisibleTo)
@@ -1177,7 +1185,10 @@ void ATTCityGenerator::BuildPark(const FVector& Centre, double Inner, double Z, 
 	AddBox(L.Path, Centre + FVector(0, 0, Z + 4), FVector(260, Inner + 60, 3));
 	AddBox(L.Path, Centre + FVector(0, 0, Z + 4.2), FVector(760, 760, 3), 45.f);
 	Place(L.Planter, Centre + FVector(0, 0, Z + 5), 45.f, 1.5f);
-	Place(L.Greens[0], Centre + FVector(0, 0, Z + 60), 0.f, 0.75f);
+	if (TTMap::View().Kind != TTMap::Trees::Rock) // the bed under the glass has its own plants
+	{
+		Place(L.Greens[0], Centre + FVector(0, 0, Z + 60), 0.f, 0.75f);
+	}
 	const double Half = Inner * 0.5 - 45;
 	for (double T = 230; T < Half; T += 190)
 	{
@@ -1210,7 +1221,7 @@ void ATTCityGenerator::BuildPark(const FVector& Centre, double Inner, double Z, 
 		for (const double SY : {-1.0, 1.0})
 		{
 			const FVector2D A(Centre.X + SX * 150, Centre.Y + SY * 150), B(Centre.X + SX * Half, Centre.Y + SY * Half);
-			ScatterGrass(FVector2D(FMath::Min(A.X, B.X), FMath::Min(A.Y, B.Y)), FVector2D(FMath::Max(A.X, B.X), FMath::Max(A.Y, B.Y)), static_cast<float>(Z + 4), 520, Rng);
+			ScatterGrass(FVector2D(FMath::Min(A.X, B.X), FMath::Min(A.Y, B.Y)), FVector2D(FMath::Max(A.X, B.X), FMath::Max(A.Y, B.Y)), static_cast<float>(Z + 4), 900, Rng);
 		}
 	}
 }
@@ -1252,6 +1263,13 @@ void ATTCityGenerator::Build(int32 Seed)
 		{FLinearColor(0.16f, 0.18f, 0.21f), FLinearColor(0.10f, 0.12f, 0.14f), FLinearColor(0.23f, 0.22f, 0.21f)},
 		{FLinearColor(0.34f, 0.13f, 0.08f), FLinearColor(0.42f, 0.20f, 0.12f), FLinearColor(0.27f, 0.15f, 0.11f)},
 		{FLinearColor(0.52f, 0.51f, 0.48f), FLinearColor(0.42f, 0.43f, 0.43f), FLinearColor(0.60f, 0.56f, 0.49f)}};
+	// On the Moon and on Mars every house is made of the modules of a base.
+	const bool bBase = TTMap::InSpace(TTMap::Chosen()), bMars = View.Beyond == TTMap::Outside::Mars;
+	auto Hull = [bMars](const TTHouse::House& H, const FLinearColor& Elsewhere)
+	{
+		const TTTrim::Paint P = TTTrim::HullOf(H, bMars);
+		return H.bBase ? FLinearColor(P.R, P.G, P.B) : Elsewhere;
+	};
 
 	for (int32 BI = 0; BI < TTLogic::Blocks; ++BI)
 	{
@@ -1299,11 +1317,13 @@ void ATTCityGenerator::Build(int32 Seed)
 				H.Floors = 7;
 				H.bHospital = true;
 				H.Style = Concrete;
+				H.bBase = bBase;
+				const FLinearColor Tint = Hull(H, FLinearColor(0.78f, 0.79f, 0.78f));
 				const std::vector<TTHouse::Box> Shell = ShellOf(H);
-				AddBuilding(FVector(C.X, C.Y, SH), FVector(H.SizeX, H.SizeY, Hgt), Concrete, FLinearColor(0.78f, 0.79f, 0.78f), 0.7f, true, &Shell);
+				AddBuilding(FVector(C.X, C.Y, SH), FVector(H.SizeX, H.SizeY, Hgt), Concrete, Tint, 0.7f, true, &Shell, &H);
 				AddRoom(H);
-				AddRoof(H, FLinearColor(0.78f, 0.79f, 0.78f));
-				AddTrims(H, FLinearColor(0.78f, 0.79f, 0.78f));
+				AddRoof(H, Tint);
+				AddTrims(H, Tint);
 				ThrowRoofDice(Concrete, Rng);
 				// Red cross on the +X facade, facing the road.
 				const FVector Face(C.X + 1506, C.Y, SH + 1980);
@@ -1327,11 +1347,13 @@ void ATTCityGenerator::Build(int32 Seed)
 				H.Floors = 4;
 				H.bStation = true;
 				H.Style = Concrete;
+				H.bBase = bBase;
+				const FLinearColor Tint = Hull(H, FLinearColor(0.35f, 0.41f, 0.5f));
 				const std::vector<TTHouse::Box> Shell = ShellOf(H);
-				AddBuilding(FVector(C.X, C.Y, SH), FVector(H.SizeX, H.SizeY, Hgt), Concrete, FLinearColor(0.35f, 0.41f, 0.5f), 0.7f, true, &Shell);
+				AddBuilding(FVector(C.X, C.Y, SH), FVector(H.SizeX, H.SizeY, Hgt), Concrete, Tint, 0.7f, true, &Shell, &H);
 				AddRoom(H);
-				AddRoof(H, FLinearColor(0.35f, 0.41f, 0.5f));
-				AddTrims(H, FLinearColor(0.35f, 0.41f, 0.5f));
+				AddRoof(H, Tint);
+				AddTrims(H, Tint);
 				ThrowRoofDice(Concrete, Rng);
 				AddBox(L.Blue, FVector(C.X - 1606, C.Y, SH + Hgt - 120), FVector(16, 1900, 190));
 				AddBox(L.Blue, FVector(C.X - 1700, C.Y, SH + 305), FVector(220, 1000, 40));
@@ -1356,8 +1378,8 @@ void ATTCityGenerator::Build(int32 Seed)
 				const double Hgt = H.Floors * FloorHeight;
 				const FVector Base(H.At.X, H.At.Y, SH);
 				const std::vector<TTHouse::Box> Shell = ShellOf(H);
-				const FLinearColor Tint = TT::ToColor(TTMap::WallFor(H.Pick)) * Rng.FRandRange(0.88f, 1.1f);
-				AddBuilding(Base, FVector(H.SizeX, H.SizeY, Hgt), Style, Tint, LitShare(), true, &Shell);
+				const FLinearColor Tint = Hull(H, TT::ToColor(TTMap::WallFor(H.Pick)) * Rng.FRandRange(0.88f, 1.1f));
+				AddBuilding(Base, FVector(H.SizeX, H.SizeY, Hgt), Style, Tint, LitShare(), true, &Shell, &H);
 				AddRoof(H, Tint);
 				ThrowRoofDice(Style, Rng);
 				AddRoom(H);
@@ -1383,7 +1405,7 @@ void ATTCityGenerator::Build(int32 Seed)
 					const int32 Floors = Letter == '#' ? FMath::Clamp(FMath::RoundToInt(Rand(3, 14) * (1.0 + 2.2 * Downtown)), 2, 42) : TTMap::FloorsFor(Letter, Pick, Rng.FRand());
 					// Glass and concrete for towers, brick and plaster for low houses.
 					const int32 Style = bOther ? TTMap::StyleFor(Floors, Pick) : Floors > 16 ? (Pick % 3 == 0 ? Concrete : Slate) : (Floors > 9 ? static_cast<int32>(Pick % 4) : (Pick % 3 == 0 ? Sand : (Pick % 3 == 1 ? Brick : Concrete)));
-					const FLinearColor Tint = (bOther ? TT::ToColor(TTMap::WallFor(Pick)) : Tints[Style][(Pick / 7) % 3]) * Rng.FRandRange(0.88f, 1.1f);
+					const FLinearColor Wall = (bOther ? TT::ToColor(TTMap::WallFor(Pick)) : Tints[Style][(Pick / 7) % 3]) * Rng.FRandRange(0.88f, 1.1f);
 					const double Hgt = Floors * FloorHeight;
 					TTHouse::House H;
 					H.At = TTLogic::Vec2(Base.X, Base.Y);
@@ -1394,6 +1416,8 @@ void ATTCityGenerator::Build(int32 Seed)
 					H.Pick = Pick;
 					H.Floors = Floors;
 					H.Style = Style;
+					H.bBase = bBase;
+					const FLinearColor Tint = Hull(H, Wall);
 					const std::vector<TTHouse::Box> Shell = ShellOf(H);
 					if (const int32 Low = TTHouse::LowFloors(Floors); Low < Floors)
 					{
@@ -1401,14 +1425,14 @@ void ATTCityGenerator::Build(int32 Seed)
 						const double LowH = Low * FloorHeight;
 						const TTHouse::House Tip = TTHouse::PartOf(H, Low);
 						const std::vector<TTHouse::Box> TipShell = TTHouse::Shell(H, OuterWall, true);
-						AddBuilding(Base, FVector(FX, FY, LowH), Style, Tint, LitShare(), true, &Shell);
+						AddBuilding(Base, FVector(FX, FY, LowH), Style, Tint, LitShare(), true, &Shell, &H);
 						ThrowRoofDice(Slate, Rng);
-						AddBuilding(Base + FVector(0, 0, LowH), FVector(Tip.SizeX, Tip.SizeY, Hgt - LowH), Style, Tint, LitShare(), true, &TipShell);
+						AddBuilding(Base + FVector(0, 0, LowH), FVector(Tip.SizeX, Tip.SizeY, Hgt - LowH), Style, Tint, LitShare(), true, &TipShell, &H);
 						ThrowRoofDice(Style, Rng);
 					}
 					else
 					{
-						AddBuilding(Base, FVector(FX, FY, Hgt), Style, Tint, LitShare(), true, &Shell);
+						AddBuilding(Base, FVector(FX, FY, Hgt), Style, Tint, LitShare(), true, &Shell, &H);
 						ThrowRoofDice(Style, Rng);
 					}
 					AddRoom(H);

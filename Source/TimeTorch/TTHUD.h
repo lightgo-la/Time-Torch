@@ -39,6 +39,8 @@ private:
 	void DrawMinimap(const ATTGameMode* GM, const APawn* Pawn, float X, float Y, float Size);
 	/** The character on the map: seen from above, with the direction of the body and of the camera. */
 	void DrawRingOnMap(const ATTRoyale* Royale, const FVector& P, float X, float Y, float Size, float Scale);
+	/** A mark on the map with its own shape, so that nobody needs the color to know it. Corners: 3 = something to put on, 4 = an enemy, 10 = somebody needs help. */
+	void DrawMark(float X, float Y, float R, const FLinearColor& Color, int32 Corners);
 	void DrawMapFigure(const FVector2D& At, const APawn* Pawn);
 	void DrawVehicleInfo(const APawn* Pawn);
 	void DrawPrompt(const ATTPlayerCharacter* Player, const APawn* Pawn);
@@ -50,12 +52,28 @@ private:
 	/** Side quest: the question, or what is left to do. */
 	/** The robbery and the side jobs: the question on the screen, and the panel of the one that runs. */
 	void DrawQuests(const ATTGameMode* GM, const APawn* Pawn);
+	/** Somebody who talks to the player, and the answers. */
+	void DrawTalk(const ATTGameMode* GM);
+	/** The title of a scene of the campaign. */
+	void DrawScene(const ATTGameMode* GM);
 	void DrawQuestPanel(const FString& Head, const FString& Text, const FLinearColor& Color, int32 Bars = -1);
 	/** Share: of the time to answer that is left. */
 	void DrawQuestion(const FString& Head, const FString& Text, const FLinearColor& Color, float Share);
 	/** Diamond with a text at a place in the world, at the edge of the screen when it is not in view. */
 	void DrawPointer(const APawn* Pawn, const FVector& Where, const FString& Text, const FLinearColor& Color);
 	void DrawWeapon(const ATTPlayerCharacter* Player);
+	/** An achievement that has just been reached. */
+	void DrawFeat(const class ATTGameMode* GM);
+	/** What was counted and the achievements. Returns where it ends. */
+	float DrawRecords(const class UTTProfile& P, float X, float Y, float W);
+	/** The case file of the campaign: what is known, what was said, whom one has met, stars and tapes. */
+	float DrawCase(const class UTTProfile& P, float X, float Y, float W);
+	/** A star with five points around the middle (X, Y); an empty one is only a rim. */
+	void DrawStar(float X, float Y, float R, bool bHas, float Alpha = 1.f);
+	/** The stars of an act and the tapes found in it. */
+	void DrawStars(const class UTTProfile& P, int32 Act, float X, float Y, float R);
+	/** The [keys] in a text as the player has set them. */
+	FString Keyed(const FString& Text) const;
 	void DrawLesson(const ATTGameMode* GM);
 	void DrawStep(const FString& Title, const FString& How, int32 Step, int32 Steps);
 	void DrawRadio(const ATTGameMode* GM);

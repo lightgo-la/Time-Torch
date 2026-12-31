@@ -53,7 +53,8 @@ public:
 	/** Where a bullet leaves the wall it has met, false when something else is behind it. */
 	bool Behind(const FHitResult& Hit, const FVector& Dir, FVector& Out) const;
 	/** A grenade or a rocket has burst: every panel close by that the blast can reach. */
-	void Blast(TTWeapons::Weapon Weapon, const FVector& Where, double Share = 1.0);
+	/** How many pieces have fallen out. */
+	int32 Blast(TTWeapons::Weapon Weapon, const FVector& Where, double Share = 1.0);
 
 	/** Another maze, all of its walls are new; or the same one from the start. */
 	void NewMaze();

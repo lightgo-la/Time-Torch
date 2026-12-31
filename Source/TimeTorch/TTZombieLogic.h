@@ -2,6 +2,7 @@
 // The clock has stopped and with it everybody in the streets. They carry no weapons; they come in crowds, to noise and to light.
 #pragma once
 
+#include "TTKindLogic.h"
 #include "TTStoryLogic.h"
 
 #include <algorithm>
@@ -25,7 +26,18 @@ namespace TTZombie
 		static const TTWeapons::RobberSpec Slow = {"Sleepwalker", Weapon::Knife, 75.0, 250.0, 1800.0, 160.0, 0.9, 0.5, 0.26};
 		static const TTWeapons::RobberSpec Quick = {"Runner", Weapon::Knife, 45.0, 520.0, 2200.0, 160.0, 0.9, 0.3, 0.24};
 		static const TTWeapons::RobberSpec Giant = {"Giant", Weapon::Knife, 420.0, 300.0, 2200.0, 160.0, 0.9, 0.6, 0.6};
-		return T == RobberType::Boss ? Giant : T == RobberType::Rusher ? Quick : Slow;
+		static const TTWeapons::RobberSpec Screams = {"Screamer", Weapon::Knife, 55.0, 270.0, 2600.0, 160.0, 0.9, 0.4, 0.2};
+		static const TTWeapons::RobberSpec Spits = {"Spitter", Weapon::Knife, 60.0, 260.0, 2200.0, 160.0, 0.9, 0.5, 0.22};
+		static const TTWeapons::RobberSpec Bursts = {"Bloater", Weapon::Knife, 170.0, 200.0, 1800.0, 160.0, 0.9, 0.6, 0.3};
+		switch (T)
+		{
+		case RobberType::Boss: return Giant;
+		case RobberType::Rusher: return Quick;
+		case TTKind::Screamer: return Screams;
+		case TTKind::Spitter: return Spits;
+		case TTKind::Bloater: return Bursts;
+		default: return Slow;
+		}
 	}
 
 	/** More of them than guard machines, but without a plan: nobody cuts off the way, and a cry does not reach far. */
@@ -38,12 +50,20 @@ namespace TTZombie
 		return D;
 	}
 
+	/** Every sixth one is of a special kind; they come one after the other, on the harder levels at once. */
+	inline RobberType KindFor(int Number, int Vault, int Level)
+	{
+		static const RobberType Order[3] = {TTKind::Bloater, TTKind::Screamer, TTKind::Spitter};
+		const int Known = std::max(0, std::min(3, (Level + 2 * (std::max(1, Vault) - 1) + 1) / 2));
+		return Known > 0 && Number % 6 == 4 ? Order[(Number / 6 + std::max(1, Vault) - 1) % Known] : Number % 4 == 3 ? RobberType::Rusher : RobberType::Thug;
+	}
+
 	/** The giant first; every fourth one runs. */
 	inline std::vector<RobberType> Horde(int Vault, int Level)
 	{
 		std::vector<RobberType> Out;
 		const int Count = SkillFor(Vault, Level).Robbers, Giants = TTStory::LevelFor(Level).Elites;
-		for (int K = 0; K < Count; ++K) Out.push_back(K % 8 == 0 && K / 8 < Giants ? RobberType::Boss : K % 4 == 3 ? RobberType::Rusher : RobberType::Thug);
+		for (int K = 0; K < Count; ++K) Out.push_back(K % 8 == 0 && K / 8 < Giants ? RobberType::Boss : KindFor(K, Vault, Level));
 		return Out;
 	}
 

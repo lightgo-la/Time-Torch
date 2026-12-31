@@ -2,8 +2,10 @@
 // A port of Source/TimeTorch/TTCoreLogic.h, TTMapLogic.h and TTCityGenerator.cpp in metres; the gate of the maze is at (0, 0).
 import {Rng} from './rules.mjs';
 import {MAPS} from './maps.mjs';
+import {useRule} from './laws.mjs';
 import {boardAt, boardSide, posterAt, shopAt, stopPoster} from './street.mjs';
 import * as House from './houses.mjs';
+import {hullOf} from './trims.mjs';
 
 export const LINES = 9, BLOCKS = 8, PITCH = 60, ROAD = 14, LANE = 3.5, PARK = 5.6, WALK = 4, KERB = 0.15;
 export const HALF = 240, EDGE = HALF + ROAD / 2, CLEAR = ROAD / 2 + 1.5;
@@ -18,12 +20,13 @@ export const opposite = d => (d + 2) & 3;
 // ---- the map in use ----------------------------------------------------------------------------
 
 let chosen = 0, map = MAPS[0], made = null;
-export const mapNow = () => map, mapNumber = () => chosen;
+export const mapNow = () => map, mapNumber = () => chosen, inSpace = () => map.beyond >= 9; // the Moon and Mars, see Outside in TTMapLogic.h
 /** Another map: the next cityPlan() is that of the other city. True if it was not in use before. */
 export function useMap(k) {
   const next = Number.isInteger(k) && k >= 0 && k < MAPS.length ? k : 0;
   if (next === chosen) return false;
   chosen = next; map = MAPS[next]; made = null;
+  useRule(next);
   places();
   return true;
 }
@@ -204,7 +207,9 @@ export function hallOf(i, j) {
   return {x: nodeX(node(i, j)) + PITCH / 2, y: nodeY(node(i, j)) + PITCH / 2, sx: 33, sy: 31, signX: i < BLOCKS / 2 ? 1 : -1, signY: j < BLOCKS / 2 ? 1 : -1, pick, floors: 2 + (pick >>> 5) % 2};
 }
 /** The trees of a map: models of render.mjs. The first list stands in the streets, the second in parks and woods. */
-const TREES = [[[0, 1, 2], [0, 1, 2]], [[3, 4, 3], [3, 4, 3]], [[5, 6, 5], [5, 6, 5]], [[5, 6, 5], [7, 8, 7]], [[9, 10, 9], [9, 10, 9]]];
+const TREES = [[[0, 1, 2], [0, 1, 2]], [[3, 4, 3], [3, 4, 3]], [[5, 6, 5], [5, 6, 5]], [[5, 6, 5], [7, 8, 7]], [[9, 10, 9], [9, 10, 9]], [[11, 12, 11], [13, 14, 13]]];
+/** Where nothing grows: boulders lie where trees would be, and the plants of the streets stand under glass. */
+const ROCK = 5;
 
 /** What is solid on a floor of a house: the floor itself, furniture, the stairs that lead on, or the last ceiling. The walls belong to the whole house. */
 export function storey(plan, level, inside = House.furniture(plan, level)) {
@@ -213,7 +218,7 @@ export function storey(plan, level, inside = House.furniture(plan, level)) {
   if (level) for (const b of House.slabs(plan, level)) put(b, 'inner', lift - House.STOREY);
   if (roof) for (const b of House.hut(plan)) put(b, 'inner'); else {
     const s = House.stairs(plan, level);
-    for (const b of House.rails(s)) put(b, 'inner');
+    for (const b of House.rails(s)) put(b, b.z1 === 260 ? 'inner' : 'rail');
     for (const b of House.steps(s, 10)) put(b, 'steps');
     if (level + 1 === House.lowFloors(plan.floors)) for (const b of House.slabs(plan, level + 1, House.WALL, true)) put(b, 'inner'); // where a tower steps back, the ceiling is wider than the floor above it
   }
@@ -228,15 +233,19 @@ function build() {
   const city = {buildings: [], parks: [], trees: [], items: [], signs: [], panels: [], solids: [], roofs: [], houses: [], ways: [], parts: []};
   const [along, green] = TREES[map.trees];
   const solid = (x, y, sx, sy, h, kind) => city.solids.push({x0: x - sx, x1: x + sx, y0: y - sy, y1: y + sy, h, kind});
-  const tree = (x, y, z, size) => { city.trees.push({x, y, z, size, turn: r.unit() * 6.28, tone: 0.8 + 0.5 * r.unit(), kind: (z ? along : green)[r.range(3)]}); solid(x, y, 0.18 * size, 0.18 * size, 3, 'post'); };
+  const tree = (x, y, z, size, list = z ? along : green) => {
+    city.trees.push({x, y, z, size, turn: r.unit() * 6.28, tone: 0.8 + 0.5 * r.unit(), kind: list[r.range(3)]});
+    const wide = map.trees !== ROCK ? 0.18 : list === green ? 0.55 : 0.42;
+    solid(x, y, wide * size, wide * size, wide < 0.2 ? 3 : (list === green ? 1.05 : 1.9) * size, 'post');
+  };
   /** A tree in a park, a wood or on closed ground. */
-  const plant = (x, y, z, size) => { tree(x, y, z, size); city.trees[city.trees.length - 1].kind = green[r.range(3)]; };
+  const plant = (x, y, z, size) => { tree(x, y, z, size, green); city.trees[city.trees.length - 1].kind = green[r.range(3)]; };
   const item = (kind, x, y, yaw, z = KERB, size = 1) => city.items.push({kind, x, y, z, yaw, size});
   const panel = (kind, k, x, y, z, yaw, w, h) => { if (k >= 0) city.panels.push({kind, k, x, y, z, yaw, w, h}); };
-  const building = (x, y, z, sx, sy, h, style, color, lit, seed, house = null, top = false) => { city.buildings.push({x, y, z, sx, sy, h, style, color, lit, seed, house, top}); };
+  const building = (x, y, z, sx, sy, h, style, color, lit, seed, house = null, top = false) => { const base = house?.plan.base; city.buildings.push({x, y, z, sx, sy, h, style, color: base ? hullOf(house.plan, map.beyond === 10) : color, lit, seed: base ? house.plan.pick % 97 + 1 : seed, house, top}); };
   /** A house that can be entered. Its first two floors are always solid, those above only around the player (indoors.mjs). h: its height. */
   const enter = (x, y, sx, sy, h, more) => {
-    const plan = {x: x * 100, y: y * 100, sx: sx * 100, sy: sy * 100, signX: 1, signY: 1, pick: 0, floors: 1, hospital: false, station: false, ...more}, house = {plan, x, y, sx, sy, n: city.houses.length, kind: House.kindOf(plan), doors: House.doors(plan), inside: House.furniture(plan), above: House.furniture(plan, 1), stairs: House.stairs(plan), home: null, fronts: []};
+    const plan = {x: x * 100, y: y * 100, sx: sx * 100, sy: sy * 100, signX: 1, signY: 1, pick: 0, floors: 1, hospital: false, station: false, base: map.beyond >= 9, ...more}, house = {plan, x, y, sx, sy, n: city.houses.length, kind: House.kindOf(plan), doors: House.doors(plan), inside: House.furniture(plan), above: House.furniture(plan, 1), stairs: House.stairs(plan), home: null, fronts: []};
     // glass: a front with windows, for bullets and looks (walls.mjs), and one that breaks (breach.mjs). top: the narrow part of a tower.
     const wall = (b, top) => { const s = {x0: b.x0 / 100, x1: b.x1 / 100, y0: b.y0 / 100, y1: b.y1 / 100, low: b.z0 ? KERB + b.z0 / 100 : 0, h: KERB + b.z1 / 100, kind: 'inner', ...(b.side >= 0 ? {glass: {plan, n: house.n, side: b.side, sign: b.sign, top}} : {})}; city.solids.push(s); if (s.glass) house.fronts.push(s); };
     for (const b of [...House.walls(plan, 0, House.WALL, House.STOREY), ...House.shell(plan, House.WALL)]) wall(b, false);
@@ -390,6 +399,8 @@ function build() {
       const ends = [arms(i, j) > 0, arms(i + (north ? 1 : 0), j + (north ? 0 : 1)) > 0];
       if (kind === CANAL) {
         put(ends[0] ? BRIDGE : w, PITCH - (ends[1] ? BRIDGE : w), -w, w, CANAL);
+        // Railings on both banks, with openings between them.
+        for (const v of [-w - 0.25, w + 0.25]) for (let u = BRIDGE + 3.1; u < PITCH - BRIDGE - 2; u += 5.3) { item('quayrail', ...at(u, v), turn + (v > 0 ? Math.PI : 0)); low(u, v, 2.1, 0.06, 1, 'rail'); }
         for (const e of [0, 1]) if (ends[e]) { // the bridge, and its wall over the water
           const u = v => e ? PITCH - v : v;
           put(Math.min(u(w), u(BRIDGE)), Math.max(u(w), u(BRIDGE)), -w, w, PAVED);
