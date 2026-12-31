@@ -2,6 +2,7 @@
 // HALF=x86_64 plays the half for Intel processors; Rosetta runs it on an Apple processor. Rosetta translates the program
 // while it runs, so that half gets more time for the same checks.
 // On Ubuntu it starts the installed package. The machines of GitHub have no graphics processor there: SOFTWARE=1 lets the processor draw, with more time as well.
+// One picture can take more than a minute there. Chromium takes that for a graphics process that hangs and ends it (exit code 512), so its watchdog is off in that case.
 import {spawn} from 'node:child_process';
 import {existsSync, mkdirSync, readdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -9,7 +10,7 @@ import {join} from 'node:path';
 const linux = process.platform === 'linux', out = join(process.cwd(), 'out'), found = existsSync(out) && readdirSync(out).find(n => /-Mac$/.test(n)) || '';
 const app = process.argv[2] || (linux ? '/usr/bin/time-torch' : join(out, found, 'Time Torch.app')), pictures = process.argv[3] || join(out, 'pictures'), wait = ms => new Promise(r => setTimeout(r, ms));
 const half = process.env.HALF, slow = half || process.env.SOFTWARE, program = linux ? app : join(app, 'Contents/MacOS/Time Torch');
-const options = ['--remote-debugging-port=9400', ...(process.env.SOFTWARE ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])];
+const options = ['--remote-debugging-port=9400', ...(process.env.SOFTWARE ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-watchdog'] : [])];
 mkdirSync(pictures, {recursive: true});
 const game = half ? spawn('arch', ['-' + half, program, ...options], {stdio: 'inherit'}) : spawn(program, options, {stdio: 'inherit'});
 let failed = 0;
