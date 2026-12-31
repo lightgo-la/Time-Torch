@@ -59,6 +59,6 @@
 | 2026-12 | ElevenLabs sound effects | default model | Creator | 9 recordings for vehicles: engines, starters and horns of motorcycles, trucks and rovers, the air brake | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 99 recordings: the stories of 23 people, the first words of twelve rivals, eight conversations of machines | ElevenLabs terms of the paid plan |
 | 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | 22 more recordings for the campaign: the last evening with the neighbour, a task of their own for explorers in ten scenes, and four lines of the last two acts | ElevenLabs terms of the paid plan |
-| 2026-12 | Microsoft neural voice en-US-BrianNeural (through edge-tts 7.3.1) | | none | Narration of the demo video only. Not in the game, not in this repository | Microsoft service terms |
+| 2026-12 | ElevenLabs text to speech | eleven_v4 | Creator | Narration of the demo video, voice Bill. Not in the game, not in this repository | ElevenLabs terms of the paid plan |
 
 Nothing was taken from GTA or any other game.
