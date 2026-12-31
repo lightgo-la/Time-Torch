@@ -19,6 +19,16 @@ jobs:
           call Tests\Web\run_dump.bat
           if errorlevel 1 exit /b 1
           git diff --exit-code --ignore-cr-at-eol -- site/play Tests/Web
+  # All tests of the browser edition, in three parts at the same time: together they take longer than one job may.
+  browser-tests:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
       - name: Play the browser edition without a browser
         shell: pwsh
-        run: node --test (Get-ChildItem Tests/Web/*.test.mjs, Web/gate.test.mjs).FullName
+        run: node --test --test-shard=${{ matrix.part }}/3 (Get-ChildItem Tests/Web/*.test.mjs, Web/gate.test.mjs).FullName
