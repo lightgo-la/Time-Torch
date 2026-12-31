@@ -148,7 +148,7 @@ test('a freight truck finds its way through the city for four minutes', () => {
         if (!T.free(x, y, 11)) continue;
         c = new Car(x, y, Math.atan2(C.DIR[d][1], C.DIR[d][0]), false, n);
         Object.assign(c, {driver: true, mode: 'traffic', brake: false, from: a, to: b});
-        if (T.route) T.route(c); T.cars.push(c); return;
+        T.lane(c); T.cars.push(c); return;
       }
     };
     put();
