@@ -6,7 +6,7 @@ import {Walls, rayBody, cone} from './walls.mjs';
 import {Traffic} from './traffic.mjs';
 import {Heist} from './heist.mjs';
 import {Talks} from './talk.mjs';
-import {Tale, levelOfAct} from './tale.mjs';
+import {Tale, levelOfAct, vaultCrewOf} from './tale.mjs';
 import {Streets} from './zombies.mjs';
 import {Royale} from './royale.mjs';
 import {Bag, KIT} from './bag.mjs';
@@ -19,7 +19,7 @@ import {Errands} from './errands.mjs';
 import {Indoors, homeOf} from './indoors.mjs';
 import {FALL_LEAVES, LEAP, fallShare, leapWay} from './houses.mjs';
 import {Learning, HEIST, finish, fits, modeOf} from './lessons.mjs';
-import {BAG, BLADE, BREACH, COVER, FEATS, FOLK, GUNS, HEARD, KIND, MAZE_SUPPLIES, ROYALE, SCRIPTS, SHOUTS, STEPS, VOICES, WARDROBE, ZOOM} from './data.mjs';
+import {BAG, BLADE, BREACH, COVER, FEATS, FOLK, GUNS, HEARD, KIND, MAZE_SUPPLIES, ROYALE, SCRIPTS, SHOUTS, STEPS, TALE, VOICES, WARDROBE, ZOOM} from './data.mjs';
 import {weaponIcon} from './street.mjs';
 import {Prowl} from './prowl.mjs';
 import {Kinds, SHIELD, SNIPER} from './kinds.mjs';
@@ -73,6 +73,7 @@ export class Game {
     // A scene of the campaign: the level and the vault of its act, and none of the other game modes.
     if (tale) { level = levelOfAct(tale.act); vault = tale.act + 1; zombies = false; rivals = 0; lesson = 99; place = 'city'; }
     const [x, y] = place === 'city' ? START : [-14, 0];
+    this.act = tale ? tale.act : -1; // of the campaign
     Object.assign(this, {level, vault, explorer, zombies: zombies && !explorer && !rivals, rivals: explorer ? 0 : rivals, royale: null, lesson, seed: seed >>> 0 || 1});
     this.time = 0;      // of the world: slow in torch light
     this.real = 0;
@@ -139,6 +140,7 @@ export class Game {
   tell(type, more) { this.events.push({type, ...more}); }
   say(text, seconds = 2.5, tone = 'gold', more = {}) { this.tell('message', {text, seconds, tone, ...more}); }
   radio(moment, interrupt, wait = 0) {
+    if (this.tale && this.tale.unsaid(moment)) return;
     const turn = this.said[moment] = (this.said[moment] ?? -1) + 1;
     this.tell('radio', {lines: R.linesFor(moment, this.vault, this.explorer, turn, this.zombies), interrupt, wait});
   }
@@ -255,7 +257,7 @@ export class Game {
     const tokens = R.placeTokens(m, this.tokensTotal);
     this.indoors.refresh();
     this.things = tokens.map(c => ({kind: job.keys ? 'key' : 'piece', x: m.x(c), y: m.y(c)}));
-    const crew = this.explorer || this.rivals ? [] : this.zombies ? R.hordeFor(this.vault, this.level) : R.crewFor(this.vault, this.level), spots = R.placeRobbers(m, crew.length, this.seed);
+    const crew = this.explorer || this.rivals ? [] : this.zombies ? R.hordeFor(this.vault, this.level) : this.act < 0 ? R.crewFor(this.vault, this.level) : vaultCrewOf(this.act, R.crewFor(this.vault, this.level)), spots = R.placeRobbers(m, crew.length, this.seed);
     this.crewSize = spots.length;
     this.machines = [];
     spots.forEach((c, k) => {
@@ -360,7 +362,7 @@ export class Game {
     }
   }
   step(dt, input) {
-    const p = this.player, playing = !p.dead && this.respawn <= 0;
+    const p = this.player, playing = !p.dead && this.respawn <= 0 && !(this.tale && this.tale.ending);
     this.real += dt;
     this.torch.refillScale = R.LEVELS[this.level].refill * rule().refill;
     const dark = !!this.tale && this.tale.dark, burns = (!this.royale || ROYALE.torch) && !dark;
@@ -1364,10 +1366,10 @@ export class Game {
     this.deeds.coin = true;
     if (this.job.gateCloses) {
       const at = m.at(p.x, p.y);
-      this.gateTotal = R.gateSeconds(m.path(at >= 0 ? at : m.box, m.entrance).length, this.level);
+      this.gateTotal = R.gateSeconds(m.path(at >= 0 ? at : m.box, m.entrance).length, this.level) * (TALE.held[this.act] || 1);
       this.gateEnd = this.time + this.gateTotal;
     }
-    this.say('YOU HAVE THE COIN - GET OUT!', 3);
+    this.say(TALE.held[this.act] > 1 ? 'THE OLD GUARD HOLDS THE GATE - GET OUT!' : 'YOU HAVE THE COIN - GET OUT!', 3);
     this.torch.refill(1);
     this.radio(this.job.gateCloses ? 'gateCloses' : 'boxTaken', true);
     this.tell('coin');

@@ -380,6 +380,10 @@ void ATTStoryDirector::ApplySettings()
 
 void ATTStoryDirector::Say(TTStory::Moment Moment, bool bInterrupt)
 {
+	if (IsTale() && GameMode()->Tale->IsUnsaid(Moment))
+	{
+		return;
+	}
 	Speak(TTZombie::LinesFor(IsZombies(), Moment, GetVault(), IsExplorer(), Said[static_cast<int32>(Moment)]++), bInterrupt);
 }
 
@@ -591,7 +595,7 @@ bool ATTStoryDirector::IsLearning() const
 {
 	const ATTGameMode* GM = GameMode();
 	const ATTPlayerCharacter* Player = GM ? GM->GetPlayerCharacter() : nullptr;
-	return bStarted && Part != TTLesson::Chapter::Count && !IsTeaching() && !bToGate && Player && !Player->IsDead() && !GM->IsPlayerRespawning()
+	return bStarted && Part != TTLesson::Chapter::Count && !IsTeaching() && !bToGate && !(IsTale() && GM->Tale->IsHomeward()) && Player && !Player->IsDead() && !GM->IsPlayerRespawning()
 		&& !(Part == TTLesson::Chapter::City && GM->Mission && GM->Mission->IsInMaze(Player->GetActorLocation())) && !(GM->Royale && GM->Royale->IsOn() && GM->Royale->IsOver());
 }
 
@@ -1223,7 +1227,7 @@ bool ATTStoryDirector::GetNotice(FNotice& Out) const
 	}
 	if (NewFeats[0] <= FirstTape)
 	{
-		Out.Head = FString::Printf(TEXT("ROSA'S TAPES   %d / %d"), TTFeat::Worth(TTFeat::Count::Tapes, Profile->GetTally(TTFeat::Count::Tapes)), TTTale::Tapes);
+		Out.Head = FString::Printf(TEXT("%s   %d / %d"), *ATTTale::TapesName(*Profile), TTFeat::Worth(TTFeat::Count::Tapes, Profile->GetTally(TTFeat::Count::Tapes)), TTTale::Tapes);
 		Out.Title = UTF8_TO_TCHAR(TTTale::TapeOf(FirstTape - NewFeats[0]).Title);
 		Out.Text = TEXT("You can hear it again in the case file.");
 		return true;

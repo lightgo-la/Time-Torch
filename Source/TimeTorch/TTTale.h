@@ -44,9 +44,18 @@ public:
 	int32 GetLevel() const { return TTTale::LevelOfAct(Act); }
 	int32 GetVault() const { return Act + 1; }
 	/** This scene is played in the maze, by the rules of every vault. */
-	bool IsVault() const { return Now().What == TTTale::Goal::Vault; }
+	bool IsVault() const { return Now().What == TTTale::Goal::Vault && !bHomeward; }
 	/** The torch has not been found yet. */
 	bool IsDark() const { return bOn && !Act && !Scene && !Run.Got; }
+	/** What everybody in every vault says, but not here: the player knows better by then, and the guard of a scene is not the one of a vault. */
+	bool IsUnsaid(TTStory::Moment Moment) const;
+	/** After the last vault: on the way to Rosa, once more from the room where everything began. */
+	bool IsHomeward() const { return bHomeward; }
+	/** The conversation with her is over: a black picture, the time, and somebody tells how it was. */
+	bool IsEnding() const { return bEnding; }
+	/** ROSA'S TAPES, or THE TAPES as long as nobody knows whose they are; and who speaks on them. */
+	static FString TapesName(const class UTTProfile& P, bool bSmall = false);
+	static FString TapeVoice(const class UTTProfile& P);
 	/** The act is over, and the page about it is due. */
 	bool IsFinished() const { return bFinished; }
 
@@ -86,6 +95,8 @@ public:
 	const TTTale::Run& GetRun() const { return Run; }
 	const std::vector<TTTale::Place>& GetPlaces() const { return Places; }
 	ATTGuest* GetPerson() const { return Person.Get(); }
+	/** Who stands next to her at the end. */
+	const TArray<TWeakObjectPtr<ATTGuest>>& GetCompany() const { return Company; }
 	int32 GetHome() const { return Home; }
 	unsigned GetKept() const;
 	/** Things that still have to be found: numbers of GetPlaces(). */
@@ -122,7 +133,14 @@ private:
 	void RewindGuard();
 	/** Whoever the scene is about comes to their place as soon as there is a floor. */
 	void Invite();
+	ATTGuest* Bring(TTTalk::Person Who, const TTTale::Place& At);
 	void Leave();
+	TTTalk::Person Who() const { return TTTale::WhoIn(Act, Scene, GetKept()); }
+	void GoHome();
+	/** The star of the scene, and with the vault the act is won. */
+	void Reward();
+	/** The player cannot move while the picture is black. */
+	void Hold(bool bStill);
 	void Send(TTWeapons::RobberType Type);
 	void Come(TTTale::Event What);
 	void ShowThings();
@@ -136,6 +154,10 @@ private:
 	std::vector<TTTale::Place> Places;
 	bool bTaken[3] = {};
 	TWeakObjectPtr<ATTGuest> Person;
+	TArray<TWeakObjectPtr<ATTGuest>> Company;
+	bool bHomeward = false, bEnding = false, bTurned = false;
+	FString TurnsWithLine; // the line with which the clock goes on
+	float Late = 0.f;
 	bool bAwaits = false; // somebody has to stand there
 	bool bFell = false;
 	FVector Back = FVector::ZeroVector;

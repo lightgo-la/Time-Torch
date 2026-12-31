@@ -626,6 +626,12 @@ SPEECH.update({name: (voice, sound, text) for name, voice, sound, text in (
     ('T_Rosa3d', LILY, PERSON, '[elderly woman, tired, loving] ' 'For ever is a long time for one cup of tea, child. I have been tired since seven.'),
     ('T_Rosa3e', LILY, PERSON, '[elderly woman, calm, loving, sure] ' 'I want to finish my tea. And then I want you to go out there and be late for something.'),
     ('T_Rosa3f', LILY, PERSON, '[elderly woman, very tender, slow] ' 'You do not let go. You take it with you, and it gets lighter on the way. I know that. I had a mother, too.'),
+    ('T_Rosa4a', LILY, PERSON, '[elderly woman, happy, warm] ' 'There you are. And you have brought somebody. Come in, all of you. The tea is still hot. This time I will finish it.'),
+    ('T_Rosa4b', LILY, PERSON, '[elderly woman, gentle, amused] ' 'Of eight past seven? No. Only that you would stay up here with me for ever, and never be late for anything.'),
+    ('T_Rosa4c', LILY, PERSON, '[elderly woman, tender, smiling] ' 'You stopped a whole city because you did not want to say good night. That is not a fault, child. It is only very loud.'),
+    ('T_Rosa4d', LILY, PERSON, '[elderly woman, quiet, tired, warm] ' 'I know. Give me your hand. And you, the iron one, give me yours. So. Now tell me what time it is.'),
+    ('T_Rosa4e', LILY, PERSON, '[elderly woman, very soft, sleepy] ' 'Then let it get later. Good night, child. You may leave the light on.'),
+    ('T_Rosa5a', LILY, PERSON, '[elderly woman, a little out of breath, cheeky] ' 'You asked me to come with you. So I put on my shoes and came up here. Only the view, I told myself. I am a bad liar, too.'),
     ('T_Elder1', EMBER, OLD, '[elderly, frail, tired, proud] ' 'Forty years in that maze, little flame. For one minute with her. Was it worth it? Yes. Every time.'),
     ('T_Elder2', EMBER, OLD, '[elderly, frail, quiet, ashamed] ' 'I know. She tells me every time, and I pretend not to hear it.'),
     ('T_Elder3', EMBER, OLD, '[elderly, frail, tired, bitter smile] ' 'My hands are iron, and they still shake when she pours the tea. Does that answer it?'),
@@ -674,7 +680,7 @@ SPEECH.update({'BM' + name[1:]: (MAN, *line[1:]) for name, line in [*SPEECH.item
 
 # With the usual seed the model says some words of these twice.
 SEEDS = {'N_JoggerMPass1': 7, 'BR_Wall1': 11, 'BR_Wall2': 11, 'N_JoggerMHurt2': 11, 'P_DownM1': 11, 'P_DownW1': 11, 'N_ElderMFear1': 42, 'N_ElderWHurt1': 42, 'N_ElderWPass1': 42,
-         'N_ElderMHurt1': 314, 'N_ElderMHurt2': 314, 'N_ElderMPass2': 314, 'N_ElderWBoom1': 314, 'N_ElderWFear2': 314}
+         'N_ElderMHurt1': 314, 'N_ElderMHurt2': 314, 'N_ElderMPass2': 314, 'N_ElderWBoom1': 314, 'N_ElderWFear2': 314, 'T_Rosa4e': 42, 'T_Rosa5a': 42}
 
 
 def order(name):
@@ -857,7 +863,7 @@ def main():
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             for line in pool.map(order, missing):
                 print(line, flush=True)
-    for name in names:
+    for name in names if args.cut or args.only else missing:   # what is there already stays as it is
         if os.path.exists(raw(name)):
             print(cut(name), flush=True)
 

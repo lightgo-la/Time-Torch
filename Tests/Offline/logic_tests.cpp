@@ -785,13 +785,14 @@ static void TestTorch()
 static void TestFaces()
 {
 	using namespace TTFace;
-	// The people of the campaign keep their faces: Rosa is the same in three acts, and nobody else looks like her.
+	// The people of the campaign keep their faces: Rosa is the same in all acts, and nobody else looks like her.
 	{
 		using TTTalk::Person;
 		CHECK(TTTalk::FaceOf(Person::Rosa1).Seed == TTTalk::FaceOf(Person::Rosa2).Seed && TTTalk::FaceOf(Person::Rosa1).Seed == TTTalk::FaceOf(Person::Rosa3).Seed, "one Rosa");
 		std::set<unsigned> Seeds;
 		for (int P = 0; P < TTTalk::People; ++P) { Seeds.insert(TTTalk::FaceOf(static_cast<Person>(P)).Seed); CHECK(TTTalk::FaceOf(static_cast<Person>(P)).Age > 0 && TTTalk::FaceOf(static_cast<Person>(P)).Age <= 1, "an age"); }
-		CHECK(static_cast<int>(Seeds.size()) == TTTalk::People - 2, "everybody else has a face of their own");
+		CHECK(TTTalk::FaceOf(Person::Rosa1).Seed == TTTalk::FaceOf(Person::Rosa4).Seed && TTTalk::FaceOf(Person::Rosa1).Seed == TTTalk::FaceOf(Person::Rosa5).Seed, "also at the end");
+		CHECK(static_cast<int>(Seeds.size()) == TTTalk::People - 4, "everybody else has a face of their own");
 	}
 	// Everything is used, and stays inside its limits.
 	int Cut[2][Cuts] = {}, Beards[5] = {}, Marks_[5] = {}, Eyes[6] = {}, Rests[static_cast<int>(Mood::Count)] = {};
@@ -1769,8 +1770,8 @@ static void TestTalk()
 	{
 		const Cast& C = CastOf(static_cast<Person>(P));
 		const std::set<unsigned> Kept = Try(C.With);
-		for (const Said& S : C.With.All) CHECK((Ids.insert(S.Id).second), "every recording has its own name");
 		const Person Who = static_cast<Person>(P);
+		for (const Said& S : C.With.All) CHECK((Ids.insert(S.Id).second || (Who == Person::Rosa5 && S.Id != C.With.All[0].Id)), "every recording has its own name"); // at the end she says the same in both places
 		const unsigned Bit = Who == Person::Coat ? Twelve : Who == Person::Vera ? Forgave : Who == Person::Elder ? Hour : Who == Person::Rosa2 ? Asked : 0u;
 		CHECK((Kept == (Bit ? std::set<unsigned>{0u, Bit} : std::set<unsigned>{0u})), "what the player decides is remembered");
 	}
@@ -1925,7 +1926,51 @@ static void TestTale()
 			}
 		}
 	}
-	CHECK((static_cast<int>(Met.size()) == TTTalk::People && Ids.size() > 60), "everybody of the story appears");
+	CHECK((static_cast<int>(Met.size()) == TTTalk::People - 1 && Ids.size() > 80), "everybody of the story appears");
+	// Home, after the last vault.
+	std::set<std::string> Tasks;
+	std::set<int> Things_;
+	for (int N = 0; N < Last; ++N)
+	{
+		const Scene& Now = SceneOf(N / Scenes, N % Scenes);
+		if (GoalFor(Now, true) == Now.What) continue;
+		CHECK((Tasks.insert(Now.Plain).second && !LookFor(N / Scenes, N % Scenes).empty()), "explorers have a task and words of their own");
+		Things_.insert(static_cast<int>(ThingOf(N / Scenes, N % Scenes, true)));
+	}
+	CHECK((Tasks.size() == 10 && Things_.size() >= 6 && *Things_.rbegin() < ThingKinds), "and other things to find");
+	for (unsigned Kept = 0; Kept <= TTTalk::Everything; ++Kept)
+	{
+		const Person Who = WhoIn(4, 4, Kept);
+		const Place Her = PersonIn(Town, Home, 4, 4, Kept);
+		CHECK((Who == (Kept & TTTalk::Asked ? Person::Rosa5 : Person::Rosa4) && Her.House == Home), "Rosa waits at the end");
+		CHECK((Her.Level == (Kept & TTTalk::Asked ? Town[Home].Floors : Sixth)), "at her table, or on the roof");
+		CHECK((CompanyOf(Kept).size() == (Kept & TTTalk::Twelve ? 2u : 1u) && CompanyOf(Kept)[0] == Person::Elder), "and not alone");
+		for (int K = 0; K < 2; ++K)
+		{
+			const Place P = BesideIn(Town, Home, Kept, K);
+			CHECK((P.House == Home && P.Level == Her.Level && std::fabs((P.At - Her.At).Length() - 134.0) < 3.0), "right next to her");
+		}
+		CHECK((std::string(ClockAfter(Kept)) != ClockBefore && LinesFor(4, 4, When::End, false, Kept).size() > TurnsWith), "the clock goes on");
+		for (int N = 0; N < Last - 1; ++N) CHECK((WhoIn(N / Scenes, N % Scenes, Kept) == SceneOf(N / Scenes, N % Scenes).Who), "everybody else is where they are");
+	}
+	CHECK((TTTalk::CastOf(Person::Rosa4).With.All[0].Text != TTTalk::CastOf(Person::Rosa5).With.All[0].Text && TTTalk::CastOf(Person::Rosa4).With.All[3].Id == TTTalk::CastOf(Person::Rosa5).With.All[3].Id), "only the first words are different");
+	{
+		Run R;
+		R.Begin(4, 4, false, 0.0, 0);
+		CHECK((R.What() == Goal::Vault && R.Reach() == Event::Meet && R.What() == Goal::Talk && !R.bOver && R.Heard() == Event::Done && R.bOver), "first the vault, then her");
+		R.Begin(3, 4, false, 0.0, 0);
+		CHECK((R.Reach() == Event::Done && R.bOver), "the other acts end with the vault");
+	}
+	using Kind = TTWeapons::RobberType;
+	for (int A = 0; A < Acts; ++A)
+	{
+		const std::vector<Kind> Was = TTStory::Crew(A + 1, LevelOfAct(A)), Is = VaultCrewOf(A, Was);
+		CHECK((Was.size() == Is.size() && std::count(Was.begin(), Was.end(), Kind::Boss) > 0), "a guard in every vault");
+		CHECK(((std::count(Is.begin(), Is.end(), Kind::Boss) > 0) == (A < Acts - 1)), "but not in the last one of the campaign");
+		CHECK(((GateHeld(A) > 1.0) == (A == Acts - 1)), "there it holds the gate");
+		CHECK((IsUnsaid(TTStory::Moment::Guard, A) == (A == Acts - 1) && IsUnsaid(TTStory::Moment::Enter, A) == (A == 3) && !IsUnsaid(TTStory::Moment::GateCloses, A)), "what is not said again");
+	}
+	CHECK((TruthTold < Last && SceneOf(TruthTold / Scenes, TruthTold % Scenes).Who == Person::Vera && std::string(TapeVoice(false)) != TapeVoice(true) && std::string(TapesTitle(false)).find("ROSA") == std::string::npos), "nobody knows the voice before the truth");
 	CHECK((CrewOf(4, 3, 0).size() == CrewOf(4, 3, TTTalk::Twelve).size() + 2 && CrewOf(0, 1, TTTalk::Twelve).size() == 2), "whoever was let go helps");
 	CHECK((std::string(LinesFor(4, 4, When::End, false, 0)[0].Id) != LinesFor(4, 4, When::End, false, TTTalk::Hour)[0].Id), "two endings");
 	// What is said in the middle is said once, and at the right time.

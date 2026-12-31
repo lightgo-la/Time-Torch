@@ -74,7 +74,7 @@ namespace TTFeat
 			{"EIGHT PAST SEVEN", "Play all five acts of the campaign", Count::Acts, 5, false},
 			{"FIVE STARS", "Earn 5 stars in the campaign", Count::Stars, 5, false},
 			{"EVERY STAR", "Earn the star of all 25 scenes", Count::Stars, 25, false},
-			{"ROSA'S VOICE", "Find her 10 tapes", Count::Tapes, 10, false},
+			{"A VOICE ON TAPE", "Find all 10 tapes", Count::Tapes, 10, false},
 		};
 		return All;
 	}

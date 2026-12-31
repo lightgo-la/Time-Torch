@@ -1,9 +1,9 @@
 // The story campaign THE SEVENTH FLOOR: five acts, one for each difficulty, with five scenes each. Every act begins in the same room on
-// the seventh floor of a house in another city and ends in a vault. The rules above the class are a port of Source/TimeTorch/TTTaleLogic.h
+// the seventh floor of a house in another city and ends in a vault; after the last one everybody comes home. The rules above the class are a port of Source/TimeTorch/TTTaleLogic.h
 // (Tests/Web compares them, lengths in centimetres as there); the words come from data.mjs.
 import {FOLK, TALE, TALE_SAID, TALKS} from './data.mjs';
 import * as C from './city.mjs';
-import {HOSPITAL, STATION, furniture, kindOf, spotsOf} from './houses.mjs';
+import {HOSPITAL, Room, STATION, furniture, kindOf, spotsOf} from './houses.mjs';
 import {floorAt, homeOf} from './indoors.mjs';
 import {forVault} from './rules.mjs';
 import {placeIn, travel} from './errands.mjs';
@@ -22,9 +22,18 @@ export const taskFor = (s, explorer) => explorer && s.plain ? s.plain : s.task;
 export const levelOf = (act, scene) => act * SCENES + scene, levelOfAct = act => levelOf(act, SCENES - 1);
 /** Indexes of ROBBERS. */
 export const typeOf = letter => ({T: 0, S: 1, R: 2, K: 3, B: 4, N: 5, G: 6, H: 7, M: 8})[letter] ?? 0;
-const ELDER = TALKS.cast.length - 1;
+const {coat: COAT, elder: ELDER, roof: ROOF} = TALKS;
 /** Who was let go in the fourth act opens a door in the last one: two of the machines are not there. */
 export const crewOf = (act, scene, kept) => { const s = sceneOf(act, scene); return s.who === ELDER && kept & TALKS.kept.twelve ? s.crew.slice(0, -2) : s.crew; };
+/** Who waits in this scene. At the end it depends: whoever asked Rosa to come along finds her on the roof. */
+export const whoIn = (act, scene, kept) => { const {who} = sceneOf(act, scene); return who === TALKS.table && kept & TALKS.kept.asked ? ROOF : who; };
+/** Who else comes to her at the end: the old guard, and the machine in the coat if it was free to go home. */
+export const companyOf = kept => kept & TALKS.kept.twelve ? [ELDER, COAT] : [ELDER];
+/** The crew of the vault in this act. In the last one the old guard is on the side of the player: others stand at the coin. */
+export const vaultCrewOf = (act, crew) => act === ACTS - 1 ? crew.map(type => type === 4 ? 7 : type) : crew;
+/** Before the truth is told nobody knows whose voice is on the tapes. */
+export const knowsRosa = t => isPast(t, TALE.truth);
+export const tapesTitle = t => TALE.titles[+knowsRosa(t)], tapeVoice = t => TALE.voices[+knowsRosa(t)];
 /** The lines of the radio: [[speaker, text, recording]]. */
 export function linesOf(act, scene, when, explorer = false, kept = 0) {
   const {said} = sceneOf(act, scene), ids = (explorer && said[when + 'Plain']) || said[when + (kept || '')] || said[when] || [];
@@ -76,12 +85,21 @@ export function placesFor(houses, home, act, scene, explorer = false) {
   }
 }
 /** Where whoever the scene is about waits. Rosa lives below the room, the others are where the rest of the scene is. */
-export function personIn(houses, home, act, scene) {
+export function personIn(houses, home, act, scene, kept = 0) {
   const s = sceneOf(act, scene);
   if (home < 0 || s.who < 0) return NOWHERE;
+  if (s.what === 'vault') return on(houses, home, whoIn(act, scene, kept) === ROOF ? houses[home].floors : TALE.sixth, 1);
   if (s.at === 'house') return on(houses, home, TALE.sixth, 1);
   if (s.at === 'otherRoof') { const p = otherIn(houses, home, act, scene, true); return on(houses, p.house, p.level, 1); }
   return otherIn(houses, home, act, scene, false);
+}
+const WAYS = [[1, 0], [-0.7, 0.7], [0, -1], [0.7, 0.7], [-1, 0], [0.7, -0.7], [0, 1], [-0.7, -0.7]]; // the first ones not side by side
+/** Where the others stand at the end: a step away from her, wherever the floor is free. */
+export function besideIn(houses, home, kept, k) {
+  const her = personIn(houses, home, ACTS - 1, SCENES - 1, kept);
+  if (her.house < 0) return NOWHERE;
+  const floor = new Room(houses[home], her.level), at = WAYS.map(([x, y]) => [her.at[0] + x * 135, her.at[1] + y * 135]).filter(p => floor.free(p))[k];
+  return at ? {house: home, level: her.level, at} : NOWHERE;
 }
 /** The time for a scene that has a clock: what somebody needs who runs, and less to spare in every act. */
 export function secondsFor(act, scene, from, to, explorer = false) {
@@ -95,7 +113,7 @@ export function secondsFor(act, scene, from, to, explorer = false) {
 
 // ---- stars -----------------------------------------------------------------------------------------
 
-/** One more thing in every scene, for those who want it. Explorers do not fight: they are quick. */
+/** One more thing in every scene, for those who want it. Explorers do not fight: they are quick. In a vault that is the time for the rank S. */
 export const extraOf = (act, scene, explorer = false) => sceneOf(act, scene)[explorer ? 'plainExtra' : 'extra'];
 /** The time for 'quick': for the way, or for the crew. */
 export function parFor(act, scene, from, to, explorer = false) {
@@ -117,7 +135,7 @@ export function tapeIn(houses, home, act, k) {
   if (home < 0) return NOWHERE;
   const level = k === 0 ? 1 + (act * 2 + 1) % 4 : act % 2 ? TALE.sixth : houses[home].floors, not = [];
   const avoid = p => { if (p.house === home && p.level === level) not.push(p.at); };
-  for (let scene = 0; scene < SCENES; ++scene) { for (const plain of [false, true]) placesFor(houses, home, act, scene, plain).forEach(avoid); avoid(personIn(houses, home, act, scene)); }
+  for (let scene = 0; scene < SCENES; ++scene) { for (const plain of [false, true]) placesFor(houses, home, act, scene, plain).forEach(avoid); for (const kept of [0, TALKS.kept.all]) avoid(personIn(houses, home, act, scene, kept)); }
   for (let which = 3; which < 12; ++which) { const p = on(houses, home, level, which); if (not.every(q => far(q, p.at) >= 150)) return p; }
   return on(houses, home, level, 3);
 }
@@ -135,6 +153,13 @@ export class Run {
     Object.assign(this, {act, number: scene, explorer, crew: explorer ? '' : crewOf(act, scene, kept), got: 0, sent: 0, shots: 0, left: seconds, all: seconds, next: 1.5, took: 0, hurt: 0, half: false, heard: false, over: false});
     this.meets = this.scene.what === 'talk';
   }
+  /** The task is done: now it is about the person, if somebody waits. The vault says this from outside. */
+  reach() {
+    if (this.scene.who < 0) return this.end('done');
+    this.meets = true;
+    this.left = 0;
+    return 'meet';
+  }
   /** The conversation has begun: no clock any more. Then it is finished. */
   hear() { this.heard = true; }
   hearEnd() { return this.meets && !this.over ? this.end('done') : ''; }
@@ -145,12 +170,7 @@ export class Run {
     this.next -= dt;
     if (!seeks) this.took += dt;
     if (what === 'hold') { if (inside) this.left -= dt; } else if (!this.heard && this.left > 0 && (this.left -= dt) <= 0) return this.end('failed');
-    if ((what === 'take' && this.got >= this.scene.count) || (what === 'leave' && !inside) || (what === 'hold' && this.left <= 0) || (what === 'beat' && this.sent >= this.crew.length && alive <= 0)) {
-      if (this.scene.who < 0) return this.end('done');
-      this.meets = true;
-      this.left = 0;
-      return 'meet';
-    }
+    if ((what === 'take' && this.got >= this.scene.count) || (what === 'leave' && !inside) || (what === 'hold' && this.left <= 0) || (what === 'beat' && this.sent >= this.crew.length && alive <= 0)) return this.reach();
     if (!this.half && (what === 'take' && this.scene.count > 1 ? this.got * 2 >= this.scene.count : what === 'beat' ? this.sent * 2 > this.crew.length : what === 'hold' ? this.left < this.all * 0.5 : !seeks && this.took > 14)) {
       this.half = true;
       return 'half';
@@ -179,13 +199,15 @@ export const nextAct = done => Math.max(0, TALE.acts.findIndex((a, k) => !(done 
 
 // ---- in the city -----------------------------------------------------------------------------------
 
-const THINGS = ['torch', 'page', 'lantern', 'beacon', 'bomb', 'hand'], cm = v => v / 100;
-export const small = text => text[0] + text.slice(1).toLowerCase();
+const THINGS = ['torch', 'page', 'lantern', 'beacon', 'bomb', 'hand', 'card', 'cup', 'photo', 'clock'], cm = v => v / 100;
+export const small = text => text[0] + text.slice(1).toLowerCase().replace(' rosa', ' Rosa'); // a name keeps its big letter
 const NEAR_ROOF = 45, REACH = 1.3;
+/** Seconds: how long the result of a vault stands there, and the longest that somebody may still be talking after it. */
+const RESULT = 9, HEARS_OUT = 60;
 
 export class Tale {
   constructor(game, {act = 0, scene = 0, kept = 0} = {}) {
-    Object.assign(this, {game, act, scene, kept, run: new Run(), things: [], person: null, wait: 0, fell: false, finished: false, back: null, par: 0, health: 0, heard: 0, tapes: []});
+    Object.assign(this, {game, act, scene, kept, run: new Run(), things: [], person: null, company: [], wait: 0, late: 0, homeward: false, ending: false, fell: false, finished: false, back: null, par: 0, health: 0, heard: 0, tapes: []});
     this.houses = game.indoors.houses;
     this.plans = this.houses.map(h => h.plan);
     this.home = homeIn(this.plans, [0, 0]);
@@ -209,12 +231,13 @@ export class Tale {
   get now() { return TALE.acts[this.act]; }
   get it() { return sceneOf(this.act, this.scene); }
   /** This scene is played in the maze, by the rules of every vault. */
-  get vault() { return this.it.what === 'vault'; }
+  get vault() { return this.it.what === 'vault' && !this.homeward; }
+  get who() { return whoIn(this.act, this.scene, this.kept); }
   /** The torch has not been found yet. */
   get dark() { return !this.act && !this.scene && !this.run.got; }
   get crew() { return this.game.heist.crew; }
   /** Nobody lives on the seventh floor, and nobody walks about where a scene is played. */
-  empty(h, level) { return h === this.houses[this.home] && (level === TALE.seventh || (this.it.who >= 0 && level === TALE.sixth)) || h === this.house && this.places.some(p => p.level === level); }
+  empty(h, level) { return h === this.houses[this.home] && (level === TALE.seventh || (this.it.who >= 0 && level === TALE.sixth) || (this.who === ROOF && level === h.plan.floors)) || h === this.house && this.places.some(p => p.level === level); }
   /** The house it is about; null in the vault. */
   get house() {
     const at = this.places[0] || (this.it.what === 'leave' ? {house: this.home} : null), p = this.game.player;
@@ -234,11 +257,24 @@ export class Tale {
     g.tell('scene', {act: this.act, scene, first, title: this.it.title, task: this.vault ? this.it.task : taskFor(this.it, g.explorer), star: textOf(this.extra, this.par)});
     this.say('start', first && !scene ? this.now.recap : []);
   }
+  /** After the last vault: once more the room where everything began, and from there to her. */
+  goHome() {
+    const g = this.game;
+    this.homeward = this.fell = true;
+    this.back = this.spot(roomIn(this.plans, this.home));
+    g.wake = [this.back.x, this.back.y];
+    g.comeBack();
+    this.health = g.player.health;
+    this.invite();
+    g.tell('scene', {act: this.act, scene: this.scene, first: true, homeward: true, title: 'SEVEN PAST SEVEN', task: TALKS.cast[this.who].prompt.toUpperCase(), star: ''});
+  }
+  /** What everybody in every vault says, but not here: the player knows better by then, and the guard of a scene is not the one of a vault. */
+  unsaid(moment) { return TALE.unsaid[this.act].includes(moment) || (!this.vault && moment.startsWith('guard')); }
   /** Everything as at the beginning of the scene. */
   set() {
     const g = this.game, s = this.it, from = roomIn(this.plans, this.home);
     this.run.begin(this.act, this.scene, g.explorer, secondsFor(this.act, this.scene, from, this.places, g.explorer), this.kept);
-    this.par = parFor(this.act, this.scene, from, this.places, g.explorer);
+    this.par = this.vault ? Math.floor(g.par) : parFor(this.act, this.scene, from, this.places, g.explorer);
     this.health = g.player.health;
     this.fell = false;
     g.heist.crew = [];
@@ -255,28 +291,32 @@ export class Tale {
 
   // ---- people ------------------------------------------------------------------------------------
 
-  /** Whoever the scene is about comes to their place. */
+  /** Whoever the scene is about comes to their place; at the end she is not alone. */
   invite() {
-    const g = this.game, s = this.it, cast = TALKS.cast[s.who], at = personIn(this.plans, this.home, this.act, this.scene), q = this.spot(at), o = g.errands.hire('tale', q.x, q.y, 0, cast.look, {level: at.level, house: this.houses[at.house], z: q.z, home: q.z, tale: true});
+    this.person = this.bring(this.who, personIn(this.plans, this.home, this.act, this.scene, this.kept));
+    if (this.homeward) this.company = companyOf(this.kept).map((who, k) => [who, besideIn(this.plans, this.home, this.kept, k)]).filter(([, at]) => at.house >= 0).map(([who, at]) => this.bring(who, at));
+  }
+  bring(who, at) {
+    const g = this.game, cast = TALKS.cast[who], q = this.spot(at), o = g.errands.hire('tale', q.x, q.y, 0, cast.look, {level: at.level, house: this.houses[at.house], z: q.z, home: q.z, tale: true});
     g.errands.cast.pop(); // not one of a side job
     [o.faceSeed, o.age] = cast.face;
-    if (s.who === ELDER) { // somebody the player knows well
+    if (who === ELDER) { // somebody the player knows well
       o.woman = !g.man;
       o.face = {...ownFace(g.outfit?.face || 0, o.woman), age: o.age};
       o.skin = g.outfit?.skin || o.skin;
     }
-    this.person = o;
+    return o;
   }
   leave() {
     if (!this.person) return;
-    this.person.errand = 'gone';
-    this.game.errands.leaving.push(this.person);
+    for (const o of [this.person, ...this.company]) { o.errand = 'gone'; this.game.errands.leaving.push(o); }
     this.person = null;
+    this.company = [];
   }
-  prompt(o) { return o === this.person && this.run.what === 'talk' && !this.run.over ? TALKS.cast[this.it.who].prompt : ''; }
+  prompt(o) { return o === this.person && this.run.what === 'talk' && !this.run.over ? TALKS.cast[this.who].prompt : ''; }
   talk(o) {
     if (!this.prompt(o)) return false;
-    const g = this.game, cast = TALKS.cast[this.it.who];
+    const g = this.game, cast = TALKS.cast[this.who];
     this.run.hear();
     g.talks.begin(o, cast.who, cast.all, kept => {
       this.kept = this.kept & ~this.asks(cast) | kept;
@@ -344,12 +384,22 @@ export class Tale {
     if (this.finished || g.respawn > 0 || p.dead) return;
     if (this.wait > 0) {
       if (g.talks.on || (this.wait -= own) > 0) return;
-      if (this.scene + 1 < SCENES) this.begin(this.scene + 1); else { this.finished = true; g.tell('act', {act: this.act}); }
+      // After a vault and at the very end the words come first: the page about the act would cut them off.
+      if (this.scene + 1 === SCENES && g.talking && (this.late += own) < HEARS_OUT) { this.wait = 0.001; return; }
+      this.late = 0;
+      if (this.vault && this.run.meets) this.goHome();
+      else if (this.scene + 1 < SCENES) this.begin(this.scene + 1);
+      else { this.finished = true; g.tell('act', {act: this.act}); }
       return;
     }
     this.run.hurt += Math.max(0, this.health - p.health) / p.maxHealth;
     this.health = p.health;
-    if (this.vault) { this.run.falls = Math.max(this.run.falls, g.rewinds); if (g.state === 'complete' && !this.run.over) this.come(this.run.end('done')); return; }
+    if (this.vault) {
+      this.run.falls = Math.max(this.run.falls, g.rewinds);
+      this.run.took = g.runSeconds;
+      if (g.state === 'complete' && !this.run.over) this.come(this.run.reach());
+      return;
+    }
     if (!p.car) for (const t of this.things) if (Math.hypot(t.x - p.x, t.y - p.y) < REACH && Math.abs(t.z - p.z) < 1.7) {
       t.gone = true;
       ++this.run.got;
@@ -386,19 +436,39 @@ export class Tale {
   come(event) {
     const g = this.game;
     if (event === 'half') this.say('half');
-    if (event === 'meet') { this.invite(); this.say('meet'); g.say(TALKS.cast[this.it.who].prompt.toUpperCase(), 3); g.tell('token'); }
+    if (event === 'meet') {
+      this.say('meet');
+      if (this.vault) { this.reward(); this.wait = RESULT; return; }
+      this.invite();
+      g.say(TALKS.cast[this.who].prompt.toUpperCase(), 3);
+      g.tell('token');
+    }
     if (event === 'failed') this.again('TOO LATE - TIME REWINDS');
     if (event !== 'done') return;
+    if (this.homeward) {
+      // The picture is black, and somebody tells how it was. With the second line the clock goes on.
+      const lines = linesOf(this.act, this.scene, 'end', g.explorer, this.kept);
+      this.ending = true;
+      this.wait = 6;
+      g.tell('ending', {from: TALE.end.clock[0], to: TALE.end.clock[this.kept & TALKS.kept.hour ? 2 : 1], with: lines[TALE.end.turns][2]});
+      this.say('end');
+      g.tell('sceneDone', {act: this.act, scene: this.scene, kept: this.kept});
+      return;
+    }
     for (const m of this.crew) if (!m.dead) g.tell('sentHome', {x: m.x, y: m.y, size: m.size});
     g.heist.crew = this.crew.filter(m => m.dead);
     this.things = [];
     this.leave();
     this.say('end');
-    this.wait = this.vault ? 9 : TALE.pause;
-    const star = this.hasStar;
+    this.wait = this.vault ? RESULT : TALE.pause;
+    this.reward();
+    g.tell('sceneDone', {act: this.act, scene: this.scene, kept: this.kept});
+  }
+  /** The star of the scene, and with the vault the act is won. */
+  reward() {
+    const g = this.game, star = this.hasStar;
     if (star) g.count('stars', 1 << levelOf(this.act, this.scene));
-    if (this.vault) { g.folk.earn(this.now.prize); g.count('acts', 1 << this.act); } else g.say(star ? 'DONE  -  STAR EARNED' : 'DONE', star ? 2.4 : 1.6, 'good');
-    g.tell('sceneDone', {act: this.act, scene: this.scene, kept: this.kept, star});
+    if (this.vault) { g.folk.earn(this.now.prize); g.count('acts', 1 << this.act); g.tell('actDone', {act: this.act}); } else g.say(star ? 'DONE  -  STAR EARNED' : 'DONE', star ? 2.4 : 1.6, 'good');
   }
   /** The player went down, or the time is over: the scene begins once more. False: this belongs to the rules of the vault. */
   again(text = 'TIME REWINDS') {
@@ -418,7 +488,7 @@ export class Tale {
   returned() {
     if (!this.fell) return;
     Object.assign(this.game.player, this.back, {foot: this.back.z});
-    this.set();
+    if (this.homeward) this.fell = false; else this.set();
   }
 
   // ---- what the screen shows ---------------------------------------------------------------------
@@ -433,7 +503,7 @@ export class Tale {
       case 'take': return `${task}${s.count > 1 ? ` (${r.got} of ${s.count})` : ''}${clock}`;
       case 'beat': return `${task} (${r.crew.length - r.sent + this.game.heist.standing} left)`;
       case 'hold': return this.there ? `${task}${clock}` : 'Get back into the building';
-      case 'talk': return `${TALKS.cast[s.who].prompt}${clock}`;
+      case 'talk': return `${TALKS.cast[this.who].prompt}${clock}`;
       default: return `${task}${clock}`;
     }
   }

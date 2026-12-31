@@ -64,7 +64,7 @@ export class Learning {
   }
   get on() { return this.part > HEIST; }
   /** Steps of the city can wait while the player is in the maze. */
-  get shown() { const g = this.game; return this.on && !g.player.dead && g.respawn <= 0 && !(this.part === CITY && g.inMaze()) && !(g.royale && g.royale.over); }
+  get shown() { const g = this.game; return this.on && !g.player.dead && g.respawn <= 0 && !(this.part === CITY && g.inMaze()) && !(g.royale && g.royale.over) && !(g.tale && g.tale.homeward); }
   get text() { return STEPS[PARTS[this.part].first + this.step]; }
   /** The machines at the gate do nothing until the player has learned to shoot. */
   get practice() { return this.part === WEAPONS && PARTS[WEAPONS].first + this.step < LEARN.beat; }

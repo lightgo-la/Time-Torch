@@ -14,7 +14,7 @@ import {placeOf} from './clothes.mjs';
 import {goodIcon, thingIcon, weaponIcon} from './street.mjs';
 import {GOODS, KIT, MEAL, checkedBag, uselessGood} from './bag.mjs';
 import {BACK, CAP, GUNS, THINGS, checkFound, checkLook, isThing, slotToEmpty, dress, isOpen, opened, nextChoice, slots, tiles, toggled} from './wardrobe.mjs';
-import {ACTS, LAST, SCENES, TAPES, checkedTale, isPast, levelOfAct, nextAct, small, spoken as lineOf, textOf} from './tale.mjs';
+import {ACTS, LAST, SCENES, TAPES, checkedTale, isPast, levelOfAct, nextAct, small, spoken as lineOf, tapeVoice, tapesTitle, textOf} from './tale.mjs';
 import {crowdFor, crowdIndex, nextCrowd, outWord, royaleLines, whoFor} from './royale.mjs';
 import * as C from './city.mjs';
 import {MAPS, MAP_FAR, MAP_LATER} from './maps.mjs';
@@ -463,7 +463,7 @@ function talePage(from, at = 0) {
 const stars = () => state.tally[FEATS.counts.indexOf('stars')] || 0, tapes = () => state.tally[FEATS.counts.indexOf('tapes')] || 0;
 const bitsOf = (bits, from, count) => Array.from({length: count}, (_, k) => bits >> from + k & 1), sum = list => list.reduce((a, b) => a + b, 0);
 const starSign = has => `<span class="star${has ? ' has' : ''}" role="img" aria-label="${has ? 'star earned' : 'no star yet'}">${has ? '\u2605' : '\u2606'}</span>`;
-const starRow = act => `<p>${bitsOf(stars(), act * SCENES, SCENES).map(starSign).join(' ')} &nbsp; <span class="dim">Rosa's tapes: ${sum(bitsOf(tapes(), act * TAPES, TAPES))} of ${TAPES}</span></p>`;
+const starRow = act => `<p>${bitsOf(stars(), act * SCENES, SCENES).map(starSign).join(' ')} &nbsp; <span class="dim">${small(tapesTitle(state.tale))}: ${sum(bitsOf(tapes(), act * TAPES, TAPES))} of ${TAPES}</span></p>`;
 /** What the star of a scene asks for. The time depends on the city: it is told when the scene begins. */
 const starFor = s => { const extra = isExplorer() ? s.plainExtra : s.extra; return extra === 'quick' ? 'BE QUICK' : textOf(extra, 0); };
 /** Every scene that has been seen can be played again. */
@@ -482,7 +482,7 @@ function caseFile(from) {
   const known = TALE.acts.flatMap((a, k) => k && t.seen >> k * SCENES & 1 ? a.recap.map(id => lineOf(id)[1]) : []), said = TALE.choices.filter(c => isPast(t, c.scene)).map(c => t.kept & c.bit ? c.yes : c.no);
   const found = TALE.tapes.map(([title, [id]], n) => ({n, title, id})).filter(o => tapes() >> o.n & 1), list = l => l.length ? `<ul>${l.map(s => `<li>${safe(s)}</li>`).join('')}</ul>` : '<p class="dim">Nothing yet.</p>';
   show('CASE FILE', `<div id="records"><div><h2>WHAT YOU KNOW</h2>${list(known)}<h2>WHAT YOU SAID</h2>${list(said)}</div>
-    <div><h2>WHOM YOU HAVE MET &nbsp; ${met.length}</h2>${list(met)}<h2>STARS &nbsp; ${sum(bitsOf(stars(), 0, LAST))} / ${LAST}</h2>${TALE.acts.map((a, k) => `<p>${bitsOf(stars(), k * SCENES, SCENES).map(starSign).join(' ')} &nbsp; ${a.name}</p>`).join('')}<h2>ROSA'S TAPES &nbsp; ${found.length} / ${TALE.tapes.length}</h2>${found.length ? '' : '<p class="dim">Two are hidden in the house of every act. Listen on the stairs, and look on the roof.</p>'}</div></div>`, [
+    <div><h2>WHOM YOU HAVE MET &nbsp; ${met.length}</h2>${list(met)}<h2>STARS &nbsp; ${sum(bitsOf(stars(), 0, LAST))} / ${LAST}</h2>${TALE.acts.map((a, k) => `<p>${bitsOf(stars(), k * SCENES, SCENES).map(starSign).join(' ')} &nbsp; ${a.name}</p>`).join('')}<h2>${tapesTitle(state.tale)} &nbsp; ${found.length} / ${TALE.tapes.length}</h2>${found.length ? '' : '<p class="dim">Two are hidden in the house of every act. Listen on the stairs, and look on the roof.</p>'}</div></div>`, [
     ...found.map(o => ({label: `TAPE ${o.n + 1}: ${o.title}`, act: () => sound.speak(o.id), more: () => `<p><i>${safe(lineOf(o.id)[1])}</i></p>`})),
     {label: 'BACK', act: () => { sound.hush(); from(); }}], {escape: () => { sound.hush(); from(); }, look: 'records', at: found.length});
 }
@@ -815,6 +815,8 @@ function start(run, place = 'city', part = -1, tale = null) {
   look.yaw = game.player.yaw; look.pitch = -0.08;
   radio.queue = [];
   radio.until = 0;
+  $('sceneCard').hidden = true; // of the scene before
+  clock = null;
   sound.silence();
   sound.title(false);
   hunt = {piece: '', until: 0};
@@ -1160,17 +1162,38 @@ $('talk').addEventListener('touchstart', e => { const b = e.target.closest('butt
 /** The title of a scene over the picture; an act begins in the dark. */
 let cardUntil = 0;
 function showCard(e) {
-  const c = $('sceneCard'), a = TALE.acts[e.act];
-  write(c.children[0], e.scene ? `${e.act + 1}.${e.scene + 1}` : `ACT ${ROMAN[e.act]}  -  ${a.name}`);
+  const c = $('sceneCard'), a = TALE.acts[e.act], wakes = e.first && (!e.scene || !!e.homeward);
+  write(c.children[0], e.homeward ? TALE.name : e.scene ? `${e.act + 1}.${e.scene + 1}` : `ACT ${ROMAN[e.act]}  -  ${a.name}`);
   write(c.children[1], e.title);
-  write(c.children[2], e.scene ? `FOR THE STAR: ${e.star}` : a.about);
+  write(c.children[2], e.homeward ? 'For the last time.' : e.scene ? `FOR THE STAR: ${e.star}` : a.about);
   c.hidden = false;
   c.style.transition = 'none';
-  c.className = e.first && !e.scene ? 'show wake' : '';
+  c.className = wakes ? 'show wake' : '';
   void c.offsetWidth;
   c.style.transition = '';
   c.classList.add('show');
-  cardUntil = game.real + (e.first && !e.scene ? 4.2 : 2.6);
+  cardUntil = game.real + (wakes ? 4.2 : 2.6);
+  clock = null;
+}
+/** The very end: a black picture with the time, which goes on with one of the lines on the radio. */
+let clock = null;
+function showEnding(e) {
+  const c = $('sceneCard');
+  write(c.children[0], 'THE CITY CLOCK');
+  write(c.children[1], e.from);
+  write(c.children[2], '');
+  c.hidden = false;
+  c.className = 'wake';
+  void c.offsetWidth;
+  c.classList.add('show');
+  cardUntil = Infinity;
+  clock = e;
+}
+function turnClock() {
+  if (!clock || !radio.now || !radio.now[2].startsWith(clock.with)) return;
+  write($('sceneCard').children[1], clock.to);
+  sound.event({type: 'lesson'}, {x: 0, y: 0, yaw: 0});
+  clock = null;
 }
 function readInput(dt) {
   const pad = readPad(dt), k = c => keys.has(c) ? 1 : 0;
@@ -1252,14 +1275,11 @@ function handle(e) {
     case 'voice': voice(e); break;
     case 'soon': for (const name of e.names) sound.want(state.man && /^T_(Elder|Coat)/.test(name) ? name + 'M' : name); break;
     case 'scene': state.tale.seen |= 1 << e.act * SCENES + e.scene; showCard(e); if (e.scene === 1 && C.mapNumber() && (game.explorer ? rule().plain : rule().text)) newFeats.push(-1); setTimeout(() => { if (mode === 'play' && game.tale && game.tale.scene === e.scene) game.say(e.task, 4); }, 2600); break;
-    case 'sceneDone': {
-      const n = e.act * SCENES + e.scene + 1, over = e.scene === SCENES - 1;
-      state.tale = checkedTale({scene: n % LAST, done: state.tale.done | (over ? 1 << e.act : 0), kept: e.kept, seen: state.tale.seen});
-      save();
-      break;
-    }
+    case 'sceneDone': state.tale = checkedTale({...state.tale, scene: (e.act * SCENES + e.scene + 1) % LAST, kept: e.kept}); save(); break;
+    case 'actDone': state.tale.done |= 1 << e.act; save(); break; // the vault is won, whatever comes after it
+    case 'ending': showEnding(e); break;
     case 'act': actPage(e.act); break;
-    case 'tape': newFeats.push({head: `ROSA'S TAPES   ${sum(bitsOf(tapes(), 0, TALE.tapes.length))} / ${TALE.tapes.length}`, title: e.title, text: 'You can hear it again in the case file.'}); save(); break;
+    case 'tape': newFeats.push({head: `${tapesTitle(state.tale)}   ${sum(bitsOf(tapes(), 0, TALE.tapes.length))} / ${TALE.tapes.length}`, title: e.title, text: 'You can hear it again in the case file.'}); save(); break;
     case 'rewound': sound.event({type: 'rewind'}, {x: 0, y: 0, yaw: 0}); break;
     case 'shop': openShop(e.keeper); break;
     case 'bell': { const k = game.folk.inside && FOLK.keepers[game.folk.inside.kind]; if (k) for (const n of [1, 2, 3]) { sound.want(`${k.voice}Hi${n}`); sound.want(`${k.voice}Who${n}`); } break; }
@@ -1432,7 +1452,7 @@ function drawHud(dt) {
   const M = game.royale;
   write('jobName', game.tale ? game.tale.title : M ? `BATTLE ROYALE  -  ${LEVELS[game.level].name}` : `VAULT ${game.vault}${game.vault <= CHAPTERS ? ` OF ${CHAPTERS}` : ''}  -  ${game.job.name}`);
   write('objective', game.objective());
-  const text = game.tale && !game.tale.vault ? `<span class="now">Act ${ROMAN[game.tale.act]}: ${game.tale.now.name}</span>${game.tale.wait > 0 ? '' : `<span class="wish${game.tale.hasStar ? '' : ' lost'}">${game.tale.hasStar ? '\u2605' : '\u2606'} ${small(textOf(game.tale.extra, game.tale.par))}</span>`}` : M ? `<span class="now">${M.alive} of ${game.rivals} left</span><span>${M.match.playerOut} ${outWord(game.rivals)}</span><span class="${game.glow > 0.5 ? 'lit' : ''}">time ${time(M.match.time)}</span>` : `<span class="${game.glow > 0.5 ? 'lit' : game.runSeconds > game.par ? 'late' : 'now'}">time ${time(game.runSeconds)}</span><span>good time ${time(game.par)}</span>${game.explorer ? '' : `<span>${game.zombies ? 'zombies' : 'machines'} ${game.alive}${p.x < -40 ? ' at the maze' : ''}</span>`}${far >= 0 ? `<span>signal ${far} m</span>` : ''}`;
+  const text = game.tale && !game.tale.vault ? `<span class="now">Act ${ROMAN[game.tale.act]}: ${game.tale.now.name}</span>${game.tale.wait > 0 || game.tale.homeward ? '' : `<span class="wish${game.tale.hasStar ? '' : ' lost'}">${game.tale.hasStar ? '\u2605' : '\u2606'} ${small(textOf(game.tale.extra, game.tale.par))}</span>`}` : M ? `<span class="now">${M.alive} of ${game.rivals} left</span><span>${M.match.playerOut} ${outWord(game.rivals)}</span><span class="${game.glow > 0.5 ? 'lit' : ''}">time ${time(M.match.time)}</span>` : `<span class="${game.glow > 0.5 ? 'lit' : game.runSeconds > game.par ? 'late' : 'now'}">time ${time(game.runSeconds)}</span><span>good time ${time(game.par)}</span>${game.explorer ? '' : `<span>${game.zombies ? 'zombies' : 'machines'} ${game.alive}${p.x < -40 ? ' at the maze' : ''}</span>`}${far >= 0 ? `<span>signal ${far} m</span>` : ''}`;
   if (text !== numbers) $('numbers').innerHTML = numbers = text;
   $('health').firstElementChild.style.transform = `scaleX(${p.health / p.maxHealth})`;
   const heal = game.bag.count(KIT) + game.bag.count(MEAL), kits = !game.explorer && heal > 0;
@@ -1537,7 +1557,7 @@ function drawHud(dt) {
   if (game.real > radio.until && (!radio.queue.length || sound.voiceReady(radio.queue[0][2]) || game.real > radio.until + VOICE_WAIT)) {
     const next = radio.now = radio.queue.shift();
     $('radio').classList.toggle('show', !!next && state.subtitles);
-    if (next) { $('radio').classList.remove('WICK', 'HERO', 'ELDER', 'ROSA'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0] === 'HERO' ? state.name.toUpperCase() : next[0]); write($('radio').lastElementChild, next[1]); const spoken = sound.speak(next[2]); radio.until = game.real + (spoken ? spoken + 0.5 : 1.6 + next[1].length * 0.052); }
+    if (next) { $('radio').classList.remove('WICK', 'HERO', 'ELDER', 'ROSA'); $('radio').classList.add(next[0]); write($('radio').firstElementChild, next[0] === 'HERO' ? state.name.toUpperCase() : next[0] === 'ROSA' ? tapeVoice(state.tale) : next[0]); write($('radio').lastElementChild, next[1]); turnClock(); const spoken = sound.speak(next[2]); radio.until = game.real + (spoken ? spoken + 0.5 : 1.6 + next[1].length * 0.052); }
   }
   drawTalk();
   if (!$('sceneCard').hidden) { $('sceneCard').classList.toggle('show', game.real < cardUntil - 1); if (game.real > cardUntil + 1.2) $('sceneCard').hidden = true; }

@@ -472,7 +472,8 @@ void ATTMazeMission::Populate()
 	// The crew.
 	const bool bExplorer = GM && GM->Story && (GM->Story->IsExplorer() || bSleeps);
 	const bool bZombies = GM && GM->Story && GM->Story->IsZombies();
-	const std::vector<TTWeapons::RobberType> Roster = bExplorer ? std::vector<TTWeapons::RobberType>() : bZombies ? TTZombie::Horde(Vault, Level) : TTStory::Crew(Vault, Level);
+	const std::vector<TTWeapons::RobberType> Roster = bExplorer ? std::vector<TTWeapons::RobberType>() : bZombies ? TTZombie::Horde(Vault, Level)
+		: GM && GM->Tale && GM->Tale->IsOn() ? TTTale::VaultCrewOf(GM->Tale->GetAct(), TTStory::Crew(Vault, Level)) : TTStory::Crew(Vault, Level);
 	const TTStory::Difficulty Skill = bZombies ? TTZombie::SkillFor(Vault, Level) : TTStory::ForVault(Vault, Level);
 	const std::vector<TTMaze::Cell> Spots = TTMaze::PlaceRobbers(Maze, static_cast<int>(Roster.size()), CurrentSeed);
 	RobbersTotal = static_cast<int32>(FMath::Min(Spots.size(), Roster.size()));
@@ -884,17 +885,18 @@ void ATTMazeMission::TakeCoin()
 	State = ETTMissionState::Escaping;
 	const ATTGameMode* Rules = ATTGameMode::Get(this);
 	const APawn* Pawn = Rules ? Rules->GetPlayerPawn() : nullptr;
+	const float Held = Rules && Rules->Tale && Rules->Tale->IsOn() ? static_cast<float>(TTTale::GateHeld(Rules->Tale->GetAct())) : 1.f;
 	if (Job.bGateCloses)
 	{
 		TTMaze::Cell At;
 		const TTMaze::Cell From = Pawn && CellAt(Pawn->GetActorLocation(), At) ? At : Maze.Box;
-		GateTotal = static_cast<float>(TTStory::GateSeconds(static_cast<int32>(TTMaze::Path(Maze, From, Maze.Entrance).size()), Level));
+		GateTotal = Held * static_cast<float>(TTStory::GateSeconds(static_cast<int32>(TTMaze::Path(Maze, From, Maze.Entrance).size()), Level));
 		GateEnd = Now() + GateTotal;
 		UpdateShutter();
 	}
 	if (ATTGameMode* GM = ATTGameMode::Get(this))
 	{
-		GM->ShowMessage(TEXT("YOU HAVE THE COIN - GET OUT!"), 3.f, FLinearColor(1.f, 0.75f, 0.2f));
+		GM->ShowMessage(Held > 1.f ? TEXT("THE OLD GUARD HOLDS THE GATE - GET OUT!") : TEXT("YOU HAVE THE COIN - GET OUT!"), 3.f, FLinearColor(1.f, 0.75f, 0.2f));
 		if (GM->Story)
 		{
 			GM->Story->OnBoxTaken();

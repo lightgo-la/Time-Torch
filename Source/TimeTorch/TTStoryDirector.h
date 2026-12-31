@@ -105,6 +105,8 @@ public:
 	bool IsSilent() const { return Queue.IsEmpty() && LineLeft < -0.4f; }
 	/** Line on the radio right now; null when silent. */
 	const FTTRadioLine* GetLine() const { return LineLeft > 0.f ? &Line : nullptr; }
+	/** Somebody is on the radio, or will be in a moment. */
+	bool IsTalking() const { return LineLeft > 0.f || !Queue.IsEmpty(); }
 
 	/** The piece of music that plays. */
 	TTStory::Track GetTrack() const { return Music.Now; }

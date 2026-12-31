@@ -137,9 +137,19 @@ static void WriteTale(FILE* F)
 	for (int N2 = 0; N2 < Tapes; ++N2) { const Tape& T = TapeOf(N2); std::fprintf(F, "%s[%s, %s]", N2 ? ", " : "", Q(T.Title).c_str(), Ids({{T.Id, "ROSA", T.Text}}).c_str()); }
 	std::fprintf(F, "],\n  choices: [");
 	for (int N2 = 0; N2 < Choices; ++N2) { const Choice& C = ChoiceOf(N2); std::fprintf(F, "%s{scene: %d, bit: %u, yes: %s, no: %s}", N2 ? ", " : "", C.Scene, C.Bit, Q(C.Yes).c_str(), Q(C.No).c_str()); }
-	std::fprintf(F, "]};\nexport const TALE_SAID = {");
+	std::fprintf(F, "],\n  truth: %d, voices: [%s, %s], titles: [%s, %s], held: [", TruthTold, Q(TapeVoice(false)).c_str(), Q(TapeVoice(true)).c_str(), Q(TapesTitle(false)).c_str(), Q(TapesTitle(true)).c_str());
+	for (int A = 0; A < Acts; ++A) std::fprintf(F, "%s%g", A ? ", " : "", GateHeld(A));
+	static const std::pair<TTStory::Moment, const char*> InVault[] = {{TTStory::Moment::Enter, "enter"}, {TTStory::Moment::Secured, "secured"}, {TTStory::Moment::Guard, "guard"}, {TTStory::Moment::GuardDown, "guardDown"}};
+	std::fprintf(F, "], unsaid: [");
+	for (int A = 0; A < Acts; ++A)
+	{
+		std::string Out;
+		for (const auto& M : InVault) if (IsUnsaid(M.first, A)) Out += (Out.empty() ? "" : ", ") + Q(M.second);
+		std::fprintf(F, "%s[%s]", A ? ", " : "", Out.c_str());
+	}
+	std::fprintf(F, "],\n  end: {turns: %d, clock: [%s, %s, %s]}};\nexport const TALE_SAID = {", TurnsWith, Q(ClockBefore).c_str(), Q(ClockAfter(0)).c_str(), Q(ClockAfter(TTTalk::Hour)).c_str());
 	for (size_t K = 0; K < Said.size(); ++K) std::fprintf(F, "%s\n  %s: [%s, %s]", K ? "," : "", Said[K].Id, Q(Said[K].Speaker).c_str(), Q(Said[K].Text).c_str());
-	std::fprintf(F, "};\n// Conversations (TTTalkLogic.h). all: [recording, words, answers]; an answer: [words, where it leads (-1 = goodbye), what is remembered]\nexport const TALKS = {away: %g, kept: {twelve: %u, forgave: %u, hour: %u, asked: %u, all: %u},\n  questions: [", TTTalk::Away / 100.0,
+	std::fprintf(F, "};\n// Conversations (TTTalkLogic.h). all: [recording, words, answers]; an answer: [words, where it leads (-1 = goodbye), what is remembered]\nexport const TALKS = {away: %g, coat: %d, elder: %d, table: %d, roof: %d, kept: {twelve: %u, forgave: %u, hour: %u, asked: %u, all: %u},\n  questions: [", TTTalk::Away / 100.0, (int)TTTalk::Person::Coat, (int)TTTalk::Person::Elder, (int)TTTalk::Person::Rosa4, (int)TTTalk::Person::Rosa5,
 		(unsigned)TTTalk::Twelve, (unsigned)TTTalk::Forgave, (unsigned)TTTalk::Hour, (unsigned)TTTalk::Asked, TTTalk::Everything);
 	for (int T = 0; T < TTTalk::Topics; ++T) std::fprintf(F, "%s%s", T ? ", " : "", Q(TTTalk::QuestionOf(T)).c_str());
 	std::fprintf(F, "],\n  answers: [");
@@ -1230,6 +1240,11 @@ int main(int Argc, char** Argv)
 			}
 			Tale.Add((uint32_t)Run.Sent);
 			Tale.Add((uint32_t)(int64_t)std::floor(Run.Took * 4.0 + 0.5));
+		}
+		for (const unsigned Kept : {0u, TTTalk::Everything})
+		{
+			Put(TTTale::PersonIn(Some, Home, TTTale::Acts - 1, TTTale::Scenes - 1, Kept));
+			for (int K = 0; K < 3; ++K) Put(TTTale::BesideIn(Some, Home, Kept, K));
 		}
 	}
 	Hash Breaches;

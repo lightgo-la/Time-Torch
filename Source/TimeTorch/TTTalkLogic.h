@@ -167,13 +167,14 @@ namespace TTTalk
 	constexpr unsigned Everything = 15;
 	constexpr unsigned CheckedKept(int Bits) { return static_cast<unsigned>(Bits) & Everything; }
 
-	enum class Person : int { None = -1, Rosa1, Sam, Ida, Joris, Rosa2, Lind, Coat, Vera, Rosa3, Elder };
-	constexpr int People = 10;
+	/** Rosa4 and Rosa5 are the end of the story: at her table, or on the roof if the player has asked her to come along. */
+	enum class Person : int { None = -1, Rosa1, Sam, Ida, Joris, Rosa2, Lind, Coat, Vera, Rosa3, Elder, Rosa4, Rosa5 };
+	constexpr int People = 12;
 	/** Their faces, always the same: the number and the age (TTFaceLogic.h). The Elder has the one of the player, many years later. */
 	struct Features { unsigned Seed; double Age; };
 	constexpr Features FaceOf(Person P)
 	{
-		constexpr Features All[People] = {{301, 0.9}, {302, 0.5}, {303, 0.35}, {304, 0.85}, {301, 0.9}, {306, 0.3}, {307, 0.6}, {308, 0.55}, {301, 0.9}, {0, 0.92}};
+		constexpr Features All[People] = {{301, 0.9}, {302, 0.5}, {303, 0.35}, {304, 0.85}, {301, 0.9}, {306, 0.3}, {307, 0.6}, {308, 0.55}, {301, 0.9}, {0, 0.92}, {301, 0.9}, {301, 0.9}};
 		return All[static_cast<int>(P)];
 	}
 	struct Cast
@@ -187,6 +188,19 @@ namespace TTTalk
 	{
 		using TTFolk::Dress;
 		static const Dress Rosa{1, 1, {.34f, .06f, .10f}, {.12f, .11f, .10f}, {.58f, .57f, .55f}, {}, {{"RoundGlasses", {.35f, .28f, .15f}}, {"Scarf", {.55f, .30f, .08f}}}};
+		// The end, the same words in both places; only what she says first is different.
+		const auto Home = [](const char* Id, const char* First) -> Talk {
+			return {"ROSA", {
+				{Id, First,
+				 {{"Are you afraid, Mama?", 1}, {"It is my fault that it took so long.", 2}}},
+				{"T_Rosa4b", "Of eight past seven? No. Only that you would stay up here with me for ever, and never be late for anything.",
+				 {{"It is my fault that it took so long.", 2}, {"I am here now.", 3}}},
+				{"T_Rosa4c", "You stopped a whole city because you did not want to say good night. That is not a fault, child. It is only very loud.",
+				 {{"Are you afraid, Mama?", 1}, {"I am here now.", 3}}},
+				{"T_Rosa4d", "I know. Give me your hand. And you, the iron one, give me yours. So. Now tell me what time it is.",
+				 {{"It is seven past seven, Mama.", 4}}},
+				{"T_Rosa4e", "Then let it get later. Good night, child. You may leave the light on.", {}}}};
+		};
 		static const Cast All[People] = {
 			{"Talk to the neighbour", Rosa, true, {"ROSA, SIXTH FLOOR", {
 				{"T_Rosa1a", "Oh! So it is you. I heard steps above me all night. Up and down, up and down. Tea?",
@@ -290,7 +304,9 @@ namespace TTTalk
 				{"T_Elder4", "So. You bring the hours, and I hold the door. What shall we do with them?",
 				 {{"Let the clock run. We go down to her together.", 4}, {"One more hour, for the three of us. Then let it run.", 5, Hour}}},
 				{"T_Elder5", "Together. I never thought of that. I always went down there alone.", {}},
-				{"T_Elder6", "An hour. A whole one. The city will be late, and nobody will ever know why.", {}}}}}};
+				{"T_Elder6", "An hour. A whole one. The city will be late, and nobody will ever know why.", {}}}}},
+			{"Go to Rosa", Rosa, false, Home("T_Rosa4a", "There you are. And you have brought somebody. Come in, all of you. The tea is still hot. This time I will finish it.")},
+			{"Go to Rosa", Rosa, false, Home("T_Rosa5a", "You asked me to come with you. So I put on my shoes and came up here. Only the view, I told myself. I am a bad liar, too.")}};
 		return All[static_cast<int>(P)];
 	}
 } // namespace TTTalk

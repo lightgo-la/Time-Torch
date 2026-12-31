@@ -140,6 +140,13 @@ void ATTErrands::ForEachHelper(TFunctionRef<void(ATTGuest*)> Do) const
 	if (const ATTTale* Tale = ATTTale::Get(this); Tale && Tale->GetPerson())
 	{
 		Do(Tale->GetPerson());
+		for (const TWeakObjectPtr<ATTGuest>& G : Tale->GetCompany())
+		{
+			if (G.IsValid())
+			{
+				Do(G.Get());
+			}
+		}
 	}
 }
 

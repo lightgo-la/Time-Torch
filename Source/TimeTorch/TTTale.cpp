@@ -29,13 +29,19 @@ namespace
 	constexpr double TaleReach = 130.0, NearRoof = 4500.0;
 	/** Seconds: the title of a scene, that at the beginning of an act, and how long each of them takes to go. */
 	constexpr float CardFor = 2.6f, WakeFor = 4.2f, CardGoes = 1.2f;
+	/** Seconds: how long the result of a vault stands there, and the longest that somebody may still be talking after it. */
+	constexpr float ResultFor = 9.f, HearsOut = 60.f;
 	const FLinearColor TaleGood(0.5f, 1.f, 0.5f), TaleWarm(1.f, 0.7f, 0.25f);
 
 	/** Lamps, transmitters and clocks stand on the floor, everything else floats. */
-	bool StandsOnFloor(Thing What) { return What == Thing::Lantern || What == Thing::Sender || What == Thing::Fuse; }
+	bool StandsOnFloor(Thing What) { return What == Thing::Lantern || What == Thing::Sender || What == Thing::Fuse || What == Thing::Cup; }
+	/** The cup has its middle in the middle. */
+	double RestsAt(Thing What) { return What == Thing::Cup ? 19.0 : 0.0; }
+	double SizeOf(Thing What) { return What == Thing::Photo ? 0.5 : What == Thing::Clock ? 0.8 : 1.0; }
 	bool Fights(Goal G) { return G == Goal::Beat || G == Goal::Hold; }
 	/** THE TASK as in the panel: The task. */
-	FString InSmall(const FString& Text) { return Text.Left(1) + Text.Mid(1).ToLower(); }
+	/** A name keeps its big letter. */
+	FString InSmall(const FString& Text) { return Text.Left(1) + Text.Mid(1).ToLower().Replace(TEXT(" rosa"), TEXT(" Rosa")); }
 }
 
 ATTTale::ATTTale()
@@ -110,8 +116,9 @@ void ATTTale::Play(int32 Number)
 		return;
 	}
 	Number = CheckedScene(Number);
+	Hold(false);
 	bOn = true;
-	bFinished = false;
+	bFinished = bHomeward = bEnding = false;
 	Wait = 0.f;
 	Act = Number / Scenes;
 	Scene = Number % Scenes;
@@ -170,7 +177,8 @@ void ATTTale::Stop()
 	}
 	SendCrewAway();
 	Leave();
-	bOn = false;
+	Hold(false);
+	bOn = bHomeward = bEnding = false;
 	Run.bOver = true;
 	Places.clear();
 	ShowThings();
@@ -207,7 +215,7 @@ void ATTTale::Set()
 {
 	SendCrewAway();
 	Run.Begin(Act, Scene, IsExplorer(), SecondsFor(Act, Scene, RoomIn(All, Home), Places, IsExplorer()), GetKept());
-	Par = ParFor(Act, Scene, RoomIn(All, Home), Places, IsExplorer());
+	Par = IsVault() ? FMath::FloorToDouble(GameMode()->Mission->GetParSeconds()) : ParFor(Act, Scene, RoomIn(All, Home), Places, IsExplorer());
 	HealthWas = GameMode()->GetPlayerCharacter() ? GameMode()->GetPlayerCharacter()->GetHealth() : 0.f;
 	Guard.Reset();
 	GuardHad = 0;
@@ -239,63 +247,91 @@ void ATTTale::Say(When At, bool bRecap)
 
 void ATTTale::Invite()
 {
-	ATTGameMode* GM = GameMode();
-	const TTTalk::Cast& Cast = TTTalk::CastOf(Now().Who);
-	const Place At = PersonIn(All, Home, Act, Scene);
-	const bool bFloor = At.House >= 0 && GM->Houses->GetHighest(At.House) >= At.Level;
+	const Place At = PersonIn(All, Home, Act, Scene, GetKept());
+	const bool bFloor = At.House >= 0 && GameMode()->Houses->GetHighest(At.House) >= At.Level;
 	if (Person.IsValid() || !bFloor)
 	{
 		if (Person.IsValid() && !bFloor) // another house took the place of the floors of this one
 		{
-			Person->Destroy();
+			Company.Add(Person);
+			for (const TWeakObjectPtr<ATTGuest>& G : Company)
+			{
+				if (G.IsValid())
+				{
+					G->Destroy();
+				}
+			}
+			Company.Reset();
 			Person.Reset();
 		}
 		return;
 	}
-	TTFolk::Dress Dress = Cast.Look;
-	if (Now().Who == TTTalk::Person::Elder)
+	Person = Bring(Who(), At);
+	Company.Reset();
+	const std::vector<TTTalk::Person> Others = bHomeward ? CompanyOf(GetKept()) : std::vector<TTTalk::Person>();
+	for (size_t K = 0; K < Others.size(); ++K)
+	{
+		if (const Place Next = BesideIn(All, Home, GetKept(), static_cast<int32>(K)); Next.House >= 0)
+		{
+			Company.Add(Bring(Others[K], Next));
+		}
+	}
+}
+
+ATTGuest* ATTTale::Bring(TTTalk::Person Whom, const Place& At)
+{
+	const ATTGameMode* GM = GameMode();
+	const bool bElder = Whom == TTTalk::Person::Elder; // somebody the player knows well
+	TTFolk::Dress Dress = TTTalk::CastOf(Whom).Look;
+	if (bElder)
 	{
 		Dress.Who = GM->Story->GetProfile()->bMan ? 2 : 1;
 	}
-	Person = ATTGuest::SpawnGuest(GetWorld(), ETTTask::Errand, At.House, At.Level, TTFolk::Role::Citizen, Stand(At), 0.f, &Dress);
-	if (Person.IsValid())
+	ATTGuest* G = ATTGuest::SpawnGuest(GetWorld(), ETTTask::Errand, At.House, At.Level, TTFolk::Role::Citizen, Stand(At), 0.f, &Dress);
+	if (G)
 	{
-		const TTTalk::Features Features = TTTalk::FaceOf(Now().Who);
-		if (Now().Who == TTTalk::Person::Elder)
+		const TTTalk::Features Features = TTTalk::FaceOf(Whom);
+		if (bElder)
 		{
-			Person->TakeAfter(*GM->GetPlayerCharacter(), Features.Age);
+			G->TakeAfter(*GM->GetPlayerCharacter(), Features.Age);
 		}
 		else
 		{
-			Person->SetFace(Features.Seed, Features.Age);
+			G->SetFace(Features.Seed, Features.Age);
 		}
-		Person->bLooksAtPlayer = true;
+		G->bLooksAtPlayer = true;
 	}
+	return G;
 }
 
 void ATTTale::Leave()
 {
 	bAwaits = false;
-	if (Person.IsValid())
+	Company.Insert(Person, 0);
+	for (const TWeakObjectPtr<ATTGuest>& G : Company)
 	{
-		// Nobody disappears before the eyes of the player: they stay in their room until the player is gone.
-		GameMode()->Errands->Adopt(Person.Get());
+		if (G.IsValid())
+		{
+			// Nobody disappears before the eyes of the player: they stay in their room until the player is gone.
+			GameMode()->Errands->Adopt(G.Get());
+		}
 	}
+	Company.Reset();
 	Person.Reset();
 }
 
-FString ATTTale::GetPrompt(const ATTPedestrian* Who) const
+FString ATTTale::GetPrompt(const ATTPedestrian* Whom) const
 {
-	return bOn && Who && Who == Person.Get() && Run.What() == Goal::Talk && !Run.bOver && !GameMode()->Talks.IsOn() ? FString(UTF8_TO_TCHAR(TTTalk::CastOf(Now().Who).Prompt)) : FString();
+	return bOn && Whom && Whom == Person.Get() && Run.What() == Goal::Talk && !Run.bOver && !GameMode()->Talks.IsOn() ? FString(UTF8_TO_TCHAR(TTTalk::CastOf(Who()).Prompt)) : FString();
 }
 
-bool ATTTale::Talk(ATTPedestrian* Who)
+bool ATTTale::Talk(ATTPedestrian* Whom)
 {
-	if (GetPrompt(Who).IsEmpty())
+	if (GetPrompt(Whom).IsEmpty())
 	{
 		return false;
 	}
-	const TTTalk::Cast& Cast = TTTalk::CastOf(Now().Who);
+	const TTTalk::Cast& Cast = TTTalk::CastOf(Who());
 	// Everything that this conversation can leave behind: who plays an act again decides again.
 	unsigned Asks = 0;
 	for (const TTTalk::Said& S : Cast.With.All)
@@ -306,7 +342,7 @@ bool ATTTale::Talk(ATTPedestrian* Who)
 		}
 	}
 	Run.Hear();
-	GameMode()->Talks.Begin(Who, Cast.With, [this, Asks, bGift = Cast.bGift](unsigned Kept)
+	GameMode()->Talks.Begin(Whom, Cast.With, [this, Asks, bGift = Cast.bGift](unsigned Kept)
 	{
 		ATTGameMode* GM = GameMode();
 		UTTProfile* Profile = GM->Story->GetProfile();
@@ -327,7 +363,7 @@ bool ATTTale::IsEmpty(int32 House, int32 Level) const
 	{
 		return false;
 	}
-	if (House == Home && (Level == Seventh || (Now().Who != TTTalk::Person::None && Level == Sixth)))
+	if (House == Home && (Level == Seventh || (Now().Who != TTTalk::Person::None && Level == Sixth) || (Who() == TTTalk::Person::Rosa5 && Level == All[Home].Floors)))
 	{
 		return true;
 	}
@@ -504,7 +540,20 @@ void ATTTale::Listen(const FVector& Here)
 	}
 }
 
-FString ATTTale::GetStarText() const { return UTF8_TO_TCHAR(TextOf(ExtraOf(Act, Scene, IsExplorer()), Par).c_str()); }
+FString ATTTale::TapesName(const UTTProfile& P, bool bSmall)
+{
+	const FString Name = UTF8_TO_TCHAR(TapesTitle(IsPast(P.TaleSeen, P.TaleDone, TruthTold)));
+	return bSmall ? InSmall(Name) : Name;
+}
+
+FString ATTTale::TapeVoice(const UTTProfile& P) { return UTF8_TO_TCHAR(TTTale::TapeVoice(IsPast(P.TaleSeen, P.TaleDone, TruthTold))); }
+
+bool ATTTale::IsUnsaid(TTStory::Moment Moment) const
+{
+	return bOn && (TTTale::IsUnsaid(Moment, Act) || (!IsVault() && (Moment == TTStory::Moment::Guard || Moment == TTStory::Moment::GuardDown)));
+}
+
+FString ATTTale::GetStarText() const { return bHomeward ? FString() : UTF8_TO_TCHAR(TextOf(ExtraOf(Act, Scene, IsExplorer()), Par).c_str()); }
 bool ATTTale::HasStar() const { return Earned(ExtraOf(Act, Scene, IsExplorer()), Run, Par); }
 
 void ATTTale::Hunt(ATTRobber& M, float DeltaSeconds)
@@ -565,7 +614,7 @@ void ATTTale::Tick(float DeltaSeconds)
 	if (bTaskDue && CardAge > (bWakes ? WakeFor : CardFor))
 	{
 		bTaskDue = false;
-		GM->ShowMessage(UTF8_TO_TCHAR(IsVault() ? Now().Task : TaskFor(Now(), IsExplorer())), 4.f, TaleWarm);
+		GM->ShowMessage(bHomeward ? FString(UTF8_TO_TCHAR(TTTalk::CastOf(Who()).Prompt)).ToUpper() : FString(UTF8_TO_TCHAR(IsVault() ? Now().Task : TaskFor(Now(), IsExplorer()))), 4.f, TaleWarm);
 	}
 	if (GM->IsPlayerRespawning() || Player->IsDead())
 	{
@@ -573,16 +622,39 @@ void ATTTale::Tick(float DeltaSeconds)
 	}
 	if (Wait > 0.f)
 	{
-		if (!GM->Talks.IsOn() && (Wait -= RealSeconds) <= 0.f)
+		if (const FTTRadioLine* Line = bEnding && !bTurned ? GM->Story->GetLine() : nullptr; Line && Line->Id.StartsWith(TurnsWithLine))
 		{
-			if (Scene + 1 < Scenes)
-			{
-				Begin(Scene + 1, false);
-			}
-			else
-			{
-				bFinished = true;
-			}
+			bTurned = true;
+			GM->Effects->Play2D(TEXT("S_Lesson"), 0.9f);
+		}
+		if (GM->Talks.IsOn() || (Wait -= RealSeconds) > 0.f)
+		{
+			return;
+		}
+		// After a vault and at the very end the words come first: the page about the act would cut them off.
+		if (Scene + 1 == Scenes && GM->Story->IsTalking() && (Late += RealSeconds) < HearsOut)
+		{
+			Wait = 0.01f;
+			return;
+		}
+		Late = 0.f;
+		if (bEnding && !bTurned) // nobody was heard; the clock goes on all the same
+		{
+			bTurned = true;
+			Wait = 4.f;
+		}
+		else if (IsVault() && Run.bMeets)
+		{
+			GoHome();
+		}
+		else if (Scene + 1 < Scenes)
+		{
+			Begin(Scene + 1, false);
+		}
+		else
+		{
+			bFinished = true;
+			Hold(false);
 		}
 		return;
 	}
@@ -591,9 +663,10 @@ void ATTTale::Tick(float DeltaSeconds)
 	if (IsVault())
 	{
 		Run.Falls = FMath::Max(Run.Falls, GM->Story->GetRewinds());
+		Run.Took = GM->Mission->GetRunSeconds();
 		if (GM->Mission->GetState() == ETTMissionState::Complete && !Run.bOver)
 		{
-			Come(Run.End(Event::Done));
+			Come(Run.Reach());
 		}
 		return;
 	}
@@ -647,8 +720,9 @@ void ATTTale::Tick(float DeltaSeconds)
 		if (Shapes[K]->IsVisible())
 		{
 			const double T = GetWorld()->GetTimeSeconds();
-			const bool bFloats = !StandsOnFloor(ThingOf(Act, Scene, IsExplorer()));
-			Shapes[K]->SetWorldLocationAndRotation(ATTErrands::Spot(Places[K]) + FVector(0.0, 0.0, bFloats ? 80.0 + 6.0 * FMath::Sin(T * 2.2 + K) : 0.0), FRotator(0.0, bFloats ? T * 70.0 : 0.0, 0.0));
+			const Thing Is = ThingOf(Act, Scene, IsExplorer());
+			const bool bFloats = !StandsOnFloor(Is);
+			Shapes[K]->SetWorldLocationAndRotation(ATTErrands::Spot(Places[K]) + FVector(0.0, 0.0, bFloats ? 80.0 + 6.0 * FMath::Sin(T * 2.2 + K) : RestsAt(Is)), FRotator(0.0, bFloats ? T * 70.0 : 0.0, 0.0));
 		}
 	}
 }
@@ -662,9 +736,16 @@ void ATTTale::Come(Event What)
 	}
 	else if (What == Event::Meet)
 	{
-		bAwaits = true;
 		Say(When::Meet);
-		GM->ShowMessage(FString(UTF8_TO_TCHAR(TTTalk::CastOf(Now().Who).Prompt)).ToUpper(), 3.f, TaleWarm);
+		if (IsVault())
+		{
+			Reward();
+			KeepBest(GetNumber()); // the act is won, whatever comes after it
+			Wait = ResultFor;
+			return;
+		}
+		bAwaits = true;
+		GM->ShowMessage(FString(UTF8_TO_TCHAR(TTTalk::CastOf(Who()).Prompt)).ToUpper(), 3.f, TaleWarm);
 		GM->Effects->Play2D(TEXT("S_Paper"), 0.6f);
 	}
 	else if (What == Event::Failed)
@@ -675,16 +756,65 @@ void ATTTale::Come(Event What)
 	{
 		return;
 	}
+	if (bHomeward)
+	{
+		// The picture is black, and somebody tells how it was. With the second line the clock goes on.
+		TurnsWithLine = UTF8_TO_TCHAR(LinesFor(Act, Scene, When::End, IsExplorer(), GetKept())[TurnsWith].Id);
+		bEnding = true;
+		bTurned = false;
+		CardAge = 0.f;
+		Wait = 6.f;
+		Hold(true);
+		Say(When::End);
+		KeepBest((GetNumber() + 1) % Last);
+		return;
+	}
 	SendCrewAway();
 	Leave();
 	ShowThings();
 	Say(When::End);
+	Wait = IsVault() ? ResultFor : static_cast<float>(Pause);
+	Reward();
+	KeepBest((GetNumber() + 1) % Last);
+}
+
+void ATTTale::GoHome()
+{
+	ATTGameMode* GM = GameMode();
+	bHomeward = true;
+	bFell = false;
+	Back = Stand(RoomIn(All, Home));
+	GM->CancelRespawn();
+	if (GM->Wanted)
+	{
+		GM->Wanted->Clear(false);
+	}
+	Prepare();
+	GM->GetPlayerCharacter()->RespawnAt(Back, 0.f);
+	HealthWas = GM->GetPlayerCharacter()->GetHealth();
+	bAwaits = true;
+	CardAge = 0.f;
+	bWakes = bTaskDue = true;
+	UE_LOG(LogTimeTorch, Log, TEXT("Campaign: home"));
+}
+
+void ATTTale::Hold(bool bStill)
+{
+	APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (APawn* Pawn = PC ? PC->GetPawn() : nullptr; Pawn && (bStill || bEnding))
+	{
+		bStill ? Pawn->DisableInput(PC) : Pawn->EnableInput(PC);
+	}
+}
+
+void ATTTale::Reward()
+{
+	ATTGameMode* GM = GameMode();
 	const bool bStar = HasStar();
 	if (bStar)
 	{
 		GM->Story->Count(TTFeat::Count::Stars, 1 << GetNumber());
 	}
-	Wait = IsVault() ? 9.f : static_cast<float>(Pause);
 	if (IsVault())
 	{
 		GM->Folk->Earn(PrizeOf(Act));
@@ -695,7 +825,6 @@ void ATTTale::Come(Event What)
 	{
 		GM->ShowMessage(bStar ? TEXT("DONE  -  STAR EARNED") : TEXT("DONE"), bStar ? 2.4f : 1.6f, TaleGood);
 	}
-	KeepBest((GetNumber() + 1) % Last);
 }
 
 void ATTTale::KeepBest(int32 NextScene)
@@ -737,7 +866,14 @@ void ATTTale::Returned()
 {
 	if (bOn && bFell)
 	{
-		Set();
+		if (bHomeward)
+		{
+			bFell = false; // the vault is done; only the way to her begins again
+		}
+		else
+		{
+			Set();
+		}
 	}
 }
 
@@ -758,7 +894,8 @@ TArray<int32> ATTTale::GetThings() const
 
 void ATTTale::ShowThings()
 {
-	static const TCHAR* Meshes[] = {TEXT("SM_Torch"), TEXT("SM_Page"), TEXT("SM_Lantern"), TEXT("SM_Beacon"), TEXT("SM_Bomb"), TEXT("SM_Hand")};
+	static const TCHAR* Meshes[] = {TEXT("SM_Torch"), TEXT("SM_Page"), TEXT("SM_Lantern"), TEXT("SM_Beacon"), TEXT("SM_Bomb"), TEXT("SM_Hand"), TEXT("SM_KeyCard"), TEXT("SM_Coffee"), TEXT("SM_InPicture"), TEXT("SM_InClock")};
+	static_assert(UE_ARRAY_COUNT(Meshes) == ThingKinds);
 	const TArray<int32> There = GetThings();
 	for (int32 K = 0; K < 3; ++K)
 	{
@@ -770,6 +907,7 @@ void ATTTale::ShowThings()
 			const Thing What = ThingOf(Act, Scene, IsExplorer());
 			Shapes[K]->SetStaticMesh(TTArt::Mesh(Meshes[static_cast<int32>(What)]));
 			Shapes[K]->SetWorldLocation(ATTErrands::Spot(Places[K]));
+			Shapes[K]->SetWorldScale3D(FVector(SizeOf(What)));
 			Lights[K]->SetWorldLocation(ATTErrands::Spot(Places[K]) + FVector(30.0, 0.0, 95.0));
 			Lights[K]->SetLightColor(What == Thing::Sender || What == Thing::Fuse ? FLinearColor(1.f, 0.16f, 0.08f) : What == Thing::Page ? FLinearColor(0.35f, 1.f, 0.45f) : FLinearColor(1.f, 0.6f, 0.2f));
 		}
@@ -798,7 +936,7 @@ FString ATTTale::GetObjective() const
 	case Goal::Take: return (Now().Count > 1 ? FString::Printf(TEXT("%s  (%d of %d)"), *Task, Run.Got, Now().Count) : Task) + Clock;
 	case Goal::Beat: return FString::Printf(TEXT("%s  (%d left)"), *Task, Run.CrewSize() - Run.Sent + CountCrew());
 	case Goal::Hold: return IsThere() ? Task + Clock : FString(TEXT("Get back into the building"));
-	case Goal::Talk: return UTF8_TO_TCHAR(TTTalk::CastOf(Now().Who).Prompt) + Clock;
+	case Goal::Talk: return UTF8_TO_TCHAR(TTTalk::CastOf(Who()).Prompt) + Clock;
 	default: return Task + Clock;
 	}
 }
@@ -827,7 +965,7 @@ TArray<FTTErrandMark> ATTTale::GetMarks() const
 		}
 		break;
 	case Goal::Talk:
-		Add(Stand(PersonIn(All, Home, Act, Scene)), TEXT("TALK"));
+		Add(Stand(PersonIn(All, Home, Act, Scene, GetKept())), TEXT("TALK"));
 		break;
 	case Goal::Leave:
 		Out.Add({FrontOf(Home) + FVector(0.0, 0.0, 120.0), TEXT("WAY OUT")});
@@ -854,15 +992,22 @@ TArray<FTTErrandMark> ATTTale::GetMarks() const
 
 bool ATTTale::GetCard(FCard& Out) const
 {
+	if (bOn && bEnding)
+	{
+		Out.Head = TEXT("THE CITY CLOCK");
+		Out.Title = UTF8_TO_TCHAR(bTurned ? ClockAfter(GetKept()) : ClockBefore);
+		Out.Share = Out.Dark = FMath::Clamp(CardAge / 1.8f, 0.f, 1.f);
+		return !bFinished;
+	}
 	const float For = bWakes ? WakeFor : CardFor;
 	if (!bOn || CardAge > For + CardGoes)
 	{
 		return false;
 	}
 	const float Goes = 1.f - FMath::Clamp((CardAge - For) / CardGoes, 0.f, 1.f);
-	Out.Head = Scene ? FString::Printf(TEXT("%d.%d"), Act + 1, Scene + 1) : FString::Printf(TEXT("ACT %s  -  %s"), UTF8_TO_TCHAR(NumeralOf(Act)), UTF8_TO_TCHAR(ActOf(Act).Name));
-	Out.Title = UTF8_TO_TCHAR(Now().Title);
-	Out.Text = Scene ? TEXT("FOR THE STAR: ") + GetStarText() : FString(UTF8_TO_TCHAR(ActOf(Act).About));
+	Out.Head = bHomeward ? FString(UTF8_TO_TCHAR(CampaignName)) : Scene ? FString::Printf(TEXT("%d.%d"), Act + 1, Scene + 1) : FString::Printf(TEXT("ACT %s  -  %s"), UTF8_TO_TCHAR(NumeralOf(Act)), UTF8_TO_TCHAR(ActOf(Act).Name));
+	Out.Title = bHomeward ? FString(TEXT("SEVEN PAST SEVEN")) : FString(UTF8_TO_TCHAR(Now().Title));
+	Out.Text = bHomeward ? FString(TEXT("For the last time.")) : Scene ? TEXT("FOR THE STAR: ") + GetStarText() : FString(UTF8_TO_TCHAR(ActOf(Act).About));
 	Out.Share = FMath::Min(Goes, bWakes ? 1.f : FMath::Clamp(CardAge / 0.6f, 0.f, 1.f));
 	Out.Dark = bWakes ? Goes : 0.f;
 	return true;

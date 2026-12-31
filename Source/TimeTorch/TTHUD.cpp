@@ -237,10 +237,10 @@ void ATTHUD::DrawHUD()
 		DrawObjective(GM, Pawn);
 		DrawQuests(GM, Pawn);
 		DrawLesson(GM);
-		DrawRadio(GM);
+		DrawScene(GM);
+		DrawRadio(GM); // also over a black picture
 		DrawTalk(GM);
 		DrawFeat(GM);
-		DrawScene(GM);
 		if (const FTTResult* Result = GM->Story->GetResult())
 		{
 			DrawResult(*Result);
@@ -904,7 +904,7 @@ float ATTHUD::DrawCase(const UTTProfile& P, float X, float Y, float W)
 	}
 	Y += High * 0.55f;
 	const int32 Found = TTFeat::Worth(TTFeat::Count::Tapes, P.GetTally(TTFeat::Count::Tapes));
-	Head(FString::Printf(TEXT("ROSA'S TAPES   %d / %d"), Found, TTTale::Tapes), Right);
+	Head(FString::Printf(TEXT("%s   %d / %d"), *ATTTale::TapesName(P), Found, TTTale::Tapes), Right);
 	if (Found == 0)
 	{
 		for (const FString& R : Wrap(TEXT("Two are hidden in the house of every act. Listen on the stairs, and look on the roof."), S, Wide, false))
@@ -1400,7 +1400,7 @@ void ATTHUD::DrawRadio(const ATTGameMode* GM)
 	const float Width = FMath::Min(Canvas->ClipX * 0.5f, 900.f * UIScale * T);
 	const TArray<FString> Rows = Wrap(Line->Text, 23.f * T, Width, false);
 	const bool bHero = Line->Speaker == TEXT("HERO");
-	const FString Speaker = bHero ? GM->Story->GetProfile()->HeroName.ToUpper() : Line->Speaker;
+	const FString Speaker = bHero ? GM->Story->GetProfile()->HeroName.ToUpper() : Line->Speaker == TEXT("ROSA") ? ATTTale::TapeVoice(*GM->Story->GetProfile()) : Line->Speaker;
 	float W = static_cast<float>(Measure(Speaker, 18.f * T, true).X);
 	for (const FString& R : Rows)
 	{
@@ -2025,7 +2025,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 			}
 			const int32 Was = Tale->GetAct(), Heard = FMath::CountBits64(static_cast<uint64>(P->GetTally(TTFeat::Count::Tapes) >> (Was * TTTale::TapesInAct) & ((1 << TTTale::TapesInAct) - 1)));
 			DrawStars(*P, Was, X, Y + 13.f * UIScale * TextScale, 10.f * UIScale * TextScale);
-			Label(FString::Printf(TEXT("Rosa's tapes: %d of %d"), Heard, TTTale::TapesInAct), X + 160.f * UIScale * TextScale, Y, 19.f * TextScale, Pale);
+			Label(FString::Printf(TEXT("%s: %d of %d"), *ATTTale::TapesName(*P, true), Heard, TTTale::TapesInAct), X + 160.f * UIScale * TextScale, Y, 19.f * TextScale, Pale);
 			Y += 38.f * UIScale * TextScale;
 			for (int32 K = 0; K < TTTale::Choices; ++K)
 			{
@@ -2159,7 +2159,7 @@ void ATTHUD::DrawMenu(const ATTGameMode* GM, FTTMenu& Menu)
 	{
 		const TTTale::Act& Is = TTTale::ActOf(Menu.ActShown);
 		Text(UTF8_TO_TCHAR(Is.About), Pale, 22.f);
-		Text(FString::Printf(TEXT("%s.  Rosa's tapes: %d of %d"), UTF8_TO_TCHAR(TTMap::At(Is.Map).Name), FMath::CountBits64(static_cast<uint64>(P->GetTally(TTFeat::Count::Tapes) >> (Menu.ActShown * TTTale::TapesInAct) & ((1 << TTTale::TapesInAct) - 1))), TTTale::TapesInAct), Dim, 19.f);
+		Text(FString::Printf(TEXT("%s.  %s: %d of %d"), UTF8_TO_TCHAR(TTMap::At(Is.Map).Name), *ATTTale::TapesName(*P, true), FMath::CountBits64(static_cast<uint64>(P->GetTally(TTFeat::Count::Tapes) >> (Menu.ActShown * TTTale::TapesInAct) & ((1 << TTTale::TapesInAct) - 1))), TTTale::TapesInAct), Dim, 19.f);
 		break;
 	}
 	case ETTScreen::Ratings:

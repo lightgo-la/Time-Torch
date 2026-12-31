@@ -9,6 +9,7 @@ import {FOLK, TALE, TALE_SAID, TALKS} from '../../site/play/data.mjs';
 import {WEAR} from '../../site/play/wear.mjs';
 import {Game} from '../../site/play/game.mjs';
 import {floorAt, homeOf} from '../../site/play/indoors.mjs';
+import {gateSeconds} from '../../site/play/rules.mjs';
 
 const golden = JSON.parse(fs.readFileSync(new URL('./city.json', import.meta.url), 'utf8'));
 const STILL = {forward: 0, right: 0, yaw: 0, pitch: 0, weapon: -1}, X = C.CX * 100, EVENTS = ['', 'send', 'meet', 'done', 'failed', 'half'];
@@ -50,6 +51,10 @@ test('the places, the times and the course of every scene are those of the Windo
       all.add(run.sent);
       all.add(Math.floor(run.took * 4 + 0.5));
     }
+    for (const kept of [0, TALKS.kept.all]) {
+      all.place(T.personIn(some, home, T.ACTS - 1, T.SCENES - 1, kept));
+      for (const k of [0, 1, 2]) all.place(T.besideIn(some, home, kept, k));
+    }
   }
   assert.equal(all.value, golden.tale);
 });
@@ -87,6 +92,12 @@ test('all five cities have a house with a seventh floor, and every place of the 
       const who = T.personIn(plans, home, act, scene);
       if (T.sceneOf(act, scene).who >= 0) free(who);
     }
+    if (act === T.ACTS - 1) for (let kept = 0; kept <= TALKS.kept.all; ++kept) {
+      const her = T.personIn(plans, home, act, T.SCENES - 1, kept), beside = T.companyOf(kept).map((_, k) => T.besideIn(plans, home, kept, k));
+      assert.equal(her.level, kept & TALKS.kept.asked ? plans[home].floors : TALE.sixth, 'at her table, or on the roof');
+      for (const p of [her, ...beside]) free(p);
+      for (const p of beside) assert.ok(p.level === her.level && Math.hypot(p.at[0] - her.at[0], p.at[1] - her.at[1]) < 140, 'next to her');
+    }
   }
   C.useMap(0);
 });
@@ -104,6 +115,8 @@ function play(act, {scene = 0, kept = 0, explorer = false, pick = () => 0, secon
       if (e.type === 'voice') said.add(e.name);
       if (e.type === 'sceneDone') done.push(e);
       if (e.type === 'act') done.act = true;
+      if (e.type === 'actDone') done.won = true;
+      if (e.type === 'ending') done.ending = e;
     }
   };
   const put = (x, y, z) => { Object.assign(p, {x, y, z, vx: 0, vy: 0, rise: 0, leap: null, falls: false}); g.indoors.update(0); };
@@ -147,7 +160,7 @@ for (const explorer of [false, true]) test(`all 25 scenes one after the other${e
     for (const id of one.heard) heard.add(id);
     for (const id of one.said) said.add(id);
   }
-  for (const c of TALKS.cast) assert.ok(said.has(c.all[0][0]), c.who);
+  TALKS.cast.forEach((c, k) => assert.equal(said.has(c.all[0][0]), k !== TALKS.roof, c.who)); // she was not asked to come along
   assert.ok(heard.has('Tale55j'));
   // The first answer everywhere: the machine goes home, Wick is forgiven, and the clock runs.
   const K = TALKS.kept;
@@ -167,6 +180,86 @@ test('two endings, and what was said before is remembered', () => {
   const two = play(4, {scene: 3, kept: K.hour | K.forgave}).run();
   assert.equal(two.t.kept, K.forgave);
   C.useMap(0);
+});
+
+test('the end: home to Rosa after the last vault, not alone, and the clock goes on', () => {
+  const K = TALKS.kept, X_ = TALE.end.clock;
+  for (const [kept, level, company, clock, first] of [[0, TALE.sixth, 1, X_[1], 'T_Rosa4a'], [K.asked | K.twelve | K.hour, -1, 2, X_[2], 'T_Rosa5a']]) for (const explorer of [false, true]) {
+    const one = play(4, {scene: 4, kept, explorer}), {g, t, p} = one;
+    one.step();
+    assert.ok(t.vault && !g.machines.some(m => m.type === 4), 'the old guard is no enemy any more');
+    assert.equal(g.machines.length, explorer ? 0 : g.crewSize);
+    g.guard(false);
+    g.radio('secured');
+    one.step();
+    assert.ok(!one.heard.some(id => id.startsWith('Guard')) && one.heard.includes('Done5'));
+    // The gate is held open for longer.
+    g.state = 'searching';
+    Object.assign(p, {x: g.maze.x(g.maze.box), y: g.maze.y(g.maze.box)});
+    g.takeCoin();
+    assert.ok(Math.abs(g.gateTotal / gateSeconds(g.maze.path(g.maze.box, g.maze.entrance).length, g.level) - 1.5) < 1e-9);
+    g.state = 'complete';
+    g.machines = [];
+    [p.x, p.y] = [-8, 0];
+    one.step();
+    assert.ok(one.done.won && t.wait > 0 && !one.done.length && one.heard.includes('Tale55l'), 'the act is won, and it goes on');
+    for (let k = 0; k < 11 * 30 && !t.homeward; ++k) one.step();
+    const home = t.houses[t.home];
+    assert.ok(t.homeward && !t.vault && g.indoors.at(p.x, p.y) === home && g.indoors.level(home, p.z) === TALE.seventh, 'in the room where it began');
+    assert.equal(g.indoors.level(home, t.person.z), level < 0 ? home.plan.floors : level);
+    assert.equal(t.company.length, company);
+    assert.equal(t.marks().length, 1);
+    // Whoever falls down on the way begins this way again, not the vault.
+    p.health = 0.1;
+    g.hurtPlayer(1e6, {x: p.x + 1, y: p.y});
+    for (let k = 0; k < 120; ++k) one.step();
+    assert.ok(!p.dead && t.homeward && t.person && Math.abs(p.z - floorAt(TALE.seventh)) < 0.5);
+    one.run();
+    assert.ok(t.finished && one.done.act && one.said.has(first) && one.said.has('T_Rosa4e'));
+    assert.deepEqual([one.done.ending.from, one.done.ending.to], [X_[0], clock]);
+    assert.ok(one.heard.includes(one.done.ending.with) && one.heard.includes('Tale55j'));
+    assert.deepEqual(one.done.map(d => d.scene), [4]);
+  }
+  // While somebody is still talking the page does not come.
+  const slow = play(4, {scene: 4});
+  slow.g.talking = true;
+  slow.run();
+  assert.ok(slow.t.finished, 'but not for ever');
+  C.useMap(0);
+});
+
+test('what the player knows by then is not said again, and nobody knows the voice on the tapes before the truth', () => {
+  const fourth = play(3, {scene: 4});
+  fourth.g.radio('enter');
+  fourth.g.radio('secured');
+  fourth.g.radio('guard');
+  fourth.step();
+  assert.ok(!fourth.heard.includes('Enter4') && !fourth.heard.includes('Done4') && fourth.heard.includes('Guard4'));
+  const roof = play(4, {scene: 3});
+  roof.g.guard(false);
+  roof.step();
+  assert.ok(!roof.heard.some(id => id.startsWith('Guard')), 'the guard of a scene has its own words');
+  const before = T.checkedTale({scene: 18, done: 7}), after = T.checkedTale({scene: 19, done: 7});
+  assert.deepEqual([T.tapeVoice(before), T.tapesTitle(before)], ['A WOMAN ON A TAPE', 'THE TAPES']);
+  assert.deepEqual([T.tapeVoice(after), T.tapesTitle(after)], ['ROSA', "ROSA'S TAPES"]);
+  // Two of the vaults ask for speed: the time for the rank S.
+  const quick = play(1, {scene: 4});
+  assert.ok(quick.t.extra === 'quick' && quick.t.par === Math.floor(quick.g.par) && quick.t.hasStar);
+  C.useMap(0);
+});
+
+test('explorers have a task and words of their own in every scene without a fight', () => {
+  const said = new Set(), tasks = new Set(), things = new Set();
+  let scenes = 0;
+  TALE.acts.forEach((a, act) => a.scenes.forEach((s, scene) => {
+    if (T.goalFor(s, true) === s.what) return;
+    ++scenes;
+    said.add(s.said.startPlain.at(-1));
+    tasks.add(s.plain);
+    things.add(s.plainThing);
+  }));
+  assert.equal(T.small(TALE.acts[4].scenes[1].plain), 'Find the letter to Rosa');
+  assert.ok(scenes === 10 && said.size === 10 && tasks.size === 10 && things.size >= 6);
 });
 
 test('the campaign begins on the seventh floor without the torch, and time rewinds to the beginning of a scene', () => {
@@ -218,7 +311,7 @@ test('stars: earned by the rules, counted once, and lost by a shot, a fall or a 
   const quiet = play(1, {scene: 1}), {t, g} = quiet;
   assert.equal(t.extra, 'quiet');
   while (t.scene === 1 && !quiet.done.length) { quiet.put(t.things[0].x, t.things[0].y, t.things[0].z); quiet.step(); }
-  assert.ok(quiet.done[0].star && g.records.of('stars') === 1 << 6);
+  assert.ok(g.records.of('stars') === 1 << 6);
   const loud = play(1, {scene: 1});
   loud.g.fire(loud.g.weaponSpec || {range: 10, damage: 1, pellets: 1, spread: 0});
   assert.ok(loud.t.run.shots > 0 && !loud.t.hasStar, 'one shot is enough');

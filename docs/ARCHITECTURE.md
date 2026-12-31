@@ -123,10 +123,11 @@ for the shadows and the lights of every map; the title and the photos have a dep
 
 **The campaign.** `TTTaleLogic.h` holds the five acts as data: 25 scenes with a goal (take, beat, hold, leave, talk, vault), who comes, who waits, and what is said at the start, in the middle and at the end. `TTTale::Run` is the referee of one scene and knows neither
 engine nor browser. `ATTTale` finds the house with a seventh floor next to the gate, opens it to the top, puts things and people there, sends the machines (`ATTHeistQuest` lends them) and lets the ordinary vault rules do the last scene of every act. When the player goes down, only the scene begins again.
+The last vault has something after it: `Run::Reach` leads from the open gate to a conversation, `ATTTale::GoHome` puts the player back into the room of the beginning, and `WhoIn`, `CompanyOf` and `ClockAfter` read from the remembered words where Rosa waits, who stands next to her and what the clock shows. `IsUnsaid` keeps the ordinary lines of a vault away where the story has moved on.
 Each act has a city and a level of its own; the journey is the same as for another map, and the profile remembers the next scene, the finished acts and four things that were said.
 `Tests/Web/tale.test.mjs` plays all 25 scenes in both modes, `TimeTorch.Tale.World` does it in the engine.
 
-**Conversations.** `TTTalk::Chat` walks through a small graph: a line, up to five answers, where each leads, and what it leaves behind. The same class serves the ten talks of the campaign and those with everybody in the street (`CityTalk`), whose first line is the one they always had.
+**Conversations.** `TTTalk::Chat` walks through a small graph: a line, up to five answers, where each leads, and what it leaves behind. The same class serves the twelve talks of the campaign and those with everybody in the street (`CityTalk`), whose first line is the one they always had.
 `FTTTalks` speaks the lines and ends a talk when somebody walks away; the world does not stop for it.
 `TTScript` adds a story of three parts for every kind of passer-by, every keeper and the police. The first one who is asked becomes its teller (`ATTFolk::Tells`), one bit for each story in the profile fills the page *People of the city*, and the same file holds the first words of the rivals (`ATTRoyale::Introduce`) and what machines on their rounds say to each other (`ATTFolk::Banter`).
 

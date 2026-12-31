@@ -323,6 +323,31 @@ export function drawThing(s, props, t, time) {
     s.put('box', f, 0, 0, 0.12, 0.02, 0.06, 0.62, GOLD, 0.25, [0.9, 0.5, 0.08], 0.9);
     s.put('box', f, 0, 0, 0.36, 0.021, 0.15, 0.08, GOLD, 0.25, [0.9, 0.5, 0.08], 0.9);
     s.put('ball', f, 0, 0, -0.16, 0.03, 0.09, 0.09, GOLD, 0.25, [0.9, 0.5, 0.08], 0.9);
+  } else if (t.kind === 'card') { // a key card, as in the vaults
+    s.put('box', f, 0, 0, 0.12, 0.03, 0.34, 0.22, [0.06, 0.07, 0.09], 0.35, NONE, 0.6);
+    s.put('box', f, 0, 0, 0.17, 0.034, 0.35, 0.03, [0.05, 0.3, 0.4], 0.4, [0.2, 1.5, 2]);
+    s.put('box', f, 0, -0.09, 0.08, 0.036, 0.08, 0.07, GOLD, 0.25, [0.5, 0.3, 0.05], 0.9);
+    for (let k = 0; k < 3; ++k) s.put('box', f, 0, 0.07, 0.1 - k * 0.03, 0.035, 0.11, 0.014, [0.05, 0.3, 0.4], 0.4, [0.12, 0.9, 1.2]);
+  } else if (t.kind === 'cup') { // somebody has put down a cup of tea: it stands on the floor, and it steams
+    const g = frame(t.x, t.y, t.z || 0, 0.7), white = [0.82, 0.8, 0.74];
+    s.put('rod', g, 0, 0, 0.012, 0.11, 0.11, 0.02, white, 0.3);
+    s.put('rod', g, 0, 0, 0.075, 0.06, 0.06, 0.11, white, 0.25);
+    s.put('rod', g, 0, 0, 0.128, 0.052, 0.052, 0.008, [0.35, 0.13, 0.03], 0.15, [0.12, 0.04, 0.01]);
+    s.put('box', g, 0, 0.075, 0.08, 0.014, 0.045, 0.055, white, 0.3);
+    for (let k = 0; k < 4; ++k) { const up = (time * 0.35 + k / 4) % 1, r = 0.012 + 0.02 * up; s.put('ball', g, Math.sin(time + k * 2) * 0.02, Math.cos(time * 0.8 + k) * 0.02, 0.15 + 0.3 * up, r, r, r * 1.8, [0.7, 0.7, 0.7], 1, [0.5 * (1 - up), 0.5 * (1 - up), 0.5 * (1 - up)]); }
+  } else if (t.kind === 'photo') { // a photo in a frame: two people, a tall and a small one, and a window
+    s.put('box', f, 0, 0, 0.15, 0.024, 0.4, 0.32, [0.12, 0.06, 0.03], 0.4);
+    for (const side of [-1, 1]) {
+      s.put('box', f, side * 0.013, 0, 0.15, 0.004, 0.34, 0.26, [0.62, 0.56, 0.44], 0.6, [0.2, 0.17, 0.12]);
+      s.put('box', f, side * 0.016, 0.09, 0.2, 0.004, 0.09, 0.11, [0.8, 0.78, 0.66], 0.5, [0.5, 0.42, 0.24]);
+      for (const [y, h] of [[-0.08, 0.17], [-0.01, 0.1]]) { s.put('box', f, side * 0.017, y, 0.02 + h / 2, 0.004, 0.05, h, [0.16, 0.1, 0.08], 0.7); s.put('ball', f, side * 0.017, y, 0.04 + h, 0.006, 0.022, 0.026, [0.3, 0.2, 0.14], 0.7); }
+    }
+  } else if (t.kind === 'clock') { // a clock from a wall that still runs
+    s.put('ball', f, 0, 0, 0.16, 0.05, 0.23, 0.23, [0.05, 0.05, 0.06], 0.4, NONE, 0.6);
+    for (const side of [-1, 1]) {
+      s.put('ball', f, side * 0.03, 0, 0.16, 0.03, 0.2, 0.2, [0.86, 0.85, 0.8], 0.5, [0.4, 0.38, 0.32]);
+      for (const [turn, long, wide] of [[1.186, 0.1, 0.02], [0.233, 0.15, 0.014], [time / 30 % 2, 0.16, 0.006]]) for (let k = 1; k < 7; ++k) { const r = long * k / 6; s.put('box', f, side * 0.062, -side * Math.sin(turn * Math.PI) * r, 0.16 + Math.cos(turn * Math.PI) * r, 0.004, wide, wide * 1.6, [0.03, 0.03, 0.03], 0.5); }
+    }
   } else if (t.kind === 'beacon') { // a transmitter with an aerial
     const g = frame(t.x, t.y, t.z || 0), lit = time % 0.8 < 0.15 ? 9 : 0.6;
     s.put('box', g, 0, 0, 0.14, 0.24, 0.36, 0.26, [0.06, 0.07, 0.08], 0.5, NONE, 0.5);

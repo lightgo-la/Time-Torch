@@ -8,6 +8,7 @@
 // Ember and Wick stopped the clock at seven past seven, put the minute into a room that stands in eleven cities at once, and left a
 // copy of Ember in the maze to guard it. The machines steal the hours of the city to feed that minute. Then Ember asked Wick to make
 // them forget all of it, and Wick keeps his word until Ember finds out. The campaign goes back to that room, one hour at a time.
+// After the last vault everybody comes home: to Rosa's table, or to the roof if she was asked to come along.
 
 #include "TTErrandLogic.h"
 #include "TTStoryLogic.h"
@@ -78,29 +79,29 @@ namespace TTTale
 				{"THE PORTER'S BOOK", "ASK THE NIGHT PORTER WHO CAME AND WENT", "", Goal::Talk, Where::Other, 1, 0.0, "", Person::Sam},
 				{"THE FIRST HOUR", "BRING THE COIN OUT OF THE VAULT MAZE", "", Goal::Vault, Where::Town, 1, 0.0, ""}}},
 			{"THE SAME ROOM", "The same desk, the same crack in the wall. But outside the window there are canals.", 5, {
-				{"AGAIN", "HOLD THE BUILDING", "FIND THE NOTE IN THIS BUILDING", Goal::Hold, Where::House, 1, 60.0, "TKT"},
+				{"AGAIN", "HOLD THE BUILDING", "FIND THE KEY CARD WITH YOUR NAME", Goal::Hold, Where::House, 1, 60.0, "TKT"},
 				{"A VOICE ON THE ROOF", "SWITCH OFF THE SENDER ON THE ROOF", "", Goal::Take, Where::Roof, 1, 0.0, "TS"},
 				{"ACROSS THE WATER", "CLEAR THE ROOF OF THE OTHER HOUSE", "FIND THE LANTERN ON THE OTHER ROOF", Goal::Beat, Where::OtherRoof, 1, 0.0, "RTN", Person::Ida},
 				{"BEFORE THE BELL", "REACH THE BELL RINGER IN TIME", "", Goal::Talk, Where::Other, 1, 1.0, "", Person::Joris},
 				{"TWO KEYS", "BRING THE COIN OUT OF THE VAULT MAZE", "", Goal::Vault, Where::Town, 1, 0.0, ""}}},
 			{"COLD TRAIL", "Snow on the window sill, and pages on the floor. The handwriting is yours.", 1, {
 				{"THREE PAGES", "FIND THE THREE PAGES IN THIS BUILDING", "", Goal::Take, Where::House, 3, 0.0, "TKT"},
-				{"SHIELDS ON THE STAIRS", "STOP THE CREW THAT COMES UP", "FIND THE LANTERN IN THIS BUILDING", Goal::Beat, Where::House, 1, 0.0, "HTMST", Person::Rosa2},
+				{"SHIELDS ON THE STAIRS", "STOP THE CREW THAT COMES UP", "FIND THE CUP OF TEA ON THE WAY DOWN", Goal::Beat, Where::House, 1, 0.0, "HTMST", Person::Rosa2},
 				{"THE HOUSE STOPS", "GET OUT BEFORE THE HOUSE STOPS", "", Goal::Leave, Where::House, 1, 1.0, "KK"},
-				{"THE TELESCOPE", "HOLD THE HOUSE WITH THE TELESCOPE", "FIND THE LANTERN ON THE OTHER ROOF", Goal::Hold, Where::OtherRoof, 1, 75.0, "TKRTS", Person::Lind},
+				{"THE TELESCOPE", "HOLD THE HOUSE WITH THE TELESCOPE", "FIND THE STAR MAP ON THE OTHER ROOF", Goal::Hold, Where::OtherRoof, 1, 75.0, "TKRTS", Person::Lind},
 				{"THE CLOSING GATE", "BRING THE COIN OUT OF THE VAULT MAZE", "", Goal::Vault, Where::Town, 1, 0.0, ""}}},
 			{"HOUSE OF GLASS", "Night and rain. This time they are in the house before you open your eyes.", 2, {
-				{"THEY ARE HERE", "STOP THE MACHINES IN THIS BUILDING", "FIND THE NOTE IN THIS BUILDING", Goal::Beat, Where::House, 1, 0.0, "KTRKT"},
+				{"THEY ARE HERE", "STOP THE MACHINES IN THIS BUILDING", "FIND THE PHOTO IN THIS BUILDING", Goal::Beat, Where::House, 1, 0.0, "KTRKT"},
 				{"THREE FUSES", "PULL THE THREE FUSES IN TIME", "", Goal::Take, Where::House, 3, 1.0, "TRK"},
-				{"RAIN OF FIRE", "CLEAR THE ROOF OF THE OTHER HOUSE", "FIND THE LANTERN ON THE OTHER ROOF", Goal::Beat, Where::OtherRoof, 1, 0.0, "GRTNG", Person::Coat},
+				{"RAIN OF FIRE", "CLEAR THE ROOF OF THE OTHER HOUSE", "FIND THE LIGHT IN THE RAIN", Goal::Beat, Where::OtherRoof, 1, 0.0, "GRTNG", Person::Coat},
 				{"THE ARCHITECT", "ASK FOR THE PLANS OF THE SEVENTH FLOOR", "", Goal::Talk, Where::Other, 1, 0.0, "", Person::Vera},
 				{"THE BROKEN COIN", "BRING THE COIN OUT OF THE VAULT MAZE", "", Goal::Vault, Where::Town, 1, 0.0, ""}}},
 			{"EIGHT PAST SEVEN", "Ash falls past the window. One more minute, and somebody does not want it to begin.", 10, {
-				{"THE LAST ROOM", "HOLD THE BUILDING", "FIND THE NOTE IN THIS BUILDING", Goal::Hold, Where::House, 1, 90.0, "TRKHTS"},
-				{"MY OWN GUARDS", "STOP THE GUARDS THAT COME UP", "FIND THE LANTERN IN THIS BUILDING", Goal::Beat, Where::House, 1, 0.0, "HMRKTB", Person::Rosa3},
+				{"THE LAST ROOM", "HOLD THE BUILDING", "FIND THE CLOCK THAT STILL RUNS", Goal::Hold, Where::House, 1, 90.0, "TRKHTS"},
+				{"MY OWN GUARDS", "STOP THE GUARDS THAT COME UP", "FIND THE LETTER TO ROSA", Goal::Beat, Where::House, 1, 0.0, "HMRKTB", Person::Rosa3},
 				{"THREE HANDS", "BRING BACK THE THREE HANDS OF THE CLOCK", "", Goal::Take, Where::Town, 3, 0.0, "SKRHTS"},
-				{"THE LAST ROOF", "CLEAR THE LAST ROOF", "FIND THE LANTERN ON THE OTHER ROOF", Goal::Beat, Where::OtherRoof, 1, 0.0, "BNGMR", Person::Elder},
-				{"THE LAST HOUR", "BRING THE COIN OUT OF THE VAULT MAZE", "", Goal::Vault, Where::Town, 1, 0.0, ""}}}};
+				{"THE LAST ROOF", "CLEAR THE LAST ROOF", "FIND THE LAST LIGHT ON THE LAST ROOF", Goal::Beat, Where::OtherRoof, 1, 0.0, "BNGMR", Person::Elder},
+				{"THE LAST HOUR", "BRING THE COIN OUT OF THE VAULT MAZE", "", Goal::Vault, Where::Town, 1, 0.0, "", Person::Rosa4}}}};
 		return All[std::max(0, std::min(Acts - 1, A))];
 	}
 	/** For the title of an act. */
@@ -110,11 +111,16 @@ namespace TTTale
 	inline Goal GoalFor(const Scene& S, bool bExplorer) { return bExplorer && (S.What == Goal::Beat || S.What == Goal::Hold) ? Goal::Take : S.What; }
 	inline const char* TaskFor(const Scene& S, bool bExplorer) { return bExplorer && *S.Plain ? S.Plain : S.Task; }
 	/** What has to be found. */
-	enum class Thing : unsigned char { Torch, Page, Lantern, Sender, Fuse, Hand };
+	enum class Thing : unsigned char { Torch, Page, Lantern, Sender, Fuse, Hand, Card, Cup, Photo, Clock };
+	constexpr int ThingKinds = 10;
 	inline Thing ThingOf(int A, int S, bool bExplorer)
 	{
 		const Scene& Now = SceneOf(A, S);
-		if (GoalFor(Now, bExplorer) != Now.What) return std::string(Now.Plain).find("LANTERN") != std::string::npos ? Thing::Lantern : Thing::Page;
+		if (GoalFor(Now, bExplorer) != Now.What)
+		{
+			if (Now.At == Where::OtherRoof && A != 2) return Thing::Lantern;
+			return A == 1 ? Thing::Card : A == 2 && S == 1 ? Thing::Cup : A == 3 ? Thing::Photo : A == 4 && S == 0 ? Thing::Clock : Thing::Page;
+		}
 		switch (A)
 		{
 		case 0: return Thing::Torch;
@@ -150,6 +156,34 @@ namespace TTTale
 		std::string Crew = SceneOf(A, S).Crew;
 		if (SceneOf(A, S).Who == Person::Elder && Kept & TTTalk::Twelve) Crew.resize(Crew.size() - 2);
 		return Crew;
+	}
+
+	/** Who waits in this scene. At the end it depends: whoever asked Rosa to come along finds her on the roof. */
+	inline Person WhoIn(int A, int S, unsigned Kept)
+	{
+		const Person Who = SceneOf(A, S).Who;
+		return Who == Person::Rosa4 && Kept & TTTalk::Asked ? Person::Rosa5 : Who;
+	}
+	/** Who else comes to her at the end: the old guard, and the machine in the coat if it was free to go home. */
+	inline std::vector<Person> CompanyOf(unsigned Kept)
+	{
+		std::vector<Person> Out = {Person::Elder};
+		if (Kept & TTTalk::Twelve) Out.push_back(Person::Coat);
+		return Out;
+	}
+	/** The crew of the vault in this act. In the last one the old guard is on the side of the player: others stand at the coin. */
+	inline std::vector<TTWeapons::RobberType> VaultCrewOf(int A, std::vector<TTWeapons::RobberType> Crew)
+	{
+		if (A == Acts - 1) std::replace(Crew.begin(), Crew.end(), TTWeapons::RobberType::Boss, TTWeapons::RobberType::Shield);
+		return Crew;
+	}
+	/** And holds the gate open: so much longer. */
+	constexpr double GateHeld(int A) { return A == Acts - 1 ? 1.5 : 1.0; }
+	/** What is said in every vault, but not in this act, because the player knows better by then. */
+	constexpr bool IsUnsaid(TTStory::Moment M, int A)
+	{
+		using E = TTStory::Moment;
+		return A == 3 ? M == E::Enter || M == E::Secured : A == Acts - 1 && (M == E::Guard || M == E::GuardDown);
 	}
 
 	// ------------------------------------------------------------------------------------------------------------------------------
@@ -233,13 +267,29 @@ namespace TTTale
 		return Out;
 	}
 	/** Where whoever the scene is about waits. Rosa lives below the room, the others are where the rest of the scene is. */
-	inline Place PersonIn(const std::vector<TTHouse::House>& All, int Home, int A, int S)
+	inline Place PersonIn(const std::vector<TTHouse::House>& All, int Home, int A, int S, unsigned Kept = 0)
 	{
 		const Scene& Now = SceneOf(A, S);
 		if (Home < 0 || Now.Who == Person::None) return {};
+		if (Now.What == Goal::Vault) return On(All, Home, WhoIn(A, S, Kept) == Person::Rosa5 ? All[Home].Floors : Sixth, 1);
 		if (Now.At == Where::House) return On(All, Home, Sixth, 1);
 		if (Now.At == Where::OtherRoof) { const Place P = OtherIn(All, Home, A, S, true); return On(All, P.House, P.Level, 1); }
 		return OtherIn(All, Home, A, S, false);
+	}
+
+	/** Where the others stand at the end: a step away from her, wherever the floor is free. */
+	inline Place BesideIn(const std::vector<TTHouse::House>& All, int Home, unsigned Kept, int K)
+	{
+		const Place Her = PersonIn(All, Home, Acts - 1, Scenes - 1, Kept);
+		if (Her.House < 0) return {};
+		const TTHouse::Room Floor(All[Home], Her.Level);
+		static const Vec2 Ways[8] = {{1, 0}, {-.7, .7}, {0, -1}, {.7, .7}, {-1, 0}, {.7, -.7}, {0, 1}, {-.7, -.7}}; // the first ones not side by side
+		for (const Vec2& W : Ways)
+		{
+			const Vec2 P(Her.At.X + W.X * 135.0, Her.At.Y + W.Y * 135.0);
+			if (Floor.Free(P) && K-- == 0) return {Home, Her.Level, P};
+		}
+		return {};
 	}
 
 	/** The time for a scene that has a clock: what somebody needs who runs, and less to spare in every act. */
@@ -292,6 +342,14 @@ namespace TTTale
 			Took = Hurt = 0.0;
 			bMeets = Now().What == Goal::Talk;
 		}
+		/** The task is done: now it is about the person, if somebody waits. The vault says this from outside. */
+		Event Reach()
+		{
+			if (Now().Who == Person::None) return End(Event::Done);
+			bMeets = true;
+			Left = 0.0;
+			return Event::Meet;
+		}
 		/** The conversation has begun, or is finished. */
 		void Hear() { bHeard = true; }
 		Event Heard() { return bMeets && !bOver ? End(Event::Done) : Event::None; }
@@ -307,10 +365,7 @@ namespace TTTale
 			if ((G == Goal::Take && Got >= Now().Count) || (G == Goal::Leave && !bInside) || (G == Goal::Hold && Left <= 0.0)
 				|| (G == Goal::Beat && Sent >= CrewSize() && Alive <= 0))
 			{
-				if (Now().Who == Person::None) return End(Event::Done);
-				bMeets = true;
-				Left = 0.0;
-				return Event::Meet;
+				return Reach();
 			}
 			if (!bHalf && (G == Goal::Take && Now().Count > 1 ? Got * 2 >= Now().Count : G == Goal::Beat ? Sent * 2 > CrewSize() : G == Goal::Hold ? Left < All * 0.5 : !(bMeets && Now().What != Goal::Talk) && Took > 14.0))
 			{
@@ -342,15 +397,15 @@ namespace TTTale
 		Quiet,  // without a shot
 		Steady  // without going down
 	};
-	/** Explorers do not fight: they are quick. */
+	/** Explorers do not fight: they are quick. In a vault Quick is the time for the rank S. */
 	inline Extra ExtraOf(int A, int S, bool bExplorer = false)
 	{
 		using E = Extra;
 		constexpr E All[Acts][Scenes] = {
 			{E::Quick, E::Whole, E::Quiet, E::Quick, E::Steady},
-			{E::Whole, E::Quiet, E::Whole, E::Quick, E::Steady},
+			{E::Whole, E::Quiet, E::Whole, E::Quick, E::Quick},
 			{E::Quick, E::Whole, E::Quiet, E::Whole, E::Steady},
-			{E::Quick, E::Whole, E::Whole, E::Quiet, E::Steady},
+			{E::Quick, E::Whole, E::Whole, E::Quiet, E::Quick},
 			{E::Whole, E::Quick, E::Whole, E::Steady, E::Steady}};
 		const E Is = All[A][S];
 		return bExplorer && Is != E::Steady ? E::Quick : Is;
@@ -399,6 +454,10 @@ namespace TTTale
 			{"THE SECOND SHELF", "TaleTape10", "Tape ten, the last one. The tea is on the second shelf. The song goes up at the end, not down. And tie your laces."}};
 		return All[std::max(0, std::min(Tapes - 1, N))];
 	}
+	/** Before the truth is told (the scene TruthTold) nobody knows whose voice it is. */
+	constexpr int TruthTold = 18;
+	constexpr const char* TapeVoice(bool bKnown) { return bKnown ? "ROSA" : "A WOMAN ON A TAPE"; }
+	constexpr const char* TapesTitle(bool bKnown) { return bKnown ? "ROSA'S TAPES" : "THE TAPES"; }
 	/** On one of the floors between, and on the roof or where Rosa is not at home. Never where something else of this act is. */
 	inline Place TapeIn(const std::vector<TTHouse::House>& All, int Home, int A, int K)
 	{
@@ -409,7 +468,7 @@ namespace TTTale
 		for (int S = 0; S < Scenes; ++S)
 		{
 			for (const bool bPlain : {false, true}) for (const Place& P : PlacesFor(All, Home, A, S, bPlain)) Avoid(P);
-			Avoid(PersonIn(All, Home, A, S));
+			for (const unsigned Kept : {0u, TTTalk::Everything}) Avoid(PersonIn(All, Home, A, S, Kept));
 		}
 		for (int Which = 3; Which < 12; ++Which)
 		{
@@ -454,6 +513,14 @@ namespace TTTale
 	constexpr double RewindGives = 0.15, RewindBack = 3.0; // of its health; seconds
 	constexpr double RewindAt(int Had) { return Had == 0 ? 0.62 : 0.3; }
 	constexpr bool Rewinds_(int Had, double Health) { return Had < Rewinds && Health > 0.0 && Health < RewindAt(Had); }
+
+	// ------------------------------------------------------------------------------------------------------------------------------
+	// The very end: the picture is black, somebody tells how it was, and the clock goes on with the second line.
+	// ------------------------------------------------------------------------------------------------------------------------------
+
+	constexpr int TurnsWith = 1;
+	constexpr const char* ClockBefore = "7:07";
+	constexpr const char* ClockAfter(unsigned Kept) { return Kept & TTTalk::Hour ? "8:08" : "7:08"; }
 
 	/** Dollars for an act. */
 	constexpr int PrizeOf(int A) { return 200 + 100 * A; }
@@ -506,6 +573,28 @@ namespace TTTale
 	}
 	/** When the guard of the last roof goes back in time. */
 	inline TTStory::Line RewindLine(int Had) { return Had == 0 ? TTStory::Line{"Tale54r", "ELDER", "No. That did not happen. Once more."} : TTStory::Line{"Tale54s", "ELDER", "Again! I have all the time in the world. It is the only thing I have."}; }
+	/** Explorers look for something where the others fight: what it is, and why. */
+	inline std::vector<TTStory::Line> LookFor(int A, int S)
+	{
+		switch (LevelOf(A, S))
+		{
+		case 1: return {{"TaleLook2", "WICK", "Somebody walked up and down in this house all night. They have left a note, two floors below you. Go and find it."}};
+		case 5: return {{"Tale21a", "EMBER", "The same room. The same desk, the same crack in the wall. But there are canals outside."},
+			{"TaleLook6", "WICK", "There is a key card with your name on it, somewhere below you. Since when do you have a key to this house?"}};
+		case 7: return {{"TaleLook8", "WICK", "There is a lantern on a roof across the water, and it blinks. I think that somebody up there can't get down."}};
+		case 11: return {{"TaleLook12", "WICK", "Somebody has put a cup of tea down for you, two floors below. It is still hot. How do I know? It is always hot."}};
+		case 13: return {{"TaleLook14", "WICK", "There is an old telescope on a roof nearby, and its star map is gone. Find the map, and we may look through it."}};
+		case 15: return {{"TaleLook16", "WICK", "Somebody was in this house before you opened your eyes. They took nothing. They left a photo."}};
+		case 17: return {{"TaleLook18", "WICK", "Do you see that light on the roof over there? In all that rain, and it does not go out. Somebody keeps it burning."}};
+		case 20: return {{"Tale51a", "ELDER", "Stay in the room. Out there it gets eight past seven, and you know what that means."},
+			{"Tale51b", "EMBER", "I know. This time I want to be there."},
+			{"TaleLook21", "WICK", "One clock in this house is still running. I can hear it from down here. It ticks like a heart. Find it."}};
+		case 21: return {{"TaleLook22", "WICK", "There is a letter to Rosa in this house. You wrote it that night, and you never gave it to her. Maybe now is the time."}};
+		case 23: return {{"Tale54a", "ELDER", "Then come up, and tell me to my face that it is over."},
+			{"TaleLook24", "WICK", "There is one light left, on the last roof. Somebody old is sitting next to it, and waits for you."}};
+		default: return {};
+		}
+	}
 	inline std::vector<TTStory::Line> LinesFor(int A, int S, When At, bool bExplorer = false, unsigned Kept = 0)
 	{
 		if (At == When::Half) return HalfFor(A, S, bExplorer);
@@ -513,9 +602,9 @@ namespace TTTale
 		if (bExplorer && GoalFor(Now, true) != Now.What)
 		{
 			// Nobody shoots there, so nobody talks about it.
-			if (At == When::Start) return {{"TaleLook", "WICK", "The machines are switched off today. Take a look around. Something of yours is in there."}};
-			if (At == When::Meet) return {{"TaleMeet", "WICK", "Do you hear that? Somebody is up there with you. Go and talk to them."}};
-			if (Now.Who == Person::None) return {{"TaleFound", "EMBER", "Found it. Somebody wanted me to find it."}};
+			if (At == When::Start) return LookFor(A, S);
+			if (At == When::Meet && Now.At == Where::OtherRoof && (A == 2 || A == 3)) return {{"TaleMeet", "WICK", "Do you hear that? Somebody is up there with you. Go and talk to them."}};
+			if (At == When::End && Now.Who == Person::None && A != 3) return {{"TaleFound", "EMBER", "Found it. Somebody wanted me to find it."}};
 		}
 		switch (LevelOf(A, S) * 3 + static_cast<int>(At))
 		{
@@ -565,9 +654,17 @@ namespace TTTale
 		case 53: return {{"Tale43c", "EMBER", "Wick. Who lives on the sixth floor?"},
 			{"Tale43d", "WICK", "I gave you my word that I would never tell you. Go and see the architect. She never promised anything."}};
 		case 54: return {{"Tale44a", "WICK", "She still has her office. Ask for the plans of the seventh floor. And Ember? I'm sorry."}};
-		case 56: return Kept & TTTalk::Forgave ? std::vector<TTStory::Line>{{"Tale44b", "WICK", "Thank you. You don't know how loud a clock tower gets when nobody forgives you."}}
-			: std::vector<TTStory::Line>{{"Tale44c", "WICK", "You are right. I counted the hours that it cost, and I kept quiet. That one is on me."}};
-		case 57: return {{"Tale45a", "WICK", "Four hours, and then one more. This one is broken into three pieces. Bring me all of them."}};
+		case 56:
+			{
+				// The first words after the truth, and who "them" was (2.2).
+				std::vector<TTStory::Line> Out;
+				if (Kept & TTTalk::Forgave) Out.push_back({"Tale44b", "WICK", "Thank you. You don't know how loud a clock tower gets when nobody forgives you."});
+				else Out.push_back({"Tale44c", "WICK", "You are right. I counted the hours that it cost, and I kept quiet. That one is on me."});
+				Out.push_back({"Tale44d", "EMBER", "Do not let them out. That was her, and me. I locked the two of us in, Wick, and I called it saving her."});
+				return Out;
+			}
+		case 57: return {{"Tale45c", "WICK", "Nobody down here has been born since seven past seven, and nobody could say goodbye. The whole city waits for that cup of tea."},
+			{"Tale45a", "WICK", "Four hours, and then one more. This one is broken into three pieces. Bring me all of them."}};
 		case 59: return {{"Tale45b", "ELDER", "Now you know it. I never kept you in, little flame. I kept eight past seven out."}};
 
 		case 60: return {{"Tale51a", "ELDER", "Stay in the room. Out there it gets eight past seven, and you know what that means."},
@@ -583,7 +680,9 @@ namespace TTTale
 			: std::vector<TTStory::Line>{{"Tale54a", "ELDER", "Then come up, and tell me to my face that it is over."}};
 		case 70: return {{"Tale54c", "EMBER", "No more guards. Only you and me now."}};
 		case 71: return {{"Tale54d", "EMBER", "We are coming home, Wick. Both of us."}};
-		case 72: return {{"Tale55a", "WICK", "One vault, one hour, one gate that closes. After that it is eight past seven."}};
+		case 72: return {{"Tale55a", "WICK", "One vault, one hour, one gate that closes. After that it is eight past seven."},
+			{"Tale55k", "ELDER", "I know that gate. I have closed it on you for forty years. Today I will hold it open. Run, little flame."}};
+		case 73: return {{"Tale55l", "WICK", "It is seven past seven up there, one last time. Go to her. I will keep off the radio for once."}};
 		case 74:
 			{
 				// How it ends. The choice on the last roof, and what the player said about Wick.

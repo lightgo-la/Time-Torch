@@ -7328,8 +7328,8 @@ bool FTTTaleTest::RunTest(const FString& Parameters)
 	{
 		double Began = 0.0, GameBegan = 0.0, Up = -1.0, Hit = -1.0;
 		float Health = 0.f;
-		int32 Was = -1, Count = 0, Ticks = 0, Money = 0, Talks = 0, Lines = 0, Rewound = 0;
-		FString Way;
+		int32 Was = -1, Count = 0, Ticks = 0, Money = 0, Talks = 0, Lines = 0, Rewound = 0, Bosses = 0;
+		FString Way, Clock;
 		FVector Back = FVector::ZeroVector;
 		TWeakObjectPtr<ATTPedestrian> Who;
 		std::string Title;
@@ -7527,6 +7527,8 @@ bool FTTTaleTest::RunTest(const FString& Parameters)
 		if (T->IsVault())
 		{
 			if (S->GM->Mission->GetState() == ETTMissionState::Complete || N->Ticks % 8) return;
+			N->Bosses = 0;
+			for (TActorIterator<ATTRobber> It(S->World); It; ++It) N->Bosses += It->GetType() == TTWeapons::RobberType::Boss;
 			ATTPickup* Token = nullptr;
 			for (TActorIterator<ATTPickup> It(S->World); It; ++It) if (It->IsToken() && !It->IsActorBeingDestroyed()) Token = *It;
 			S->Teleport(S->GM->Mission->IsCarryingBox() ? S->GM->Mission->GetEntranceLocation() : Token ? Token->GetActorLocation() + FVector(0, 0, 30.0) : S->GM->Mission->CellWorld(S->GM->Mission->GetMaze().Box));
@@ -7581,6 +7583,47 @@ bool FTTTaleTest::RunTest(const FString& Parameters)
 		Shot(FString::Printf(TEXT("t_file%d"), Act + 1));
 		Do(TEXT("back to the page"), 0.3f, [=]() { Press(TEXT("BACK")); S->Check(TEXT("and leads back to it"), Menu().GetScreen() == ETTScreen::Act, FString()); }, nullptr);
 	};
+	auto HomeAgain = [=](const FString& Tag)
+	{
+		// After the last vault it goes home once more: to Rosa, and not alone.
+		Until(TEXT("the last vault"), 0.1f, 260.0, [=]() { if (S->GM->Tale->IsHomeward()) return true; Drive(); return false; });
+		Do(TEXT("home"), 0.7f, nullptr, [=]()
+		{
+			const ATTTale* T = S->GM->Tale;
+			ATTTale::FCard C;
+			S->Check(TEXT("after the last vault the way leads home"), T->IsHomeward() && !T->IsVault() && !T->IsFinished() && LevelOfPlayer() == TTTale::Seventh && (S->GM->Story->GetProfile()->TaleDone >> (TTTale::Acts - 1) & 1), FString::Printf(TEXT("floor %d"), LevelOfPlayer() + 1));
+			S->Check(TEXT("and has a title of its own"), T->GetCard(C) && C.Title == TEXT("SEVEN PAST SEVEN") && T->GetStarText().IsEmpty(), C.Title);
+			S->Check(TEXT("the old guard was no enemy in it"), N->Bosses == 0, FString::FromInt(N->Bosses));
+		});
+		Shot(TEXT("t_home") + Tag);
+		Until(TEXT("to Rosa"), 0.1f, 60.0, [=]() { const ATTTale* T = S->GM->Tale; if (T->GetPerson()) return true; Drive(); return false; });
+		Do(TEXT("Rosa"), 2.f, [=]() { StepTo(S->GM->Tale->GetPerson()); }, [=]()
+		{
+			const ATTTale* T = S->GM->Tale;
+			int32 There = 0;
+			for (const TWeakObjectPtr<ATTGuest>& G : T->GetCompany()) There += G.IsValid() && T->GetPerson() && FVector::Dist2D(G->GetActorLocation(), T->GetPerson()->GetActorLocation()) < 260.0;
+			S->Check(TEXT("she is not alone"), There == static_cast<int32>(TTTale::CompanyOf(static_cast<unsigned>(S->GM->Story->GetProfile()->TaleKept)).size()) && There > 0, FString::Printf(TEXT("%d next to her"), There));
+			const bool bAsked = (S->GM->Story->GetProfile()->TaleKept & TTTalk::Asked) != 0;
+			S->Check(TEXT("she waits where it was agreed"), T->GetPerson() && T->GetPerson()->GetLevel() == (bAsked ? S->GM->Houses->GetHouse(T->GetHome()).Floors : TTTale::Sixth), FString::Printf(TEXT("floor %d%s"), T->GetPerson() ? T->GetPerson()->GetLevel() : -1, bAsked ? TEXT(", the roof") : TEXT("")));
+		});
+		Shot(TEXT("t_rosa") + Tag);
+		Do(TEXT("her words"), 1.2f, [=]() { Tap(EKeys::F); }, nullptr);
+		Shot(TEXT("t_words") + Tag);
+		Until(TEXT("the end"), 0.1f, 90.0, [=]() { if (S->GM->Tale->IsEnding()) return true; Drive(); return false; });
+		Do(TEXT("the clock"), 2.4f, nullptr, [=]()
+		{
+			ATTTale::FCard C;
+			S->Check(TEXT("a black picture shows the time"), S->GM->Tale->GetCard(C) && C.Title == TTTale::ClockBefore && C.Dark > 0.95f, C.Title);
+		});
+		Shot(TEXT("t_clock1") + Tag);
+		Until(TEXT("the clock goes on"), 0.1f, 70.0, [=]() { ATTTale::FCard C; return S->GM->Tale->IsFinished() || (S->GM->Tale->GetCard(C) && C.Title != TTTale::ClockBefore); });
+		Do(TEXT("one minute later"), 1.f, nullptr, [=]()
+		{
+			ATTTale::FCard C;
+			S->Check(TEXT("and then goes on"), S->GM->Tale->GetCard(C) && C.Title == TTTale::ClockAfter(static_cast<unsigned>(S->GM->Story->GetProfile()->TaleKept)), C.Title);
+		});
+		Shot(TEXT("t_clock2") + Tag);
+	};
 	if (!Folder.IsEmpty())
 	{
 		// The book-keeper of the house, as in the game: walk there, look, and wait for the words.
@@ -7602,6 +7645,10 @@ bool FTTTaleTest::RunTest(const FString& Parameters)
 			S->Check(TEXT("on the seventh floor again"), TTMap::Chosen() == TTTale::ActOf(Act).Map && LevelOfPlayer() == TTTale::Seventh && S->GM->Tale->GetScene() == 0, FString::Printf(TEXT("%s, floor %d"), UTF8_TO_TCHAR(TTMap::At(TTMap::Chosen()).Name), LevelOfPlayer() + 1));
 		});
 		Shot(FString::Printf(TEXT("t_act%d"), Act + 1));
+		if (Act == TTTale::Acts - 1)
+		{
+			HomeAgain(FString());
+		}
 		Finish(Act);
 	}
 	if (Acts == TTTale::Acts)
@@ -7612,6 +7659,19 @@ bool FTTTaleTest::RunTest(const FString& Parameters)
 			S->Check(TEXT("the last guard has gone back in time twice"), N->Rewound == TTTale::Rewinds, FString::FromInt(N->Rewound));
 			S->Check(TEXT("all five acts are done, and it is remembered what was said"), Who->TaleDone == 31 && Who->TaleKept == static_cast<int32>(TTTalk::Twelve | TTTalk::Forgave), FString::Printf(TEXT("%d, %d"), Who->TaleDone, Who->TaleKept));
 		});
+	}
+	if (Acts == TTTale::Acts)
+	{
+		// The same evening after other words: she is on the roof, and it gets later.
+		Do(TEXT("once more"), 2.f, [=]()
+		{
+			S->GM->Story->GetProfile()->TaleKept = static_cast<int32>(TTTalk::Everything);
+			Menu().Close();
+			S->GM->Tale->Play(TTTale::Last - 1);
+			S->Check(TEXT("the last scene is played again"), S->GM->Tale->IsOn() && S->GM->Tale->IsVault() && !S->GM->Tale->IsHomeward(), FString());
+		}, nullptr);
+		HomeAgain(TEXT("_roof"));
+		Until(TEXT("its page"), 0.1f, 80.0, [=]() { return Menu().GetScreen() == ETTScreen::Act; });
 	}
 	// Back in the city: ordinary people have time for a word, too.
 	Do(TEXT("back"), 2.f, [=]() { S->GM->Story->GetProfile()->Map = 0; S->Check(TEXT("back to the title"), Press(TEXT("BACK TO THE TITLE")), FString()); }, nullptr);
