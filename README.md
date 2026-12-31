@@ -8,8 +8,11 @@ to a third and you hardly do. Get in, get the coin, get out, and beat the clock 
 
 ![JetBrains Rider](https://img.shields.io/badge/JetBrains_Rider-000000.svg?style=for-the-badge&logo=rider&logoColor=white)
 ![JetBrains Air](https://img.shields.io/badge/JetBrains_Air-000000.svg?style=for-the-badge&logo=jetbrains&logoColor=white)
+![Claude Opus 5.6](https://img.shields.io/badge/Claude_Opus_5.6-D97706.svg?style=for-the-badge&logo=anthropic&logoColor=white)
+![ElevenLabs AI](https://img.shields.io/badge/ElevenLabs_AI-111827.svg?style=for-the-badge&logo=elevenlabs&logoColor=white)
 
 **[Play in the browser](https://lightgo-la.github.io/Time-Torch/play/)** | **[Website](https://lightgo-la.github.io/Time-Torch/)** | **[Download for Windows, Mac or Ubuntu](https://github.com/lightgo-la/Time-Torch/releases/latest)**
+
 
 ![In cover behind a low barrier in the steel maze: the player rises and aims down the corridor.](docs/img/gameplay.jpg)
 
